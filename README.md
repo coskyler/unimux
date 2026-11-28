@@ -12,6 +12,8 @@ Run `pnpm install --frozen-lockfile`, then `pnpm ui` to open the workspace UI at
 
 Use the left sidebar to switch workspaces and the title strip to hide or show it. Drag a tab to a pane edge to split or onto a tab bar to stack it. The tab context menu also has split commands. Drag the empty space in a tab bar to move the whole pane. Each workspace remembers its layout locally. The tabs currently show placeholders for future agent sessions.
 
+Run `pnpm --filter @unimux/ui exec playwright install chromium webkit` once to install the test browsers. Run `pnpm --filter @unimux/ui test` for the workspace UI tests and `pnpm --filter @unimux/ui build` for type checking and the web build.
+
 ### Daemon
 
 ```sh
