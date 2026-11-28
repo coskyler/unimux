@@ -50,14 +50,44 @@ lines.on("line", (line) => {
   if (method === "turn/start") {
     turnId = `fixture-turn-${++turn}`;
     const input = params?.input as { text: string }[];
+    const text = input[0]?.text;
+    if (text === "early unrelated") {
+      notify("turn/started", { turn: { id: "autonomous", status: "inProgress" } });
+      notify("item/agentMessage/delta", { turnId: "autonomous", itemId: "stale", delta: "wrong turn" });
+      send({ id: "stale-approval", method: "item/commandExecution/requestApproval", params: {
+        threadId, turnId: "autonomous", command: "echo stale", cwd: process.cwd(), itemId: "stale",
+      } });
+      notify("turn/completed", { turn: { id: "autonomous", status: "completed" } });
+    }
     notify("turn/started", { turn: { id: turnId, status: "inProgress" } });
-    reply(id, { turn: { id: turnId, status: "inProgress" } });
-    stallInterrupt = input[0]?.text === "stalled interrupt";
-    switch (input[0]?.text) {
+    if (text !== "approve") reply(id, { turn: { id: turnId, status: "inProgress" } });
+    stallInterrupt = text === "stalled interrupt";
+    switch (text) {
       case "approve":
-        notify("item/started", { item: { id: "tool", type: "commandExecution", command: "echo ready" } });
+        notify("item/started", { item: { id: "tool", type: "commandExecution", command: "echo ready", cwd: process.cwd() } });
         send({ id: "approve", method: "item/commandExecution/requestApproval", params: {
-          threadId, turnId, command: "echo ready", itemId: "tool",
+          threadId, turnId, itemId: "tool", additionalPermissions: { fileSystem: { read: [process.cwd()] } },
+        } });
+        reply(id, { turn: { id: turnId, status: "inProgress" } });
+        break;
+      case "approve patch":
+      case "oversized patch":
+      case "missing patch":
+        if (text !== "missing patch") {
+          notify("item/started", { item: { id: "unrelated", type: "fileChange", changes: [
+            { path: "unrelated.json", kind: { type: "update" }, diff: "-old\n+ignore" },
+          ] } });
+          notify("item/started", { item: { id: "patch", type: "fileChange", changes: [
+            { path: "settings.json", kind: { type: "update" }, diff: text === "oversized patch"
+              ? "x".repeat(17 * 1024) : "-before\n+after" },
+          ] } });
+        }
+        send({ id: "patch-approval", method: "item/fileChange/requestApproval", params: { threadId, turnId, itemId: "patch" } });
+        break;
+      case "approve network":
+        send({ id: "network-approval", method: "item/commandExecution/requestApproval", params: {
+          threadId, turnId, itemId: "network", networkApprovalContext: { host: "fixture.invalid", protocol: "https" },
+          availableDecisions: ["accept", "decline", "cancel"],
         } });
         break;
       case "question":
@@ -94,6 +124,7 @@ lines.on("line", (line) => {
         notify("item/agentMessage/delta", { itemId: "waiting", delta: "provider started" });
         break;
       case "interrupt": break;
+      case "early unrelated": break;
       default: finish(resumed ? "resumed" : "new");
     }
   }
@@ -106,4 +137,7 @@ lines.on("line", (line) => {
     finish(result?.decision ?? "missing decision");
   }
   if (!method && String(id) === "question") finish(result?.answers?.color?.answers[0] ?? "missing answer");
+  if (!method && (String(id) === "patch-approval" || String(id) === "network-approval" || String(id) === "stale-approval")) {
+    finish(result?.decision ?? "missing decision");
+  }
 });

@@ -12,6 +12,10 @@ import type { TurnStartParams } from "./generated/v2/TurnStartParams.js";
 import { CodexRpc } from "./rpc.js";
 
 const execFileAsync = promisify(execFile);
+const MAX_APPROVAL_DETAIL_BYTES = 16 * 1024;
+const MAX_APPROVAL_ITEMS = 64;
+const MAX_EARLY_NOTIFICATIONS = 2048;
+const MAX_EARLY_NOTIFICATION_CHARS = 8 * 1024 * 1024;
 const APPROVALS = [
   { id: "accept", label: "Approve" },
   { id: "acceptForSession", label: "Approve for this session" },
@@ -24,9 +28,18 @@ interface ActiveTurn {
   completed: PromiseWithResolvers<{ outcome: TurnOutcome; error?: string }>;
   started?: Promise<string>;
   remoteId?: string;
+  terminal?: true;
   messages: Set<string>;
   requests: Map<string | number, AbortController>;
+  resolvedRequests: Set<string | number>;
+  early: { method: string; params: Record<string, unknown> }[];
+  earlyChars: number;
+  approvalItems: Map<string, ApprovalItem>;
 }
+
+type ApprovalItem =
+  | { kind: "fileChange"; patch: string }
+  | { kind: "commandExecution"; command?: string; cwd?: string };
 
 export function codexProvider(
   command = process.env.UNIMUX_CODEX_PATH || "codex",
@@ -80,9 +93,9 @@ class CodexSession implements ProviderSession {
 
   constructor(private readonly rpc: CodexRpc, private readonly threadId: string) {
     rpc.onClose((error) => this.active?.completed.resolve({ outcome: "failed", error: error.message }));
-    rpc.onNotification((method, params) => this.notify(method, params));
-    rpc.handle("item/commandExecution/requestApproval", (params, id) => this.approve("Run command", params, id));
-    rpc.handle("item/fileChange/requestApproval", (params, id) => this.approve("Apply file changes", params, id));
+    rpc.onNotification((method, params, frameChars) => this.notify(method, params, frameChars));
+    rpc.handle("item/commandExecution/requestApproval", (params, id) => this.approve("commandExecution", params, id));
+    rpc.handle("item/fileChange/requestApproval", (params, id) => this.approve("fileChange", params, id));
     rpc.handle("item/tool/requestUserInput", (params, id) => this.question(params, id));
     rpc.handle("item/permissions/requestApproval", (params, id) => this.permissions(params, id));
     rpc.handle("mcpServer/elicitation/request", () => ({ action: "cancel", content: null, _meta: null }));
@@ -117,14 +130,18 @@ class CodexSession implements ProviderSession {
 
   async run(text: string, context: ProviderTurn): Promise<{ outcome: TurnOutcome; error?: string }> {
     const active: ActiveTurn = {
-      context, completed: Promise.withResolvers(), messages: new Set(), requests: new Map(),
+      context, completed: Promise.withResolvers(), messages: new Set(), requests: new Map(), resolvedRequests: new Set(),
+      approvalItems: new Map(), early: [], earlyChars: 0,
     };
     this.active = active;
     const params: TurnStartParams = { threadId: this.threadId, input: [{ type: "text", text, text_elements: [] }] };
     const started = this.rpc.request("turn/start", params).then((value) => {
       const id = record(record(value)?.turn)?.id;
       if (typeof id !== "string") throw new Error("Codex App Server did not return a turn ID");
-      this.bindTurn(active, id);
+      active.remoteId = id;
+      active.context.saveSessionId(this.threadId);
+      for (const { method, params } of active.early) this.route(active, method, params);
+      active.early = [];
       return id;
     });
     active.started = started;
@@ -150,13 +167,7 @@ class CodexSession implements ProviderSession {
     return this.rpc.close();
   }
 
-  private bindTurn(active: ActiveTurn, id: string): void {
-    if (active.remoteId && active.remoteId !== id) throw new Error("Unexpected Codex turn ID");
-    active.remoteId = id;
-    active.context.saveSessionId(this.threadId);
-  }
-
-  private notify(method: string, payload: unknown): void {
+  private notify(method: string, payload: unknown, frameChars: number): void {
     if (method === "thread/status/changed" || method === "thread/started" || method === "thread/closed" ||
         method.startsWith("turn/") || method.startsWith("item/") || method.startsWith("thread/goal/")) {
       this.activityRevision++;
@@ -164,17 +175,33 @@ class CodexSession implements ProviderSession {
     const active = this.active;
     const params = record(payload);
     if (!active || !params || params.threadId !== this.threadId) return;
+    if (!routedNotifications.has(method)) return;
+    // turn/start is the authority. A notification for a previous or autonomous
+    // turn may arrive before its response, even in the same pipe read.
+    if (!active.remoteId) {
+      active.earlyChars += frameChars;
+      if (active.early.length >= MAX_EARLY_NOTIFICATIONS || active.earlyChars > MAX_EARLY_NOTIFICATION_CHARS) {
+        throw new Error("Codex exceeded the notification buffer before confirming the turn");
+      }
+      active.early.push({ method, params });
+      return;
+    }
+    this.route(active, method, params);
+  }
+
+  private route(active: ActiveTurn, method: string, params: Record<string, unknown>): void {
     if (method === "serverRequest/resolved" &&
       (typeof params.requestId === "number" || typeof params.requestId === "string")) {
-      active.requests.get(params.requestId)?.abort();
+      const request = active.requests.get(params.requestId);
+      if (request) request.abort();
+      else if (active.resolvedRequests.size < MAX_EARLY_NOTIFICATIONS) active.resolvedRequests.add(params.requestId);
       return;
     }
     const turn = record(params.turn);
     const eventTurn = turn?.id ?? params.turnId;
-    if (active.remoteId && eventTurn !== active.remoteId) return;
-    if (method === "turn/started" && typeof turn?.id === "string") {
-      this.bindTurn(active, turn.id);
-    } else if (method === "turn/completed" && turn) {
+    if (eventTurn !== active.remoteId || active.terminal) return;
+    if (method === "turn/completed" && turn) {
+      active.terminal = true;
       const status = turn.status;
       const error = record(turn.error)?.message;
       active.completed.resolve({
@@ -208,6 +235,8 @@ class CodexSession implements ProviderSession {
     }
     const tool = typeof item.type === "string" && Object.hasOwn(toolNames, item.type) && toolNames[item.type];
     if (!tool) return;
+    if (complete) active.approvalItems.delete(itemId);
+    else this.rememberApprovalItem(active, itemId, item);
     const status = !complete ? "running" : item.status === "failed" || item.status === "declined" ||
       (typeof item.exitCode === "number" && item.exitCode !== 0) ? "failed" : "completed";
     const paths = item.type === "fileChange" && Array.isArray(item.changes)
@@ -218,27 +247,53 @@ class CodexSession implements ProviderSession {
     active.context.update({ type: "tool.updated", itemId, name: tool, status, detail: detail?.slice(0, 4000) });
   }
 
-  private async approve(title: string, input: unknown, id: string | number | null) {
+  private rememberApprovalItem(active: ActiveTurn, id: string, item: Record<string, unknown>): void {
+    let approval: ApprovalItem | undefined;
+    if (item.type === "fileChange" && Array.isArray(item.changes) && item.changes.length &&
+      item.changes.every((change: unknown) => {
+        const value = record(change);
+        return typeof value?.path === "string" && typeof record(value.kind)?.type === "string" && typeof value.diff === "string";
+      })) {
+      const patch = JSON.stringify(item.changes, null, 2);
+      if (Buffer.byteLength(patch) <= MAX_APPROVAL_DETAIL_BYTES) approval = { kind: "fileChange", patch };
+    } else if (item.type === "commandExecution") {
+      const command = nonempty(item.command);
+      const cwd = nonempty(item.cwd);
+      if (Buffer.byteLength(command ?? "") + Buffer.byteLength(cwd ?? "") <= MAX_APPROVAL_DETAIL_BYTES) {
+        approval = { kind: "commandExecution", command, cwd };
+      }
+    }
+    active.approvalItems.delete(id);
+    if (!approval) return;
+    if (active.approvalItems.size >= MAX_APPROVAL_ITEMS) {
+      const oldest = active.approvalItems.keys().next().value;
+      if (oldest !== undefined) active.approvalItems.delete(oldest);
+    }
+    active.approvalItems.set(id, approval);
+  }
+
+  private async approve(kind: ApprovalItem["kind"], input: unknown, id: string | number | null) {
     const params = record(input);
-    const active = this.requestTurn(params);
-    if (!active || id === null) return { decision: "cancel" };
-    const detail = [params?.command, params?.reason, params?.grantRoot]
-      .filter((value) => typeof value === "string").join("\n");
-    if (Buffer.byteLength(detail) > 16 * 1024) return { decision: "cancel" };
-    const offered = params?.availableDecisions;
+    const active = await this.requestTurn(params);
+    if (!active || !params || id === null || typeof params.itemId !== "string") return { decision: "cancel" };
+    const item = active.approvalItems.get(params.itemId);
+    const approval = approvalDescription(kind, params, item);
+    if (!approval || Buffer.byteLength(approval.detail) > MAX_APPROVAL_DETAIL_BYTES) return { decision: "cancel" };
+    const offered = params.availableDecisions;
     const choices = Array.isArray(offered) ? APPROVALS.filter((choice) => offered.includes(choice.id)) : APPROVALS;
-    const response = await this.request(active, id, { kind: "approval", title, detail, choices });
+    if (!choices.some(({ id }) => id === "accept" || id === "acceptForSession")) return { decision: "cancel" };
+    const response = await this.request(active, id, { kind: "approval", ...approval, choices });
     return { decision: "choice" in response ? response.choice : "cancel" };
   }
 
   private async permissions(input: unknown, id: string | number | null) {
     const params = record(input);
-    const active = this.requestTurn(params);
+    const active = await this.requestTurn(params);
     const permissions = record(params?.permissions);
     const denied = { permissions: {}, scope: "turn" };
     if (!active || !permissions || id === null) return denied;
     const detail = JSON.stringify(permissions);
-    if (Buffer.byteLength(detail) > 16 * 1024) return denied;
+    if (Buffer.byteLength(detail) > MAX_APPROVAL_DETAIL_BYTES) return denied;
     const response = await this.request(active, id, {
       kind: "approval",
       title: "Grant additional Codex permissions for this turn?",
@@ -250,7 +305,7 @@ class CodexSession implements ProviderSession {
 
   private async question(input: unknown, id: string | number | null) {
     const params = record(input);
-    const active = this.requestTurn(params);
+    const active = await this.requestTurn(params);
     if (!active || id === null || !Array.isArray(params?.questions)) return { answers: {} };
     const questions = params.questions.flatMap(codexQuestion).slice(0, 16);
     if (!questions.length) return { answers: {} };
@@ -261,14 +316,17 @@ class CodexSession implements ProviderSession {
     return { answers };
   }
 
-  private requestTurn(params: Record<string, unknown> | undefined): ActiveTurn | undefined {
+  private async requestTurn(params: Record<string, unknown> | undefined): Promise<ActiveTurn | undefined> {
     this.activityRevision++;
     const active = this.active;
-    if (params?.threadId === this.threadId && (!active?.remoteId || params.turnId === active.remoteId)) return active;
+    if (!active || params?.threadId !== this.threadId) return undefined;
+    const id = await active.started?.catch(() => undefined);
+    if (id && params.turnId === id && this.active === active && !active.terminal) return active;
     return undefined;
   }
 
   private async request(active: ActiveTurn, id: string | number, ...[interaction]: Parameters<ProviderTurn["request"]>) {
+    if (active.resolvedRequests.delete(id) || active.terminal) return { cancel: true } as const;
     const controller = new AbortController();
     active.requests.set(id, controller);
     try {
@@ -277,6 +335,45 @@ class CodexSession implements ProviderSession {
       active.requests.delete(id);
     }
   }
+}
+
+const routedNotifications = new Set([
+  "turn/completed", "item/agentMessage/delta", "item/started", "item/completed", "serverRequest/resolved",
+]);
+
+function approvalDescription(kind: ApprovalItem["kind"], params: Record<string, unknown>, item?: ApprovalItem) {
+  const reason = nonempty(params.reason);
+  if (kind === "fileChange") {
+    if (item?.kind !== "fileChange") return undefined;
+    const grantRoot = nonempty(params.grantRoot);
+    return {
+      title: "Apply file changes",
+      detail: [item.patch, grantRoot && `Write access root: ${grantRoot}`, reason].filter(Boolean).join("\n"),
+    };
+  }
+
+  const command = nonempty(params.command) ?? (item?.kind === "commandExecution" ? item.command : undefined);
+  const cwd = nonempty(params.cwd) ?? (item?.kind === "commandExecution" ? item.cwd : undefined);
+  const additional = params.additionalPermissions;
+  if (additional != null && !record(additional)) return undefined;
+  const permissions = additional != null ? `Additional permissions: ${JSON.stringify(additional)}` : undefined;
+  const network = record(params.networkApprovalContext);
+  if (params.networkApprovalContext != null) {
+    const host = nonempty(network?.host);
+    const protocol = nonempty(network?.protocol);
+    if (!host || !protocol) return undefined;
+    return {
+      title: "Allow network access",
+      detail: [`Destination: ${protocol} ${host}${typeof network?.port === "number" ? `:${network.port}` : ""}`,
+        permissions, reason].filter(Boolean).join("\n"),
+    };
+  }
+  if (!command || !cwd) return undefined;
+  return { title: "Run command", detail: [command, `Working directory: ${cwd}`, permissions, reason].filter(Boolean).join("\n") };
+}
+
+function nonempty(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {

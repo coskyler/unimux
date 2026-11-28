@@ -31,6 +31,8 @@ test("Codex runs through WebSocket and stdio, handles requests, and recovers its
   const approval = await send("approve");
   const asked = await client.event((event) => event.type === "request.opened" && event.request.turnId === approval.turnId);
   assert.equal(asked.type, "request.opened");
+  assert.equal(asked.request.kind, "approval");
+  assert.match(asked.request.detail ?? "", /echo ready\nWorking directory: .+\nAdditional permissions:/);
   await client.rpc("session.respond", { sessionId, requestId: asked.request.id, response: { choice: "accept" } });
   assert.deepEqual((await settled(approval.turnId)).type, "session.status");
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "accept"));
@@ -74,6 +76,52 @@ test("Codex runs through WebSocket and stdio, handles requests, and recovers its
   await settled(resumed.turnId);
   const snapshot = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
   assert.ok(snapshot.timeline.some((event) => event.type === "message.assistant" && event.text === "resumed"));
+});
+
+test("Codex approvals are scoped to the native turn and describe the precise operation", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-approvals-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
+  t.after(async () => {
+    await daemon.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { cwd: dataDir, provider: "codex" });
+  await client.rpc("session.subscribe", { sessionId });
+  const send = (text: string) => client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: text, text });
+  const settled = (turnId: string) => client.event((event) => event.type === "session.status" && event.turnId === turnId && !!event.outcome);
+  const request = async (turnId: string) => {
+    const event = await client.event((event) => event.type === "request.opened" && event.request.turnId === turnId);
+    assert.ok(event.type === "request.opened" && event.request.kind === "approval");
+    return event.request;
+  };
+  const respond = (requestId: string) => client.rpc("session.respond", { sessionId, requestId, response: { choice: "accept" } });
+
+  const patchTurn = await send("approve patch");
+  const patch = await request(patchTurn.turnId);
+  assert.equal(patch.title, "Apply file changes");
+  assert.deepEqual(JSON.parse(patch.detail ?? ""), [
+    { path: "settings.json", kind: { type: "update" }, diff: "-before\n+after" },
+  ]);
+  await respond(patch.id);
+  await settled(patchTurn.turnId);
+
+  const networkTurn = await send("approve network");
+  const network = await request(networkTurn.turnId);
+  assert.equal(network.title, "Allow network access");
+  assert.equal(network.detail, "Destination: https fixture.invalid");
+  assert.ok(!network.choices.some(({ id }) => id === "acceptForSession"));
+  await respond(network.id);
+  await settled(networkTurn.turnId);
+
+  for (const text of ["missing patch", "oversized patch", "early unrelated"]) {
+    const { turnId } = await send(text);
+    await settled(turnId);
+    const messages = client.events.flatMap((event) =>
+      event.type === "message.assistant" && event.turnId === turnId ? [event.text] : []);
+    assert.deepEqual(messages, ["cancel"]);
+    assert.ok(!client.events.some((event) => event.type === "request.opened" && event.request.turnId === turnId));
+  }
 });
 
 test("Codex refuses idle release for a child terminal or an active goal", async (t) => {

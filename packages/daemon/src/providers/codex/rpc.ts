@@ -7,7 +7,7 @@ const MAX_LINE_CHARS = 8 * 1024 * 1024;
 const DEADLINE_MS = 15_000;
 
 export type NativeRequest = (params: unknown, id: string | number | null) => unknown;
-export type NativeNotification = (method: string, params: unknown) => void;
+export type NativeNotification = (method: string, params: unknown, frameChars: number) => void;
 
 // Codex uses newline framing and omits the JSON-RPC version on the wire.
 // See Paseo's app-server-transport.ts for the bidirectional request/notification pattern.
@@ -128,7 +128,7 @@ export class CodexRpc {
       const message = JSON.parse(line) as { id?: unknown; method?: unknown; params?: unknown } | null;
       if (!message || typeof message !== "object" || Array.isArray(message)) throw new Error("Invalid Codex frame");
       if (typeof message.method === "string" && message.id === undefined) {
-        this.notification?.(message.method, message.params);
+        this.notification?.(message.method, message.params, line.length);
       } else {
         // Requests from the agent can wait for a human. Keep draining stdout while they wait.
         void this.peer.receiveAndSend({ ...message, jsonrpc: "2.0" }).catch((error: unknown) => {
