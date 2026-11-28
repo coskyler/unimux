@@ -45,11 +45,11 @@
 }
 
 .unimux-dock-theme .dv-horizontal > .dv-sash-container > .dv-sash::after {
-  width: var(--pane-divider-width);
+  width: var(--workspace-divider-width);
 }
 
 .unimux-dock-theme .dv-vertical > .dv-sash-container > .dv-sash::after {
-  height: var(--pane-divider-width);
+  height: var(--workspace-divider-width);
 }
 
 .unimux-dock-theme .dv-sash:not(.dv-disabled):is(:hover, :active)::after {
@@ -58,7 +58,7 @@
 
 /* Tabs and overflow controls paint over the strip, so carry the rule onto them. */
 .unimux-dock-theme :is(.dv-tabs-and-actions-container, .dv-tabs-container > .dv-tab, .dv-tabs-overflow-dropdown-default) {
-  box-shadow: inset 0 -1px var(--border);
+  box-shadow: inset 0 calc(-1 * var(--workspace-divider-width)) var(--border);
 }
 
 .unimux-dock-theme .dv-tabs-container > .dv-tab { min-width: 0; padding: 0; }

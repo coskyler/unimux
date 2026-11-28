@@ -30,7 +30,8 @@ function tokenColor(page: Page, token: string) {
 }
 
 async function paintedPixel(page: Page, x: number, y: number) {
-  const png = await page.screenshot({ clip: { x, y, width: 1, height: 1 }, scale: "css" });
+  // Keep physical pixels separate on high-density displays.
+  const png = await page.screenshot({ clip: { x, y, width: 1, height: 1 }, scale: "device" });
   return page.evaluate(async (bytes) => {
     const image = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: "image/png" }));
     const context = document.createElement("canvas").getContext("2d");
@@ -199,10 +200,10 @@ test("split dividers leave the lower pane's tab marker visible", async ({ page }
   if (!bounds || !upper || !left) throw new Error("Missing stacked panes");
 
   const x = Math.floor(bounds.x + bounds.width / 2);
-  const y = Math.floor(bounds.y);
+  const y = Math.round(bounds.y);
   expect(await paintedPixel(page, x, y)).toBe(await tokenColor(page, "--text-muted"));
-  expect(bounds.y - (upper.y + upper.height)).toBe(2);
-  expect(bounds.x - (left.x + left.width)).toBe(2);
+  expect(bounds.y - (upper.y + upper.height)).toBe(1);
+  expect(bounds.x - (left.x + left.width)).toBe(1);
 
   await preview.click();
   const accent = await tokenColor(page, "--accent");
@@ -211,6 +212,7 @@ test("split dividers leave the lower pane's tab marker visible", async ({ page }
   await page.mouse.move(x, y - 1);
   const resizeColor = await tokenColor(page, "--border-strong");
   await expect.poll(() => paintedPixel(page, x, y - 1)).toBe(resizeColor);
+  expect(await paintedPixel(page, x, y - 2)).toBe(await tokenColor(page, "--canvas"));
   expect(await paintedPixel(page, x, y)).toBe(accent);
 });
 

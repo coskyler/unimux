@@ -32,10 +32,10 @@ const workspaceTheme = {
   ...themeDark,
   name: "unimux",
   className: "dockview-theme-dark unimux-dock-theme",
-  gap: 2,
+  gap: 1,
 };
-const workspaceStyle: CSSProperties & { "--pane-divider-width": string } = {
-  "--pane-divider-width": `${workspaceTheme.gap}px`,
+const workspaceStyle: CSSProperties & { "--workspace-divider-width": string } = {
+  "--workspace-divider-width": `${workspaceTheme.gap}px`,
 };
 const splitActions = [
   { label: "Split right", placement: "right" },
