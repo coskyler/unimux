@@ -2,6 +2,9 @@
 
 - Use the semantic tokens in [tokens.css](src/design/tokens.css) for shared
   colors, type, control dimensions, and popup spacing.
+- Use the shared [buttons](src/design/Button.tsx) and [dialog](src/design/Dialog.tsx)
+  for controls with matching behavior. Shared control and field styles live
+  in [controls.css](src/design/controls.css).
 - Share popup row content through [PopupRow](src/design/PopupRow.tsx).
   Command rows execute a single action. Tab overflow rows allow selecting the
   tab and closing it independently.

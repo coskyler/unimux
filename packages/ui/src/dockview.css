@@ -17,7 +17,7 @@
   --dv-sash-color: transparent;
   --dv-active-sash-color: #777;
   --dv-group-view-background-color: var(--pane);
-  --dv-icon-hover-background-color: #3c3c3c;
+  --dv-icon-hover-background-color: var(--control-hover);
   --dv-tabs-container-scrollbar-color: #595959;
   --dv-drag-over-background-color: var(--drop-fill);
   --dv-drag-over-border: 2px solid var(--drop-border);

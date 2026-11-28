@@ -1,6 +1,8 @@
 import { Folder, PanelLeft, PanelLeftClose, Pencil, Plus, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DockviewApi, SerializedDockview } from "dockview-react";
+import { Button, IconButton } from "./design/Button";
+import { Dialog } from "./design/Dialog";
 import { WorkspaceBoard } from "./WorkspaceBoard";
 import { createLayoutId, readCatalog, writeCatalog } from "./workspaces";
 import type { Workspace } from "./workspaces";
@@ -100,9 +102,8 @@ export function App() {
     <div className="app" data-sidebar={sidebarVisible ? "visible" : "hidden"} data-native-chrome={nativeChrome}>
       <header className="app-chrome" data-tauri-drag-region="">
         <h1 title={active.name} data-tauri-drag-region="">{active.name}</h1>
-        <button
-          type="button"
-          className="icon-button sidebar-toggle"
+        <IconButton
+          className="sidebar-toggle"
           aria-label={toggleLabel}
           aria-controls="workspace-sidebar"
           aria-expanded={sidebarVisible}
@@ -110,7 +111,7 @@ export function App() {
           onClick={() => setSidebarVisible((visible) => !visible)}
         >
           {sidebarVisible ? <PanelLeftClose size={14} /> : <PanelLeft size={14} />}
-        </button>
+        </IconButton>
       </header>
       <aside id="workspace-sidebar" className="sidebar" aria-label="Workspace sidebar" hidden={!sidebarVisible}>
         <nav aria-label="Workspaces" className="workspace-list">
@@ -125,15 +126,14 @@ export function App() {
                 <Folder size={13} className="workspace-icon" />
                 <span title={workspace.name}>{workspace.name}</span>
               </button>
-              <button
-                type="button"
-                className="icon-button workspace-rename"
+              <IconButton
+                className="workspace-rename"
                 aria-label={`Rename workspace ${workspace.name}`}
                 title="Rename workspace"
                 onClick={() => setEditor({ mode: "rename", workspace })}
               >
                 <Pencil size={11} />
-              </button>
+              </IconButton>
             </div>
           ))}
           <button type="button" className="workspace-add" onClick={() => setEditor({ mode: "create" })}>
@@ -168,34 +168,27 @@ function WorkspaceNameDialog({
   onSave(name: string): void;
   onDismiss(): void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(originalName);
   useEffect(() => {
-    dialog.current?.showModal();
     input.current?.select();
   }, []);
 
   return (
-    <dialog
-      ref={dialog}
-      className="name-dialog"
-      aria-labelledby="workspace-form-title"
-      onCancel={onDismiss}
-      onClose={onDismiss}
-    >
-      <form onSubmit={(event) => {
+    <Dialog labelledBy="workspace-form-title" onDismiss={onDismiss}>
+      <form className="workspace-name-form" onSubmit={(event) => {
         event.preventDefault();
         if (name.trim()) onSave(name.trim());
       }}>
         <div className="dialog-heading">
           <h2 id="workspace-form-title">{mode === "create" ? "New workspace" : "Rename workspace"}</h2>
-          <button type="button" className="icon-button" aria-label="Close dialog" onClick={onDismiss}>
+          <IconButton aria-label="Close dialog" onClick={onDismiss}>
             <X size={16} />
-          </button>
+          </IconButton>
         </div>
         <label htmlFor="workspace-name">Workspace name</label>
         <input
+          className="text-field"
           id="workspace-name"
           ref={input}
           autoFocus
@@ -204,12 +197,12 @@ function WorkspaceNameDialog({
           onChange={(event) => setName(event.target.value)}
         />
         <div className="dialog-actions">
-          <button type="button" className="text-button" onClick={onDismiss}>Cancel</button>
-          <button type="submit" className="primary-button" disabled={!name.trim()}>
+          <Button onClick={onDismiss}>Cancel</Button>
+          <Button type="submit" variant="primary" disabled={!name.trim()}>
             {mode === "create" ? "Create workspace" : "Save name"}
-          </button>
+          </Button>
         </div>
       </form>
-    </dialog>
+    </Dialog>
   );
 }

@@ -14,6 +14,7 @@ import {
 } from "dockview-react";
 import { Grip, Plus, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Button, IconButton } from "./design/Button";
 import { PopupRow } from "./design/PopupRow";
 import { createLayoutId } from "./workspaces";
 import type { Workspace } from "./workspaces";
@@ -171,8 +172,7 @@ function tabMenu({ api, group }: GetTabContextMenuItemsParams): ReactContextMenu
 function Tab({ api, tabLocation }: IDockviewPanelHeaderProps) {
   const title = api.title ?? "New tab";
   const closeButton = (
-    <button
-      type="button"
+    <IconButton
       className="tab-close"
       aria-label={`Close ${title}`}
       title={`Close ${title}`}
@@ -183,7 +183,7 @@ function Tab({ api, tabLocation }: IDockviewPanelHeaderProps) {
       }}
     >
       <X size={12} />
-    </button>
+    </IconButton>
   );
   if (tabLocation === "headerOverflow") return <PopupRow label={title} trailing={closeButton} />;
   return (
@@ -204,10 +204,10 @@ function PaneActions({ containerApi, group, activePanel }: IDockviewHeaderAction
   }, [activeTitle]);
   return (
     <div ref={actions} className="pane-actions">
-      <button type="button" className="icon-button" aria-label={`New tab in ${activeTitle} pane`} title="New tab in this pane"
+      <IconButton aria-label={`New tab in ${activeTitle} pane`} title="New tab in this pane"
         onClick={() => addTab(containerApi, group)}>
         <Plus size={13} />
-      </button>
+      </IconButton>
     </div>
   );
 }
@@ -224,9 +224,9 @@ function EmptyWorkspace({ containerApi }: IWatermarkPanelProps) {
   return (
     <div className="empty-workspace">
       <h2>Empty workspace</h2>
-      <button type="button" className="tool-button" onClick={() => addTab(containerApi)}>
+      <Button onClick={() => addTab(containerApi)}>
         <Plus size={15} /><span>Add a pane</span>
-      </button>
+      </Button>
     </div>
   );
 }

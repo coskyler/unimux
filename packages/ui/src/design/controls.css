@@ -1,0 +1,62 @@
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--icon-button-size);
+  height: var(--icon-button-size);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  background: transparent;
+}
+
+.icon-button:not(:disabled):hover {
+  color: var(--text-bright);
+  background: var(--control-hover);
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: var(--button-height);
+  padding: 0 8px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  background: var(--control-surface);
+  font-size: var(--font-size-compact);
+  font-weight: 600;
+}
+
+.button--secondary:not(:disabled):hover { background: var(--hover); }
+.button--primary {
+  border-color: transparent;
+  color: var(--pane);
+  background: var(--button-primary-surface);
+}
+.button--primary:not(:disabled):hover { background: var(--button-primary-hover); }
+
+.dialog {
+  width: min(calc(100% - 30px), 350px);
+  padding: 14px;
+  border: 1px solid var(--dialog-border);
+  border-radius: 6px;
+  background: var(--dialog-surface);
+  color: var(--text);
+  box-shadow: 0 14px 36px #0009;
+}
+
+.dialog::backdrop { background: #0009; }
+
+.text-field {
+  width: 100%;
+  height: var(--field-height);
+  padding: 0 7px;
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-control);
+  background: var(--field-surface);
+  color: var(--text);
+}
