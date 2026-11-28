@@ -45,6 +45,37 @@ function fakeProvider(opens: (string | undefined)[]): Provider {
   };
 }
 
+test("pages a large session catalog without disconnecting the client", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-catalog-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [fakeProvider([])]);
+  t.after(async () => {
+    await daemon.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  const db = new DatabaseSync(join(dataDir, "sessions.sqlite"));
+  const timestamp = "2026-01-01T00:00:00.000Z";
+  try {
+    db.prepare(`WITH RECURSIVE rows(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM rows WHERE n<22000)
+      INSERT INTO sessions SELECT printf('%036d', n), 'fake', ?, NULL, 'idle', NULL, NULL, 0, ?, ? FROM rows`)
+      .run(dataDir, timestamp, timestamp);
+  } finally {
+    db.close();
+  }
+
+  const client = await connect(daemon.discovery);
+  await assert.rejects(client.rpc("sessions.list"), /Use limit and before/);
+  const first = await client.rpc<SessionSummary[]>("sessions.list", { limit: 2 });
+  assert.deepEqual(first.map(({ id }) => Number(id)), [22000, 21999]);
+  const cursor = first.at(-1);
+  assert.ok(cursor);
+  const { id, createdAt } = cursor;
+  const next = await client.rpc<SessionSummary[]>("sessions.list", { limit: 2, before: { id, createdAt } });
+  assert.deepEqual(next.map(({ id }) => Number(id)), [21998, 21997]);
+  const oldest = "1".padStart(36, "0");
+  assert.deepEqual(await client.rpc("sessions.list", { limit: 2, before: { id: oldest, createdAt } }), []);
+});
+
 test("commits an interrupted turn once after SQLite contention clears during close", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-settlement-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [fakeProvider([])]);

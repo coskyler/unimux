@@ -12,6 +12,8 @@ export interface SessionSummary {
   updatedAt: string;
 }
 
+export type SessionListCursor = Pick<SessionSummary, "createdAt" | "id">;
+
 export interface Question {
   id: string;
   prompt: string;

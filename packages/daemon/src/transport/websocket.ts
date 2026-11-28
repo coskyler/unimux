@@ -1,14 +1,13 @@
 import { createServer, type Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import {
-  MAX_FRAME_BYTES, PROTOCOL_VERSION, methods, requestEnvelope, rpcError, type SessionEvent,
+  MAX_FRAME_BYTES, MAX_OUTPUT_BUFFER_BYTES, PROTOCOL_VERSION, methods, requestEnvelope, rpcError, type SessionEvent,
 } from "@unimux/protocol";
 import { errorMessage, RpcError } from "../errors.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { SessionManager } from "../sessions/manager.js";
 import { tokenMatches } from "./auth.js";
 
-const MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
 const MAX_CLIENTS = 64;
 const AUTH_TIMEOUT_MS = 5000;
 
@@ -66,7 +65,7 @@ export async function openWebSocket(options: {
     };
     const handlers: Record<Exclude<keyof typeof methods, "hello">, Handler> = {
       "providers.list": route(methods["providers.list"], () => registry.list()),
-      "sessions.list": route(methods["sessions.list"], () => manager.list()),
+      "sessions.list": route(methods["sessions.list"], (params) => manager.list(params)),
       "session.create": route(methods["session.create"], (params) => manager.create(params)),
       "session.subscribe": route(methods["session.subscribe"], ({ sessionId }) => {
         const snapshot = manager.snapshot(sessionId);
@@ -193,7 +192,7 @@ function send(socket: WebSocket, payload: unknown): void {
 
 function sendFrame(socket: WebSocket, payload: string): void {
   if (socket.readyState !== WebSocket.OPEN) return;
-  if (socket.bufferedAmount + Buffer.byteLength(payload) > MAX_BUFFERED_BYTES) {
+  if (socket.bufferedAmount + Buffer.byteLength(payload) > MAX_OUTPUT_BUFFER_BYTES) {
     socket.terminate();
     return;
   }

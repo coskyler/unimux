@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import type { SessionEvent, SessionSummary, ToolUpdate } from "@unimux/protocol";
+import type { SessionEvent, SessionListCursor, SessionSummary, ToolUpdate } from "@unimux/protocol";
 
 const BUSY_TIMEOUT_MS = 1000;
 
@@ -77,6 +77,7 @@ export class SessionStore {
           COMMIT;
         `);
       }
+      this.db.exec("CREATE INDEX IF NOT EXISTS sessions_created ON sessions (created_at DESC, id DESC)");
     } catch (error) {
       this.db.close();
       throw error;
@@ -95,9 +96,12 @@ export class SessionStore {
     return row && readSession(row);
   }
 
-  list(): SessionSummary[] {
-    const rows = this.db.prepare("SELECT * FROM sessions ORDER BY created_at DESC, id DESC").all() as unknown as SessionRow[];
-    return rows.map((row) => readSession(row).summary);
+  *list(before?: SessionListCursor): Iterable<SessionSummary> {
+    const order = "ORDER BY created_at DESC, id DESC";
+    const rows = (before
+      ? this.db.prepare(`SELECT * FROM sessions WHERE (created_at, id) < (?, ?) ${order}`).iterate(before.createdAt, before.id)
+      : this.db.prepare(`SELECT * FROM sessions ${order}`).iterate()) as Iterable<unknown>;
+    for (const row of rows) yield readSession(row as SessionRow).summary;
   }
 
   unfinished(): StoredSession[] {

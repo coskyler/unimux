@@ -35,7 +35,7 @@ Read `discovery.json` in the data directory as the current user. It contains the
 | Method | Parameters |
 | --- | --- |
 | `providers.list` | Empty. Reports whether each executable is installed and runnable. |
-| `sessions.list` | Empty. Returns session summaries. |
+| `sessions.list` | Optional `limit` (1–200) and exclusive `before` with the last summary's `createdAt` and `id`. Returns summaries newest first. Continue until the page is empty. Pass a limit for catalogs that exceed one response. |
 | `session.create` | `provider` (`claude` or `codex`), absolute `cwd`, optional `model`. |
 | `session.subscribe` | `sessionId`. Returns a snapshot and starts live `session.event` notifications. |
 | `session.unsubscribe` | `sessionId`. |

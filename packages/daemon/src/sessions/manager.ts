@@ -3,8 +3,9 @@ import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  rpcError, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest, type ProviderUpdate,
-  type SessionEvent, type SessionEventBody, type SessionSnapshot, type SessionSummary, type ToolUpdate, type TurnOutcome,
+  MAX_OUTPUT_BUFFER_BYTES, rpcError, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
+  type ProviderUpdate, type SessionEvent, type SessionEventBody, type SessionListCursor, type SessionSnapshot,
+  type SessionSummary, type ToolUpdate, type TurnOutcome,
 } from "@unimux/protocol";
 import { errorMessage, RpcError } from "../errors.js";
 import type { ProviderRegistry } from "../providers/registry.js";
@@ -19,6 +20,7 @@ const RUNTIME_CLOSE_TIMEOUT_MS = 4000;
 const DEFAULT_IDLE_TIMEOUT_MS = 5 * 60_000;
 const MAX_IDLE_SWEEP_INTERVAL_MS = 60_000;
 const SETTLEMENT_RETRY_MS = 5000;
+const SESSION_LIST_BYTE_BUDGET = MAX_OUTPUT_BUFFER_BYTES - 1024; // Reserve space for the RPC envelope and request ID.
 
 type TurnResult = { outcome: TurnOutcome; error?: string };
 
@@ -92,8 +94,22 @@ export class SessionManager {
     return () => { this.listeners.delete(listener); };
   }
 
-  list(): SessionSummary[] {
-    return this.store.list().map((summary) => this.sessions.get(summary.id)?.summary ?? summary);
+  list({ before, limit }: { before?: SessionListCursor; limit?: number }): SessionSummary[] {
+    const result: SessionSummary[] = [];
+    let bytes = 2; // The result's array brackets.
+    for (const stored of this.store.list(before)) {
+      const summary = this.sessions.get(stored.id)?.summary ?? stored;
+      bytes += Buffer.byteLength(JSON.stringify(summary)) + (result.length ? 1 : 0);
+      if (bytes > SESSION_LIST_BYTE_BUDGET) {
+        if (limit === undefined && before === undefined) {
+          throw new RpcError(rpcError.invalidParams, "Session list exceeds one response. Use limit and before to page it.");
+        }
+        break;
+      }
+      result.push(summary);
+      if (result.length === limit) break;
+    }
+    return result;
   }
 
   async create(config: { provider: string; cwd: string; model?: string }): Promise<SessionSummary> {

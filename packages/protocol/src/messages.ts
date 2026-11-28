@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const PROTOCOL_VERSION = 1;
 export const MAX_FRAME_BYTES = 512 * 1024;
+export const MAX_OUTPUT_BUFFER_BYTES = 4 * 1024 * 1024;
 export const MAX_PROMPT_CHARS = 64 * 1024;
 const id = z.string().min(1).max(128);
 const session = z.object({ sessionId: id }).strict();
@@ -22,7 +23,10 @@ export const requestEnvelope = z.object({
 export const methods = {
   hello: z.object({ version: z.number().int(), token: z.string().max(128) }).strict(),
   "providers.list": empty,
-  "sessions.list": empty,
+  "sessions.list": z.object({
+    before: z.object({ createdAt: z.iso.datetime(), id }).strict().optional(),
+    limit: z.number().int().min(1).max(200).optional(),
+  }).strict().default({}),
   "session.create": z.object({ provider: id, cwd: z.string().min(1).max(32768), model: id.optional() }).strict(),
   "session.subscribe": session,
   "session.unsubscribe": session,
