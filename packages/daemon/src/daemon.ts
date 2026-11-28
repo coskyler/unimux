@@ -19,6 +19,7 @@ export async function startDaemon(config: DaemonConfig, providers: readonly Prov
   mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
   const lock = new DatabaseSync(join(config.dataDir, "daemon.lock"), { timeout: 0 });
   let store: SessionStore | undefined;
+  let manager: SessionManager | undefined;
   let transport: Awaited<ReturnType<typeof openWebSocket>> | undefined;
   try {
     try {
@@ -28,11 +29,11 @@ export async function startDaemon(config: DaemonConfig, providers: readonly Prov
     }
     const registry = new ProviderRegistry(providers);
     const activeStore = store = new SessionStore(join(config.dataDir, "sessions.sqlite"));
-    const manager = new SessionManager(registry, activeStore, timing);
+    const sessionManager = manager = new SessionManager(registry, activeStore, timing);
     const token = makeToken();
     const instanceId = randomUUID();
     const socket = transport = await openWebSocket({
-      port: config.port, origin: config.origin, token, instanceId, registry, manager,
+      port: config.port, origin: config.origin, token, instanceId, registry, manager: sessionManager,
     });
     const discoveryPath = join(config.dataDir, "discovery.json");
     const discovery = { url: socket.url, token, version: PROTOCOL_VERSION, instanceId, pid: process.pid };
@@ -44,7 +45,7 @@ export async function startDaemon(config: DaemonConfig, providers: readonly Prov
         await socket.close();
       } finally {
         try {
-          await manager.shutdown();
+          await sessionManager.shutdown();
         } finally {
           try {
             activeStore.close();
@@ -58,6 +59,7 @@ export async function startDaemon(config: DaemonConfig, providers: readonly Prov
     return { discovery, discoveryPath, close };
   } catch (error) {
     await transport?.close().catch(() => {});
+    await manager?.shutdown().catch(() => {});
     try {
       store?.close();
     } finally {

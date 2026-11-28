@@ -31,3 +31,10 @@ The first version covers a daemon and its protocol. A UI, terminal emulation, re
 5. `test: verify daemon recovery and WebSocket integration`
 
 The foundation is accepted against a fake provider. Each adapter is accepted against its real transport contract. The last commit covers the cross-provider WebSocket flow, load probe, and operator instructions.
+
+## Runtime safeguards
+
+- Present the full approval payload or decline the request when it exceeds the transport bound. [Paseo's Claude approval handling](https://github.com/getpaseo/paseo/blob/main/packages/server/src/server/agent/providers/claude/agent.ts)
+- Retire the exact runtime when Stop fails to reach a terminal event. Persist unfinished tool statuses with the failed or interrupted turn, including after a daemon crash. [T3 Code's provider lifecycle](https://github.com/pingdotgg/t3code/blob/main/docs/internals/03_providers.md)
+- Opt out of cumulative Codex diff notifications. Keep the assistant output bound visible in the timeline and active snapshot. [T3 Code's Codex adapter](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts)
+- Release a resumable idle runtime only after a positive provider check. Check all loaded Codex threads for active work and background terminals, and protect active goals. Check Claude's background roster, notification delivery, and session schedules. Revalidate lifecycle state after the check and wait for release before resuming the native session. [Paseo's idle lifecycle](https://github.com/getpaseo/paseo/blob/main/docs/agent-lifecycle.md) · [Paseo's Claude runtime safety](https://github.com/getpaseo/paseo/blob/main/packages/server/src/server/agent/providers/claude/runtime-safety.ts)

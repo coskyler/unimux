@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
 import type { SessionSnapshot, SessionSummary } from "@unimux/protocol";
 import { startDaemon } from "../src/daemon.js";
@@ -143,4 +144,80 @@ test("reports output truncation once and retains the marker through reconnect an
   const reply = finished.timeline.find((event) => event.type === "message.assistant");
   assert.ok(reply?.type === "message.assistant");
   assert.equal(reply.text, partial);
+});
+
+test("idle release rechecks active work and a prompt during shutdown resumes with the native ID", { timeout: 10_000 }, async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-idle-"));
+  const firstCheck = Promise.withResolvers<void>();
+  const checkResult = Promise.withResolvers<boolean>();
+  const releaseStarted = Promise.withResolvers<void>();
+  const finishRelease = Promise.withResolvers<void>();
+  const opens: (string | undefined)[] = [];
+  let checks = 0;
+  let closes = 0;
+  const provider: Provider = {
+    id: "fixture", name: "Fixture",
+    async probe() { return { available: true }; },
+    async open(config) {
+      opens.push(config.nativeSessionId);
+      let closed = false;
+      return {
+        get closed() { return closed; },
+        canReleaseIdle() {
+          if (++checks !== 1) return true;
+          firstCheck.resolve();
+          return checkResult.promise;
+        },
+        async run(text, turn) {
+          turn.saveSessionId(config.nativeSessionId ?? "saved-idle-thread");
+          if (text === "approval") {
+            await turn.request({ kind: "approval", title: "Approve?", choices: [{ id: "ok", label: "OK" }] });
+          }
+          turn.update({ type: "message.delta", itemId: "reply", delta: text });
+          return { outcome: "completed" };
+        },
+        async interrupt() {},
+        async close() {
+          closes++;
+          releaseStarted.resolve();
+          await finishRelease.promise;
+          closed = true;
+        },
+      };
+    },
+  };
+  const daemon = await startDaemon({ dataDir, port: 0 }, [provider], { idleTimeoutMs: 25 });
+  t.after(async () => {
+    checkResult.resolve(false);
+    finishRelease.resolve();
+    await daemon.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "fixture", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const send = (clientMessageId: string, text: string) =>
+    client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId, text });
+  const settled = (turnId: string) => client.event((event) =>
+    event.type === "session.status" && event.turnId === turnId && event.outcome === "completed");
+
+  await settled((await send("first", "first")).turnId);
+  await firstCheck.promise;
+  const waiting = await send("second", "approval");
+  const requested = await client.event((event) => event.type === "request.opened" && event.request.turnId === waiting.turnId);
+  assert.ok(requested.type === "request.opened");
+  checkResult.resolve(true);
+  await delay(100);
+  assert.equal(checks, 1);
+  assert.equal(closes, 0);
+  await client.rpc("session.respond", { sessionId, requestId: requested.request.id, response: { choice: "ok" } });
+  await settled(waiting.turnId);
+  await releaseStarted.promise;
+
+  const next = await send("third", "after release");
+  assert.deepEqual(opens, [undefined]);
+  assert.equal(closes, 1);
+  finishRelease.resolve();
+  await settled(next.turnId);
+  assert.deepEqual(opens, [undefined, "saved-idle-thread"]);
 });

@@ -8,6 +8,7 @@ import type { Question, TurnOutcome } from "@unimux/protocol";
 import { errorMessage } from "../../errors.js";
 import type { Provider, ProviderConfig, ProviderSession, ProviderTurn } from "../types.js";
 import { claudeExecutable } from "./executable.js";
+import { ClaudeRuntimeSafety } from "./runtime-safety.js";
 
 const execFileAsync = promisify(execFile);
 const APPROVALS = [{ id: "allow", label: "Approve" }, { id: "deny", label: "Decline" }];
@@ -50,6 +51,7 @@ export function claudeProvider(options: {
 class ClaudeSession implements ProviderSession {
   private readonly prompts = new EventEmitter();
   private readonly lifetime = new AbortController();
+  private readonly runtimeSafety = new ClaudeRuntimeSafety();
   private active?: ActiveTurn;
   private query?: ClaudeQuery;
   private pump?: Promise<void>;
@@ -64,12 +66,17 @@ class ClaudeSession implements ProviderSession {
     return this.lifetime.signal.aborted;
   }
 
+  canReleaseIdle(): boolean {
+    return !this.active && this.runtimeSafety.canRelease();
+  }
+
   async run(text: string, context: ProviderTurn): Promise<{ outcome: TurnOutcome; error?: string }> {
     if (this.closed) throw new Error("Claude session is closed");
     const active: ActiveTurn = {
       context, done: Promise.withResolvers(), streamed: new Map(), tools: new Map(), hasText: false,
     };
     this.active = active;
+    this.runtimeSafety.submitted(text);
     try {
       if (!this.query) this.start();
       const message: SDKUserMessage = {
@@ -115,6 +122,12 @@ class ClaudeSession implements ProviderSession {
           includePartialMessages: true,
           systemPrompt: { type: "preset", preset: "claude_code" },
           canUseTool: this.permission,
+          hooks: {
+            Stop: [{ hooks: [async (input) => {
+              if (input.hook_event_name === "Stop") this.runtimeSafety.observeSchedules(input.session_crons);
+              return {};
+            }] }],
+          },
         },
       });
       this.pump = this.consume(this.query).finally(() => { void prompts.return?.(); });
@@ -128,6 +141,7 @@ class ClaudeSession implements ProviderSession {
     let failure = "Claude Code ended before returning a result";
     try {
       for await (const message of query) {
+        this.runtimeSafety.observe(message);
         const active = this.active;
         if (active) this.receive(active, message);
       }

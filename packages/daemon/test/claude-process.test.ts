@@ -5,12 +5,13 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import type { SessionSummary } from "@unimux/protocol";
 import { startDaemon } from "../src/daemon.js";
 import { claudeProvider } from "../src/providers/claude/adapter.js";
 import { connect } from "./client.js";
 
-test("the official Claude SDK and executable stream a turn from a local Messages API fixture", { timeout: 20_000 }, async (t) => {
+test("the official Claude executable releases an idle process and resumes through the WebSocket", { timeout: 20_000 }, async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-process-"));
   const streamedPrompts: string[] = [];
   const responseText = "UNIMUX_MOCK_OK";
@@ -83,7 +84,24 @@ test("the official Claude SDK and executable stream a turn from a local Messages
     await rm(dataDir, { recursive: true, force: true });
   });
 
-  daemon = await startDaemon({ dataDir, port: 0 }, [claudeProvider()]);
+  const real = claudeProvider();
+  let closedRuntimes = 0;
+  daemon = await startDaemon({ dataDir, port: 0 }, [{
+    ...real,
+    async open(config) {
+      const runtime = await real.open(config);
+      return {
+        get closed() { return runtime.closed; },
+        run: (text, turn) => runtime.run(text, turn),
+        interrupt: () => runtime.interrupt(),
+        canReleaseIdle: () => runtime.canReleaseIdle?.() ?? false,
+        async close() {
+          await runtime.close();
+          closedRuntimes++;
+        },
+      };
+    },
+  }], { idleTimeoutMs: 100 });
   const client = await connect(daemon.discovery);
   const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
@@ -98,8 +116,10 @@ test("the official Claude SDK and executable stream a turn from a local Messages
   }
 
   await checkTurn("first", "Reply to the first fixture prompt.");
-  await client.rpc("session.close", { sessionId });
-  await client.rpc("session.reopen", { sessionId });
+  for (let attempt = 0; attempt < 100 && closedRuntimes === 0; attempt++) await delay(10);
+  assert.equal(closedRuntimes, 1, "the idle Claude runtime should be released");
+  const idle = await client.rpc<{ session: SessionSummary }>("session.subscribe", { sessionId });
+  assert.equal(idle.session.status, "idle");
   await checkTurn("second", "Reply to the second fixture prompt.");
   assert.ok(streamedPrompts.some((body) =>
     body.includes("first fixture prompt") && body.includes("second fixture prompt")));

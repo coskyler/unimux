@@ -17,6 +17,8 @@ export interface ProviderTurn {
 
 export interface ProviderSession {
   readonly closed: boolean;
+  /** Return true only when release cannot abandon native work. Unknown means keep the runtime. */
+  canReleaseIdle?(): boolean | Promise<boolean>;
   run(text: string, turn: ProviderTurn): Promise<{ outcome: TurnOutcome; error?: string }>;
   interrupt(): Promise<void>;
   close(): Promise<void>;

@@ -76,6 +76,7 @@ export function codexProvider(
 
 class CodexSession implements ProviderSession {
   private active?: ActiveTurn;
+  private activityRevision = 0;
 
   constructor(private readonly rpc: CodexRpc, private readonly threadId: string) {
     rpc.onClose((error) => this.active?.completed.resolve({ outcome: "failed", error: error.message }));
@@ -89,6 +90,29 @@ class CodexSession implements ProviderSession {
 
   get closed(): boolean {
     return this.rpc.closed;
+  }
+
+  async canReleaseIdle(): Promise<boolean> {
+    if (this.active || this.closed) return false;
+    const revision = this.activityRevision;
+    // Paseo inspects all loaded threads, since subagents own their own terminals.
+    // Treat unsupported, incomplete, or malformed inventories as a veto.
+    const loaded = record(await this.rpc.request("thread/loaded/list", { limit: 16 }));
+    if (!loaded || loaded.nextCursor !== null || !Array.isArray(loaded.data) ||
+      !loaded.data.every((id): id is string => typeof id === "string")) return false;
+    const stillIdle = () => !this.active && !this.closed && this.activityRevision === revision;
+    for (const threadId of new Set([this.threadId, ...loaded.data])) {
+      if (!stillIdle()) return false;
+      const details = record(await this.rpc.request("thread/read", { threadId, includeTurns: false }));
+      const status = record(record(details?.thread)?.status)?.type;
+      if (status !== "idle" || !stillIdle()) return false;
+      const terminals = record(await this.rpc.request("thread/backgroundTerminals/list", { threadId, limit: 1 }));
+      if (!terminals || terminals.nextCursor !== null || !Array.isArray(terminals.data) || terminals.data.length) return false;
+    }
+    if (!stillIdle()) return false;
+    const goal = record(await this.rpc.request("thread/goal/get", { threadId: this.threadId }))?.goal;
+    const goalStatus = record(goal)?.status;
+    return stillIdle() && (goal === null || goalStatus === "paused" || goalStatus === "complete");
   }
 
   async run(text: string, context: ProviderTurn): Promise<{ outcome: TurnOutcome; error?: string }> {
@@ -133,6 +157,10 @@ class CodexSession implements ProviderSession {
   }
 
   private notify(method: string, payload: unknown): void {
+    if (method === "thread/status/changed" || method === "thread/started" || method === "thread/closed" ||
+        method.startsWith("turn/") || method.startsWith("item/") || method.startsWith("thread/goal/")) {
+      this.activityRevision++;
+    }
     const active = this.active;
     const params = record(payload);
     if (!active || !params || params.threadId !== this.threadId) return;
@@ -234,6 +262,7 @@ class CodexSession implements ProviderSession {
   }
 
   private requestTurn(params: Record<string, unknown> | undefined): ActiveTurn | undefined {
+    this.activityRevision++;
     const active = this.active;
     if (params?.threadId === this.threadId && (!active?.remoteId || params.turnId === active.remoteId)) return active;
     return undefined;

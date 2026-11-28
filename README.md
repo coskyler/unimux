@@ -41,14 +41,14 @@ Read `discovery.json` in the data directory as the current user. It contains the
 | `session.unsubscribe` | `sessionId`. |
 | `session.history` | `sessionId`, optional `before` sequence and `limit`. Continue with the returned `historyBefore` cursor. |
 | `session.send` | `sessionId`, unique `clientMessageId`, and `text`. Returns a `turnId` when the daemon accepts the prompt. Each session accepts one active turn at a time. Reuse the same ID and text to recover a lost receipt. |
-| `session.interrupt` | `sessionId`, `turnId`. |
+| `session.interrupt` | `sessionId`, `turnId`. Returns whether the daemon accepted the interrupt. Watch for terminal status. If the turn does not settle within five seconds, the daemon attempts to retire its provider runtime. |
 | `session.respond` | `sessionId`, `requestId`, and `response` of `{ "choice": "..." }`, `{ "answers": { "question-id": ["..."] } }`, or `{ "cancel": true }`. |
 | `session.close` | `sessionId`. Stops the runtime and keeps the saved conversation. |
 | `session.reopen` | `sessionId`. Makes a closed session eligible for another prompt. |
 
-Session snapshots include recent history, partial text, and pending requests. Live notifications carry a per-session sequence after the snapshot boundary. Treat an assistant completion as final text for its item ID. A terminal `session.status` event carries the settled turn ID and outcome. If assistant text reaches the per-turn limit, the daemon emits one durable `turn.outputTruncated` event. A snapshot of the active turn also reports `outputTruncated`. Resubscribe on reconnect. A new daemon instance has a fresh `instanceId` and can discard unfinished text deltas from before a crash. A new prompt resumes the provider's saved conversation by ID.
+Session snapshots include recent history, partial text, and pending requests. Live notifications carry a per-session sequence after the snapshot boundary. Treat an assistant completion as final text for its item ID. A terminal `session.status` event carries the settled turn ID and outcome. Unfinished foreground tools get a terminal status on failure, interruption, or crash recovery. If assistant text reaches the per-turn limit, the daemon emits one durable `turn.outputTruncated` event. A snapshot of the active turn also reports `outputTruncated`. Resubscribe on reconnect. A new daemon instance has a fresh `instanceId` and can discard unfinished text deltas from before a crash. A new prompt resumes the provider's saved conversation by ID. After five minutes of inactivity, the daemon can release an idle provider process once the provider confirms that work has settled. Sessions with live background work or an uncertain provider state keep their runtime.
 
-Claude and Codex keep control over their configured sandbox and permission policies. unimux surfaces tool approvals and structured questions from both. Specialized Codex requests such as MCP form and URL flows are cancelled until the protocol can represent them.
+Claude and Codex keep control over their configured sandbox and permission policies. unimux surfaces tool approvals and structured questions from both. Claude approval details carry the full JSON input. An approval that exceeds the request size limit is declined. Specialized Codex requests such as MCP form and URL flows are cancelled until the protocol can represent them.
 
 ## Implementation references
 

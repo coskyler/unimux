@@ -9,9 +9,10 @@ import { startDaemon } from "../src/daemon.js";
 import { codexProvider } from "../src/providers/codex/adapter.js";
 import { connect } from "./client.js";
 
+const fixture = fileURLToPath(new URL("./fixtures/fake-codex.js", import.meta.url));
+
 test("Codex runs through WebSocket and stdio, handles requests, and recovers its native thread", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-"));
-  const fixture = fileURLToPath(new URL("./fixtures/fake-codex.js", import.meta.url));
   const daemon = await startDaemon(
     { dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])], { interruptTimeoutMs: 100 },
   );
@@ -73,4 +74,28 @@ test("Codex runs through WebSocket and stdio, handles requests, and recovers its
   await settled(resumed.turnId);
   const snapshot = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
   assert.ok(snapshot.timeline.some((event) => event.type === "message.assistant" && event.text === "resumed"));
+});
+
+test("Codex refuses idle release for a child terminal or an active goal", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-idle-"));
+  const runtime = await codexProvider(process.execPath, [fixture]).open({ cwd: dataDir });
+  t.after(async () => {
+    await runtime.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const context = {
+    signal: new AbortController().signal,
+    saveSessionId() {},
+    update() {},
+    async request() { return { cancel: true } as const; },
+  };
+
+  await runtime.run("start background", context);
+  assert.equal(await runtime.canReleaseIdle?.(), false);
+  await runtime.run("finish background", context);
+  assert.equal(await runtime.canReleaseIdle?.(), true);
+  await runtime.run("start goal", context);
+  assert.equal(await runtime.canReleaseIdle?.(), false);
+  await runtime.run("finish goal", context);
+  assert.equal(await runtime.canReleaseIdle?.(), true);
 });

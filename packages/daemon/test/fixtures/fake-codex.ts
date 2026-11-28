@@ -14,6 +14,8 @@ const threadId = "fixture-codex-thread";
 let resumed = false;
 let stallInterrupt = false;
 let sendDiffs = true;
+let background = false;
+let activeGoal = false;
 
 const send = (value: unknown) => process.stdout.write(JSON.stringify(value) + "\n");
 const reply = (id: number | undefined, result: unknown) => send({ id, result });
@@ -35,6 +37,12 @@ lines.on("line", (line) => {
     reply(id, { userAgent: "fixture" });
   }
   if (method === "thread/start") reply(id, { thread: { id: threadId } });
+  if (method === "thread/loaded/list") reply(id, { data: background ? [threadId, "child"] : [threadId], nextCursor: null });
+  if (method === "thread/read") reply(id, { thread: { status: { type: "idle" } } });
+  if (method === "thread/backgroundTerminals/list") {
+    reply(id, { data: background && params?.threadId === "child" ? [{ processId: "task" }] : [], nextCursor: null });
+  }
+  if (method === "thread/goal/get") reply(id, { goal: activeGoal ? { status: "active" } : null });
   if (method === "thread/resume") {
     resumed = params?.threadId === threadId && params.excludeTurns === true;
     reply(id, { thread: { id: threadId } });
@@ -56,6 +64,22 @@ lines.on("line", (line) => {
         send({ id: "question", method: "item/tool/requestUserInput", params: {
           threadId, turnId, questions: [{ id: "color", header: "Color", question: "Which?", options: [{ label: "Blue" }] }],
         } });
+        break;
+      case "start background":
+        background = true;
+        finish("started work in a child");
+        break;
+      case "finish background":
+        background = false;
+        finish("no background work");
+        break;
+      case "start goal":
+        activeGoal = true;
+        finish("goal active");
+        break;
+      case "finish goal":
+        activeGoal = false;
+        finish("goal finished");
         break;
       case "large diff":
         if (sendDiffs) notify("turn/diff/updated", { diff: "x".repeat(9 * 1024 * 1024) });

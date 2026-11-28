@@ -7,6 +7,7 @@ import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-a
 import type { SessionSummary } from "@unimux/protocol";
 import { startDaemon } from "../src/daemon.js";
 import { claudeProvider } from "../src/providers/claude/adapter.js";
+import { ClaudeRuntimeSafety } from "../src/providers/claude/runtime-safety.js";
 import { connect } from "./client.js";
 
 const longCommand = "echo " + "x".repeat(4400) + " full-command-tail";
@@ -142,4 +143,32 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
   const again = await send("Again");
   await settled(again.turnId);
   assert.equal(options[1]?.resume, "claude-fixture");
+});
+
+test("Claude keeps runtimes with active background tasks, pending delivery, or schedules", () => {
+  const runtime = new ClaudeRuntimeSafety();
+  const system = (subtype: string, data: Record<string, unknown> = {}) =>
+    runtime.observe({ type: "system", subtype, ...data } as SDKMessage);
+
+  system("init", { claude_code_version: "2.1.291" });
+  system("session_state_changed", { state: "idle" });
+  assert.equal(runtime.canRelease(), false, "old versions require roster evidence");
+
+  system("background_tasks_changed", { tasks: [{ task_id: "build", run_id: "current" }] });
+  assert.equal(runtime.canRelease(), false);
+  system("background_tasks_changed", { tasks: [] });
+  system("task_notification", { task_id: "build", run_id: "old" });
+  assert.equal(runtime.canRelease(), false, "an older notification must not settle the current task");
+  system("task_notification", { task_id: "build", run_id: "current" });
+  assert.equal(runtime.canRelease(), false, "a completion notification can start a continuation");
+  system("session_state_changed", { state: "idle" });
+  assert.equal(runtime.canRelease(), true);
+
+  runtime.submitted("/loop check the build");
+  system("session_state_changed", { state: "idle" });
+  assert.equal(runtime.canRelease(), false, "an unresolved schedule can wake the session");
+  runtime.observeSchedules([{ id: "scheduled-build" }]);
+  assert.equal(runtime.canRelease(), false);
+  runtime.observeSchedules([]);
+  assert.equal(runtime.canRelease(), true);
 });

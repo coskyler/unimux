@@ -15,11 +15,14 @@ const MAX_PENDING_REQUESTS = 16;
 const MAX_INTERACTION_BYTES = 32 * 1024;
 const DEFAULT_INTERRUPT_TIMEOUT_MS = 5000;
 const RUNTIME_CLOSE_TIMEOUT_MS = 4000;
+const DEFAULT_IDLE_TIMEOUT_MS = 5 * 60_000;
+const MAX_IDLE_SWEEP_INTERVAL_MS = 60_000;
 
 type TurnResult = { outcome: TurnOutcome; error?: string };
 
 export interface SessionTiming {
   interruptTimeoutMs?: number;
+  idleTimeoutMs?: number;
 }
 
 interface PartialMessage {
@@ -48,6 +51,9 @@ interface ManagedSession extends StoredSession {
   opening?: Promise<ProviderSession>;
   closing?: Promise<void>;
   runtimeRetirementFailed?: boolean;
+  idleSince?: number;
+  probingIdle?: boolean;
+  releasing?: Promise<void>;
   active?: ActiveTurn;
 }
 
@@ -55,6 +61,7 @@ export class SessionManager {
   private readonly sessions = new Map<string, ManagedSession>();
   private readonly listeners = new Set<(event: SessionEvent) => void>();
   private stopping = false;
+  private readonly idleTimer: NodeJS.Timeout;
 
   constructor(
     private readonly registry: ProviderRegistry,
@@ -69,6 +76,9 @@ export class SessionManager {
         outcome: "interrupted", error: "Daemon stopped during the turn",
       }, turnId, tools);
     }
+    const idleTimeoutMs = timing.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+    this.idleTimer = setInterval(() => this.sweepIdle(idleTimeoutMs),
+      Math.min(idleTimeoutMs, MAX_IDLE_SWEEP_INTERVAL_MS)).unref();
   }
 
   listen(listener: (event: SessionEvent) => void): () => void {
@@ -146,6 +156,7 @@ export class SessionManager {
     const summary = { ...session.summary, status: "running" as const, turnId: turn.id, updatedAt: user.at };
     this.store.record(summary, [status, user], session.sequence, { clientMessageId, turnId: turn.id, promptHash });
     session.summary = summary;
+    session.idleSince = undefined;
     session.active = turn;
     this.publish(status);
     this.publish(user);
@@ -208,9 +219,55 @@ export class SessionManager {
 
   async shutdown(): Promise<void> {
     this.stopping = true;
+    clearInterval(this.idleTimer);
     await Promise.allSettled([...this.sessions.values()].map(
       (session) => session.closing ?? this.closeRuntime(session),
     ));
+  }
+
+  private sweepIdle(timeoutMs: number): void {
+    const cutoff = performance.now() - timeoutMs;
+    for (const session of this.sessions.values()) {
+      const { runtime, idleSince } = session;
+      if (!runtime || idleSince === undefined || idleSince > cutoff || session.probingIdle ||
+        !this.ownsIdleRuntime(session, runtime, idleSince)) continue;
+      void this.checkIdleRuntime(session, runtime, idleSince);
+    }
+  }
+
+  private ownsIdleRuntime(session: ManagedSession, runtime: ProviderSession, idleSince: number): boolean {
+    return !this.stopping && session.runtime === runtime && session.idleSince === idleSince &&
+      session.summary.status === "idle" && !session.active && !session.closing && !session.opening &&
+      !session.releasing && !session.runtimeRetirementFailed && !!session.nativeId;
+  }
+
+  private async checkIdleRuntime(session: ManagedSession, runtime: ProviderSession, idleSince: number): Promise<void> {
+    session.probingIdle = true;
+    try {
+      const releasable = runtime.closed || await runtime.canReleaseIdle?.();
+      // The provider check can overlap a prompt. Recheck the exact runtime and
+      // idle generation before claiming shutdown, as in Paseo's lifecycle.
+      if (releasable === true && this.ownsIdleRuntime(session, runtime, idleSince)) {
+        await this.releaseRuntime(session, runtime);
+      }
+    } catch (error) {
+      if (session.runtimeRetirementFailed) console.error("Unable to release idle provider:", errorMessage(error));
+    } finally {
+      session.probingIdle = false;
+    }
+  }
+
+  private releaseRuntime(session: ManagedSession, runtime: ProviderSession): Promise<void> {
+    return session.releasing ??= closeWithDeadline(runtime).then(
+      () => {
+        session.runtime = undefined;
+        session.runtimeRetirementFailed = false;
+      },
+      (error: unknown) => {
+        session.runtimeRetirementFailed = true;
+        throw error;
+      },
+    ).finally(() => { session.releasing = undefined; });
   }
 
   private get(id: string): ManagedSession {
@@ -234,15 +291,12 @@ export class SessionManager {
       if (result?.outcome === "failed") throw new Error(result.error);
       return;
     }
-    let runtime: ProviderSession | undefined;
     try {
-      runtime = session.runtime ?? await session.opening;
-      if (runtime) await closeWithDeadline(runtime);
-      session.runtime = undefined;
-      session.runtimeRetirementFailed = false;
-    } catch (error) {
-      if (runtime) session.runtimeRetirementFailed = true;
-      throw error;
+      if (session.releasing) await session.releasing;
+      else {
+        const runtime = session.runtime ?? await session.opening;
+        if (runtime) await this.releaseRuntime(session, runtime);
+      }
     } finally {
       await turn?.done;
     }
@@ -253,16 +307,9 @@ export class SessionManager {
   ): Promise<TurnResult> | undefined {
     if (session.active !== turn || session.runtime !== runtime) return undefined;
     if (!turn.retirement) {
-      turn.retirement = closeWithDeadline(runtime).then<TurnResult, TurnResult>(
-        () => {
-          session.runtime = undefined;
-          session.runtimeRetirementFailed = false;
-          return { outcome: "interrupted" };
-        },
-        (error: unknown) => {
-          session.runtimeRetirementFailed = true;
-          return { outcome: "failed", error: `Unable to stop provider: ${errorMessage(error)}` };
-        },
+      turn.retirement = this.releaseRuntime(session, runtime).then<TurnResult, TurnResult>(
+        () => ({ outcome: "interrupted" }),
+        (error: unknown) => ({ outcome: "failed", error: `Unable to stop provider: ${errorMessage(error)}` }),
       );
       void turn.retirement.then(turn.forcedResult.resolve);
     }
@@ -272,10 +319,8 @@ export class SessionManager {
   private async run(session: ManagedSession, turn: ActiveTurn, text: string): Promise<void> {
     let result: TurnResult;
     try {
-      if (session.runtime?.closed) {
-        await session.runtime.close();
-        session.runtime = undefined;
-      }
+      if (session.releasing) await session.releasing;
+      if (session.runtime?.closed) await this.releaseRuntime(session, session.runtime);
       if (turn.cancelled) {
         this.finish(session, turn, { outcome: "interrupted" });
         return;
@@ -310,13 +355,8 @@ export class SessionManager {
         result = await Promise.race([run, turn.forcedResult.promise]);
       }
     } catch (error) {
-      if (!turn.retirement && session.runtime) {
-        try {
-          await closeWithDeadline(session.runtime);
-          session.runtime = undefined;
-        } catch {
-          session.runtimeRetirementFailed = true;
-        }
+      if (!turn.retirement && !session.runtimeRetirementFailed && session.runtime) {
+        await this.releaseRuntime(session, session.runtime).catch(() => {});
       }
       result = { outcome: "failed", error: errorMessage(error) };
     }
@@ -330,6 +370,7 @@ export class SessionManager {
     turn.controller.abort();
     for (const itemId of turn.partial.keys()) this.completeMessage(session, turn, itemId);
     session.active = undefined;
+    session.idleSince = performance.now();
     const terminal = turn.cancelled && !turn.retirement ? { outcome: "interrupted" as const } : result;
     // Like T3 Code, settle unfinished foreground tools with their interrupted
     // or failed turn. Persist them atomically with the turn's terminal status.
