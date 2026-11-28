@@ -1,7 +1,19 @@
 # Workspace UI
 
-- Use the semantic tokens in [tokens.css](src/design/tokens.css) for shared
-  colors, type, control dimensions, and popup spacing.
+## Color tokens
+
+- Every authored UI color must come from [tokens.css](src/design/tokens.css).
+  Color literals are forbidden anywhere else, including CSS declarations and
+  fallbacks, JSX and inline styles, browser metadata, native configuration,
+  and SVG fills and strokes. This includes named colors, transparency,
+  shadows, and colors inside gradients.
+- Reference a token or inherit a token-backed color with `currentColor` or
+  `inherit`. Reuse one token for a shared color. Resolve tokens when generating
+  assets that require concrete colors, including the native app icons.
+- Use the semantic tokens for shared type, control dimensions, and popup spacing.
+
+## Components
+
 - Use the shared [buttons](src/design/Button.tsx) and [dialog](src/design/Dialog.tsx)
   for controls with matching behavior. Shared control and field styles live
   in [controls.css](src/design/controls.css).

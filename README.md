@@ -14,6 +14,8 @@ Use the left sidebar to switch workspaces and the title strip to hide or show it
 
 Run `pnpm --filter @unimux/ui exec playwright install chromium webkit` once to install the test browsers. Run `pnpm --filter @unimux/ui test` for the workspace UI tests and `pnpm --filter @unimux/ui build` for type checking and the web build.
 
+Run `pnpm --filter @unimux/ui check:colors` to check UI color usage. After editing the icon source or its color tokens, run `pnpm --filter @unimux/ui icons:generate` and commit the generated desktop icons.
+
 ### Daemon
 
 ```sh

@@ -22,7 +22,7 @@
   border: 0;
   border-radius: var(--popup-row-radius);
   color: inherit;
-  background: transparent;
+  background: var(--transparent);
   text-align: start;
 }
 

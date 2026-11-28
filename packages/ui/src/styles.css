@@ -52,7 +52,7 @@ button, h1, h2, p { margin: 0; }
   min-width: 0;
   max-width: min(45vw, 400px);
   overflow: hidden;
-  color: #cecece;
+  color: var(--text-soft);
   font-size: 12px;
   font-weight: 600;
   text-overflow: ellipsis;
@@ -86,8 +86,8 @@ button, h1, h2, p { margin: 0; }
   border-radius: 4px;
 }
 
-.workspace-row:hover { background: #292929; }
-.workspace-row[data-selected="true"] { background: #343434; }
+.workspace-row:hover { background: var(--workspace-row-hover); }
+.workspace-row[data-selected="true"] { background: var(--workspace-row-selected); }
 
 .workspace-row[data-selected="true"]::before {
   content: "";
@@ -96,7 +96,7 @@ button, h1, h2, p { margin: 0; }
   width: 2px;
   height: 14px;
   border-radius: 1px;
-  background: #aaa;
+  background: var(--workspace-selection-marker);
   pointer-events: none;
 }
 
@@ -109,8 +109,8 @@ button, h1, h2, p { margin: 0; }
   padding: 0 7px;
   border: 0;
   border-radius: 4px;
-  background: transparent;
-  color: #c1c1c1;
+  background: var(--transparent);
+  color: var(--workspace-label);
   text-align: left;
   font-size: 12px;
 }
@@ -121,9 +121,9 @@ button, h1, h2, p { margin: 0; }
   white-space: nowrap;
 }
 
-.workspace-icon { color: #999; }
-.workspace-row[data-selected="true"] .workspace-link { color: #f0f0f0; font-weight: 600; }
-.workspace-row[data-selected="true"] .workspace-icon { color: #cecece; }
+.workspace-icon { color: var(--workspace-icon); }
+.workspace-row[data-selected="true"] .workspace-link { color: var(--text-bright); font-weight: 600; }
+.workspace-row[data-selected="true"] .workspace-icon { color: var(--text-soft); }
 
 .workspace-rename { opacity: 0; }
 .workspace-row:hover .workspace-rename, .workspace-row:focus-within .workspace-rename { opacity: 1; }
@@ -133,7 +133,7 @@ button, h1, h2, p { margin: 0; }
   color: var(--muted);
 }
 
-.workspace-add:hover { background: #2b2b2b; color: var(--text); }
+.workspace-add:hover { background: var(--surface-highlight); color: var(--text); }
 
 .workspace-board {
   grid-area: workspace;

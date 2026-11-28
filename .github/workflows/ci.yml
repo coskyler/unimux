@@ -48,6 +48,8 @@ jobs:
           require-lockfile: true
       - run: pnpm --filter @unimux/ui exec playwright install ${{ matrix.browser }}
       - run: pnpm --filter @unimux/ui test --project ${{ matrix.browser }}
+      - if: matrix.os == 'windows-latest'
+        run: pnpm --filter @unimux/ui icons:check
       - run: rustup toolchain install stable --profile minimal
       - run: pnpm --filter @unimux/ui tauri build --debug --no-bundle -- --locked
         env:

@@ -4,8 +4,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "test": "playwright test",
+    "build": "pnpm check:colors && tsc --noEmit && vite build",
+    "test": "pnpm check:colors && playwright test",
+    "check:colors": "node scripts/check-colors.mjs",
+    "icons:generate": "node scripts/generate-icons.mjs",
+    "icons:check": "node scripts/generate-icons.mjs --check",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -20,6 +23,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
+    "css-tree": "3.2.1",
     "vite": "8.4.0"
   }
 }

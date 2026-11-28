@@ -16,6 +16,19 @@ function view(page: Page, title: string) {
   return page.locator(`[data-content=${JSON.stringify(title)}]`);
 }
 
+function tokenColor(page: Page, token: string) {
+  return page.evaluate((name) => {
+    const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    if (!CSS.supports("color", value)) throw new Error(`Invalid color token ${name}`);
+    const probe = document.createElement("span");
+    probe.style.color = value;
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  }, token);
+}
+
 async function dragTo(source: Locator, target: Locator, x: number, y: number) {
   const bounds = await target.boundingBox();
   if (!bounds) throw new Error("Drop target is not visible");
@@ -170,9 +183,10 @@ test("tabs switch independently and a workspace restores its layout", async ({ p
 
 test("both tab menus share the workspace theme and overflow close buttons align", async ({ page }) => {
   await page.setViewportSize({ width: 650, height: 650 });
+  const menuColor = await tokenColor(page, "--chrome");
   await tab(page, "Scratchpad").click({ button: "right" });
   const context = page.getByRole("menu");
-  await expect(context).toHaveCSS("background-color", "rgb(35, 35, 35)");
+  await expect(context).toHaveCSS("background-color", menuColor);
   await expect(context).toHaveCSS("border-radius", "5px");
   await expect(context.getByRole("menuitem", { name: "Split right" })).toHaveCSS("height", "22px");
   await page.keyboard.press("Escape");
@@ -184,7 +198,7 @@ test("both tab menus share the workspace theme and overflow close buttons align"
 
   await group.locator(".dv-tabs-overflow-dropdown-default").click();
   const overflow = page.locator(".dv-tabs-overflow-container");
-  await expect(overflow).toHaveCSS("background-color", "rgb(35, 35, 35)");
+  await expect(overflow).toHaveCSS("background-color", menuColor);
   await expect(overflow).toHaveCSS("border-radius", "5px");
   await expect(overflow.locator(".popup-row").first()).toHaveCSS("height", "22px");
   await expect.poll(async () => {
@@ -279,9 +293,9 @@ test("the split preview outlines and fills the half of the pane that will receiv
     await page.mouse.move(end.x - 3, end.y, { steps: 8 });
     await page.mouse.move(end.x, end.y);
     const preview = page.locator(".dv-drop-target-selection:visible, .dv-drop-target-anchor:visible").last();
-    await expect(preview).toHaveCSS("border-top-color", "rgb(87, 159, 255)");
+    await expect(preview).toHaveCSS("border-top-color", await tokenColor(page, "--drop-border"));
     await expect(preview).toHaveCSS("border-top-width", "2px");
-    await expect(preview).toHaveCSS("background-color", "rgba(128, 182, 255, 0.28)");
+    await expect(preview).toHaveCSS("background-color", await tokenColor(page, "--drop-fill"));
     await expect.poll(async () => Math.round((await preview.boundingBox())?.width ?? 0))
       .toBe(Math.round(target.width / 2));
   } finally {
