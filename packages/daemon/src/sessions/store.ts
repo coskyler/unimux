@@ -1,0 +1,158 @@
+import { DatabaseSync } from "node:sqlite";
+import type { SessionEvent, SessionSummary } from "@unimux/protocol";
+
+interface SessionRow {
+  id: string;
+  provider: string;
+  cwd: string;
+  model: string | null;
+  status: SessionSummary["status"];
+  turn_id: string | null;
+  native_id: string | null;
+  sequence: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StoredSession {
+  summary: SessionSummary;
+  nativeId?: string;
+  sequence: number;
+}
+
+function readSession(row: SessionRow): StoredSession {
+  return {
+    summary: {
+      id: row.id,
+      provider: row.provider,
+      cwd: row.cwd,
+      model: row.model ?? undefined,
+      status: row.status,
+      turnId: row.turn_id,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    },
+    nativeId: row.native_id ?? undefined,
+    sequence: row.sequence,
+  };
+}
+
+export class SessionStore {
+  private readonly db: DatabaseSync;
+
+  constructor(path: string) {
+    this.db = new DatabaseSync(path, { timeout: 1000 });
+    try {
+      const version = this.db.prepare("PRAGMA user_version").get()?.user_version;
+      if (version !== 0 && version !== 1) throw new Error("Unsupported session database schema");
+      this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON");
+      if (version === 0) {
+        this.db.exec(`
+          BEGIN;
+          CREATE TABLE sessions (
+            id TEXT PRIMARY KEY, provider TEXT NOT NULL, cwd TEXT NOT NULL, model TEXT,
+            status TEXT NOT NULL, turn_id TEXT, native_id TEXT, sequence INTEGER NOT NULL,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+          );
+          CREATE TABLE timeline (
+            session_id TEXT NOT NULL REFERENCES sessions(id),
+            sequence INTEGER NOT NULL, event TEXT NOT NULL,
+            PRIMARY KEY (session_id, sequence)
+          );
+          CREATE TABLE receipts (
+            session_id TEXT NOT NULL REFERENCES sessions(id),
+            client_message_id TEXT NOT NULL, turn_id TEXT NOT NULL, prompt_hash TEXT NOT NULL,
+            PRIMARY KEY (session_id, client_message_id)
+          );
+          PRAGMA user_version=1;
+          COMMIT;
+        `);
+      }
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+  }
+
+  create(session: SessionSummary): void {
+    this.db.prepare(`
+      INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)
+    `).run(session.id, session.provider, session.cwd, session.model ?? null,
+      session.status, session.turnId, session.createdAt, session.updatedAt);
+  }
+
+  get(id: string): StoredSession | undefined {
+    const row = this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as unknown as SessionRow | undefined;
+    return row && readSession(row);
+  }
+
+  list(): SessionSummary[] {
+    const rows = this.db.prepare("SELECT * FROM sessions ORDER BY created_at DESC, id DESC").all() as unknown as SessionRow[];
+    return rows.map((row) => readSession(row).summary);
+  }
+
+  unfinished(): StoredSession[] {
+    const rows = this.db.prepare("SELECT * FROM sessions WHERE turn_id IS NOT NULL").all() as unknown as SessionRow[];
+    return rows.map(readSession);
+  }
+
+  setNativeId(id: string, nativeId: string): void {
+    this.db.prepare("UPDATE sessions SET native_id = ? WHERE id = ?").run(nativeId, id);
+  }
+
+  receipt(sessionId: string, clientMessageId: string): { turn_id: string; prompt_hash: string } | undefined {
+    return this.db.prepare(`
+      SELECT turn_id, prompt_hash FROM receipts WHERE session_id = ? AND client_message_id = ?
+    `).get(sessionId, clientMessageId) as { turn_id: string; prompt_hash: string } | undefined;
+  }
+
+  record(
+    summary: SessionSummary,
+    events: readonly SessionEvent[],
+    sequence: number,
+    receipt?: { clientMessageId: string; turnId: string; promptHash: string },
+  ): void {
+    this.db.exec("BEGIN");
+    try {
+      const append = this.db.prepare("INSERT INTO timeline VALUES (?, ?, ?)");
+      for (const event of events) append.run(summary.id, event.sequence, JSON.stringify(event));
+      this.db.prepare(`
+        UPDATE sessions SET status = ?, turn_id = ?, sequence = ?, updated_at = ? WHERE id = ?
+      `).run(summary.status, summary.turnId, sequence, summary.updatedAt, summary.id);
+      if (receipt) {
+        this.db.prepare("INSERT INTO receipts VALUES (?, ?, ?, ?)").run(
+          summary.id, receipt.clientMessageId, receipt.turnId, receipt.promptHash,
+        );
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  history(id: string, before = Number.MAX_SAFE_INTEGER, limit = 100): {
+    timeline: SessionEvent[]; historyBefore: number | null;
+  } {
+    const rows = this.db.prepare(`
+      SELECT event FROM timeline WHERE session_id = ? AND sequence < ?
+      ORDER BY sequence DESC LIMIT ?
+    `).all(id, before, limit + 1) as { event: string }[];
+    const timeline: SessionEvent[] = [];
+    let bytes = 0;
+    for (const row of rows) {
+      const size = Buffer.byteLength(row.event);
+      if (timeline.length === limit || (timeline.length > 0 && bytes + size > 768 * 1024)) break;
+      timeline.push(JSON.parse(row.event) as SessionEvent);
+      bytes += size;
+    }
+    return {
+      historyBefore: timeline.length < rows.length ? timeline.at(-1)?.sequence ?? null : null,
+      timeline: timeline.reverse(),
+    };
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "@unimux/daemon",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@unimux/protocol": "workspace:*",
+    "ws": "8.23.1"
+  },
+  "devDependencies": { "@types/ws": "8.18.1" }
+}

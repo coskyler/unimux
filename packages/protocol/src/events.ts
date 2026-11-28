@@ -1,0 +1,60 @@
+export type SessionStatus = "idle" | "running" | "waiting" | "closed";
+export type TurnOutcome = "completed" | "interrupted" | "failed";
+
+export interface SessionSummary {
+  id: string;
+  provider: string;
+  cwd: string;
+  model?: string;
+  status: SessionStatus;
+  turnId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Question {
+  id: string;
+  prompt: string;
+  header?: string;
+  options?: { id: string; label: string; description?: string }[];
+  multiple?: boolean;
+  allowOther?: boolean;
+}
+
+export type Interaction =
+  | { kind: "approval"; title: string; detail?: string; choices: { id: string; label: string }[] }
+  | { kind: "question"; questions: Question[] };
+
+export type InteractionResponse = { choice: string } | { answers: Record<string, string[]> } | { cancel: true };
+export type PendingRequest = Interaction & { id: string; turnId: string };
+
+export type ProviderUpdate =
+  | { type: "message.delta"; itemId: string; delta: string }
+  | { type: "message.completed"; itemId: string }
+  | { type: "tool.updated"; itemId: string; name: string; status: "running" | "completed" | "failed"; detail?: string };
+
+export type SessionEventBody =
+  | { type: "session.status"; status: SessionStatus; turnId: string | null; outcome?: TurnOutcome; error?: string }
+  | { type: "message.user"; turnId: string; text: string }
+  | { type: "message.assistant"; turnId: string; itemId: string; text: string }
+  | ({ turnId: string } & Exclude<ProviderUpdate, { type: "message.completed" }>)
+  | { type: "request.opened"; request: PendingRequest }
+  | { type: "request.closed"; requestId: string };
+
+export type SessionEvent = SessionEventBody & { sessionId: string; sequence: number; at: string };
+
+export interface SessionSnapshot {
+  session: SessionSummary;
+  sequence: number;
+  timeline: SessionEvent[];
+  historyBefore: number | null;
+  partialMessages: { turnId: string; itemId: string; text: string }[];
+  pendingRequests: PendingRequest[];
+}
+
+export interface ProviderStatus {
+  id: string;
+  name: string;
+  available: boolean;
+  detail?: string;
+}

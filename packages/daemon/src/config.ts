@@ -1,0 +1,35 @@
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+
+export interface DaemonConfig {
+  dataDir: string;
+  port: number;
+  origin?: string;
+}
+
+export function readConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
+  const stateRoot = process.platform === "win32"
+    ? env.LOCALAPPDATA || join(homedir(), "AppData", "Local")
+    : env.XDG_STATE_HOME || join(homedir(), ".local", "state");
+  const port = Number(env.UNIMUX_PORT ?? 0);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error("UNIMUX_PORT must be an integer from 0 to 65535");
+  }
+  const origin = env.UNIMUX_ORIGIN;
+  if (origin) {
+    let url: URL;
+    try {
+      url = new URL(origin);
+    } catch {
+      throw new Error("UNIMUX_ORIGIN must be an exact HTTP or HTTPS origin");
+    }
+    if (url.origin !== origin || !["http:", "https:"].includes(url.protocol)) {
+      throw new Error("UNIMUX_ORIGIN must be an exact HTTP or HTTPS origin");
+    }
+  }
+  return {
+    dataDir: resolve(env.UNIMUX_DATA_DIR || join(stateRoot, "unimux")),
+    port,
+    origin,
+  };
+}

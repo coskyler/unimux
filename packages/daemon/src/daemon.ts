@@ -1,0 +1,68 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { PROTOCOL_VERSION } from "@unimux/protocol";
+import type { DaemonConfig } from "./config.js";
+import { ProviderRegistry } from "./providers/registry.js";
+import type { Provider } from "./providers/types.js";
+import { SessionManager } from "./sessions/manager.js";
+import { SessionStore } from "./sessions/store.js";
+import { makeToken, publishDiscovery, type Discovery } from "./transport/auth.js";
+import { openWebSocket } from "./transport/websocket.js";
+
+export async function startDaemon(config: DaemonConfig, providers: readonly Provider[]): Promise<{
+  discovery: Discovery;
+  discoveryPath: string;
+  close(): Promise<void>;
+}> {
+  mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
+  const lock = new DatabaseSync(join(config.dataDir, "daemon.lock"), { timeout: 0 });
+  let store: SessionStore | undefined;
+  let transport: Awaited<ReturnType<typeof openWebSocket>> | undefined;
+  try {
+    try {
+      lock.exec("BEGIN EXCLUSIVE");
+    } catch (error) {
+      throw new Error(`Cannot acquire the daemon lock at ${config.dataDir}`, { cause: error });
+    }
+    const registry = new ProviderRegistry(providers);
+    const activeStore = store = new SessionStore(join(config.dataDir, "sessions.sqlite"));
+    const manager = new SessionManager(registry, activeStore);
+    const token = makeToken();
+    const instanceId = randomUUID();
+    const socket = transport = await openWebSocket({
+      port: config.port, origin: config.origin, token, instanceId, registry, manager,
+    });
+    const discoveryPath = join(config.dataDir, "discovery.json");
+    const discovery = { url: socket.url, token, version: PROTOCOL_VERSION, instanceId, pid: process.pid };
+    publishDiscovery(discoveryPath, discovery);
+
+    let closing: Promise<void> | undefined;
+    const close = () => closing ??= (async () => {
+      try {
+        await socket.close();
+      } finally {
+        try {
+          await manager.shutdown();
+        } finally {
+          try {
+            activeStore.close();
+            rmSync(discoveryPath, { force: true });
+          } finally {
+            lock.close();
+          }
+        }
+      }
+    })();
+    return { discovery, discoveryPath, close };
+  } catch (error) {
+    await transport?.close().catch(() => {});
+    try {
+      store?.close();
+    } finally {
+      lock.close();
+    }
+    throw error;
+  }
+}
