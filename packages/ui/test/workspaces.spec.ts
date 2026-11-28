@@ -29,6 +29,19 @@ function tokenColor(page: Page, token: string) {
   }, token);
 }
 
+async function paintedPixel(page: Page, x: number, y: number) {
+  const png = await page.screenshot({ clip: { x, y, width: 1, height: 1 }, scale: "css" });
+  return page.evaluate(async (bytes) => {
+    const image = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: "image/png" }));
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) throw new Error("Missing canvas context");
+    context.drawImage(image, 0, 0);
+    image.close();
+    const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+    return `rgb(${red}, ${green}, ${blue})`;
+  }, Array.from(png));
+}
+
 async function dragTo(source: Locator, target: Locator, x: number, y: number) {
   const bounds = await target.boundingBox();
   if (!bounds) throw new Error("Drop target is not visible");
@@ -160,22 +173,67 @@ for (const chrome of [
   });
 }
 
-test("the active tab marker follows pane focus without filling other selected tabs", async ({ page }) => {
+test("the active tab marker follows pane focus on the shared canvas", async ({ page }) => {
   const accent = await tokenColor(page, "--accent");
   const neutral = await tokenColor(page, "--text-muted");
-  const transparent = await tokenColor(page, "--transparent");
+  const canvas = await tokenColor(page, "--canvas");
   const layout = tab(page, "Layout");
   const scratchpad = tab(page, "Scratchpad");
   const marker = (tab: Locator) => tab.evaluate((element) => getComputedStyle(element).boxShadow);
 
   await expect.poll(() => marker(layout)).toContain(accent);
   await expect.poll(() => marker(scratchpad)).toContain(neutral);
-  await expect(scratchpad).toHaveCSS("background-color", transparent);
+  await expect(scratchpad).toHaveCSS("background-color", canvas);
 
   await scratchpad.click();
   await expect.poll(() => marker(scratchpad)).toContain(accent);
   await expect.poll(() => marker(layout)).toContain(neutral);
-  await expect(layout).toHaveCSS("background-color", transparent);
+  await expect(layout).toHaveCSS("background-color", canvas);
+});
+
+test("split dividers leave the lower pane's tab marker visible", async ({ page }) => {
+  const preview = tab(page, "Preview");
+  const bounds = await preview.boundingBox();
+  const upper = await pane(page, "Scratchpad").boundingBox();
+  const left = await pane(page, "Layout").boundingBox();
+  if (!bounds || !upper || !left) throw new Error("Missing stacked panes");
+
+  const x = Math.floor(bounds.x + bounds.width / 2);
+  const y = Math.floor(bounds.y);
+  expect(await paintedPixel(page, x, y)).toBe(await tokenColor(page, "--text-muted"));
+  expect(bounds.y - (upper.y + upper.height)).toBe(2);
+  expect(bounds.x - (left.x + left.width)).toBe(2);
+
+  await preview.click();
+  const accent = await tokenColor(page, "--accent");
+  expect(await paintedPixel(page, x, y)).toBe(accent);
+
+  await page.mouse.move(x, y - 1);
+  const resizeColor = await tokenColor(page, "--border-strong");
+  await expect.poll(() => paintedPixel(page, x, y - 1)).toBe(resizeColor);
+  expect(await paintedPixel(page, x, y)).toBe(accent);
+});
+
+test("the tab bar underline breaks only under the selected tab", async ({ page }) => {
+  const layout = tab(page, "Layout");
+  const notes = tab(page, "Notes");
+  const strip = pane(page, "Layout").locator(".dv-tabs-and-actions-container");
+  const border = await tokenColor(page, "--border");
+  const canvas = await tokenColor(page, "--canvas");
+
+  async function underline(locator: Locator) {
+    const bounds = await locator.boundingBox();
+    if (!bounds) throw new Error("Missing tab bar segment");
+    return paintedPixel(page, Math.floor(bounds.x + bounds.width / 2), Math.floor(bounds.y + bounds.height - 1));
+  }
+
+  expect(await underline(layout)).toBe(canvas);
+  expect(await underline(notes)).toBe(border);
+  expect(await underline(strip)).toBe(border);
+
+  await notes.click();
+  expect(await underline(layout)).toBe(border);
+  expect(await underline(notes)).toBe(canvas);
 });
 
 test("tabs switch independently and a workspace restores its layout", async ({ page }) => {

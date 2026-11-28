@@ -13,7 +13,10 @@ import {
   type SerializedDockview,
 } from "dockview-react";
 import { Grip, Plus, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  useCallback, useEffect, useLayoutEffect, useRef, useState,
+  type CSSProperties, type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { Button, IconButton } from "./design/Button";
 import { PopupActions } from "./design/PopupActions";
 import { PopupRow } from "./design/PopupRow";
@@ -25,7 +28,15 @@ type TabContent = { detail: string };
 
 const TAB_COMPONENT = "placeholder";
 const panels = { [TAB_COMPONENT]: Placeholder };
-const workspaceTheme = { ...themeDark, name: "unimux", className: "dockview-theme-dark unimux-dock-theme" };
+const workspaceTheme = {
+  ...themeDark,
+  name: "unimux",
+  className: "dockview-theme-dark unimux-dock-theme",
+  gap: 2,
+};
+const workspaceStyle: CSSProperties & { "--pane-divider-width": string } = {
+  "--pane-divider-width": `${workspaceTheme.gap}px`,
+};
 const splitActions = [
   { label: "Split right", placement: "right" },
   { label: "Split down", placement: "below" },
@@ -133,7 +144,13 @@ export function WorkspaceBoard({
   }, [api]);
 
   return (
-    <main ref={boardRef} className="workspace-board" aria-label="Workspace layout" onKeyDownCapture={openFocusedTabMenu}>
+    <main
+      ref={boardRef}
+      className="workspace-board"
+      style={workspaceStyle}
+      aria-label="Workspace layout"
+      onKeyDownCapture={openFocusedTabMenu}
+    >
       <DockviewReact
         className="unimux-dock"
         theme={workspaceTheme}
