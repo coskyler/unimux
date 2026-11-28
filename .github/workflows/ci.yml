@@ -25,3 +25,30 @@ jobs:
           runtime: node@24
           require-lockfile: true
       - run: pnpm test
+
+  ui:
+    name: UI (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            browser: chromium
+          - os: macos-latest
+            browser: webkit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3
+        with:
+          runtime: node@24
+          require-lockfile: true
+      - run: pnpm --filter @unimux/ui exec playwright install ${{ matrix.browser }}
+      - run: pnpm --filter @unimux/ui test --project ${{ matrix.browser }}
+      - run: rustup toolchain install stable --profile minimal
+      - run: pnpm --filter @unimux/ui tauri build --debug --no-bundle -- --locked
+        env:
+          RUSTUP_TOOLCHAIN: stable
