@@ -31,4 +31,6 @@
   --popup-shadow: 0 4px 14px rgb(0 0 0 / 40%);
   --drop-fill: rgb(128 182 255 / 28%);
   --drop-border: #579fff;
+  --drag-ghost-surface: #293c53;
+  --drag-ghost-text: #e3edfb;
 }

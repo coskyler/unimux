@@ -163,8 +163,8 @@ button, h1, h2, p { margin: 0; }
   padding: 4px 7px;
   border: 1px solid var(--drop-border);
   border-radius: 4px;
-  background: #293c53;
-  color: #e3edfb;
+  background: var(--drag-ghost-surface);
+  color: var(--drag-ghost-text);
   font-size: 12px;
 }
 
