@@ -1,9 +1,10 @@
 import { readConfig } from "./config.js";
 import { startDaemon } from "./daemon.js";
+import { claudeProvider } from "./providers/claude/adapter.js";
 import { codexProvider } from "./providers/codex/adapter.js";
 
 try {
-  const daemon = await startDaemon(readConfig(), [codexProvider()]);
+  const daemon = await startDaemon(readConfig(), [claudeProvider(), codexProvider()]);
   console.log(`unimux daemon at ${daemon.discovery.url}\nDiscovery file: ${daemon.discoveryPath}`);
   const stop = () => {
     void daemon.close().catch((error: unknown) => {

@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { SessionSummary } from "@unimux/protocol";
+import { startDaemon } from "../src/daemon.js";
+import { claudeProvider } from "../src/providers/claude/adapter.js";
+import { connect } from "./client.js";
+
+function claudeFixture(observed: Options[]) {
+  return ({ prompt, options }: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => {
+    observed.push(options);
+    const nativeId = options.resume ?? "claude-fixture";
+    let interrupt = () => {};
+    return {
+      async *[Symbol.asyncIterator]() {
+        yield { type: "system", subtype: "init", session_id: nativeId } as SDKMessage;
+        for await (const input of prompt) {
+          const text = input.message.content;
+          if (text === "exit") return;
+          let reply = typeof text === "string" ? text : "";
+          if (text === "hold") {
+            const wait = Promise.withResolvers<void>();
+            interrupt = wait.resolve;
+            yield stream({ type: "message_start", message: { id: "message" } });
+            yield stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Running" } });
+            await wait.promise;
+          } else if (text === "ask" || text === "tool") {
+            assert.ok(options.canUseTool);
+            assert.ok(options.abortController);
+            const params = { signal: options.abortController.signal, toolUseID: "tool", requestId: "fixture" };
+            if (text === "ask") {
+              const response = await options.canUseTool("AskUserQuestion", {
+                questions: [{ question: "Which color?", options: [{ label: "Blue" }] }],
+              }, params);
+              assert.ok(response?.behavior === "allow");
+              const answers = response.updatedInput?.answers as Record<string, string>;
+              reply = answers["Which color?"] ?? "";
+            } else {
+              const response = await options.canUseTool("Bash", { command: "echo fixture" }, params);
+              assert.ok(response?.behavior === "deny");
+              reply = response.behavior;
+            }
+          } else {
+            yield stream({ type: "message_start", message: { id: "message" } });
+            yield stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: reply.slice(0, 2) } });
+            yield { type: "assistant", parent_tool_use_id: null,
+              message: { id: "message", content: [{ type: "text", text: reply }] } } as SDKMessage;
+          }
+          yield { type: "result", subtype: "success", is_error: false, session_id: nativeId,
+            uuid: "result", result: reply } as unknown as SDKMessage;
+        }
+      },
+      async interrupt() {
+        interrupt();
+        return undefined;
+      },
+      close() { interrupt(); },
+    };
+  };
+}
+
+function stream(event: unknown): SDKMessage {
+  return { type: "stream_event", parent_tool_use_id: null, session_id: "claude-fixture", event } as SDKMessage;
+}
+
+test("Claude streams through the WebSocket, answers SDK callbacks and resumes after exit", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-"));
+  const options: Options[] = [];
+  const daemon = await startDaemon({ dataDir, port: 0 }, [claudeProvider({
+    executable: process.execPath, loadQuery: async () => claudeFixture(options),
+  })]);
+  t.after(async () => {
+    await daemon.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  const client = await connect(daemon.discovery);
+  const { id: sessionId, cwd } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const send = (text: string) => client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: text, text });
+  const settled = (turnId: string) => client.event((event) =>
+    event.type === "session.status" && event.turnId === turnId && event.outcome !== undefined);
+
+  const first = await send("Hello");
+  await settled(first.turnId);
+  const response = client.events.find((event) => event.type === "message.assistant" && event.turnId === first.turnId);
+  assert.equal(response?.type === "message.assistant" && response.text, "Hello");
+  assert.equal(options[0]?.cwd, cwd);
+  assert.deepEqual(options[0]?.systemPrompt, { type: "preset", preset: "claude_code" });
+
+  const ask = await send("ask");
+  const question = await client.event((event) => event.type === "request.opened" && event.request.turnId === ask.turnId);
+  assert.equal(question.type, "request.opened");
+  await client.rpc("session.respond", { sessionId, requestId: question.request.id, response: { answers: { "0": ["Blue"] } } });
+  await settled(ask.turnId);
+  assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "Blue"));
+
+  const tool = await send("tool");
+  const approval = await client.event((event) => event.type === "request.opened" && event.request.turnId === tool.turnId);
+  assert.equal(approval.type, "request.opened");
+  await client.rpc("session.respond", { sessionId, requestId: approval.request.id, response: { choice: "deny" } });
+  await settled(tool.turnId);
+  assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "deny"));
+
+  const hold = await send("hold");
+  await client.event((event) => event.type === "message.delta" && event.turnId === hold.turnId);
+  await client.rpc("session.interrupt", { sessionId, turnId: hold.turnId });
+  const interrupted = await settled(hold.turnId);
+  assert.equal(interrupted.type === "session.status" && interrupted.outcome, "interrupted");
+
+  const exit = await send("exit");
+  const failure = await settled(exit.turnId);
+  assert.equal(failure.type === "session.status" && failure.outcome, "failed");
+  const again = await send("Again");
+  await settled(again.turnId);
+  assert.equal(options[1]?.resume, "claude-fixture");
+});

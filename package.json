@@ -6,6 +6,7 @@
   "scripts": {
     "build": "tsc --build",
     "start": "node packages/daemon/dist/src/main.js",
+    "claude:login": "node packages/daemon/dist/src/providers/claude/login.js",
     "test": "pnpm build && node --test packages/daemon/dist/test/*.test.js"
   },
   "devDependencies": {
