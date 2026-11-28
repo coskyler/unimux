@@ -13,8 +13,9 @@ import {
   type SerializedDockview,
 } from "dockview-react";
 import { Grip, Plus, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Button, IconButton } from "./design/Button";
+import { PopupActions } from "./design/PopupActions";
 import { PopupRow } from "./design/PopupRow";
 import { createLayoutId } from "./workspaces";
 import type { Workspace } from "./workspaces";
@@ -132,7 +133,7 @@ export function WorkspaceBoard({
   }, [api]);
 
   return (
-    <main ref={boardRef} className="workspace-board" aria-label="Workspace layout">
+    <main ref={boardRef} className="workspace-board" aria-label="Workspace layout" onKeyDownCapture={openFocusedTabMenu}>
       <DockviewReact
         className="unimux-dock"
         theme={workspaceTheme}
@@ -150,23 +151,36 @@ export function WorkspaceBoard({
   );
 }
 
-function tabMenu({ api, group }: GetTabContextMenuItemsParams): ReactContextMenuItemConfig[] {
-  return splitActions.map(({ label, placement }) => ({
-    component: ({ close }) => (
-      <button
-        type="button"
-        className="popup-action"
-        role="menuitem"
-        tabIndex={-1}
-        onClick={() => {
-          addTab(api, group, placement);
-          close();
-        }}
-      >
-        <PopupRow label={label} />
-      </button>
-    ),
+function openFocusedTabMenu(event: ReactKeyboardEvent<HTMLElement>) {
+  const tab = event.target;
+  if (!(tab instanceof HTMLElement) || tab.getAttribute("role") !== "tab") return;
+  if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+
+  event.preventDefault();
+  const rect = tab.getBoundingClientRect();
+  tab.dispatchEvent(new MouseEvent("contextmenu", {
+    bubbles: true,
+    cancelable: true,
+    clientX: rect.left,
+    clientY: rect.bottom,
   }));
+}
+
+function tabMenu({ api, group, event }: GetTabContextMenuItemsParams): ReactContextMenuItemConfig[] {
+  const tab = event.target instanceof Element ? event.target.closest<HTMLElement>('[role="tab"]') : null;
+  const actions = splitActions.map(({ label, placement }) => ({ label, run: () => addTab(api, group, placement) }));
+  return [{
+    component: ({ close }) => (
+      <PopupActions
+        actions={actions}
+        onSelect={close}
+        onDismiss={() => {
+          close();
+          tab?.focus({ preventScroll: true });
+        }}
+      />
+    ),
+  }];
 }
 
 function Tab({ api, tabLocation }: IDockviewPanelHeaderProps) {

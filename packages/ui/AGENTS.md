@@ -6,8 +6,10 @@
   for controls with matching behavior. Shared control and field styles live
   in [controls.css](src/design/controls.css).
 - Share popup row content through [PopupRow](src/design/PopupRow.tsx).
-  Command rows execute a single action. Tab overflow rows allow selecting the
-  tab and closing it independently.
+  [PopupActions](src/design/PopupActions.tsx) provides keyboard handling for
+  command rows inside Dockview's context menu. Dockview owns tab overflow
+  detection and its trigger. Overflow rows allow selecting the tab and
+  closing it independently.
 - Pass the workspace theme through Dockview's `theme` option. Put
   Dockview-specific selectors in [dockview.css](src/dockview.css), where both
   tab popup surfaces share a rule. The popups mount in the outer shell

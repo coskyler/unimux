@@ -158,6 +158,10 @@ test("both tab menus share the workspace theme and overflow close buttons align"
   await expect(overflow).toHaveCSS("background-color", "rgb(35, 35, 35)");
   await expect(overflow).toHaveCSS("border-radius", "5px");
   await expect(overflow.locator(".popup-row").first()).toHaveCSS("height", "22px");
+  await expect.poll(async () => {
+    const bounds = await overflow.boundingBox();
+    return bounds && bounds.x + bounds.width;
+  }).toBeLessThanOrEqual(650);
   const closeButtons = overflow.getByRole("button", { name: /^Close / });
   await expect(closeButtons.nth(1)).toBeVisible();
 
@@ -176,6 +180,42 @@ test("both tab menus share the workspace theme and overflow close buttons align"
   await expect(group.getByText(title, { exact: true })).toHaveCount(1);
   await row.getByRole("button", { name: `Close ${title}` }).click();
   await expect(group.getByText(title, { exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await group.locator(".dv-tabs-overflow-dropdown-default").click();
+  const next = overflow.locator(".popup-row-label").first();
+  const nextTitle = await next.innerText();
+  await next.click();
+  await expect(overflow).toBeHidden();
+  await expect(view(page, nextTitle)).toBeVisible();
+});
+
+test("the tab context menu supports keyboard selection and returns focus on Escape", async ({ page }) => {
+  const target = tab(page, "Scratchpad");
+  await target.focus();
+  await page.keyboard.press("Shift+F10");
+
+  const menu = page.getByRole("menu");
+  const splitRight = menu.getByRole("menuitem", { name: "Split right" });
+  const splitDown = menu.getByRole("menuitem", { name: "Split down" });
+  await expect(splitRight).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(splitDown).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(target).toBeFocused();
+
+  await page.keyboard.press("Shift+F10");
+  await expect(splitRight).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(splitDown).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeHidden();
+  await expect(page.locator(panels)).toHaveCount(4);
+  const sourcePane = await pane(page, "Scratchpad").boundingBox();
+  const newPane = await pane(page, "Tab 5").boundingBox();
+  if (!sourcePane || !newPane) throw new Error("Missing split pane");
+  expect(newPane.x).toBe(sourcePane.x);
+  expect(newPane.y).toBeGreaterThan(sourcePane.y);
 });
 
 test("a tab reorders, splits into its own pane, and stacks again", async ({ page }) => {
