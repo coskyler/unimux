@@ -20,6 +20,9 @@ importers:
       '@unimux/protocol':
         specifier: workspace:*
         version: link:../protocol
+      json-rpc-2.0:
+        specifier: 1.8.1
+        version: 1.8.1
       ws:
         specifier: 8.23.1
         version: 8.23.1
@@ -41,6 +44,9 @@ packages:
 
   '@types/ws@8.18.1':
     resolution: {integrity: sha512-ThVF6DCVhA8kUGy+aazFQ4kXQ7E1Ty7A3ypFOe0IcJV8O/M511G99AW24irKrW56Wt44yG9+ij8FaqoBGkuBXg==}
+
+  json-rpc-2.0@1.8.1:
+    resolution: {integrity: sha512-BmN42JKn6FI36pcMMzHCXQhpKNEfbeqgSIcUYHKnifq0/4Ey6PDinovwUOgajT7NsgUtpWdDXaCWlpI4LHXN3g==}
 
   typescript@6.0.3:
     resolution: {integrity: sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==}
@@ -74,6 +80,8 @@ snapshots:
   '@types/ws@8.18.1':
     dependencies:
       '@types/node': 24.19.4
+
+  json-rpc-2.0@1.8.1: {}
 
   typescript@6.0.3: {}
 

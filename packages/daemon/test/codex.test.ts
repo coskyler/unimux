@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import type { SessionSnapshot, SessionSummary } from "@unimux/protocol";
+import { startDaemon } from "../src/daemon.js";
+import { codexProvider } from "../src/providers/codex/adapter.js";
+import { connect } from "./client.js";
+
+test("Codex runs through WebSocket and stdio, handles requests, and recovers its native thread", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-"));
+  const fixture = fileURLToPath(new URL("./fixtures/fake-codex.js", import.meta.url));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
+  t.after(async () => {
+    await daemon.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const send = (text: string) => client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: text, text });
+  const settled = (turnId: string) => client.event((event) =>
+    event.type === "session.status" && event.turnId === turnId && event.outcome !== undefined);
+
+  const approval = await send("approve");
+  const asked = await client.event((event) => event.type === "request.opened" && event.request.turnId === approval.turnId);
+  assert.equal(asked.type, "request.opened");
+  await client.rpc("session.respond", { sessionId, requestId: asked.request.id, response: { choice: "accept" } });
+  assert.deepEqual((await settled(approval.turnId)).type, "session.status");
+  assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "accept"));
+
+  const question = await send("question");
+  const queried = await client.event((event) => event.type === "request.opened" && event.request.turnId === question.turnId);
+  assert.equal(queried.type, "request.opened");
+  await client.rpc("session.respond", { sessionId, requestId: queried.request.id, response: { answers: { color: ["Blue"] } } });
+  await settled(question.turnId);
+  assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "Blue"));
+
+  const interrupted = await send("interrupt");
+  await client.rpc("session.interrupt", { sessionId, turnId: interrupted.turnId });
+  const stopped = await settled(interrupted.turnId);
+  assert.equal(stopped.type === "session.status" && stopped.outcome, "interrupted");
+
+  const crash = await send("crash");
+  const failed = await settled(crash.turnId);
+  assert.equal(failed.type === "session.status" && failed.outcome, "failed");
+  const resumed = await send("again");
+  await settled(resumed.turnId);
+  const snapshot = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.ok(snapshot.timeline.some((event) => event.type === "message.assistant" && event.text === "resumed"));
+});

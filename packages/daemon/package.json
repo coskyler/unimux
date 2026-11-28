@@ -4,7 +4,10 @@
   "type": "module",
   "dependencies": {
     "@unimux/protocol": "workspace:*",
+    "json-rpc-2.0": "1.8.1",
     "ws": "8.23.1"
   },
-  "devDependencies": { "@types/ws": "8.18.1" }
+  "devDependencies": {
+    "@types/ws": "8.18.1"
+  }
 }
