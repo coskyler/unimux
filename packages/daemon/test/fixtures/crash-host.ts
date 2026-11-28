@@ -11,6 +11,9 @@ const provider: Provider = {
       async run(text, turn) {
         if (text === "wait") {
           turn.saveSessionId("native-crash-thread");
+          turn.update({ type: "tool.updated", itemId: "done", name: "Completed work", status: "running" });
+          turn.update({ type: "tool.updated", itemId: "done", name: "Completed work", status: "completed" });
+          turn.update({ type: "tool.updated", itemId: "pending", name: "Interrupted work", status: "running" });
           turn.update({ type: "message.delta", itemId: "partial", delta: "Unfinished" });
           await turn.request({ kind: "approval", title: "Wait here", choices: [{ id: "ok", label: "OK" }] });
         } else {

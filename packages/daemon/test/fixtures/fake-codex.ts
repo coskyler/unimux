@@ -61,8 +61,12 @@ lines.on("line", (line) => {
         if (sendDiffs) notify("turn/diff/updated", { diff: "x".repeat(9 * 1024 * 1024) });
         finish("finished without a cumulative diff");
         break;
-      case "crash": process.exit(3);
+      case "crash":
+        notify("item/started", { item: { id: "failed-tool", type: "commandExecution", command: "build" } });
+        process.stdout.write("", () => process.exit(3));
+        break;
       case "stalled interrupt":
+        notify("item/started", { item: { id: "interrupted-tool", type: "commandExecution", command: "wait" } });
         notify("item/agentMessage/delta", { itemId: "waiting", delta: "provider started" });
         break;
       case "interrupt": break;

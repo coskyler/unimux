@@ -29,10 +29,18 @@ export type Interaction =
 export type InteractionResponse = { choice: string } | { answers: Record<string, string[]> } | { cancel: true };
 export type PendingRequest = Interaction & { id: string; turnId: string };
 
+export interface ToolUpdate {
+  type: "tool.updated";
+  itemId: string;
+  name: string;
+  status: "running" | "completed" | "failed" | "interrupted";
+  detail?: string;
+}
+
 export type ProviderUpdate =
   | { type: "message.delta"; itemId: string; delta: string }
   | { type: "message.completed"; itemId: string }
-  | { type: "tool.updated"; itemId: string; name: string; status: "running" | "completed" | "failed"; detail?: string };
+  | ToolUpdate;
 
 export type SessionEventBody =
   | { type: "session.status"; status: SessionStatus; turnId: string | null; outcome?: TurnOutcome; error?: string }

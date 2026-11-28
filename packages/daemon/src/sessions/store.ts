@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import type { SessionEvent, SessionSummary } from "@unimux/protocol";
+import type { SessionEvent, SessionSummary, ToolUpdate } from "@unimux/protocol";
 
 interface SessionRow {
   id: string;
@@ -94,6 +94,23 @@ export class SessionStore {
   unfinished(): StoredSession[] {
     const rows = this.db.prepare("SELECT * FROM sessions WHERE turn_id IS NOT NULL").all() as unknown as SessionRow[];
     return rows.map(readSession);
+  }
+
+  runningTools(id: string, turnId: string): ToolUpdate[] {
+    const rows = this.db.prepare(`
+      WITH latest AS (
+        SELECT event, sequence, ROW_NUMBER() OVER (
+          PARTITION BY json_extract(event, '$.itemId') ORDER BY sequence DESC
+        ) AS position
+        FROM timeline
+        WHERE session_id = ? AND json_extract(event, '$.turnId') = ?
+          AND json_extract(event, '$.type') = 'tool.updated'
+      )
+      SELECT event FROM latest
+      WHERE position = 1 AND json_extract(event, '$.status') = 'running'
+      ORDER BY sequence
+    `).all(id, turnId) as { event: string }[];
+    return rows.map(({ event }) => JSON.parse(event) as ToolUpdate);
   }
 
   setNativeId(id: string, nativeId: string): void {

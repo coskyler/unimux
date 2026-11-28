@@ -3,7 +3,7 @@ import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import {
   rpcError, type Interaction, type InteractionResponse, type PendingRequest, type ProviderUpdate,
-  type SessionEvent, type SessionEventBody, type SessionSnapshot, type SessionSummary, type TurnOutcome,
+  type SessionEvent, type SessionEventBody, type SessionSnapshot, type SessionSummary, type ToolUpdate, type TurnOutcome,
 } from "@unimux/protocol";
 import { errorMessage, RpcError } from "../errors.js";
 import type { ProviderRegistry } from "../providers/registry.js";
@@ -32,6 +32,7 @@ interface ActiveTurn {
   cancelled: boolean;
   controller: AbortController;
   partial: Map<string, PartialMessage>;
+  runningTools: Map<string, ToolUpdate>;
   textLength: number;
   pending: Map<string, { request: PendingRequest; resolve(response: InteractionResponse): void }>;
   done?: Promise<void>;
@@ -60,9 +61,12 @@ export class SessionManager {
     private readonly timing: SessionTiming = {},
   ) {
     for (const session of store.unfinished()) {
+      const turnId = session.summary.turnId;
+      if (!turnId) continue;
+      const tools = this.terminalToolEvents(session, turnId, store.runningTools(session.summary.id, turnId), "interrupted");
       this.status(session, "idle", null, {
         outcome: "interrupted", error: "Daemon stopped during the turn",
-      }, session.summary.turnId ?? undefined);
+      }, turnId, tools);
     }
   }
 
@@ -132,7 +136,8 @@ export class SessionManager {
 
     const turn: ActiveTurn = {
       id: randomUUID(), cancelled: false, controller: new AbortController(),
-      partial: new Map(), textLength: 0, pending: new Map(), forcedResult: Promise.withResolvers(),
+      partial: new Map(), runningTools: new Map(), textLength: 0, pending: new Map(),
+      forcedResult: Promise.withResolvers(),
     };
     const status = this.event(session, { type: "session.status", status: "running", turnId: turn.id });
     const user = this.event(session, { type: "message.user", turnId: turn.id, text });
@@ -323,7 +328,19 @@ export class SessionManager {
     turn.controller.abort();
     for (const itemId of turn.partial.keys()) this.completeMessage(session, turn, itemId);
     session.active = undefined;
-    this.status(session, "idle", null, turn.cancelled && !turn.retirement ? { outcome: "interrupted" } : result, turn.id);
+    const terminal = turn.cancelled && !turn.retirement ? { outcome: "interrupted" as const } : result;
+    // Like T3 Code, settle unfinished foreground tools with their interrupted
+    // or failed turn. Persist them atomically with the turn's terminal status.
+    const tools = terminal.outcome === "completed" ? [] :
+      this.terminalToolEvents(session, turn.id, turn.runningTools.values(), terminal.outcome);
+    this.status(session, "idle", null, terminal, turn.id, tools);
+  }
+
+  private terminalToolEvents(
+    session: ManagedSession, turnId: string, tools: Iterable<ToolUpdate>, status: "failed" | "interrupted",
+  ): SessionEvent[] {
+    return Array.from(tools, ({ itemId, name, detail }) =>
+      this.event(session, { type: "tool.updated", turnId, itemId, name, detail, status }));
   }
 
   private update(session: ManagedSession, turn: ActiveTurn, update: ProviderUpdate): void {
@@ -345,6 +362,8 @@ export class SessionManager {
     }
     const event = this.event(session, { ...update, turnId: turn.id });
     this.store.record(session.summary, [event], session.sequence);
+    if (update.status === "running") turn.runningTools.set(update.itemId, update);
+    else turn.runningTools.delete(update.itemId);
     this.publish(event);
   }
 
@@ -388,12 +407,13 @@ export class SessionManager {
 
   private status(
     session: ManagedSession, status: SessionSummary["status"], turnId: string | null,
-    result?: { outcome: TurnOutcome; error?: string }, settledTurnId?: string,
+    result?: TurnResult, settledTurnId?: string, preceding: readonly SessionEvent[] = [],
   ): void {
     const event = this.event(session, { type: "session.status", status, turnId: settledTurnId ?? turnId, ...result });
     const summary = { ...session.summary, status, turnId, updatedAt: event.at };
-    this.store.record(summary, [event], session.sequence);
+    this.store.record(summary, [...preceding, event], session.sequence);
     session.summary = summary;
+    for (const item of preceding) this.publish(item);
     this.publish(event);
   }
 

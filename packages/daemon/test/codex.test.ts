@@ -57,6 +57,8 @@ test("Codex runs through WebSocket and stdio, handles requests, and recovers its
   assert.deepEqual(await client.rpc("session.interrupt", { sessionId, turnId: stalled.turnId }), { accepted: true });
   const retired = await settled(stalled.turnId);
   assert.equal(retired.type === "session.status" && retired.outcome, "interrupted");
+  assert.ok(client.events.some((event) => event.type === "tool.updated" && event.turnId === stalled.turnId &&
+    event.itemId === "interrupted-tool" && event.status === "interrupted" && event.sequence < retired.sequence));
   const afterStop = await send("after stop");
   await settled(afterStop.turnId);
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.turnId === afterStop.turnId &&
@@ -65,6 +67,8 @@ test("Codex runs through WebSocket and stdio, handles requests, and recovers its
   const crash = await send("crash");
   const failed = await settled(crash.turnId);
   assert.equal(failed.type === "session.status" && failed.outcome, "failed");
+  assert.ok(client.events.some((event) => event.type === "tool.updated" && event.turnId === crash.turnId &&
+    event.itemId === "failed-tool" && event.status === "failed" && event.sequence < failed.sequence));
   const resumed = await send("again");
   await settled(resumed.turnId);
   const snapshot = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
