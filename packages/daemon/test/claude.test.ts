@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { SessionSummary } from "@unimux/protocol";
+import type { SessionSnapshot, SessionSummary } from "@unimux/protocol";
 import { startDaemon } from "../src/daemon.js";
 import { claudeProvider } from "../src/providers/claude/adapter.js";
 import { ClaudeRuntimeSafety } from "../src/providers/claude/runtime-safety.js";
@@ -24,6 +24,7 @@ function claudeFixture(observed: Options[]) {
         for await (const input of prompt) {
           const text = input.message.content;
           if (text === "exit") return;
+          yield started(input);
           let reply = typeof text === "string" ? text : "";
           if (text === "hold") {
             const wait = Promise.withResolvers<void>();
@@ -73,9 +74,90 @@ function claudeFixture(observed: Options[]) {
   };
 }
 
+function started(input: SDKUserMessage): SDKMessage {
+  assert.ok(input.uuid);
+  return { type: "command_lifecycle", command_uuid: input.uuid, state: "started" } as unknown as SDKMessage;
+}
+
 function stream(event: unknown): SDKMessage {
   return { type: "stream_event", parent_tool_use_id: null, session_id: "claude-fixture", event } as SDKMessage;
 }
+
+test("Claude keeps autonomous results and permissions away from the foreground prompt", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-correlation-"));
+  const backgroundStarted = Promise.withResolvers<void>();
+  const finishBackground = Promise.withResolvers<void>();
+  let nativeInterrupts = 0;
+  const nativeId = "claude-correlation";
+  const init = { type: "system", subtype: "init", session_id: nativeId } as SDKMessage;
+  const result = (text: string, input?: SDKUserMessage) => ({
+    type: "result", subtype: "success", is_error: false, session_id: nativeId,
+    uuid: text, result: text, user_message_uuid: input?.uuid,
+  }) as unknown as SDKMessage;
+  const daemon = await startDaemon({ dataDir, port: 0 }, [claudeProvider({
+    executable: process.execPath,
+    loadQuery: async () => ({ prompt, options }) => ({
+      async *[Symbol.asyncIterator]() {
+        const input = prompt[Symbol.asyncIterator]();
+        const first = (await input.next()).value;
+        assert.equal(first.message.content, "first");
+        yield started(first);
+        yield init;
+        yield result("first answer", first);
+        yield init;
+        backgroundStarted.resolve();
+        await finishBackground.promise;
+        if (options.abortController?.signal.aborted) return;
+        yield result("background answer");
+
+        const next = (await input.next()).value;
+        assert.equal(next.message.content, "next");
+        // Cover a second wake-up which raced the submission before its command was started.
+        yield init;
+        const permission = await options.canUseTool?.("Bash", { command: "echo background" }, {
+          signal: new AbortController().signal, toolUseID: "bg-tool", requestId: "bg-request",
+        });
+        assert.equal(permission?.behavior, "deny");
+        yield result("racing background answer");
+        yield started(next);
+        yield init;
+        yield result("actual next answer", next);
+        for (let remaining = await input.next(); !remaining.done; remaining = await input.next()) {
+          yield started(remaining.value);
+          yield result("continued", remaining.value);
+        }
+      },
+      async interrupt() { nativeInterrupts++; return undefined; },
+      close() { finishBackground.resolve(); },
+    }),
+  })]);
+  t.after(async () => {
+    await daemon.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { cwd: dataDir, provider: "claude" });
+  await client.rpc("session.subscribe", { sessionId });
+  const send = (text: string) => client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: text, text });
+  const settled = (turnId: string) => client.event((event) =>
+    event.type === "session.status" && event.turnId === turnId && !!event.outcome);
+
+  await settled((await send("first")).turnId);
+  await backgroundStarted.promise;
+  const { turnId: cancelled } = await send("cancel before native submission");
+  await client.rpc("session.interrupt", { sessionId, turnId: cancelled });
+  const stopped = await settled(cancelled);
+  assert.ok(stopped.type === "session.status" && stopped.outcome === "interrupted");
+  assert.equal(nativeInterrupts, 0);
+
+  const { turnId: next } = await send("next");
+  finishBackground.resolve();
+  await settled(next);
+  const { timeline } = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.deepEqual(timeline.flatMap((event) =>
+    event.type === "message.assistant" && event.turnId === next ? [event.text] : []), ["actual next answer"]);
+  assert.equal(client.events.some((event) => event.type === "request.opened"), false);
+});
 
 test("Claude streams through the WebSocket, answers SDK callbacks and resumes after exit", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-"));

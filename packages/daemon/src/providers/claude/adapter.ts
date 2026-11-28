@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { EventEmitter, on } from "node:events";
 import { promisify } from "node:util";
 import type {
@@ -12,13 +13,20 @@ import { ClaudeRuntimeSafety } from "./runtime-safety.js";
 
 const execFileAsync = promisify(execFile);
 const APPROVALS = [{ id: "allow", label: "Approve" }, { id: "deny", label: "Decline" }];
+const CORRELATION_GRACE_MS = 5000;
 
-type ClaudeQuery = Pick<Query, typeof Symbol.asyncIterator | "interrupt" | "close">;
+type ClaudeQuery = Pick<Query, typeof Symbol.asyncIterator | "interrupt" | "close"> & {
+  cancelAsyncMessage?(uuid: string): Promise<boolean>;
+};
 type QueryFactory = (options: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => ClaudeQuery;
 
 interface ActiveTurn {
   context: ProviderTurn;
   done: PromiseWithResolvers<{ outcome: TurnOutcome; error?: string }>;
+  prompt: SDKUserMessage & { uuid: string; message: { role: "user"; content: string } };
+  submitted: boolean;
+  acknowledged?: boolean;
+  correlationTimer?: NodeJS.Timeout;
   messageId?: string;
   streamed: Map<string, Map<number, number>>;
   tools: Map<string, string>;
@@ -53,6 +61,8 @@ class ClaudeSession implements ProviderSession {
   private readonly lifetime = new AbortController();
   private readonly runtimeSafety = new ClaudeRuntimeSafety();
   private active?: ActiveTurn;
+  private owner?: ActiveTurn;
+  private mainTurnInFlight = false;
   private query?: ClaudeQuery;
   private pump?: Promise<void>;
 
@@ -67,30 +77,43 @@ class ClaudeSession implements ProviderSession {
   }
 
   canReleaseIdle(): boolean {
-    return !this.active && this.runtimeSafety.canRelease();
+    return !this.active && !this.mainTurnInFlight && this.runtimeSafety.canRelease();
   }
 
   async run(text: string, context: ProviderTurn): Promise<{ outcome: TurnOutcome; error?: string }> {
     if (this.closed) throw new Error("Claude session is closed");
     const active: ActiveTurn = {
       context, done: Promise.withResolvers(), streamed: new Map(), tools: new Map(), hasText: false,
+      submitted: false,
+      prompt: {
+        type: "user", uuid: randomUUID(), message: { role: "user", content: text }, parent_tool_use_id: null,
+      },
     };
     this.active = active;
-    this.runtimeSafety.submitted(text);
     try {
       if (!this.query) this.start();
-      const message: SDKUserMessage = {
-        type: "user", message: { role: "user", content: text }, parent_tool_use_id: null,
-      };
-      this.prompts.emit("prompt", message);
+      this.submit(active);
       return await active.done.promise;
     } finally {
+      clearTimeout(active.correlationTimer);
+      if (this.owner === active) this.owner = undefined;
       this.active = undefined;
     }
   }
 
   async interrupt(): Promise<void> {
-    await this.query?.interrupt();
+    const active = this.active;
+    if (!active || !this.query) return;
+    if (!active.submitted) {
+      active.done.resolve({ outcome: "interrupted" });
+    } else if (this.owner === active) {
+      await this.query.interrupt();
+    } else if (await this.query.cancelAsyncMessage?.(active.prompt.uuid)) {
+      active.done.resolve({ outcome: "interrupted" });
+    } else if (this.active === active) {
+      // The manager retires the runtime if Claude cannot confirm that the queued prompt was recalled.
+      throw new Error("Claude could not confirm cancellation of the queued prompt");
+    }
   }
 
   async close(): Promise<void> {
@@ -142,8 +165,7 @@ class ClaudeSession implements ProviderSession {
     try {
       for await (const message of query) {
         this.runtimeSafety.observe(message);
-        const active = this.active;
-        if (active) this.receive(active, message);
+        this.route(message);
       }
     } catch (error) {
       failure = errorMessage(error);
@@ -155,10 +177,67 @@ class ClaudeSession implements ProviderSession {
     }
   }
 
-  private receive(active: ActiveTurn, message: SDKMessage): void {
+  private submit(active: ActiveTurn): void {
+    if (this.mainTurnInFlight || active.submitted || active.context.signal.aborted) return;
+    active.submitted = true;
+    this.runtimeSafety.submitted(active.prompt.message.content);
+    this.prompts.emit("prompt", active.prompt);
+  }
+
+  private route(message: SDKMessage): void {
+    const active = this.active;
+    const lifecycle = commandLifecycle(message);
+    if (lifecycle) {
+      if (active?.prompt.uuid !== lifecycle.command_uuid) return;
+      this.acknowledge(active);
+      if (lifecycle.state === "started") this.claim(active);
+      if (lifecycle.state === "cancelled") active.done.resolve({ outcome: "interrupted" });
+      return;
+    }
+
     if (message.type === "system" && message.subtype === "init") {
-      active.context.saveSessionId(message.session_id);
-    } else if (message.type === "stream_event" && message.parent_tool_use_id === null) {
+      // Claude emits a main-stream init/result pair for autonomous work too.
+      this.mainTurnInFlight = true;
+      active?.context.saveSessionId(message.session_id);
+    }
+    const promptIds = replyTo(message);
+    if (active && promptIds?.includes(active.prompt.uuid)) this.claim(active);
+
+    if (message.type === "result") {
+      const owned = active && this.owner === active && (!promptIds || promptIds.includes(active.prompt.uuid));
+      this.owner = undefined;
+      this.mainTurnInFlight = false;
+      if (!active) return;
+      if (owned) this.receive(active, message);
+      else if (!active.submitted) this.submit(active);
+      else if (!active.acknowledged && !active.correlationTimer) {
+        // A legacy executable may emit only unlabeled results. Fail clearly
+        // if no correlated acknowledgement follows, since the result could
+        // belong to a wake-up rather than to the submitted prompt.
+        active.correlationTimer = setTimeout(() => {
+          active.done.resolve({ outcome: "failed", error: "Claude did not identify the submitted prompt. Use the bundled Claude Code executable." });
+          this.lifetime.abort();
+          this.query?.close();
+        }, CORRELATION_GRACE_MS);
+      }
+    } else if (active && this.owner === active && (!promptIds || promptIds.includes(active.prompt.uuid))) {
+      this.receive(active, message);
+    }
+  }
+
+  private acknowledge(active: ActiveTurn): void {
+    active.acknowledged = true;
+    clearTimeout(active.correlationTimer);
+  }
+
+  private claim(active: ActiveTurn): void {
+    this.acknowledge(active);
+    this.mainTurnInFlight = true;
+    this.owner = active;
+  }
+
+  private receive(active: ActiveTurn, message: SDKMessage): void {
+    if (message.type === "stream_event" && message.parent_tool_use_id === null) {
       const { event } = message;
       if (event.type === "message_start") active.messageId = event.message.id;
       if (event.type === "content_block_delta" && event.delta.type === "text_delta" && active.messageId) {
@@ -212,7 +291,9 @@ class ClaudeSession implements ProviderSession {
 
   private readonly permission: CanUseTool = async (name, input, options) => {
     const active = this.active;
-    if (!active || active.context.signal.aborted) return { behavior: "deny", message: "No active turn" };
+    if (!active || this.owner !== active || active.context.signal.aborted) {
+      return { behavior: "deny", message: "No matching foreground turn" };
+    }
     if (name === "AskUserQuestion") {
       const questions = questionsFrom(input.questions);
       if (!questions.length) return { behavior: "deny", message: "Unsupported question format" };
@@ -234,6 +315,25 @@ class ClaudeSession implements ProviderSession {
     }
     return { behavior: "deny", message: "The user declined or the request was cancelled" };
   };
+}
+
+interface CommandLifecycle {
+  type: "command_lifecycle";
+  command_uuid: string;
+  state: "queued" | "started" | "completed" | "cancelled";
+}
+
+function commandLifecycle(message: SDKMessage): CommandLifecycle | undefined {
+  // The native CLI sends lifecycle frames through the SDK iterator even though
+  // the published SDKMessage union does not yet include them. Verified against the bundled CLI.
+  const frame = message as SDKMessage | CommandLifecycle;
+  return frame.type === "command_lifecycle" && typeof frame.command_uuid === "string" ? frame : undefined;
+}
+
+function replyTo(message: SDKMessage): readonly string[] | undefined {
+  if (message.type !== "result" && message.type !== "assistant" && message.type !== "stream_event") return undefined;
+  if ("parent_tool_use_id" in message && message.parent_tool_use_id !== null) return undefined;
+  return message.user_message_uuids ?? (message.user_message_uuid ? [message.user_message_uuid] : undefined);
 }
 
 function preview(input: unknown): string | undefined {
