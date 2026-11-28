@@ -157,7 +157,7 @@ button, h1, h2, p { margin: 0; }
   align-items: center;
   gap: 5px;
   padding: 4px 7px;
-  border: 1px solid var(--drop-border);
+  border: 1px solid var(--accent);
   border-radius: 4px;
   background: var(--surface);
   color: var(--text);

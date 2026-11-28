@@ -15,7 +15,8 @@
   and `--surface-selected` for interactive states.
 - Use `--text` and `--text-muted` for foregrounds. Use `--border` for subtle
   separators and `--border-strong` for visible control boundaries and sash feedback.
-- Use `--drop-border` and its derived `--drop-fill` for drag and drop.
+- Use `--accent` for the focused pane's active-tab marker and drop outline.
+  Use its derived `--drop-fill` for the drop preview.
   Share `--scrim` across shadows and modal backdrops. Use `--transparent` for
   transparent paint. Resolve `--app-icon-surface` and `--app-icon-mark` when
   generating the native app icons.

@@ -6,7 +6,7 @@
   --dv-tabs-and-actions-container-background-color: var(--canvas);
   --dv-activegroup-visiblepanel-tab-background-color: var(--canvas);
   --dv-activegroup-hiddenpanel-tab-background-color: var(--dv-tabs-and-actions-container-background-color);
-  --dv-inactivegroup-visiblepanel-tab-background-color: var(--surface-selected);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--transparent);
   --dv-inactivegroup-hiddenpanel-tab-background-color: var(--dv-tabs-and-actions-container-background-color);
   --dv-activegroup-visiblepanel-tab-color: var(--text);
   --dv-activegroup-hiddenpanel-tab-color: var(--text-muted);
@@ -21,14 +21,18 @@
   --dv-tabs-container-scrollbar-color: var(--border-strong);
   --dv-context-menu-background-color: var(--surface);
   --dv-drag-over-background-color: var(--drop-fill);
-  --dv-drag-over-border: 2px solid var(--drop-border);
+  --dv-drag-over-border: 2px solid var(--accent);
 }
 
 .unimux-dock-theme .dv-tabs-and-actions-container { box-shadow: inset 0 -1px var(--border); }
 .unimux-dock-theme .dv-tabs-container > .dv-tab { min-width: 0; padding: 0; }
 
-.unimux-dock-theme .dv-active-group .dv-tabs-container > .dv-tab.dv-active-tab {
+.unimux-dock-theme .dv-tabs-container > .dv-tab.dv-active-tab {
   box-shadow: inset 0 1px var(--text-muted);
+}
+
+.unimux-dock-theme .dv-active-group .dv-tabs-container > .dv-tab.dv-active-tab {
+  box-shadow: inset 0 1px var(--accent);
 }
 
 .unimux-dock-theme .dv-void-container { min-width: 21px; }

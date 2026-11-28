@@ -9,8 +9,8 @@
   --text-muted: #a7a7a7;
   --transparent: transparent;
   --scrim: rgb(0 0 0 / 50%);
-  --drop-border: #579fff;
-  --drop-fill: color-mix(in srgb, var(--drop-border) 28%, var(--transparent));
+  --accent: #579fff;
+  --drop-fill: color-mix(in srgb, var(--accent) 28%, var(--transparent));
   --app-icon-surface: #76dfc1;
   --app-icon-mark: #122822;
 

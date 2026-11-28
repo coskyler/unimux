@@ -160,6 +160,24 @@ for (const chrome of [
   });
 }
 
+test("the active tab marker follows pane focus without filling other selected tabs", async ({ page }) => {
+  const accent = await tokenColor(page, "--accent");
+  const neutral = await tokenColor(page, "--text-muted");
+  const transparent = await tokenColor(page, "--transparent");
+  const layout = tab(page, "Layout");
+  const scratchpad = tab(page, "Scratchpad");
+  const marker = (tab: Locator) => tab.evaluate((element) => getComputedStyle(element).boxShadow);
+
+  await expect.poll(() => marker(layout)).toContain(accent);
+  await expect.poll(() => marker(scratchpad)).toContain(neutral);
+  await expect(scratchpad).toHaveCSS("background-color", transparent);
+
+  await scratchpad.click();
+  await expect.poll(() => marker(scratchpad)).toContain(accent);
+  await expect.poll(() => marker(layout)).toContain(neutral);
+  await expect(layout).toHaveCSS("background-color", transparent);
+});
+
 test("tabs switch independently and a workspace restores its layout", async ({ page }) => {
   await expect(view(page, "Layout")).toBeVisible();
   await tab(page, "Notes").click();
@@ -293,7 +311,7 @@ test("the split preview outlines and fills the half of the pane that will receiv
     await page.mouse.move(end.x - 3, end.y, { steps: 8 });
     await page.mouse.move(end.x, end.y);
     const preview = page.locator(".dv-drop-target-selection:visible, .dv-drop-target-anchor:visible").last();
-    await expect(preview).toHaveCSS("border-top-color", await tokenColor(page, "--drop-border"));
+    await expect(preview).toHaveCSS("border-top-color", await tokenColor(page, "--accent"));
     await expect(preview).toHaveCSS("border-top-width", "2px");
     await expect(preview).toHaveCSS("background-color", await tokenColor(page, "--drop-fill"));
     await expect.poll(async () => Math.round((await preview.boundingBox())?.width ?? 0))
