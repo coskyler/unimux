@@ -13,6 +13,7 @@ let turnId = "";
 const threadId = "fixture-codex-thread";
 let resumed = false;
 let stallInterrupt = false;
+let sendDiffs = true;
 
 const send = (value: unknown) => process.stdout.write(JSON.stringify(value) + "\n");
 const reply = (id: number | undefined, result: unknown) => send({ id, result });
@@ -28,7 +29,11 @@ function finish(text: string) {
 
 lines.on("line", (line) => {
   const { id, method, params, result } = JSON.parse(line) as Message;
-  if (method === "initialize") reply(id, { userAgent: "fixture" });
+  if (method === "initialize") {
+    const capabilities = params?.capabilities as { optOutNotificationMethods?: string[] } | undefined;
+    sendDiffs = !capabilities?.optOutNotificationMethods?.includes("turn/diff/updated");
+    reply(id, { userAgent: "fixture" });
+  }
   if (method === "thread/start") reply(id, { thread: { id: threadId } });
   if (method === "thread/resume") {
     resumed = params?.threadId === threadId && params.excludeTurns === true;
@@ -51,6 +56,10 @@ lines.on("line", (line) => {
         send({ id: "question", method: "item/tool/requestUserInput", params: {
           threadId, turnId, questions: [{ id: "color", header: "Color", question: "Which?", options: [{ label: "Blue" }] }],
         } });
+        break;
+      case "large diff":
+        if (sendDiffs) notify("turn/diff/updated", { diff: "x".repeat(9 * 1024 * 1024) });
+        finish("finished without a cumulative diff");
         break;
       case "crash": process.exit(3);
       case "stalled interrupt":

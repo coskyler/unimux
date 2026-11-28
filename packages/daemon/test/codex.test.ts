@@ -41,6 +41,12 @@ test("Codex runs through WebSocket and stdio, handles requests, and recovers its
   await settled(question.turnId);
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "Blue"));
 
+  const largeDiff = await send("large diff");
+  const diffResult = await settled(largeDiff.turnId);
+  assert.equal(diffResult.type === "session.status" && diffResult.outcome, "completed");
+  assert.ok(client.events.some((event) => event.type === "message.assistant" && event.turnId === largeDiff.turnId &&
+    event.text === "finished without a cumulative diff"));
+
   const interrupted = await send("interrupt");
   await client.rpc("session.interrupt", { sessionId, turnId: interrupted.turnId });
   const stopped = await settled(interrupted.turnId);

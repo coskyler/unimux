@@ -48,7 +48,12 @@ export function codexProvider(
       try {
         const init: InitializeParams = {
           clientInfo: { name: "unimux", title: "unimux", version: "0.1.0" },
-          capabilities: { experimentalApi: true, requestAttestation: false },
+          capabilities: {
+            experimentalApi: true,
+            requestAttestation: false,
+            // Like T3 Code, skip cumulative diffs that the client does not render.
+            optOutNotificationMethods: ["turn/diff/updated"],
+          },
         };
         await rpc.request("initialize", init);
         rpc.notify("initialized");
