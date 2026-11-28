@@ -22,7 +22,7 @@ Run `pnpm smoke codex` or `pnpm smoke claude` in a second terminal to check a li
 | `UNIMUX_PORT` | Optional loopback port. The default of `0` selects a free port. |
 | `UNIMUX_ORIGIN` | Optional exact browser origin. Requests that carry an Origin header require a match. |
 | `UNIMUX_CODEX_PATH` | Override the Codex executable found on PATH. Use the native executable on Windows. |
-| `UNIMUX_CLAUDE_PATH` | Absolute path to an alternative Claude Code executable. |
+| `UNIMUX_CLAUDE_PATH` | Absolute path to an alternative Claude Code executable that reports prompt UUIDs or command lifecycle events. |
 
 ## WebSocket API
 
@@ -46,9 +46,13 @@ Read `discovery.json` in the data directory as the current user. It contains the
 | `session.close` | `sessionId`. Stops the runtime and keeps the saved conversation. |
 | `session.reopen` | `sessionId`. Makes a closed session eligible for another prompt. |
 
-Session snapshots include recent history, partial text, and pending requests. Live notifications carry a per-session sequence after the snapshot boundary. Treat an assistant completion as final text for its item ID. A terminal `session.status` event carries the settled turn ID and outcome. Unfinished foreground tools get a terminal status on failure, interruption, or crash recovery. If assistant text reaches the per-turn limit, the daemon emits one durable `turn.outputTruncated` event. A snapshot of the active turn also reports `outputTruncated`. Resubscribe on reconnect. A new daemon instance has a fresh `instanceId` and can discard unfinished text deltas from before a crash. A new prompt resumes the provider's saved conversation by ID. After five minutes of inactivity, the daemon can release an idle provider process once the provider confirms that work has settled. Sessions with live background work or an uncertain provider state keep their runtime.
+Session snapshots include recent history, partial text, and pending requests. Use the snapshot's `sequence` as the cursor for subsequent live notifications. Identify an assistant item by its `turnId` and `itemId`. Use the item's `startSequence` and `startedAt` to place partial and completed messages in the timeline. On the first live delta, its `sequence` and `at` give that position. An assistant completion replaces the partial text with the final text. Resubscribe on reconnect and reset the live cursor when the daemon's `instanceId` changes.
 
-Claude and Codex keep control over their configured sandbox and permission policies. unimux surfaces tool approvals and structured questions from both. Claude approval details carry the full JSON input. An approval that exceeds the request size limit is declined. Specialized Codex requests such as MCP form and URL flows are cancelled until the protocol can represent them.
+A terminal `session.status` event carries the settled turn ID and outcome. The daemon commits any remaining partial messages, unfinished foreground tool states, and the terminal status in one transaction. If storage is temporarily busy, `turn.settlementPending` and the snapshot's `settlementPending` indicate that the turn still holds the session. The daemon retries briefly, and another prompt or close can retry the same settlement. Crash recovery marks unfinished turns interrupted and leaves resubmission to the client. If assistant text reaches the per-turn limit, the daemon emits one durable `turn.outputTruncated` event and reports `outputTruncated` in the active snapshot.
+
+A new prompt resumes the provider's saved conversation by ID. After five minutes of inactivity, the daemon can release an idle provider process once the provider confirms that work has settled. Sessions with live background work or an uncertain provider state keep their runtime. Codex Stop also waits for cleanup of background terminals owned by the interrupted turn. If the adapter cannot confirm cleanup, the daemon attempts to retire the runtime before admitting another prompt.
+
+Claude and Codex keep control over their configured sandbox and permission policies. unimux surfaces tool approvals and structured questions from both. An approval can carry the native tool's `itemId`. Claude presents the full JSON input. Codex presents the command and directory, the network destination, or the proposed file patch. The daemon cancels actions it cannot describe within the request size limit, including specialized Codex terminal-input and MCP elicitation requests.
 
 ## Implementation references
 
