@@ -46,7 +46,7 @@ Read `discovery.json` in the data directory as the current user. It contains the
 | `session.close` | `sessionId`. Stops the runtime and keeps the saved conversation. |
 | `session.reopen` | `sessionId`. Makes a closed session eligible for another prompt. |
 
-Session snapshots include recent history, partial text, and pending requests. Live notifications carry a per-session sequence after the snapshot boundary. Treat an assistant completion as final text for its item ID. A terminal `session.status` event carries the settled turn ID and outcome. Resubscribe on reconnect. A new daemon instance has a fresh `instanceId` and can discard unfinished text deltas from before a crash. A new prompt resumes the provider's saved conversation by ID.
+Session snapshots include recent history, partial text, and pending requests. Live notifications carry a per-session sequence after the snapshot boundary. Treat an assistant completion as final text for its item ID. A terminal `session.status` event carries the settled turn ID and outcome. If assistant text reaches the per-turn limit, the daemon emits one durable `turn.outputTruncated` event. A snapshot of the active turn also reports `outputTruncated`. Resubscribe on reconnect. A new daemon instance has a fresh `instanceId` and can discard unfinished text deltas from before a crash. A new prompt resumes the provider's saved conversation by ID.
 
 Claude and Codex keep control over their configured sandbox and permission policies. unimux surfaces tool approvals and structured questions from both. Specialized Codex requests such as MCP form and URL flows are cancelled until the protocol can represent them.
 

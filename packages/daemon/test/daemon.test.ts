@@ -22,7 +22,10 @@ function fakeProvider(opens: (string | undefined)[]): Provider {
         get closed() { return closed; },
         async run(text, turn) {
           turn.saveSessionId(config.nativeSessionId ?? "native-session");
-          turn.update({ type: "message.delta", itemId: "reply", delta: "Before approval. " });
+          const long = text === "long output";
+          turn.update({ type: "message.delta", itemId: "reply", delta: long
+            ? "x".repeat(128 * 1024 - 1) + "😀 after the limit" : "Before approval. " });
+          if (long) turn.update({ type: "message.delta", itemId: "reply", delta: "another dropped chunk" });
           const response = await turn.request({
             kind: "approval", title: "Run a command?",
             choices: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }],
@@ -103,4 +106,41 @@ test("authenticates, reconnects to pending work, deduplicates prompts, and resum
   assert.deepEqual(opens, [undefined, "native-session"]);
   assert.equal((await third.rpc<SessionSummary>("session.close", session)).status, "closed");
   assert.equal((await third.rpc<SessionSummary>("session.reopen", session)).status, "idle");
+});
+
+test("reports output truncation once and retains the marker through reconnect and settlement", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-output-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [fakeProvider([])]);
+  t.after(async () => {
+    await daemon.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "fake", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const { turnId } = await client.rpc<{ turnId: string }>("session.send", {
+    sessionId, clientMessageId: "long", text: "long output",
+  });
+  await client.event(({ type }) => type === "request.opened");
+  const marker = client.events.filter((event) => event.type === "turn.outputTruncated");
+  assert.equal(marker.length, 1);
+  assert.ok(marker[0]?.type === "turn.outputTruncated");
+  assert.equal(marker[0].turnId, turnId);
+  assert.equal(marker[0].limitChars, 128 * 1024);
+  client.close();
+
+  const reconnected = await connect(daemon.discovery);
+  const snapshot = await reconnected.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.equal(snapshot.outputTruncated, true);
+  const partial = snapshot.partialMessages[0]?.text;
+  assert.equal(partial, "x".repeat(128 * 1024 - 1));
+  const request = snapshot.pendingRequests[0];
+  assert.ok(request);
+  await reconnected.rpc("session.respond", { sessionId, requestId: request.id, response: { choice: "yes" } });
+  await reconnected.event((event) => event.type === "session.status" && event.turnId === turnId && event.outcome === "completed");
+  const finished = await reconnected.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.equal(finished.timeline.filter((event) => event.type === "turn.outputTruncated").length, 1);
+  const reply = finished.timeline.find((event) => event.type === "message.assistant");
+  assert.ok(reply?.type === "message.assistant");
+  assert.equal(reply.text, partial);
 });

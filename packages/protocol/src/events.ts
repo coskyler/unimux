@@ -46,6 +46,7 @@ export type SessionEventBody =
   | { type: "session.status"; status: SessionStatus; turnId: string | null; outcome?: TurnOutcome; error?: string }
   | { type: "message.user"; turnId: string; text: string }
   | { type: "message.assistant"; turnId: string; itemId: string; text: string }
+  | { type: "turn.outputTruncated"; turnId: string; limitChars: number }
   | ({ turnId: string } & Exclude<ProviderUpdate, { type: "message.completed" }>)
   | { type: "request.opened"; request: PendingRequest }
   | { type: "request.closed"; requestId: string };
@@ -59,6 +60,7 @@ export interface SessionSnapshot {
   historyBefore: number | null;
   partialMessages: { turnId: string; itemId: string; text: string }[];
   pendingRequests: PendingRequest[];
+  outputTruncated?: true;
 }
 
 export interface ProviderStatus {

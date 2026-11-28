@@ -34,6 +34,7 @@ interface ActiveTurn {
   partial: Map<string, PartialMessage>;
   runningTools: Map<string, ToolUpdate>;
   textLength: number;
+  outputTruncated?: true;
   pending: Map<string, { request: PendingRequest; resolve(response: InteractionResponse): void }>;
   done?: Promise<void>;
   runtime?: ProviderSession;
@@ -108,6 +109,7 @@ export class SessionManager {
       partialMessages: active ? [...active.partial].map(([itemId, { text }]) =>
         ({ turnId: active.id, itemId, text })) : [],
       pendingRequests: active ? [...active.pending.values()].map(({ request }) => request) : [],
+      ...(active?.outputTruncated ? { outputTruncated: true } : {}),
     };
   }
 
@@ -350,14 +352,7 @@ export class SessionManager {
       return;
     }
     if (update.type === "message.delta") {
-      const delta = update.delta.slice(0, MAX_TURN_TEXT_CHARS - turn.textLength);
-      if (!delta) return;
-      turn.textLength += delta.length;
-      const event = this.event(session, { ...update, delta, turnId: turn.id });
-      const partial = turn.partial.get(update.itemId);
-      if (partial) partial.text += delta;
-      else turn.partial.set(update.itemId, { text: delta, first: event });
-      this.publish(event);
+      this.appendText(session, turn, update);
       return;
     }
     const event = this.event(session, { ...update, turnId: turn.id });
@@ -365,6 +360,30 @@ export class SessionManager {
     if (update.status === "running") turn.runningTools.set(update.itemId, update);
     else turn.runningTools.delete(update.itemId);
     this.publish(event);
+  }
+
+  private appendText(
+    session: ManagedSession, turn: ActiveTurn, update: Extract<ProviderUpdate, { type: "message.delta" }>,
+  ): void {
+    if (turn.outputTruncated) return;
+    let delta = update.delta.slice(0, MAX_TURN_TEXT_CHARS - turn.textLength);
+    const truncated = delta.length < update.delta.length;
+    // If the limit falls inside a surrogate pair, keep only complete characters.
+    if (truncated && /[\uD800-\uDBFF]$/.test(delta)) delta = delta.slice(0, -1);
+    if (delta) {
+      turn.textLength += delta.length;
+      const event = this.event(session, { ...update, delta, turnId: turn.id });
+      const partial = turn.partial.get(update.itemId);
+      if (partial) partial.text += delta;
+      else turn.partial.set(update.itemId, { text: delta, first: event });
+      this.publish(event);
+    }
+    if (truncated) {
+      turn.outputTruncated = true;
+      const event = this.event(session, { type: "turn.outputTruncated", turnId: turn.id, limitChars: MAX_TURN_TEXT_CHARS });
+      this.store.record(session.summary, [event], session.sequence);
+      this.publish(event);
+    }
   }
 
   private completeMessage(session: ManagedSession, turn: ActiveTurn, itemId: string): void {
