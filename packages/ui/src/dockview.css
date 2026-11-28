@@ -3,7 +3,7 @@
 .unimux-dock-theme {
   --dv-tabs-and-actions-container-height: var(--tab-bar-height);
   --dv-tabs-and-actions-container-font-size: var(--font-size-compact);
-  --dv-tabs-and-actions-container-background-color: #242424;
+  --dv-tabs-and-actions-container-background-color: var(--pane);
   --dv-activegroup-visiblepanel-tab-background-color: var(--pane);
   --dv-activegroup-hiddenpanel-tab-background-color: var(--dv-tabs-and-actions-container-background-color);
   --dv-inactivegroup-visiblepanel-tab-background-color: #2b2b2b;
