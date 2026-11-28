@@ -191,7 +191,7 @@ class ClaudeSession implements ProviderSession {
       if (active?.prompt.uuid !== lifecycle.command_uuid) return;
       this.acknowledge(active);
       if (lifecycle.state === "started") this.claim(active);
-      if (lifecycle.state === "cancelled") active.done.resolve({ outcome: "interrupted" });
+      if (lifecycle.state === "cancelled" && this.owner !== active) active.done.resolve({ outcome: "interrupted" });
       return;
     }
 
@@ -204,7 +204,8 @@ class ClaudeSession implements ProviderSession {
     if (active && promptIds?.includes(active.prompt.uuid)) this.claim(active);
 
     if (message.type === "result") {
-      const owned = active && this.owner === active && (!promptIds || promptIds.includes(active.prompt.uuid));
+      const owned = active && this.owner === active;
+      if (owned && promptIds && !promptIds.includes(active.prompt.uuid)) return;
       this.owner = undefined;
       this.mainTurnInFlight = false;
       if (!active) return;
@@ -309,7 +310,8 @@ class ClaudeSession implements ProviderSession {
       // Approval requires the original input. As in Paseo, tool timeline previews
       // are separate from permission requests. The daemon cancels oversized requests.
       const response = await active.context.request({
-        kind: "approval", title: `Allow ${name}?`, detail: JSON.stringify(input), choices: APPROVALS,
+        kind: "approval", title: `Allow ${name}?`, detail: JSON.stringify(input),
+        itemId: options.toolUseID, choices: APPROVALS,
       }, options.signal);
       if ("choice" in response && response.choice === "allow") return { behavior: "allow", updatedInput: input };
     }

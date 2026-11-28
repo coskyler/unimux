@@ -56,7 +56,7 @@ lines.on("line", (line) => {
       send({ id, error: { code: -32000, message: "fixture cleanup failure" } });
     } else {
       const entry = [...commands].find(([, processId]) => processId === params?.processId);
-      setTimeout(() => reply(id, { terminated: !!entry && commands.delete(entry[0]) }), 80);
+      setTimeout(() => reply(id, { terminated: !!entry && commands.delete(entry[0]) }), 180);
     }
   }
   if (method === "thread/goal/get") reply(id, { goal: activeGoal ? { status: "active" } : null });
@@ -107,6 +107,14 @@ lines.on("line", (line) => {
         send({ id: "network-approval", method: "item/commandExecution/requestApproval", params: {
           threadId, turnId, itemId: "network", networkApprovalContext: { host: "fixture.invalid", protocol: "https" },
           availableDecisions: ["accept", "decline", "cancel"],
+        } });
+        break;
+      case "unsupported terminal input":
+      case "undisclosed subcommand":
+        notify("item/started", { item: { id: "parent", type: "commandExecution", command: "echo parent", cwd: process.cwd() } });
+        send({ id: "unsupported-approval", method: "item/commandExecution/requestApproval", params: {
+          threadId, turnId, itemId: "parent", approvalId: "separate-callback",
+          kind: text === "unsupported terminal input" ? "writeStdin" : "command",
         } });
         break;
       case "question":
@@ -180,7 +188,7 @@ lines.on("line", (line) => {
     finish(result?.decision ?? "missing decision");
   }
   if (!method && String(id) === "question") finish(result?.answers?.color?.answers[0] ?? "missing answer");
-  if (!method && (String(id) === "patch-approval" || String(id) === "network-approval" || String(id) === "stale-approval")) {
+  if (!method && ["patch-approval", "network-approval", "stale-approval", "unsupported-approval"].includes(String(id))) {
     finish(result?.decision ?? "missing decision");
   }
 });

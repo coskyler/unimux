@@ -23,7 +23,7 @@ export interface Question {
 }
 
 export type Interaction =
-  | { kind: "approval"; title: string; detail?: string; choices: { id: string; label: string }[] }
+  | { kind: "approval"; title: string; detail?: string; itemId?: string; choices: { id: string; label: string }[] }
   | { kind: "question"; questions: Question[] };
 
 export type InteractionResponse = { choice: string } | { answers: Record<string, string[]> } | { cancel: true };

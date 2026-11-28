@@ -121,7 +121,8 @@ test("Claude keeps autonomous results and permissions away from the foreground p
         yield result("racing background answer");
         yield started(next);
         yield init;
-        yield result("actual next answer", next);
+        yield result("stale tagged answer", first);
+        yield result("actual next answer");
         for (let remaining = await input.next(); !remaining.done; remaining = await input.next()) {
           yield started(remaining.value);
           yield result("continued", remaining.value);

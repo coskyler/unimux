@@ -336,7 +336,7 @@ class CodexSession implements ProviderSession {
     const offered = params.availableDecisions;
     const choices = Array.isArray(offered) ? APPROVALS.filter((choice) => offered.includes(choice.id)) : APPROVALS;
     if (!choices.some(({ id }) => id === "accept" || id === "acceptForSession")) return { decision: "cancel" };
-    const response = await this.request(active, id, { kind: "approval", ...approval, choices });
+    const response = await this.request(active, id, { kind: "approval", ...approval, itemId: params.itemId, choices });
     return { decision: "choice" in response ? response.choice : "cancel" };
   }
 
@@ -352,6 +352,7 @@ class CodexSession implements ProviderSession {
       kind: "approval",
       title: "Grant additional Codex permissions for this turn?",
       detail,
+      itemId: nonempty(params?.itemId),
       choices: [{ id: "accept", label: "Grant for this turn" }, { id: "decline", label: "Decline" }],
     });
     return "choice" in response && response.choice === "accept" ? { permissions, scope: "turn" } : denied;
@@ -406,8 +407,15 @@ function approvalDescription(kind: ApprovalItem["kind"], params: Record<string, 
     };
   }
 
-  const command = nonempty(params.command) ?? (item?.kind === "commandExecution" ? item.command : undefined);
-  const cwd = nonempty(params.cwd) ?? (item?.kind === "commandExecution" ? item.cwd : undefined);
+  // Callback approvals can target a subcommand or write to a terminal that
+  // happens to share an item ID. The enclosing command does not describe them.
+  if (params.kind != null && params.kind !== "command" && params.kind !== "humanCommand") return undefined;
+  const enclosing = params.approvalId == null && params.kind !== "humanCommand" &&
+    item?.kind === "commandExecution" ? item : undefined;
+  const command = nonempty(params.command) ?? enclosing?.command;
+  const cwd = nonempty(params.cwd) ?? enclosing?.cwd;
+  const environment = nonempty(params.environmentId);
+  const environmentDetail = environment && `Environment: ${environment}`;
   const additional = params.additionalPermissions;
   if (additional != null && !record(additional)) return undefined;
   const permissions = additional != null ? `Additional permissions: ${JSON.stringify(additional)}` : undefined;
@@ -419,11 +427,14 @@ function approvalDescription(kind: ApprovalItem["kind"], params: Record<string, 
     return {
       title: "Allow network access",
       detail: [`Destination: ${protocol} ${host}${typeof network?.port === "number" ? `:${network.port}` : ""}`,
-        permissions, reason].filter(Boolean).join("\n"),
+        environmentDetail, permissions, reason].filter(Boolean).join("\n"),
     };
   }
   if (!command || !cwd) return undefined;
-  return { title: "Run command", detail: [command, `Working directory: ${cwd}`, permissions, reason].filter(Boolean).join("\n") };
+  return {
+    title: "Run command",
+    detail: [command, `Working directory: ${cwd}`, environmentDetail, permissions, reason].filter(Boolean).join("\n"),
+  };
 }
 
 function nonempty(value: unknown): string | undefined {

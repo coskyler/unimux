@@ -100,6 +100,7 @@ test("Codex approvals are scoped to the native turn and describe the precise ope
   const patchTurn = await send("approve patch");
   const patch = await request(patchTurn.turnId);
   assert.equal(patch.title, "Apply file changes");
+  assert.equal(patch.itemId, "patch");
   assert.deepEqual(JSON.parse(patch.detail ?? ""), [
     { path: "settings.json", kind: { type: "update" }, diff: "-before\n+after" },
   ]);
@@ -114,7 +115,7 @@ test("Codex approvals are scoped to the native turn and describe the precise ope
   await respond(network.id);
   await settled(networkTurn.turnId);
 
-  for (const text of ["missing patch", "oversized patch", "early unrelated"]) {
+  for (const text of ["missing patch", "oversized patch", "early unrelated", "unsupported terminal input", "undisclosed subcommand"]) {
     const { turnId } = await send(text);
     await settled(turnId);
     const messages = client.events.flatMap((event) =>
