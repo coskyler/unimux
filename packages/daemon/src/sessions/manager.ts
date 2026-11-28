@@ -25,6 +25,7 @@ type TurnResult = { outcome: TurnOutcome; error?: string };
 export interface SessionTiming {
   interruptTimeoutMs?: number;
   idleTimeoutMs?: number;
+  settlementRetryMs?: number;
 }
 
 interface PartialMessage {
@@ -148,9 +149,18 @@ export class SessionManager {
     if (session.runtimeRetirementFailed) {
       throw new RpcError(rpcError.unavailable, "Provider shutdown is unconfirmed. Close the session before retrying");
     }
-    if (session.active || session.closing || session.summary.status === "closed") {
+    if (session.closing || session.summary.status === "closed") {
       throw new RpcError(rpcError.conflict, "Session must be idle to accept a prompt");
     }
+    const previous = session.active;
+    if (previous?.settlement && previous.settlementPending) {
+      try {
+        this.commitSettlement(session, previous, previous.settlement);
+      } catch {
+        throw new RpcError(rpcError.unavailable, "Previous turn is waiting for durable storage");
+      }
+    }
+    if (session.active) throw new RpcError(rpcError.conflict, "Session must be idle to accept a prompt");
 
     const turn: ActiveTurn = {
       id: randomUUID(), cancelled: false, controller: new AbortController(),
@@ -381,9 +391,9 @@ export class SessionManager {
     const terminal = turn.cancelled && !turn.retirement ? { outcome: "interrupted" as const } : result;
     turn.settlement = terminal;
     turn.controller.abort();
-    const deadline = performance.now() + SETTLEMENT_RETRY_MS;
+    const deadline = performance.now() + (this.timing.settlementRetryMs ?? SETTLEMENT_RETRY_MS);
     let retryMs = 25;
-    for (;;) {
+    while (session.active === turn) {
       try {
         this.commitSettlement(session, turn, terminal);
         return;

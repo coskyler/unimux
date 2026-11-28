@@ -75,7 +75,7 @@ test("commits an interrupted turn once after SQLite contention clears during clo
     assert.equal(pending.partialMessages.length, 1);
     assert.ok(!pending.timeline.some((event) => event.type === "message.assistant"));
     assert.deepEqual(await send("first"), { turnId });
-    await assert.rejects(send("second"), /must be idle/);
+    await assert.rejects(send("second"), /waiting for durable storage/);
     closing = client.rpc<SessionSummary>("session.close", { sessionId });
     await delay(40);
   } finally {
@@ -88,6 +88,56 @@ test("commits an interrupted turn once after SQLite contention clears during clo
   assert.equal(reopened.timeline.filter((event) => event.type === "message.assistant" && event.turnId === turnId).length, 1);
   assert.equal(reopened.timeline.filter((event) => event.type === "session.status" && event.outcome === "interrupted").length, 1);
   await send("second");
+});
+
+test("a new prompt retries the previous settlement after the automatic retry window", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-settlement-retry-"));
+  const storeReady = Promise.withResolvers<void>();
+  const providerDone = Promise.withResolvers<void>();
+  let runs = 0;
+  const provider: Provider = {
+    id: "fake", name: "Fake", async probe() { return { available: true }; },
+    async open() {
+      return {
+        closed: false, async close() {}, async interrupt() {},
+        async run(_text, turn) {
+          turn.update({ type: "message.delta", itemId: "reply", delta: `reply ${++runs}` });
+          storeReady.resolve();
+          await providerDone.promise;
+          return { outcome: "completed" };
+        },
+      };
+    },
+  };
+  const daemon = await startDaemon({ dataDir, port: 0 }, [provider], { settlementRetryMs: 0 });
+  const blocker = new DatabaseSync(join(dataDir, "sessions.sqlite"));
+  t.after(async () => {
+    providerDone.resolve();
+    blocker.close();
+    await daemon.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "fake", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const send = (text: string) => client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: text, text });
+  const first = await send("first");
+  await storeReady.promise;
+  blocker.exec("BEGIN IMMEDIATE");
+  try {
+    providerDone.resolve();
+    await client.event((event) => event.type === "turn.settlementPending");
+    await assert.rejects(send("second"), /waiting for durable storage/);
+  } finally {
+    blocker.exec("ROLLBACK");
+  }
+  const second = await send("second");
+  const settled = await client.event((event) =>
+    event.type === "session.status" && event.turnId === second.turnId && event.outcome === "completed");
+  assert.ok(client.events.some((event) => event.type === "session.status" && event.turnId === first.turnId &&
+    event.outcome === "completed" && event.sequence < settled.sequence));
+  assert.deepEqual(client.events.flatMap((event) => event.type === "message.assistant" ? [event.text] : []),
+    ["reply 1", "reply 2"]);
 });
 
 test("authenticates, reconnects to pending work, deduplicates prompts, and resumes saved sessions", async (t) => {
@@ -145,6 +195,14 @@ test("authenticates, reconnects to pending work, deduplicates prompts, and resum
   assert.ok(second.events.every((event, index, events) => event.sequence > (events[index - 1]?.sequence ?? snapshot.sequence)));
   await daemon.close();
 
+  // Represent an assistant item written by an earlier daemon with the same schema.
+  const legacy = new DatabaseSync(join(dataDir, "sessions.sqlite"));
+  try {
+    legacy.prepare(`UPDATE timeline SET event = json_remove(event, '$.startSequence', '$.startedAt')
+      WHERE session_id = ? AND sequence = ?`).run(id, opening.sequence);
+  } finally {
+    legacy.close();
+  }
   restarted = await startDaemon(config, providers);
   const third = await connect(restarted.discovery);
   const history = await third.rpc<SessionSnapshot>("session.subscribe", session);
