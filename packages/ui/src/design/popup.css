@@ -1,0 +1,31 @@
+.popup-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--popup-row-height);
+  min-width: 0;
+  padding-inline: 8px 3px;
+}
+
+.popup-row-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.popup-action {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--popup-row-radius);
+  color: inherit;
+  background: transparent;
+  text-align: start;
+}
+
+.popup-action:hover, .popup-action:focus-visible {
+  background: var(--hover);
+}

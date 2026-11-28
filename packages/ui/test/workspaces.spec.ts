@@ -139,8 +139,16 @@ test("tabs switch independently and a workspace restores its layout", async ({ p
   await expect(page.locator(panels)).toHaveCount(2);
 });
 
-test("the tab overflow menu uses the workspace theme and aligns its close buttons", async ({ page }) => {
+test("both tab menus share the workspace theme and overflow close buttons align", async ({ page }) => {
   await page.setViewportSize({ width: 650, height: 650 });
+  await tab(page, "Scratchpad").click({ button: "right" });
+  const context = page.getByRole("menu");
+  await expect(context).toHaveCSS("background-color", "rgb(35, 35, 35)");
+  await expect(context).toHaveCSS("border-radius", "5px");
+  await expect(context.getByRole("menuitem", { name: "Split right" })).toHaveCSS("height", "22px");
+  await page.keyboard.press("Escape");
+  await expect(context).toBeHidden();
+
   const group = pane(page, "Scratchpad");
   const addTab = group.getByRole("button", { name: /^New tab in / });
   for (let index = 0; index < 8; index++) await addTab.click();
@@ -148,6 +156,8 @@ test("the tab overflow menu uses the workspace theme and aligns its close button
   await group.locator(".dv-tabs-overflow-dropdown-default").click();
   const overflow = page.locator(".dv-tabs-overflow-container");
   await expect(overflow).toHaveCSS("background-color", "rgb(35, 35, 35)");
+  await expect(overflow).toHaveCSS("border-radius", "5px");
+  await expect(overflow.locator(".popup-row").first()).toHaveCSS("height", "22px");
   const closeButtons = overflow.getByRole("button", { name: /^Close / });
   await expect(closeButtons.nth(1)).toBeVisible();
 
@@ -162,7 +172,7 @@ test("the tab overflow menu uses the workspace theme and aligns its close button
   }
 
   const row = overflow.locator(".dv-tab").filter({ hasNotText: "Scratchpad" }).first();
-  const title = await row.locator(titles).innerText();
+  const title = await row.locator(".popup-row-label").innerText();
   await expect(group.getByText(title, { exact: true })).toHaveCount(1);
   await row.getByRole("button", { name: `Close ${title}` }).click();
   await expect(group.getByText(title, { exact: true })).toHaveCount(0);

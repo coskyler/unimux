@@ -1,5 +1,6 @@
 import {
   DockviewReact,
+  themeDark,
   type DockviewApi,
   type DockviewGroupPanel,
   type DockviewReadyEvent,
@@ -8,10 +9,12 @@ import {
   type IDockviewPanelHeaderProps,
   type IDockviewPanelProps,
   type IWatermarkPanelProps,
+  type ReactContextMenuItemConfig,
   type SerializedDockview,
 } from "dockview-react";
 import { Grip, Plus, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { PopupRow } from "./design/PopupRow";
 import { createLayoutId } from "./workspaces";
 import type { Workspace } from "./workspaces";
 
@@ -20,6 +23,11 @@ type TabContent = { detail: string };
 
 const TAB_COMPONENT = "placeholder";
 const panels = { [TAB_COMPONENT]: Placeholder };
+const workspaceTheme = { ...themeDark, name: "unimux", className: "dockview-theme-dark unimux-dock-theme" };
+const splitActions = [
+  { label: "Split right", placement: "right" },
+  { label: "Split down", placement: "below" },
+] as const;
 const directions = {
   ArrowLeft: "left",
   ArrowRight: "right",
@@ -125,7 +133,8 @@ export function WorkspaceBoard({
   return (
     <main ref={boardRef} className="workspace-board" aria-label="Workspace layout">
       <DockviewReact
-        className="dockview-theme-dark unimux-dock"
+        className="unimux-dock"
+        theme={workspaceTheme}
         components={panels}
         defaultTabComponent={Tab}
         rightHeaderActionsComponent={PaneActions}
@@ -140,31 +149,47 @@ export function WorkspaceBoard({
   );
 }
 
-function tabMenu({ api, group }: GetTabContextMenuItemsParams) {
-  return [
-    { label: "Split right", action: () => addTab(api, group, "right") },
-    { label: "Split down", action: () => addTab(api, group, "below") },
-  ];
+function tabMenu({ api, group }: GetTabContextMenuItemsParams): ReactContextMenuItemConfig[] {
+  return splitActions.map(({ label, placement }) => ({
+    component: ({ close }) => (
+      <button
+        type="button"
+        className="popup-action"
+        role="menuitem"
+        tabIndex={-1}
+        onClick={() => {
+          addTab(api, group, placement);
+          close();
+        }}
+      >
+        <PopupRow label={label} />
+      </button>
+    ),
+  }));
 }
 
-function Tab({ api }: IDockviewPanelHeaderProps) {
+function Tab({ api, tabLocation }: IDockviewPanelHeaderProps) {
   const title = api.title ?? "New tab";
+  const closeButton = (
+    <button
+      type="button"
+      className="tab-close"
+      aria-label={`Close ${title}`}
+      title={`Close ${title}`}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        api.close();
+      }}
+    >
+      <X size={12} />
+    </button>
+  );
+  if (tabLocation === "headerOverflow") return <PopupRow label={title} trailing={closeButton} />;
   return (
     <div className="pane-tab">
       <span className="pane-tab-title">{title}</span>
-      <button
-        type="button"
-        className="tab-close"
-        aria-label={`Close ${title}`}
-        title={`Close ${title}`}
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={(event) => {
-          event.stopPropagation();
-          api.close();
-        }}
-      >
-        <X size={12} />
-      </button>
+      {closeButton}
     </div>
   );
 }

@@ -1,0 +1,21 @@
+:root {
+  --chrome: #232323;
+  --sidebar: #202020;
+  --pane: #1a1a1a;
+  --hover: #333;
+  --divider: #3b3b3b;
+  --text: #e3e3e3;
+  --muted: #a7a7a7;
+  --focus-ring: #c8c8c8;
+  --mono: "SFMono-Regular", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+  --font-size-compact: 12px;
+  --radius-control: 4px;
+  --tab-bar-height: 20px;
+  --popup-row-height: 22px;
+  --popup-row-radius: 3px;
+  --popup-padding: 3px;
+  --popup-radius: 5px;
+  --popup-shadow: 0 4px 14px rgb(0 0 0 / 40%);
+  --drop-fill: rgb(128 182 255 / 28%);
+  --drop-border: #579fff;
+}

@@ -1,0 +1,69 @@
+.unimux-dock { height: 100%; width: 100%; }
+
+.unimux-dock-theme {
+  --dv-tabs-and-actions-container-height: var(--tab-bar-height);
+  --dv-tabs-and-actions-container-font-size: var(--font-size-compact);
+  --dv-tabs-and-actions-container-background-color: #242424;
+  --dv-activegroup-visiblepanel-tab-background-color: var(--pane);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--dv-tabs-and-actions-container-background-color);
+  --dv-inactivegroup-visiblepanel-tab-background-color: #2b2b2b;
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--dv-tabs-and-actions-container-background-color);
+  --dv-activegroup-visiblepanel-tab-color: #ededed;
+  --dv-activegroup-hiddenpanel-tab-color: #aaa;
+  --dv-inactivegroup-visiblepanel-tab-color: #c9c9c9;
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--dv-activegroup-hiddenpanel-tab-color);
+  --dv-tab-divider-color: #393939;
+  --dv-separator-border: var(--divider);
+  --dv-sash-color: transparent;
+  --dv-active-sash-color: #777;
+  --dv-group-view-background-color: var(--pane);
+  --dv-icon-hover-background-color: #3c3c3c;
+  --dv-tabs-container-scrollbar-color: #595959;
+  --dv-drag-over-background-color: var(--drop-fill);
+  --dv-drag-over-border: 2px solid var(--drop-border);
+}
+
+.unimux-dock-theme .dv-tabs-and-actions-container { box-shadow: inset 0 -1px var(--divider); }
+.unimux-dock-theme .dv-tabs-container > .dv-tab { min-width: 0; padding: 0; }
+
+.unimux-dock-theme .dv-active-group .dv-tabs-container > .dv-tab.dv-active-tab {
+  box-shadow: inset 0 1px #a3a3a3;
+}
+
+.unimux-dock-theme .dv-void-container { min-width: 21px; }
+
+/* Both popovers are portaled into the Dockview shell alongside the grid. */
+.unimux-dock-theme :is(.dv-context-menu, .dv-tabs-overflow-container) {
+  width: max-content;
+  min-width: 148px;
+  max-width: 240px;
+  padding: var(--popup-padding);
+  border: 1px solid var(--divider);
+  border-radius: var(--popup-radius);
+  background: var(--chrome);
+  color: var(--text);
+  box-shadow: var(--popup-shadow);
+  font-size: var(--font-size-compact);
+}
+
+.unimux-dock-theme .dv-tabs-overflow-container .dv-tab {
+  padding: 0;
+  border: 0;
+  border-radius: var(--popup-row-radius);
+  background: transparent;
+  color: inherit;
+}
+
+.unimux-dock-theme .dv-tabs-overflow-container :is(.dv-active-tab, .dv-tab:hover, .dv-tab:focus-within) {
+  background: var(--hover);
+}
+
+.unimux-dock-theme :is(.dv-drop-target-container, .dv-drop-target) { --dv-transition-duration: 95ms; }
+.unimux-dock-theme :is(.dv-drop-target-anchor, .dv-drop-target-selection) {
+  box-sizing: border-box;
+  border-radius: var(--popup-row-radius);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .unimux-dock-theme :is(.dv-drop-target-container, .dv-drop-target) { --dv-transition-duration: 0ms; }
+}
