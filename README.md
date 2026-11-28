@@ -6,6 +6,14 @@ unimux runs Claude Code and Codex behind a local WebSocket API. The daemon owns 
 
 Use Node 24.15 or later and pnpm 11.
 
+### Workspace UI
+
+Run `pnpm install --frozen-lockfile`, then `pnpm ui` to open the workspace UI at `http://127.0.0.1:1420`. On Windows or macOS, run `pnpm ui:desktop` for the Tauri window after installing the platform's [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+
+Use the left sidebar to switch workspaces and the title strip to hide or show it. Drag a tab to a pane edge to split or onto a tab bar to stack it. The tab context menu also has split commands. Drag the empty space in a tab bar to move the whole pane. Each workspace remembers its layout locally. The tabs currently show placeholders for future agent sessions.
+
+### Daemon
+
 ```sh
 pnpm install --frozen-lockfile
 pnpm build

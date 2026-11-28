@@ -1,0 +1,274 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+const panels = ".dv-groupview";
+const titles = ".pane-tab-title";
+const groupHandle = ".dv-void-container";
+
+function tab(page: Page, title: string) {
+  return page.locator(".dv-tab").filter({ has: page.getByText(title, { exact: true }).and(page.locator(titles)) });
+}
+
+function pane(page: Page, title: string) {
+  return page.locator(panels).filter({ has: tab(page, title) });
+}
+
+function view(page: Page, title: string) {
+  return page.locator(`[data-content=${JSON.stringify(title)}]`);
+}
+
+async function dragTo(source: Locator, target: Locator, x: number, y: number) {
+  const bounds = await target.boundingBox();
+  if (!bounds) throw new Error("Drop target is not visible");
+  await source.dragTo(target, { targetPosition: { x: bounds.width * x, y: bounds.height * y } });
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(panels)).toHaveCount(3);
+});
+
+test("the compact window fills the area below its title strip and the sidebar can disappear", async ({ page }) => {
+  const titleStrip = page.locator(".app-chrome");
+  await expect(titleStrip).toHaveCSS("height", "24px");
+  await expect(titleStrip.getByRole("button")).toHaveCount(1);
+  await expect(titleStrip.getByRole("heading")).toHaveText("unimux");
+  await expect(page.getByRole("toolbar", { name: "Layout controls" })).toHaveCount(0);
+  await expect(page.locator("footer")).toHaveCount(0);
+
+  const board = page.getByRole("main", { name: "Workspace layout" });
+  await expect(board).toHaveCSS("margin", "0px");
+  const sidebar = page.getByRole("complementary", { name: "Workspace sidebar", includeHidden: true });
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await expect(sidebar).toBeHidden();
+  await expect.poll(() => board.boundingBox()).toEqual({ x: 0, y: 24, width: 1280, height: 776 });
+  await expect(page.locator(panels)).toHaveCount(3);
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Show sidebar" })).toHaveAttribute("aria-expanded", "false");
+  await page.getByRole("button", { name: "Show sidebar" }).click();
+  await expect(sidebar).toBeVisible();
+  await expect.poll(async () => (await board.boundingBox())?.x).toBeGreaterThan(0);
+  await expect(titleStrip.getByRole("heading")).toHaveText("unimux");
+});
+
+test("panes fill the board before the first paint of each sidebar toggle", async ({ page }) => {
+  const board = page.getByRole("main", { name: "Workspace layout" });
+  const toggle = page.locator(".sidebar-toggle");
+
+  async function toggleAndMeasure() {
+    return board.evaluate((element, paneSelector) => {
+      const button = document.querySelector<HTMLButtonElement>(".sidebar-toggle");
+      if (!button) throw new Error("Missing sidebar toggle");
+      const initialWidth = element.getBoundingClientRect().width;
+      return new Promise<number>((resolve) => {
+        // Sample during resize notification so a layout deferred to the next frame fails.
+        const observer = new ResizeObserver(() => {
+          const rect = element.getBoundingClientRect();
+          if (rect.width === initialWidth) return;
+          observer.disconnect();
+          const rightmost = Math.max(...Array.from(element.querySelectorAll(paneSelector),
+            (pane) => pane.getBoundingClientRect().right));
+          resolve(Math.abs(rect.right - rightmost));
+        });
+        observer.observe(element);
+        button.click();
+      });
+    }, panels);
+  }
+
+  const closedGap = await toggleAndMeasure();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  const openedGap = await toggleAndMeasure();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect([closedGap, openedGap]).toEqual([0, 0]);
+});
+
+for (const chrome of [
+  { os: "windows", platform: "Win32", inset: "padding-right", reserved: "144px" },
+  { os: "macos", platform: "MacIntel", inset: "padding-left", reserved: "78px" },
+]) {
+  test(`the ${chrome.os} title bar reserves native controls and shows the selected workspace`, async ({ page }) => {
+    await page.addInitScript((platform) => {
+      Object.defineProperty(navigator, "platform", { value: platform, configurable: true });
+      Object.defineProperty(window, "__TAURI__", {
+        value: {
+          window: {
+            getCurrentWindow: () => ({
+              async setTitle(title: string) { document.documentElement.dataset.nativeTitle = title; },
+            }),
+          },
+        },
+      });
+    }, chrome.platform);
+    await page.reload();
+    const app = page.locator(".app");
+    const bar = page.locator(".app-chrome");
+    await expect(app).toHaveAttribute("data-native-chrome", chrome.os);
+    await expect(bar).toHaveCSS("height", "32px");
+    await expect(bar).toHaveCSS(chrome.inset, chrome.reserved);
+    await expect(bar.locator("> :first-child")).toHaveText("unimux");
+    await expect(bar.getByRole("button", { name: "Hide sidebar" })).toHaveCount(1);
+
+    await page.getByRole("button", { name: "Experiments", exact: true }).click();
+    await expect(bar.getByRole("heading")).toHaveText("Experiments");
+    await expect(page.locator("html")).toHaveAttribute("data-native-title", "Experiments");
+    await expect(page).toHaveTitle("Experiments");
+    await bar.getByRole("button", { name: "Hide sidebar" }).click();
+    await expect(page.getByRole("complementary", { name: "Workspace sidebar" })).toBeHidden();
+  });
+}
+
+test("tabs switch independently and a workspace restores its layout", async ({ page }) => {
+  await expect(view(page, "Layout")).toBeVisible();
+  await tab(page, "Notes").click();
+  await expect(view(page, "Notes")).toBeVisible();
+  await expect(view(page, "Layout")).toBeHidden();
+  await expect(view(page, "Scratchpad")).toBeVisible();
+  await page.getByRole("button", { name: "Experiments", exact: true }).click();
+  await expect(page.locator(panels)).toHaveCount(1);
+  await tab(page, "New tab").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Split down", exact: true }).click();
+  await expect(page.locator(panels)).toHaveCount(2);
+  await page.getByRole("button", { name: "unimux", exact: true }).click();
+  await expect(page.locator(panels)).toHaveCount(3);
+  await expect(view(page, "Notes")).toBeVisible();
+  await page.getByRole("button", { name: "Experiments", exact: true }).click();
+  await expect(page.locator(panels)).toHaveCount(2);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Experiments", exact: true })).toBeVisible();
+  await expect(page.locator(panels)).toHaveCount(2);
+});
+
+test("the tab overflow menu uses the workspace theme and aligns its close buttons", async ({ page }) => {
+  await page.setViewportSize({ width: 650, height: 650 });
+  const group = pane(page, "Scratchpad");
+  const addTab = group.getByRole("button", { name: /^New tab in / });
+  for (let index = 0; index < 8; index++) await addTab.click();
+
+  await group.locator(".dv-tabs-overflow-dropdown-default").click();
+  const overflow = page.locator(".dv-tabs-overflow-container");
+  await expect(overflow).toHaveCSS("background-color", "rgb(35, 35, 35)");
+  const closeButtons = overflow.getByRole("button", { name: /^Close / });
+  await expect(closeButtons.nth(1)).toBeVisible();
+
+  const gaps = await closeButtons.evaluateAll((buttons) => buttons.map((button) => {
+    const row = button.closest(".dv-tab");
+    if (!row) throw new Error("Missing overflow row");
+    return row.getBoundingClientRect().right - button.getBoundingClientRect().right;
+  }));
+  for (const gap of gaps) {
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThanOrEqual(5);
+  }
+
+  const row = overflow.locator(".dv-tab").filter({ hasNotText: "Scratchpad" }).first();
+  const title = await row.locator(titles).innerText();
+  await expect(group.getByText(title, { exact: true })).toHaveCount(1);
+  await row.getByRole("button", { name: `Close ${title}` }).click();
+  await expect(group.getByText(title, { exact: true })).toHaveCount(0);
+});
+
+test("a tab reorders, splits into its own pane, and stacks again", async ({ page }) => {
+  await dragTo(tab(page, "Notes"), tab(page, "Layout"), .15, .5);
+  await expect(pane(page, "Layout").locator(titles)).toHaveText(["Notes", "Layout"]);
+
+  await dragTo(tab(page, "Notes"), pane(page, "Scratchpad").locator(".dv-content-container"), .95, .5);
+  await expect(page.locator(panels)).toHaveCount(4);
+  await expect(pane(page, "Notes").locator(titles)).toHaveText(["Notes"]);
+  await expect(pane(page, "Notes")).toHaveClass(/dv-active-group/);
+  const moved = await pane(page, "Notes").boundingBox();
+  const neighbor = await pane(page, "Scratchpad").boundingBox();
+  expect(moved!.x).toBeGreaterThan(neighbor!.x);
+
+  await dragTo(tab(page, "Notes"), pane(page, "Layout").locator(groupHandle), .7, .5);
+  await expect(page.locator(panels)).toHaveCount(3);
+  await expect(pane(page, "Layout").locator(titles)).toHaveText(["Layout", "Notes"]);
+  await expect(view(page, "Notes")).toBeVisible();
+});
+
+test("the split preview outlines and fills the half of the pane that will receive the tab", async ({ page }) => {
+  const from = await tab(page, "Notes").boundingBox();
+  const target = await pane(page, "Scratchpad").locator(".dv-content-container").boundingBox();
+  if (!from || !target) throw new Error("Missing drag source or target");
+  const start = { x: from.x + from.width / 3, y: from.y + from.height / 2 };
+  const end = { x: target.x + target.width * .94, y: target.y + target.height / 2 };
+
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(start.x + 12, start.y, { steps: 3 });
+    await page.mouse.move(end.x - 3, end.y, { steps: 8 });
+    await page.mouse.move(end.x, end.y);
+    const preview = page.locator(".dv-drop-target-selection:visible, .dv-drop-target-anchor:visible").last();
+    await expect(preview).toHaveCSS("border-top-color", "rgb(87, 159, 255)");
+    await expect(preview).toHaveCSS("border-top-width", "2px");
+    await expect(preview).toHaveCSS("background-color", "rgba(128, 182, 255, 0.28)");
+    await expect.poll(async () => Math.round((await preview.boundingBox())?.width ?? 0))
+      .toBe(Math.round(target.width / 2));
+  } finally {
+    await page.mouse.up();
+  }
+});
+
+test("a whole pane moves and merges while keeping its tab order", async ({ page }) => {
+  await dragTo(pane(page, "Layout").locator(groupHandle), pane(page, "Scratchpad").locator(".dv-content-container"), .55, .9);
+  await expect(page.locator(panels)).toHaveCount(3);
+  await expect(pane(page, "Layout").locator(titles)).toHaveText(["Layout", "Notes"]);
+  const moved = await pane(page, "Layout").boundingBox();
+  const neighbor = await pane(page, "Scratchpad").boundingBox();
+  expect(moved!.y).toBeGreaterThan(neighbor!.y);
+
+  await dragTo(pane(page, "Layout").locator(groupHandle), pane(page, "Preview").locator(".dv-content-container"), .5, .5);
+  await expect(page.locator(panels)).toHaveCount(2);
+  await expect(pane(page, "Preview").locator(titles)).toHaveText(["Preview", "Layout", "Notes"]);
+  await expect(pane(page, "Preview")).toHaveClass(/dv-active-group/);
+  await expect(view(page, "Layout")).toBeVisible();
+});
+
+test("dropping outside the active workspace leaves the layout in place", async ({ page }) => {
+  await dragTo(tab(page, "Notes"), page.getByRole("complementary", { name: "Workspace sidebar" }), .5, .6);
+  await expect(page.locator(panels)).toHaveCount(3);
+  await expect(pane(page, "Layout").locator(titles)).toHaveText(["Layout", "Notes"]);
+});
+
+test("resizing and keyboard focus follow the split layout", async ({ page }) => {
+  const sash = page.locator(".dv-horizontal > .dv-sash-container > .dv-sash.dv-enabled").first();
+  const divider = await sash.boundingBox();
+  const before = await pane(page, "Layout").boundingBox();
+  if (!divider || !before) throw new Error("Missing seeded layout");
+  const handle = { x: divider.x + divider.width / 2, y: divider.y + divider.height / 4 };
+  await page.mouse.move(handle.x, handle.y);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + 100, handle.y, { steps: 10 });
+  await page.mouse.up();
+  await expect.poll(async () => (await pane(page, "Layout").boundingBox())?.width).toBeGreaterThan(before.width + 60);
+
+  await tab(page, "Layout").click();
+  await page.keyboard.press("Alt+BracketRight");
+  await expect(view(page, "Notes")).toBeVisible();
+  await page.keyboard.press("Alt+ArrowRight");
+  await expect(pane(page, "Notes")).not.toHaveClass(/dv-active-group/);
+  await page.keyboard.press("Alt+ArrowLeft");
+  await expect(pane(page, "Notes")).toHaveClass(/dv-active-group/);
+  await page.reload();
+  await expect.poll(async () => (await pane(page, "Notes").boundingBox())?.width).toBeGreaterThan(before.width + 60);
+});
+
+test("creates and renames a workspace and can rebuild an empty layout", async ({ page }) => {
+  await page.evaluate(() => Object.defineProperty(Crypto.prototype, "randomUUID", { value: undefined, configurable: true }));
+  await page.getByRole("button", { name: "New workspace" }).click();
+  await page.getByRole("textbox", { name: "Workspace name" }).fill("Design");
+  await page.getByRole("button", { name: "Create workspace" }).click();
+  await expect(page.getByRole("heading", { name: "Design" })).toBeVisible();
+  await page.getByRole("button", { name: "Rename workspace Design", exact: true }).click();
+  await page.getByRole("textbox", { name: "Workspace name" }).fill("UI Design");
+  await page.getByRole("button", { name: "Save name" }).click();
+  await expect(page.getByRole("button", { name: "UI Design", exact: true })).toHaveAttribute("aria-current", "page");
+  await page.getByRole("button", { name: "Close New tab", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Empty workspace" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Empty workspace" })).toBeVisible();
+  await page.getByRole("button", { name: "Add a pane", exact: true }).click();
+  await expect(page.locator(panels)).toHaveCount(1);
+  await expect(view(page, "Tab 1")).toBeVisible();
+});

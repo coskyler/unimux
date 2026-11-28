@@ -1,6 +1,10 @@
 node_modules/
 dist/
 *.tsbuildinfo
+packages/ui/playwright-report/
+packages/ui/test-results/
+packages/ui/src-tauri/gen/
+packages/ui/src-tauri/target/
 
 # Local daemon state, if UNIMUX_DATA_DIR points into this checkout.
 discovery.json

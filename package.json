@@ -6,6 +6,8 @@
   "scripts": {
     "build": "tsc --build",
     "start": "node packages/daemon/dist/src/main.js",
+    "ui": "pnpm --filter @unimux/ui dev",
+    "ui:desktop": "pnpm --filter @unimux/ui tauri dev",
     "claude:login": "node packages/daemon/dist/src/providers/claude/login.js",
     "bench": "node packages/daemon/dist/test/benchmark.js",
     "smoke": "node packages/daemon/dist/test/smoke.js",

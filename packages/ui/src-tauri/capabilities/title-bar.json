@@ -1,0 +1,9 @@
+{
+  "identifier": "title-bar",
+  "windows": ["main"],
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-set-title"
+  ]
+}
