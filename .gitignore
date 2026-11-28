@@ -1,3 +1,9 @@
 node_modules/
 dist/
 *.tsbuildinfo
+
+# Local daemon state, if UNIMUX_DATA_DIR points into this checkout.
+discovery.json
+discovery.json.*.tmp
+daemon.lock
+sessions.sqlite*
