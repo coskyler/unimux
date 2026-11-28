@@ -9,6 +9,9 @@ import { startDaemon } from "../src/daemon.js";
 import { claudeProvider } from "../src/providers/claude/adapter.js";
 import { connect } from "./client.js";
 
+const longCommand = "echo " + "x".repeat(4400) + " full-command-tail";
+const oversizedCommand = "echo " + "x".repeat(32 * 1024);
+
 function claudeFixture(observed: Options[]) {
   return ({ prompt, options }: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => {
     observed.push(options);
@@ -27,7 +30,7 @@ function claudeFixture(observed: Options[]) {
             yield stream({ type: "message_start", message: { id: "message" } });
             yield stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Running" } });
             await wait.promise;
-          } else if (text === "ask" || text === "tool") {
+          } else if (text === "ask" || text === "tool" || text === "approve long" || text === "oversized") {
             assert.ok(options.canUseTool);
             assert.ok(options.abortController);
             const params = { signal: options.abortController.signal, toolUseID: "tool", requestId: "fixture" };
@@ -39,8 +42,15 @@ function claudeFixture(observed: Options[]) {
               const answers = response.updatedInput?.answers as Record<string, string>;
               reply = answers["Which color?"] ?? "";
             } else {
-              const response = await options.canUseTool("Bash", { command: "echo fixture" }, params);
-              assert.ok(response?.behavior === "deny");
+              const command = text === "approve long" ? longCommand :
+                text === "oversized" ? oversizedCommand : "echo fixture";
+              const response = await options.canUseTool("Bash", { command }, params);
+              if (text === "approve long") {
+                assert.ok(response?.behavior === "allow");
+                assert.deepEqual(response.updatedInput, { command });
+              } else {
+                assert.ok(response?.behavior === "deny");
+              }
               reply = response.behavior;
             }
           } else {
@@ -104,6 +114,21 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
   await client.rpc("session.respond", { sessionId, requestId: approval.request.id, response: { choice: "deny" } });
   await settled(tool.turnId);
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "deny"));
+
+  const long = await send("approve long");
+  const longApproval = await client.event((event) => event.type === "request.opened" && event.request.turnId === long.turnId);
+  assert.ok(longApproval.type === "request.opened" && longApproval.request.kind === "approval");
+  assert.deepEqual(JSON.parse(longApproval.request.detail ?? ""), { command: longCommand });
+  await client.rpc("session.respond", { sessionId, requestId: longApproval.request.id, response: { choice: "allow" } });
+  const approved = await settled(long.turnId);
+  assert.ok(approved.type === "session.status" && approved.outcome === "completed");
+
+  const oversized = await send("oversized");
+  const denied = await settled(oversized.turnId);
+  assert.ok(denied.type === "session.status" && denied.outcome === "completed");
+  assert.ok(!client.events.some((event) => event.type === "request.opened" && event.request.turnId === oversized.turnId));
+  assert.ok(client.events.some((event) => event.type === "message.assistant" && event.turnId === oversized.turnId &&
+    event.text === "deny"));
 
   const hold = await send("hold");
   await client.event((event) => event.type === "message.delta" && event.turnId === hold.turnId);

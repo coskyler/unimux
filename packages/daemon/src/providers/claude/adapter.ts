@@ -211,8 +211,10 @@ class ClaudeSession implements ProviderSession {
         return { behavior: "allow", updatedInput: { ...input, answers } };
       }
     } else {
+      // Approval requires the original input. As in Paseo, tool timeline previews
+      // are separate from permission requests. The daemon cancels oversized requests.
       const response = await active.context.request({
-        kind: "approval", title: `Allow ${name}?`, detail: preview(input), choices: APPROVALS,
+        kind: "approval", title: `Allow ${name}?`, detail: JSON.stringify(input), choices: APPROVALS,
       }, options.signal);
       if ("choice" in response && response.choice === "allow") return { behavior: "allow", updatedInput: input };
     }
