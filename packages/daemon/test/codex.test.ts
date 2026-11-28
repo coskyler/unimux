@@ -124,6 +124,44 @@ test("Codex approvals are scoped to the native turn and describe the precise ope
   }
 });
 
+test("Codex Stop waits for owned terminal cleanup and preserves previous commands", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-stop-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])],
+    { interruptTimeoutMs: 1000 });
+  t.after(async () => {
+    await daemon.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { cwd: dataDir, provider: "codex" });
+  await client.rpc("session.subscribe", { sessionId });
+  const send = (text: string, clientMessageId = text) =>
+    client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId, text });
+  const settled = (turnId: string) => client.event((event) =>
+    event.type === "session.status" && event.turnId === turnId && !!event.outcome);
+
+  await settled((await send("previous command")).turnId);
+  const stopped = await send("interrupt commands");
+  await client.event((event) => event.type === "tool.updated" && event.turnId === stopped.turnId && event.itemId === "listed");
+  assert.deepEqual(await client.rpc("session.interrupt", { sessionId, turnId: stopped.turnId }), { accepted: true });
+  await assert.rejects(send("inspect commands", "before cleanup"), /must be idle/);
+  const terminal = await settled(stopped.turnId);
+  assert.ok(terminal.type === "session.status" && terminal.outcome === "interrupted");
+  const inspection = await send("inspect commands");
+  const reply = await client.event((event) => event.type === "message.assistant" && event.turnId === inspection.turnId);
+  assert.ok(reply.type === "message.assistant" && reply.text === "previous-process");
+  await settled(inspection.turnId);
+
+  const failure = await send("interrupt cleanup failure");
+  await client.event((event) => event.type === "tool.updated" && event.turnId === failure.turnId && event.itemId === "listed");
+  await client.rpc("session.interrupt", { sessionId, turnId: failure.turnId });
+  const retired = await settled(failure.turnId);
+  assert.ok(retired.type === "session.status" && retired.outcome === "interrupted");
+  const resumed = await send("after failed cleanup");
+  const answer = await client.event((event) => event.type === "message.assistant" && event.turnId === resumed.turnId);
+  assert.ok(answer.type === "message.assistant" && answer.text === "resumed");
+});
+
 test("Codex refuses idle release for a child terminal or an active goal", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-idle-"));
   const runtime = await codexProvider(process.execPath, [fixture]).open({ cwd: dataDir });

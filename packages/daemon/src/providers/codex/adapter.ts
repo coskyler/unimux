@@ -16,6 +16,7 @@ const MAX_APPROVAL_DETAIL_BYTES = 16 * 1024;
 const MAX_APPROVAL_ITEMS = 64;
 const MAX_EARLY_NOTIFICATIONS = 2048;
 const MAX_EARLY_NOTIFICATION_CHARS = 8 * 1024 * 1024;
+const MAX_TERMINAL_PAGES = 16;
 const APPROVALS = [
   { id: "accept", label: "Approve" },
   { id: "acceptForSession", label: "Approve for this session" },
@@ -29,12 +30,14 @@ interface ActiveTurn {
   started?: Promise<string>;
   remoteId?: string;
   terminal?: true;
+  interruption?: Promise<void>;
   messages: Set<string>;
   requests: Map<string | number, AbortController>;
   resolvedRequests: Set<string | number>;
   early: { method: string; params: Record<string, unknown> }[];
   earlyChars: number;
   approvalItems: Map<string, ApprovalItem>;
+  commands: Map<string, string | undefined>;
 }
 
 type ApprovalItem =
@@ -131,7 +134,7 @@ class CodexSession implements ProviderSession {
   async run(text: string, context: ProviderTurn): Promise<{ outcome: TurnOutcome; error?: string }> {
     const active: ActiveTurn = {
       context, completed: Promise.withResolvers(), messages: new Set(), requests: new Map(), resolvedRequests: new Set(),
-      approvalItems: new Map(), early: [], earlyChars: 0,
+      approvalItems: new Map(), commands: new Map(), early: [], earlyChars: 0,
     };
     this.active = active;
     const params: TurnStartParams = { threadId: this.threadId, input: [{ type: "text", text, text_elements: [] }] };
@@ -147,7 +150,10 @@ class CodexSession implements ProviderSession {
     active.started = started;
     try {
       await started;
-      return await active.completed.promise;
+      const result = await active.completed.promise;
+      // An interrupted turn event settles model work, but owned terminals can still be alive.
+      await active.interruption;
+      return result;
     } finally {
       this.active = undefined;
       for (const controller of active.requests.values()) controller.abort();
@@ -157,10 +163,54 @@ class CodexSession implements ProviderSession {
   async interrupt(): Promise<void> {
     const active = this.active;
     if (!active) return;
-    const turnId = active.remoteId ?? await active.started;
+    await (active.interruption ??= this.interruptTurn(active));
+  }
+
+  private async interruptTurn(active: ActiveTurn): Promise<void> {
+    const turnId = await active.started;
     if (!turnId || this.active !== active) return;
     const params: TurnInterruptParams = { threadId: this.threadId, turnId };
     await this.rpc.request("turn/interrupt", params);
+    await active.completed.promise;
+    if (!this.closed && active.commands.size) await this.stopTurnCommands(active);
+  }
+
+  private async stopTurnCommands(active: ActiveTurn): Promise<void> {
+    // Like Paseo, keep ownership by item and terminate individual processes.
+    // Older servers may omit processId from the item while listing it in the inventory.
+    const processes = new Set<string>();
+    const unresolved = new Set<string>();
+    for (const [itemId, processId] of active.commands) {
+      if (processId) processes.add(processId);
+      else unresolved.add(itemId);
+    }
+    if (unresolved.size) {
+      let cursor: string | null = null;
+      for (let page = 0; page < MAX_TERMINAL_PAGES; page++) {
+        const result = record(await this.rpc.request("thread/backgroundTerminals/list", {
+          threadId: this.threadId, cursor, limit: 64,
+        }));
+        if (!result || !Array.isArray(result.data) ||
+          (result.nextCursor !== null && typeof result.nextCursor !== "string")) {
+          throw new Error("Codex did not return its background terminal inventory");
+        }
+        for (const entry of result.data) {
+          const terminal = record(entry);
+          if (typeof terminal?.itemId !== "string" || !unresolved.has(terminal.itemId)) continue;
+          if (typeof terminal.processId !== "string" || !terminal.processId) {
+            throw new Error("Codex did not identify an interrupted terminal");
+          }
+          processes.add(terminal.processId);
+        }
+        cursor = result.nextCursor;
+        if (cursor === null) break;
+      }
+      if (cursor !== null) throw new Error("Codex terminal inventory exceeded the cleanup limit");
+    }
+    await Promise.all([...processes].map(async (processId) => {
+      const result = record(await this.rpc.request("thread/backgroundTerminals/terminate", { threadId: this.threadId, processId }));
+      if (typeof result?.terminated !== "boolean") throw new Error("Codex did not confirm terminal cleanup");
+    }));
   }
 
   close(): Promise<void> {
@@ -235,6 +285,10 @@ class CodexSession implements ProviderSession {
     }
     const tool = typeof item.type === "string" && Object.hasOwn(toolNames, item.type) && toolNames[item.type];
     if (!tool) return;
+    if (item.type === "commandExecution") {
+      if (complete && (item.status === "completed" || item.status === "declined")) active.commands.delete(itemId);
+      else active.commands.set(itemId, nonempty(item.processId) ?? active.commands.get(itemId));
+    }
     if (complete) active.approvalItems.delete(itemId);
     else this.rememberApprovalItem(active, itemId, item);
     const status = !complete ? "running" : item.status === "failed" || item.status === "declined" ||

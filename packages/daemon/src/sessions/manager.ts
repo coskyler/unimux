@@ -365,6 +365,7 @@ export class SessionManager {
         result = await Promise.race([run, turn.forcedResult.promise]);
       }
     } catch (error) {
+      if (turn.cancelled && turn.runtime) this.retireInterruptedRuntime(session, turn, turn.runtime);
       if (!turn.retirement && !session.runtimeRetirementFailed && session.runtime) {
         await this.releaseRuntime(session, session.runtime).catch(() => {});
       }

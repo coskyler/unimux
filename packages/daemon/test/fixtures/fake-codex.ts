@@ -16,6 +16,9 @@ let stallInterrupt = false;
 let sendDiffs = true;
 let background = false;
 let activeGoal = false;
+let interruptCommands = false;
+let terminalCleanupFails = false;
+const commands = new Map<string, string>();
 
 const send = (value: unknown) => process.stdout.write(JSON.stringify(value) + "\n");
 const reply = (id: number | undefined, result: unknown) => send({ id, result });
@@ -40,7 +43,21 @@ lines.on("line", (line) => {
   if (method === "thread/loaded/list") reply(id, { data: background ? [threadId, "child"] : [threadId], nextCursor: null });
   if (method === "thread/read") reply(id, { thread: { status: { type: "idle" } } });
   if (method === "thread/backgroundTerminals/list") {
-    reply(id, { data: background && params?.threadId === "child" ? [{ processId: "task" }] : [], nextCursor: null });
+    if (params?.limit === 64) {
+      const entries = [...commands].map(([itemId, processId]) => ({ itemId, processId }));
+      reply(id, params.cursor === "later" ? { data: entries.slice(1), nextCursor: null } :
+        { data: entries.slice(0, 1), nextCursor: entries.length > 1 ? "later" : null });
+    } else {
+      reply(id, { data: background && params?.threadId === "child" ? [{ processId: "task" }] : [], nextCursor: null });
+    }
+  }
+  if (method === "thread/backgroundTerminals/terminate") {
+    if (terminalCleanupFails) {
+      send({ id, error: { code: -32000, message: "fixture cleanup failure" } });
+    } else {
+      const entry = [...commands].find(([, processId]) => processId === params?.processId);
+      setTimeout(() => reply(id, { terminated: !!entry && commands.delete(entry[0]) }), 80);
+    }
   }
   if (method === "thread/goal/get") reply(id, { goal: activeGoal ? { status: "active" } : null });
   if (method === "thread/resume") {
@@ -62,6 +79,8 @@ lines.on("line", (line) => {
     notify("turn/started", { turn: { id: turnId, status: "inProgress" } });
     if (text !== "approve") reply(id, { turn: { id: turnId, status: "inProgress" } });
     stallInterrupt = text === "stalled interrupt";
+    interruptCommands = text === "interrupt commands" || text === "interrupt cleanup failure";
+    terminalCleanupFails = text === "interrupt cleanup failure";
     switch (text) {
       case "approve":
         notify("item/started", { item: { id: "tool", type: "commandExecution", command: "echo ready", cwd: process.cwd() } });
@@ -124,13 +143,37 @@ lines.on("line", (line) => {
         notify("item/agentMessage/delta", { itemId: "waiting", delta: "provider started" });
         break;
       case "interrupt": break;
+      case "previous command":
+        commands.set("previous", "previous-process");
+        finish("previous");
+        break;
+      case "interrupt commands":
+      case "interrupt cleanup failure":
+        commands.set("known", "known-process");
+        commands.set("listed", "listed-process");
+        notify("item/started", {
+          item: { id: "known", type: "commandExecution", processId: "known-process", status: "inProgress" },
+        });
+        notify("item/started", { item: { id: "listed", type: "commandExecution", status: "inProgress" } });
+        break;
+      case "inspect commands":
+        finish([...commands.values()].join(","));
+        break;
       case "early unrelated": break;
       default: finish(resumed ? "resumed" : "new");
     }
   }
   if (method === "turn/interrupt") {
-    reply(id, {});
-    if (!stallInterrupt) notify("turn/completed", { turn: { id: turnId, status: "interrupted" } });
+    if (interruptCommands) {
+      for (const interrupted of ["known", "listed"]) {
+        notify("item/completed", { item: { id: interrupted, type: "commandExecution", status: "failed" } });
+      }
+      notify("turn/completed", { turn: { id: turnId, status: "interrupted" } });
+      reply(id, {});
+    } else {
+      reply(id, {});
+      if (!stallInterrupt) notify("turn/completed", { turn: { id: turnId, status: "interrupted" } });
+    }
   }
   if (!method && String(id) === "approve") {
     notify("item/completed", { item: { id: "tool", type: "commandExecution", exitCode: 0 } });
