@@ -32,6 +32,28 @@ export function App() {
   const active = workspaces.find(({ id }) => id === activeId)!;
 
   useEffect(() => {
+    if (!nativeWindow) return;
+
+    function suppressContextMenu(event: MouseEvent) {
+      event.preventDefault();
+    }
+    function suppressReload(event: KeyboardEvent) {
+      const reloadModifier = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      if (!event.altKey && (event.key === "F5" || (reloadModifier && event.key.toLowerCase() === "r"))) {
+        event.preventDefault();
+      }
+    }
+
+    // Handle the default after Dockview has had a chance to open its tab menu.
+    window.addEventListener("contextmenu", suppressContextMenu);
+    window.addEventListener("keydown", suppressReload, true);
+    return () => {
+      window.removeEventListener("contextmenu", suppressContextMenu);
+      window.removeEventListener("keydown", suppressReload, true);
+    };
+  }, []);
+
+  useEffect(() => {
     document.title = active.name;
     void nativeWindow?.setTitle(active.name).catch((error: unknown) => {
       console.warn("Could not update the window title", error);

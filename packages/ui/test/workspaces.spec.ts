@@ -22,6 +22,22 @@ async function dragTo(source: Locator, target: Locator, x: number, y: number) {
   await source.dragTo(target, { targetPosition: { x: bounds.width * x, y: bounds.height * y } });
 }
 
+async function useNativeWindow(page: Page, platform: string) {
+  await page.addInitScript((platform) => {
+    Object.defineProperty(navigator, "platform", { value: platform, configurable: true });
+    Object.defineProperty(window, "__TAURI__", {
+      value: {
+        window: {
+          getCurrentWindow: () => ({
+            async setTitle(title: string) { document.documentElement.dataset.nativeTitle = title; },
+          }),
+        },
+      },
+    });
+  }, platform);
+  await page.reload();
+}
+
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(panels)).toHaveCount(3);
@@ -88,19 +104,7 @@ for (const chrome of [
   { os: "macos", platform: "MacIntel", inset: "padding-left", reserved: "78px" },
 ]) {
   test(`the ${chrome.os} title bar reserves native controls and shows the selected workspace`, async ({ page }) => {
-    await page.addInitScript((platform) => {
-      Object.defineProperty(navigator, "platform", { value: platform, configurable: true });
-      Object.defineProperty(window, "__TAURI__", {
-        value: {
-          window: {
-            getCurrentWindow: () => ({
-              async setTitle(title: string) { document.documentElement.dataset.nativeTitle = title; },
-            }),
-          },
-        },
-      });
-    }, chrome.platform);
-    await page.reload();
+    await useNativeWindow(page, chrome.platform);
     const app = page.locator(".app");
     const bar = page.locator(".app-chrome");
     await expect(app).toHaveAttribute("data-native-chrome", chrome.os);
@@ -115,6 +119,31 @@ for (const chrome of [
     await expect(page).toHaveTitle("Experiments");
     await bar.getByRole("button", { name: "Hide sidebar" }).click();
     await expect(page.getByRole("complementary", { name: "Workspace sidebar" })).toBeHidden();
+  });
+
+  test(`the ${chrome.os} app suppresses browser menus and reload shortcuts`, async ({ page }) => {
+    const board = page.getByRole("main", { name: "Workspace layout" });
+    const canceledEvents = () => board.evaluate((element, isMac) => {
+      const modifier = isMac ? { metaKey: true } : { ctrlKey: true };
+      const keydown = (options: KeyboardEventInit) => new KeyboardEvent("keydown", {
+        bubbles: true, cancelable: true, ...options,
+      });
+      return [
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+        keydown({ ...modifier, key: "r" }),
+        keydown({ ...modifier, key: "R", shiftKey: true }),
+        keydown({ key: "F5" }),
+        keydown({ ...modifier, key: "c" }),
+      ].map((event) => !element.dispatchEvent(event));
+    }, chrome.os === "macos");
+
+    expect(await canceledEvents()).toEqual([false, false, false, false, false]);
+    await useNativeWindow(page, chrome.platform);
+    await expect(page.locator(".app")).toHaveAttribute("data-native-chrome", chrome.os);
+    expect(await canceledEvents()).toEqual([true, true, true, true, false]);
+
+    await tab(page, "Layout").click({ button: "right" });
+    await expect(page.getByRole("menuitem", { name: "Split right" })).toBeVisible();
   });
 }
 
