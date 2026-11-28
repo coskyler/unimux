@@ -12,7 +12,9 @@ import { connect } from "./client.js";
 test("Codex runs through WebSocket and stdio, handles requests, and recovers its native thread", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-"));
   const fixture = fileURLToPath(new URL("./fixtures/fake-codex.js", import.meta.url));
-  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
+  const daemon = await startDaemon(
+    { dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])], { interruptTimeoutMs: 100 },
+  );
   t.after(async () => {
     await daemon.close();
     await rm(dataDir, { recursive: true, force: true });
@@ -43,6 +45,16 @@ test("Codex runs through WebSocket and stdio, handles requests, and recovers its
   await client.rpc("session.interrupt", { sessionId, turnId: interrupted.turnId });
   const stopped = await settled(interrupted.turnId);
   assert.equal(stopped.type === "session.status" && stopped.outcome, "interrupted");
+
+  const stalled = await send("stalled interrupt");
+  await client.event((event) => event.type === "message.delta" && event.turnId === stalled.turnId);
+  assert.deepEqual(await client.rpc("session.interrupt", { sessionId, turnId: stalled.turnId }), { accepted: true });
+  const retired = await settled(stalled.turnId);
+  assert.equal(retired.type === "session.status" && retired.outcome, "interrupted");
+  const afterStop = await send("after stop");
+  await settled(afterStop.turnId);
+  assert.ok(client.events.some((event) => event.type === "message.assistant" && event.turnId === afterStop.turnId &&
+    event.text === "resumed"));
 
   const crash = await send("crash");
   const failed = await settled(crash.turnId);

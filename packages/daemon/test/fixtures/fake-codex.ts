@@ -12,6 +12,7 @@ let turn = 0;
 let turnId = "";
 const threadId = "fixture-codex-thread";
 let resumed = false;
+let stallInterrupt = false;
 
 const send = (value: unknown) => process.stdout.write(JSON.stringify(value) + "\n");
 const reply = (id: number | undefined, result: unknown) => send({ id, result });
@@ -38,6 +39,7 @@ lines.on("line", (line) => {
     const input = params?.input as { text: string }[];
     notify("turn/started", { turn: { id: turnId, status: "inProgress" } });
     reply(id, { turn: { id: turnId, status: "inProgress" } });
+    stallInterrupt = input[0]?.text === "stalled interrupt";
     switch (input[0]?.text) {
       case "approve":
         notify("item/started", { item: { id: "tool", type: "commandExecution", command: "echo ready" } });
@@ -51,13 +53,16 @@ lines.on("line", (line) => {
         } });
         break;
       case "crash": process.exit(3);
+      case "stalled interrupt":
+        notify("item/agentMessage/delta", { itemId: "waiting", delta: "provider started" });
+        break;
       case "interrupt": break;
       default: finish(resumed ? "resumed" : "new");
     }
   }
   if (method === "turn/interrupt") {
     reply(id, {});
-    notify("turn/completed", { turn: { id: turnId, status: "interrupted" } });
+    if (!stallInterrupt) notify("turn/completed", { turn: { id: turnId, status: "interrupted" } });
   }
   if (!method && String(id) === "approve") {
     notify("item/completed", { item: { id: "tool", type: "commandExecution", exitCode: 0 } });

@@ -13,6 +13,14 @@ import type { SessionStore, StoredSession } from "./store.js";
 const MAX_TURN_TEXT_CHARS = 128 * 1024;
 const MAX_PENDING_REQUESTS = 16;
 const MAX_INTERACTION_BYTES = 32 * 1024;
+const DEFAULT_INTERRUPT_TIMEOUT_MS = 5000;
+const RUNTIME_CLOSE_TIMEOUT_MS = 4000;
+
+type TurnResult = { outcome: TurnOutcome; error?: string };
+
+export interface SessionTiming {
+  interruptTimeoutMs?: number;
+}
 
 interface PartialMessage {
   text: string;
@@ -27,12 +35,17 @@ interface ActiveTurn {
   textLength: number;
   pending: Map<string, { request: PendingRequest; resolve(response: InteractionResponse): void }>;
   done?: Promise<void>;
+  runtime?: ProviderSession;
+  interruptTimer?: NodeJS.Timeout;
+  forcedResult: PromiseWithResolvers<TurnResult>;
+  retirement?: Promise<TurnResult>;
 }
 
 interface ManagedSession extends StoredSession {
   runtime?: ProviderSession;
   opening?: Promise<ProviderSession>;
   closing?: Promise<void>;
+  runtimeRetirementFailed?: boolean;
   active?: ActiveTurn;
 }
 
@@ -41,7 +54,11 @@ export class SessionManager {
   private readonly listeners = new Set<(event: SessionEvent) => void>();
   private stopping = false;
 
-  constructor(private readonly registry: ProviderRegistry, private readonly store: SessionStore) {
+  constructor(
+    private readonly registry: ProviderRegistry,
+    private readonly store: SessionStore,
+    private readonly timing: SessionTiming = {},
+  ) {
     for (const session of store.unfinished()) {
       this.status(session, "idle", null, {
         outcome: "interrupted", error: "Daemon stopped during the turn",
@@ -106,13 +123,16 @@ export class SessionManager {
       return { turnId: receipt.turn_id };
     }
     if (this.stopping) throw new RpcError(rpcError.unavailable, "Daemon is stopping");
+    if (session.runtimeRetirementFailed) {
+      throw new RpcError(rpcError.unavailable, "Provider shutdown is unconfirmed. Close the session before retrying");
+    }
     if (session.active || session.closing || session.summary.status === "closed") {
       throw new RpcError(rpcError.conflict, "Session must be idle to accept a prompt");
     }
 
     const turn: ActiveTurn = {
       id: randomUUID(), cancelled: false, controller: new AbortController(),
-      partial: new Map(), textLength: 0, pending: new Map(),
+      partial: new Map(), textLength: 0, pending: new Map(), forcedResult: Promise.withResolvers(),
     };
     const status = this.event(session, { type: "session.status", status: "running", turnId: turn.id });
     const user = this.event(session, { type: "message.user", turnId: turn.id, text });
@@ -134,13 +154,13 @@ export class SessionManager {
     const turn = session.active;
     if (!turn || turn.id !== turnId || turn.cancelled) return { accepted: false };
     turn.cancelled = true;
-    const runtime = session.runtime;
+    const runtime = turn.runtime;
     if (runtime) {
-      void runtime.interrupt().catch(async () => {
-        if (session.active === turn && session.runtime === runtime) await runtime.close();
-      }).catch((error: unknown) => {
-        console.error("Unable to stop provider:", errorMessage(error));
-      });
+      // A control acknowledgement can precede a missing terminal event. Keep
+      // ownership until the turn settles or the exact runtime is retired.
+      const retire = () => { void this.retireInterruptedRuntime(session, turn, runtime); };
+      turn.interruptTimer = setTimeout(retire, this.timing.interruptTimeoutMs ?? DEFAULT_INTERRUPT_TIMEOUT_MS);
+      void runtime.interrupt().catch(retire);
     }
     turn.controller.abort();
     return { accepted: true };
@@ -201,17 +221,49 @@ export class SessionManager {
       turn.cancelled = true;
       turn.controller.abort();
     }
+    if (turn?.runtime) {
+      const result = await this.retireInterruptedRuntime(session, turn, turn.runtime);
+      await turn.done;
+      if (result?.outcome === "failed") throw new Error(result.error);
+      return;
+    }
+    let runtime: ProviderSession | undefined;
     try {
-      const runtime = session.runtime ?? await session.opening;
-      await runtime?.close();
-    } finally {
+      runtime = session.runtime ?? await session.opening;
+      if (runtime) await closeWithDeadline(runtime);
       session.runtime = undefined;
+      session.runtimeRetirementFailed = false;
+    } catch (error) {
+      if (runtime) session.runtimeRetirementFailed = true;
+      throw error;
+    } finally {
       await turn?.done;
     }
   }
 
+  private retireInterruptedRuntime(
+    session: ManagedSession, turn: ActiveTurn, runtime: ProviderSession,
+  ): Promise<TurnResult> | undefined {
+    if (session.active !== turn || session.runtime !== runtime) return undefined;
+    if (!turn.retirement) {
+      turn.retirement = closeWithDeadline(runtime).then<TurnResult, TurnResult>(
+        () => {
+          session.runtime = undefined;
+          session.runtimeRetirementFailed = false;
+          return { outcome: "interrupted" };
+        },
+        (error: unknown) => {
+          session.runtimeRetirementFailed = true;
+          return { outcome: "failed", error: `Unable to stop provider: ${errorMessage(error)}` };
+        },
+      );
+      void turn.retirement.then(turn.forcedResult.resolve);
+    }
+    return turn.retirement;
+  }
+
   private async run(session: ManagedSession, turn: ActiveTurn, text: string): Promise<void> {
-    let result: { outcome: TurnOutcome; error?: string };
+    let result: TurnResult;
     try {
       if (session.runtime?.closed) {
         await session.runtime.close();
@@ -237,7 +289,8 @@ export class SessionManager {
       if (turn.cancelled) {
         result = { outcome: "interrupted" };
       } else {
-        result = await session.runtime.run(text, {
+        turn.runtime = session.runtime;
+        const run = turn.runtime.run(text, {
           signal: turn.controller.signal,
           saveSessionId: (nativeId) => {
             if (session.active !== turn || session.nativeId === nativeId) return;
@@ -247,21 +300,30 @@ export class SessionManager {
           update: (update) => this.update(session, turn, update),
           request: (interaction, signal) => this.request(session, turn, interaction, signal),
         });
+        result = await Promise.race([run, turn.forcedResult.promise]);
       }
     } catch (error) {
-      const runtime = session.runtime;
-      session.runtime = undefined;
-      await runtime?.close().catch(() => {});
+      if (!turn.retirement && session.runtime) {
+        try {
+          await closeWithDeadline(session.runtime);
+          session.runtime = undefined;
+        } catch {
+          session.runtimeRetirementFailed = true;
+        }
+      }
       result = { outcome: "failed", error: errorMessage(error) };
     }
-    this.finish(session, turn, result);
+    // The provider may emit its terminal event during shutdown. The next turn
+    // must wait for retirement so it cannot reuse the process being stopped.
+    this.finish(session, turn, turn.retirement ? await turn.retirement : result);
   }
 
-  private finish(session: ManagedSession, turn: ActiveTurn, result: { outcome: TurnOutcome; error?: string }): void {
+  private finish(session: ManagedSession, turn: ActiveTurn, result: TurnResult): void {
+    clearTimeout(turn.interruptTimer);
     turn.controller.abort();
     for (const itemId of turn.partial.keys()) this.completeMessage(session, turn, itemId);
     session.active = undefined;
-    this.status(session, "idle", null, turn.cancelled ? { outcome: "interrupted" } : result, turn.id);
+    this.status(session, "idle", null, turn.cancelled && !turn.retirement ? { outcome: "interrupted" } : result, turn.id);
   }
 
   private update(session: ManagedSession, turn: ActiveTurn, update: ProviderUpdate): void {
@@ -341,6 +403,18 @@ export class SessionManager {
 
   private publish(event: SessionEvent): void {
     for (const listener of this.listeners) listener(event);
+  }
+}
+
+async function closeWithDeadline(runtime: ProviderSession): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Runtime did not confirm shutdown")), RUNTIME_CLOSE_TIMEOUT_MS);
+    });
+    await Promise.race([runtime.close(), deadline]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
