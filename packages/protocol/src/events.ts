@@ -45,22 +45,32 @@ export type ProviderUpdate =
 export type SessionEventBody =
   | { type: "session.status"; status: SessionStatus; turnId: string | null; outcome?: TurnOutcome; error?: string }
   | { type: "message.user"; turnId: string; text: string }
-  | { type: "message.assistant"; turnId: string; itemId: string; text: string }
+  | ({ type: "message.assistant" } & AssistantMessage)
   | { type: "turn.outputTruncated"; turnId: string; limitChars: number }
+  | { type: "turn.settlementPending"; turnId: string }
   | ({ turnId: string } & Exclude<ProviderUpdate, { type: "message.completed" }>)
   | { type: "request.opened"; request: PendingRequest }
   | { type: "request.closed"; requestId: string };
 
 export type SessionEvent = SessionEventBody & { sessionId: string; sequence: number; at: string };
 
+export interface AssistantMessage {
+  turnId: string;
+  itemId: string;
+  text: string;
+  startSequence: number;
+  startedAt: string;
+}
+
 export interface SessionSnapshot {
   session: SessionSummary;
   sequence: number;
   timeline: SessionEvent[];
   historyBefore: number | null;
-  partialMessages: { turnId: string; itemId: string; text: string }[];
+  partialMessages: AssistantMessage[];
   pendingRequests: PendingRequest[];
   outputTruncated?: true;
+  settlementPending?: true;
 }
 
 export interface ProviderStatus {

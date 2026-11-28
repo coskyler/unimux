@@ -1,6 +1,15 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SessionEvent, SessionSummary, ToolUpdate } from "@unimux/protocol";
 
+const BUSY_TIMEOUT_MS = 1000;
+
+export function isDatabaseBusy(error: unknown): boolean {
+  // SQLite extended result codes keep the primary code in the low byte.
+  if (!(error instanceof Error) || !("errcode" in error) || typeof error.errcode !== "number") return false;
+  const code = error.errcode & 0xff;
+  return code === 5 || code === 6;
+}
+
 interface SessionRow {
   id: string;
   provider: string;
@@ -41,7 +50,7 @@ export class SessionStore {
   private readonly db: DatabaseSync;
 
   constructor(path: string) {
-    this.db = new DatabaseSync(path, { timeout: 1000 });
+    this.db = new DatabaseSync(path, { timeout: BUSY_TIMEOUT_MS });
     try {
       const version = this.db.prepare("PRAGMA user_version").get()?.user_version;
       if (version !== 0 && version !== 1) throw new Error("Unsupported session database schema");
@@ -127,24 +136,31 @@ export class SessionStore {
     summary: SessionSummary,
     events: readonly SessionEvent[],
     sequence: number,
-    receipt?: { clientMessageId: string; turnId: string; promptHash: string },
+    options?: { receipt?: { clientMessageId: string; turnId: string; promptHash: string }; failIfBusy?: boolean },
   ): void {
-    this.db.exec("BEGIN");
+    const receipt = options?.receipt;
+    if (options?.failIfBusy) this.db.exec("PRAGMA busy_timeout = 0");
     try {
-      const append = this.db.prepare("INSERT INTO timeline VALUES (?, ?, ?)");
-      for (const event of events) append.run(summary.id, event.sequence, JSON.stringify(event));
-      this.db.prepare(`
-        UPDATE sessions SET status = ?, turn_id = ?, sequence = ?, updated_at = ? WHERE id = ?
-      `).run(summary.status, summary.turnId, sequence, summary.updatedAt, summary.id);
-      if (receipt) {
-        this.db.prepare("INSERT INTO receipts VALUES (?, ?, ?, ?)").run(
-          summary.id, receipt.clientMessageId, receipt.turnId, receipt.promptHash,
-        );
+      this.db.exec("BEGIN");
+      try {
+        const append = this.db.prepare("INSERT INTO timeline VALUES (?, ?, ?)");
+        for (const event of events) append.run(summary.id, event.sequence, JSON.stringify(event));
+        this.db.prepare(`
+          UPDATE sessions SET status = ?, turn_id = ?, sequence = ?, updated_at = ? WHERE id = ?
+        `).run(summary.status, summary.turnId, sequence, summary.updatedAt, summary.id);
+        if (receipt) {
+          this.db.prepare("INSERT INTO receipts VALUES (?, ?, ?, ?)").run(
+            summary.id, receipt.clientMessageId, receipt.turnId, receipt.promptHash,
+          );
+        }
+        this.db.exec("COMMIT");
+      } catch (error) {
+        // Some SQLite errors roll back the transaction themselves.
+        if (this.db.isTransaction) this.db.exec("ROLLBACK");
+        throw error;
       }
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
+    } finally {
+      if (options?.failIfBusy) this.db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
     }
   }
 
@@ -164,7 +180,12 @@ export class SessionStore {
         hasMore = true;
         break;
       }
-      timeline.push(JSON.parse(row.event) as SessionEvent);
+      const event = JSON.parse(row.event) as SessionEvent;
+      if (event.type === "message.assistant") {
+        event.startSequence ??= event.sequence;
+        event.startedAt ??= event.at;
+      }
+      timeline.push(event);
       bytes += size;
     }
     return {

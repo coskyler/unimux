@@ -1,14 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
-  rpcError, type Interaction, type InteractionResponse, type PendingRequest, type ProviderUpdate,
+  rpcError, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest, type ProviderUpdate,
   type SessionEvent, type SessionEventBody, type SessionSnapshot, type SessionSummary, type ToolUpdate, type TurnOutcome,
 } from "@unimux/protocol";
 import { errorMessage, RpcError } from "../errors.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { ProviderSession } from "../providers/types.js";
-import type { SessionStore, StoredSession } from "./store.js";
+import { isDatabaseBusy, type SessionStore, type StoredSession } from "./store.js";
 
 const MAX_TURN_TEXT_CHARS = 128 * 1024;
 const MAX_PENDING_REQUESTS = 16;
@@ -17,6 +18,7 @@ const DEFAULT_INTERRUPT_TIMEOUT_MS = 5000;
 const RUNTIME_CLOSE_TIMEOUT_MS = 4000;
 const DEFAULT_IDLE_TIMEOUT_MS = 5 * 60_000;
 const MAX_IDLE_SWEEP_INTERVAL_MS = 60_000;
+const SETTLEMENT_RETRY_MS = 5000;
 
 type TurnResult = { outcome: TurnOutcome; error?: string };
 
@@ -27,7 +29,8 @@ export interface SessionTiming {
 
 interface PartialMessage {
   text: string;
-  first: SessionEvent;
+  startSequence: number;
+  startedAt: string;
 }
 
 interface ActiveTurn {
@@ -44,6 +47,8 @@ interface ActiveTurn {
   interruptTimer?: NodeJS.Timeout;
   forcedResult: PromiseWithResolvers<TurnResult>;
   retirement?: Promise<TurnResult>;
+  settlement?: TurnResult;
+  settlementPending?: true;
 }
 
 interface ManagedSession extends StoredSession {
@@ -87,7 +92,7 @@ export class SessionManager {
   }
 
   list(): SessionSummary[] {
-    return this.store.list();
+    return this.store.list().map((summary) => this.sessions.get(summary.id)?.summary ?? summary);
   }
 
   async create(config: { provider: string; cwd: string; model?: string }): Promise<SessionSummary> {
@@ -116,10 +121,11 @@ export class SessionManager {
       session: session.summary,
       sequence: session.sequence,
       ...this.store.history(id),
-      partialMessages: active ? [...active.partial].map(([itemId, { text }]) =>
-        ({ turnId: active.id, itemId, text })) : [],
+      partialMessages: active ? [...active.partial].map(([itemId, partial]) =>
+        ({ turnId: active.id, itemId, ...partial })) : [],
       pendingRequests: active ? [...active.pending.values()].map(({ request }) => request) : [],
       ...(active?.outputTruncated ? { outputTruncated: true } : {}),
+      ...(active?.settlementPending ? { settlementPending: true } : {}),
     };
   }
 
@@ -152,14 +158,15 @@ export class SessionManager {
       forcedResult: Promise.withResolvers(),
     };
     const status = this.event(session, { type: "session.status", status: "running", turnId: turn.id });
-    const user = this.event(session, { type: "message.user", turnId: turn.id, text });
+    const user = this.event(session, { type: "message.user", turnId: turn.id, text }, status.sequence + 1);
     const summary = { ...session.summary, status: "running" as const, turnId: turn.id, updatedAt: user.at };
-    this.store.record(summary, [status, user], session.sequence, { clientMessageId, turnId: turn.id, promptHash });
+    this.store.record(summary, [status, user], user.sequence, {
+      receipt: { clientMessageId, turnId: turn.id, promptHash },
+    });
     session.summary = summary;
     session.idleSince = undefined;
     session.active = turn;
-    this.publish(status);
-    this.publish(user);
+    this.publish(session, status, user);
     turn.done = this.run(session, turn, text).catch((error: unknown) => {
       // A failed store write is unexpected and should be visible to the operator.
       console.error("Unable to settle turn:", errorMessage(error));
@@ -170,7 +177,7 @@ export class SessionManager {
   interrupt(id: string, turnId: string): { accepted: boolean } {
     const session = this.get(id);
     const turn = session.active;
-    if (!turn || turn.id !== turnId || turn.cancelled) return { accepted: false };
+    if (!turn || turn.id !== turnId || turn.cancelled || turn.settlement) return { accepted: false };
     turn.cancelled = true;
     const runtime = turn.runtime;
     if (runtime) {
@@ -281,13 +288,13 @@ export class SessionManager {
 
   private async closeRuntime(session: ManagedSession): Promise<void> {
     const turn = session.active;
-    if (turn) {
+    if (turn && !turn.settlement) {
       turn.cancelled = true;
       turn.controller.abort();
     }
-    if (turn?.runtime) {
+    if (turn?.runtime && !turn.settlement) {
       const result = await this.retireInterruptedRuntime(session, turn, turn.runtime);
-      await turn.done;
+      await this.awaitSettlement(session, turn);
       if (result?.outcome === "failed") throw new Error(result.error);
       return;
     }
@@ -298,14 +305,19 @@ export class SessionManager {
         if (runtime) await this.releaseRuntime(session, runtime);
       }
     } finally {
-      await turn?.done;
+      if (turn) await this.awaitSettlement(session, turn);
     }
+  }
+
+  private async awaitSettlement(session: ManagedSession, turn: ActiveTurn): Promise<void> {
+    await turn.done;
+    if (session.active === turn && turn.settlement) this.commitSettlement(session, turn, turn.settlement);
   }
 
   private retireInterruptedRuntime(
     session: ManagedSession, turn: ActiveTurn, runtime: ProviderSession,
   ): Promise<TurnResult> | undefined {
-    if (session.active !== turn || session.runtime !== runtime) return undefined;
+    if (session.active !== turn || turn.settlement || session.runtime !== runtime) return undefined;
     if (!turn.retirement) {
       turn.retirement = this.releaseRuntime(session, runtime).then<TurnResult, TurnResult>(
         () => ({ outcome: "interrupted" }),
@@ -321,11 +333,7 @@ export class SessionManager {
     try {
       if (session.releasing) await session.releasing;
       if (session.runtime?.closed) await this.releaseRuntime(session, session.runtime);
-      if (turn.cancelled) {
-        this.finish(session, turn, { outcome: "interrupted" });
-        return;
-      }
-      if (!session.runtime) {
+      if (!turn.cancelled && !session.runtime) {
         const provider = this.registry.get(session.summary.provider);
         session.opening = provider.open({
           cwd: session.summary.cwd,
@@ -341,7 +349,9 @@ export class SessionManager {
       if (turn.cancelled) {
         result = { outcome: "interrupted" };
       } else {
-        turn.runtime = session.runtime;
+        const runtime = session.runtime;
+        if (!runtime) throw new Error("Provider runtime is unavailable");
+        turn.runtime = runtime;
         const run = turn.runtime.run(text, {
           signal: turn.controller.signal,
           saveSessionId: (nativeId) => {
@@ -362,32 +372,61 @@ export class SessionManager {
     }
     // The provider may emit its terminal event during shutdown. The next turn
     // must wait for retirement so it cannot reuse the process being stopped.
-    this.finish(session, turn, turn.retirement ? await turn.retirement : result);
+    await this.finish(session, turn, turn.retirement ? await turn.retirement : result);
   }
 
-  private finish(session: ManagedSession, turn: ActiveTurn, result: TurnResult): void {
+  private async finish(session: ManagedSession, turn: ActiveTurn, result: TurnResult): Promise<void> {
     clearTimeout(turn.interruptTimer);
+    const terminal = turn.cancelled && !turn.retirement ? { outcome: "interrupted" as const } : result;
+    turn.settlement = terminal;
     turn.controller.abort();
-    for (const itemId of turn.partial.keys()) this.completeMessage(session, turn, itemId);
+    const deadline = performance.now() + SETTLEMENT_RETRY_MS;
+    let retryMs = 25;
+    for (;;) {
+      try {
+        this.commitSettlement(session, turn, terminal);
+        return;
+      } catch (error) {
+        if (!turn.settlementPending) {
+          turn.settlementPending = true;
+          this.publish(session, this.event(session, { type: "turn.settlementPending", turnId: turn.id }));
+        }
+        if (!isDatabaseBusy(error) || this.stopping || performance.now() >= deadline) throw error;
+        await delay(retryMs);
+        retryMs = Math.min(retryMs * 2, 400);
+      }
+    }
+  }
+
+  private commitSettlement(session: ManagedSession, turn: ActiveTurn, terminal: TurnResult): void {
+    let sequence = session.sequence;
+    const messages = Array.from(turn.partial, ([itemId, partial]) =>
+      this.assistantEvent(session, { turnId: turn.id, itemId, ...partial }, ++sequence));
+    const tools = terminal.outcome === "completed" ? [] :
+      this.terminalToolEvents(session, turn.id, turn.runningTools.values(), terminal.outcome, sequence);
+    sequence += tools.length;
+    const status = this.event(session, {
+      type: "session.status", status: "idle", turnId: turn.id, ...terminal,
+    }, sequence + 1);
+    const summary = { ...session.summary, status: "idle" as const, turnId: null, updatedAt: status.at };
+    // Commit final text, tool states and the terminal result before releasing turn ownership.
+    this.store.record(summary, [...messages.map(historyMessage), ...tools, status], status.sequence, { failIfBusy: true });
+    session.summary = summary;
     session.active = undefined;
     session.idleSince = performance.now();
-    const terminal = turn.cancelled && !turn.retirement ? { outcome: "interrupted" as const } : result;
-    // Like T3 Code, settle unfinished foreground tools with their interrupted
-    // or failed turn. Persist them atomically with the turn's terminal status.
-    const tools = terminal.outcome === "completed" ? [] :
-      this.terminalToolEvents(session, turn.id, turn.runningTools.values(), terminal.outcome);
-    this.status(session, "idle", null, terminal, turn.id, tools);
+    this.publish(session, ...messages, ...tools, status);
   }
 
   private terminalToolEvents(
     session: ManagedSession, turnId: string, tools: Iterable<ToolUpdate>, status: "failed" | "interrupted",
+    sequence = session.sequence,
   ): SessionEvent[] {
     return Array.from(tools, ({ itemId, name, detail }) =>
-      this.event(session, { type: "tool.updated", turnId, itemId, name, detail, status }));
+      this.event(session, { type: "tool.updated", turnId, itemId, name, detail, status }, ++sequence));
   }
 
   private update(session: ManagedSession, turn: ActiveTurn, update: ProviderUpdate): void {
-    if (session.active !== turn) return;
+    if (session.active !== turn || turn.settlement) return;
     if (update.type === "message.completed") {
       this.completeMessage(session, turn, update.itemId);
       return;
@@ -397,10 +436,10 @@ export class SessionManager {
       return;
     }
     const event = this.event(session, { ...update, turnId: turn.id });
-    this.store.record(session.summary, [event], session.sequence);
+    this.store.record(session.summary, [event], event.sequence);
     if (update.status === "running") turn.runningTools.set(update.itemId, update);
     else turn.runningTools.delete(update.itemId);
-    this.publish(event);
+    this.publish(session, event);
   }
 
   private appendText(
@@ -416,31 +455,34 @@ export class SessionManager {
       const event = this.event(session, { ...update, delta, turnId: turn.id });
       const partial = turn.partial.get(update.itemId);
       if (partial) partial.text += delta;
-      else turn.partial.set(update.itemId, { text: delta, first: event });
-      this.publish(event);
+      else turn.partial.set(update.itemId, { text: delta, startSequence: event.sequence, startedAt: event.at });
+      this.publish(session, event);
     }
     if (truncated) {
-      turn.outputTruncated = true;
       const event = this.event(session, { type: "turn.outputTruncated", turnId: turn.id, limitChars: MAX_TURN_TEXT_CHARS });
-      this.store.record(session.summary, [event], session.sequence);
-      this.publish(event);
+      this.store.record(session.summary, [event], event.sequence);
+      turn.outputTruncated = true;
+      this.publish(session, event);
     }
   }
 
   private completeMessage(session: ManagedSession, turn: ActiveTurn, itemId: string): void {
     const partial = turn.partial.get(itemId);
     if (!partial) return;
-    const event = this.event(session, { type: "message.assistant", turnId: turn.id, itemId, text: partial.text });
-    const history = { ...event, sequence: partial.first.sequence, at: partial.first.at };
-    this.store.record(session.summary, [history], session.sequence);
+    const event = this.assistantEvent(session, { turnId: turn.id, itemId, ...partial });
+    this.store.record(session.summary, [historyMessage(event)], event.sequence);
     turn.partial.delete(itemId);
-    this.publish(event);
+    this.publish(session, event);
+  }
+
+  private assistantEvent(session: ManagedSession, message: AssistantMessage, sequence?: number) {
+    return this.event(session, { type: "message.assistant", ...message } as const, sequence);
   }
 
   private request(
     session: ManagedSession, turn: ActiveTurn, interaction: Interaction, signal?: AbortSignal,
   ): Promise<InteractionResponse> {
-    if (session.active !== turn || turn.controller.signal.aborted || signal?.aborted ||
+    if (session.active !== turn || turn.settlement || turn.controller.signal.aborted || signal?.aborted ||
       turn.pending.size >= MAX_PENDING_REQUESTS ||
       Buffer.byteLength(JSON.stringify(interaction)) > MAX_INTERACTION_BYTES) {
       return Promise.resolve({ cancel: true });
@@ -452,38 +494,53 @@ export class SessionManager {
         if (!turn.pending.delete(request.id)) return;
         lifecycle.removeEventListener("abort", cancel);
         signal?.removeEventListener("abort", cancel);
-        this.publish(this.event(session, { type: "request.closed", requestId: request.id }));
-        if (!turn.pending.size && !lifecycle.aborted) this.status(session, "running", turn.id);
+        this.publish(session, this.event(session, { type: "request.closed", requestId: request.id }));
+        if (!turn.pending.size) this.requestStatus(session, "running", turn.id);
         resolve(response);
       };
       const cancel = () => settle({ cancel: true });
       turn.pending.set(request.id, { request, resolve: settle });
       lifecycle.addEventListener("abort", cancel, { once: true });
       signal?.addEventListener("abort", cancel, { once: true });
-      if (turn.pending.size === 1) this.status(session, "waiting", turn.id);
-      this.publish(this.event(session, { type: "request.opened", request }));
+      if (turn.pending.size === 1) this.requestStatus(session, "waiting", turn.id);
+      this.publish(session, this.event(session, { type: "request.opened", request }));
     });
+  }
+
+  private requestStatus(session: ManagedSession, status: "running" | "waiting", turnId: string): void {
+    // Pending approvals are process-local. Their status can always follow cancellation,
+    // including during a storage outage. The accepted turn is already durable.
+    const event = this.event(session, { type: "session.status", status, turnId });
+    session.summary = { ...session.summary, status, updatedAt: event.at };
+    this.publish(session, event);
   }
 
   private status(
     session: ManagedSession, status: SessionSummary["status"], turnId: string | null,
     result?: TurnResult, settledTurnId?: string, preceding: readonly SessionEvent[] = [],
   ): void {
-    const event = this.event(session, { type: "session.status", status, turnId: settledTurnId ?? turnId, ...result });
+    const sequence = (preceding.at(-1)?.sequence ?? session.sequence) + 1;
+    const event = this.event(session, { type: "session.status", status, turnId: settledTurnId ?? turnId, ...result }, sequence);
     const summary = { ...session.summary, status, turnId, updatedAt: event.at };
-    this.store.record(summary, [...preceding, event], session.sequence);
+    this.store.record(summary, [...preceding, event], event.sequence);
     session.summary = summary;
-    for (const item of preceding) this.publish(item);
-    this.publish(event);
+    this.publish(session, ...preceding, event);
   }
 
-  private event(session: ManagedSession, body: SessionEventBody): SessionEvent {
-    return { ...body, sessionId: session.summary.id, sequence: ++session.sequence, at: new Date().toISOString() };
+  private event<T extends SessionEventBody>(session: ManagedSession, body: T, sequence = session.sequence + 1) {
+    return { ...body, sessionId: session.summary.id, sequence, at: new Date().toISOString() };
   }
 
-  private publish(event: SessionEvent): void {
-    for (const listener of this.listeners) listener(event);
+  private publish(session: ManagedSession, ...events: SessionEvent[]): void {
+    session.sequence = events.at(-1)?.sequence ?? session.sequence;
+    for (const event of events) {
+      for (const listener of this.listeners) listener(event);
+    }
   }
+}
+
+function historyMessage(event: Extract<SessionEvent, { type: "message.assistant" }>): SessionEvent {
+  return { ...event, sequence: event.startSequence, at: event.startedAt };
 }
 
 async function closeWithDeadline(runtime: ProviderSession): Promise<void> {

@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
@@ -44,6 +45,51 @@ function fakeProvider(opens: (string | undefined)[]): Provider {
   };
 }
 
+test("commits an interrupted turn once after SQLite contention clears during close", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-settlement-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [fakeProvider([])]);
+  const blocker = new DatabaseSync(join(dataDir, "sessions.sqlite"));
+  t.after(async () => {
+    blocker.close();
+    await daemon.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "fake", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const send = (clientMessageId: string) =>
+    client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId, text: clientMessageId });
+  const { turnId } = await send("first");
+  await client.event((event) => event.type === "request.opened");
+  blocker.exec("BEGIN IMMEDIATE");
+  let closing: Promise<SessionSummary>;
+  try {
+    const stopped = await client.rpc("session.interrupt", { sessionId, turnId });
+    assert.deepEqual(stopped, { accepted: true });
+    await client.event((event) => event.type === "turn.settlementPending");
+    const pending = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+    assert.equal(pending.settlementPending, true);
+    assert.equal(pending.session.turnId, turnId);
+    assert.equal(pending.pendingRequests.length, 0);
+    assert.equal(pending.partialMessages.length, 1);
+    assert.ok(!pending.timeline.some((event) => event.type === "message.assistant"));
+    assert.deepEqual(await send("first"), { turnId });
+    await assert.rejects(send("second"), /must be idle/);
+    closing = client.rpc<SessionSummary>("session.close", { sessionId });
+    await delay(40);
+  } finally {
+    blocker.exec("ROLLBACK");
+  }
+  assert.equal((await closing).status, "closed");
+  assert.equal((await client.rpc<SessionSummary>("session.reopen", { sessionId })).status, "idle");
+  const reopened = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.equal(reopened.settlementPending, undefined);
+  assert.equal(reopened.timeline.filter((event) => event.type === "message.assistant" && event.turnId === turnId).length, 1);
+  assert.equal(reopened.timeline.filter((event) => event.type === "session.status" && event.outcome === "interrupted").length, 1);
+  await send("second");
+});
+
 test("authenticates, reconnects to pending work, deduplicates prompts, and resumes saved sessions", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-daemon-"));
   const opens: (string | undefined)[] = [];
@@ -74,12 +120,15 @@ test("authenticates, reconnects to pending work, deduplicates prompts, and resum
   const prompt = { ...session, clientMessageId: "original", text: "Finish." };
   const turn = await first.rpc<{ turnId: string }>("session.send", prompt);
   await first.event(({ type }) => type === "request.opened");
+  const opening = await first.event(({ type }) => type === "message.delta");
   first.close();
 
   const second = await connect(daemon.discovery);
   const snapshot = await second.rpc<SessionSnapshot>("session.subscribe", session);
   assert.equal(snapshot.session.status, "waiting");
   assert.equal(snapshot.partialMessages[0]?.text, "Before approval. ");
+  assert.equal(snapshot.partialMessages[0]?.startSequence, opening.sequence);
+  assert.equal(snapshot.partialMessages[0]?.startedAt, opening.at);
   const requestId = snapshot.pendingRequests[0]?.id;
   assert.ok(requestId);
   assert.deepEqual(await second.rpc("session.send", prompt), turn);
@@ -87,6 +136,12 @@ test("authenticates, reconnects to pending work, deduplicates prompts, and resum
   await assert.rejects(second.rpc("session.respond", { ...session, requestId, response: { choice: "bad" } }), /offered/);
   await second.rpc("session.respond", { ...session, requestId, response: { choice: "yes" } });
   await second.event((event) => event.type === "session.status" && event.outcome === "completed");
+  const completion = await second.event((event) => event.type === "message.assistant");
+  assert.ok(completion.type === "message.assistant");
+  assert.equal(completion.startSequence, opening.sequence);
+  assert.equal(completion.startedAt, opening.at);
+  assert.ok(second.events.some((event) => event.type === "tool.updated" &&
+    completion.startSequence < event.sequence && event.sequence < completion.sequence));
   assert.ok(second.events.every((event, index, events) => event.sequence > (events[index - 1]?.sequence ?? snapshot.sequence)));
   await daemon.close();
 
@@ -94,7 +149,8 @@ test("authenticates, reconnects to pending work, deduplicates prompts, and resum
   const third = await connect(restarted.discovery);
   const history = await third.rpc<SessionSnapshot>("session.subscribe", session);
   assert.equal(history.session.status, "idle");
-  assert.ok(history.timeline.some((event) => event.type === "message.assistant" && event.text === "Before approval. Finish."));
+  assert.ok(history.timeline.some((event) => event.type === "message.assistant" &&
+    event.text === "Before approval. Finish." && event.startSequence === opening.sequence));
   assert.ok(history.timeline.findIndex(({ type }) => type === "message.assistant") <
     history.timeline.findIndex(({ type }) => type === "tool.updated"));
   assert.deepEqual(await third.rpc("session.send", prompt), turn);
