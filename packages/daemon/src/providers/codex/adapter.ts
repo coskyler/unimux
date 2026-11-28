@@ -78,7 +78,7 @@ class CodexSession implements ProviderSession {
     rpc.handle("item/commandExecution/requestApproval", (params, id) => this.approve("Run command", params, id));
     rpc.handle("item/fileChange/requestApproval", (params, id) => this.approve("Apply file changes", params, id));
     rpc.handle("item/tool/requestUserInput", (params, id) => this.question(params, id));
-    rpc.handle("item/permissions/requestApproval", () => ({ permissions: {}, scope: "turn" }));
+    rpc.handle("item/permissions/requestApproval", (params, id) => this.permissions(params, id));
     rpc.handle("mcpServer/elicitation/request", () => ({ action: "cancel", content: null, _meta: null }));
   }
 
@@ -177,7 +177,11 @@ class CodexSession implements ProviderSession {
     if (!tool) return;
     const status = !complete ? "running" : item.status === "failed" || item.status === "declined" ||
       (typeof item.exitCode === "number" && item.exitCode !== 0) ? "failed" : "completed";
-    const detail = [item.command, item.query, item.tool, item.name].find((value): value is string => typeof value === "string");
+    const paths = item.type === "fileChange" && Array.isArray(item.changes)
+      ? item.changes.map((change: unknown) => record(change)?.path)
+        .filter((path): path is string => typeof path === "string").join("\n")
+      : undefined;
+    const detail = [item.command, item.query, item.tool, item.name, paths].find((value): value is string => typeof value === "string");
     active.context.update({ type: "tool.updated", itemId, name: tool, status, detail: detail?.slice(0, 4000) });
   }
 
@@ -185,9 +189,30 @@ class CodexSession implements ProviderSession {
     const params = record(input);
     const active = this.requestTurn(params);
     if (!active || id === null) return { decision: "cancel" };
-    const detail = [params?.command, params?.reason].filter((value) => typeof value === "string").join("\n").slice(0, 8000);
-    const response = await this.request(active, id, { kind: "approval", title, detail, choices: APPROVALS });
+    const detail = [params?.command, params?.reason, params?.grantRoot]
+      .filter((value) => typeof value === "string").join("\n");
+    if (Buffer.byteLength(detail) > 16 * 1024) return { decision: "cancel" };
+    const offered = params?.availableDecisions;
+    const choices = Array.isArray(offered) ? APPROVALS.filter((choice) => offered.includes(choice.id)) : APPROVALS;
+    const response = await this.request(active, id, { kind: "approval", title, detail, choices });
     return { decision: "choice" in response ? response.choice : "cancel" };
+  }
+
+  private async permissions(input: unknown, id: string | number | null) {
+    const params = record(input);
+    const active = this.requestTurn(params);
+    const permissions = record(params?.permissions);
+    const denied = { permissions: {}, scope: "turn" };
+    if (!active || !permissions || id === null) return denied;
+    const detail = JSON.stringify(permissions);
+    if (Buffer.byteLength(detail) > 16 * 1024) return denied;
+    const response = await this.request(active, id, {
+      kind: "approval",
+      title: "Grant additional Codex permissions for this turn?",
+      detail,
+      choices: [{ id: "accept", label: "Grant for this turn" }, { id: "decline", label: "Decline" }],
+    });
+    return "choice" in response && response.choice === "accept" ? { permissions, scope: "turn" } : denied;
   }
 
   private async question(input: unknown, id: string | number | null) {
@@ -236,7 +261,7 @@ function codexQuestion(value: unknown): Question[] {
   return [{
     id: item.id, prompt: item.question.slice(0, 4000),
     header: typeof item.header === "string" ? item.header.slice(0, 1000) : undefined,
-    options, allowOther: item.isOther === true,
+    options, allowOther: item.isOther === true, secret: item.isSecret === true,
   }];
 }
 

@@ -86,7 +86,9 @@ export class CodexRpc {
   private async stop(): Promise<void> {
     this.fail(new Error("Codex App Server closed"));
     this.child.stdin.end();
-    const timer = setTimeout(() => this.child.kill(), 1500);
+    const timer = setTimeout(() => {
+      if (this.child.exitCode === null && this.child.signalCode === null) this.child.kill();
+    }, 1500);
     try {
       await this.exit.promise;
     } finally {
@@ -99,6 +101,8 @@ export class CodexRpc {
     this.failure = error;
     this.peer.rejectAllPendingRequests(error.message);
     this.closedListener?.(error);
+    // A malformed frame or a broken pipe can leave the child alive.
+    queueMicrotask(() => { void this.close(); });
   }
 
   private onData(chunk: Buffer): void {
@@ -115,7 +119,6 @@ export class CodexRpc {
     if (this.buffer.length > MAX_LINE_CHARS) {
       this.buffer = "";
       this.fail(new Error("Codex App Server exceeded the JSON line limit"));
-      void this.close();
     }
   }
 

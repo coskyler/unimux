@@ -19,6 +19,7 @@ export interface Question {
   options?: { id: string; label: string; description?: string }[];
   multiple?: boolean;
   allowOther?: boolean;
+  secret?: boolean;
 }
 
 export type Interaction =

@@ -12,6 +12,7 @@ import type { SessionStore, StoredSession } from "./store.js";
 
 const MAX_TURN_TEXT_CHARS = 128 * 1024;
 const MAX_PENDING_REQUESTS = 16;
+const MAX_INTERACTION_BYTES = 32 * 1024;
 
 interface PartialMessage {
   text: string;
@@ -135,7 +136,9 @@ export class SessionManager {
     turn.cancelled = true;
     const runtime = session.runtime;
     if (runtime) {
-      void runtime.interrupt().catch(() => runtime.close()).catch((error: unknown) => {
+      void runtime.interrupt().catch(async () => {
+        if (session.active === turn && session.runtime === runtime) await runtime.close();
+      }).catch((error: unknown) => {
         console.error("Unable to stop provider:", errorMessage(error));
       });
     }
@@ -210,7 +213,15 @@ export class SessionManager {
   private async run(session: ManagedSession, turn: ActiveTurn, text: string): Promise<void> {
     let result: { outcome: TurnOutcome; error?: string };
     try {
-      if (!session.runtime || session.runtime.closed) {
+      if (session.runtime?.closed) {
+        await session.runtime.close();
+        session.runtime = undefined;
+      }
+      if (turn.cancelled) {
+        this.finish(session, turn, { outcome: "interrupted" });
+        return;
+      }
+      if (!session.runtime) {
         const provider = this.registry.get(session.summary.provider);
         session.opening = provider.open({
           cwd: session.summary.cwd,
@@ -243,6 +254,10 @@ export class SessionManager {
       await runtime?.close().catch(() => {});
       result = { outcome: "failed", error: errorMessage(error) };
     }
+    this.finish(session, turn, result);
+  }
+
+  private finish(session: ManagedSession, turn: ActiveTurn, result: { outcome: TurnOutcome; error?: string }): void {
     turn.controller.abort();
     for (const itemId of turn.partial.keys()) this.completeMessage(session, turn, itemId);
     session.active = undefined;
@@ -285,7 +300,8 @@ export class SessionManager {
     session: ManagedSession, turn: ActiveTurn, interaction: Interaction, signal?: AbortSignal,
   ): Promise<InteractionResponse> {
     if (session.active !== turn || turn.controller.signal.aborted || signal?.aborted ||
-      turn.pending.size >= MAX_PENDING_REQUESTS) {
+      turn.pending.size >= MAX_PENDING_REQUESTS ||
+      Buffer.byteLength(JSON.stringify(interaction)) > MAX_INTERACTION_BYTES) {
       return Promise.resolve({ cancel: true });
     }
     const request = { ...interaction, id: randomUUID(), turnId: turn.id };

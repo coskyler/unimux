@@ -137,17 +137,21 @@ export class SessionStore {
     const rows = this.db.prepare(`
       SELECT event FROM timeline WHERE session_id = ? AND sequence < ?
       ORDER BY sequence DESC LIMIT ?
-    `).all(id, before, limit + 1) as { event: string }[];
+    `).iterate(id, before, limit + 1) as Iterable<{ event: string }>;
     const timeline: SessionEvent[] = [];
     let bytes = 0;
+    let hasMore = false;
     for (const row of rows) {
       const size = Buffer.byteLength(row.event);
-      if (timeline.length === limit || (timeline.length > 0 && bytes + size > 768 * 1024)) break;
+      if (timeline.length === limit || (timeline.length > 0 && bytes + size > 768 * 1024)) {
+        hasMore = true;
+        break;
+      }
       timeline.push(JSON.parse(row.event) as SessionEvent);
       bytes += size;
     }
     return {
-      historyBefore: timeline.length < rows.length ? timeline.at(-1)?.sequence ?? null : null,
+      historyBefore: hasMore ? timeline.at(-1)?.sequence ?? null : null,
       timeline: timeline.reverse(),
     };
   }
