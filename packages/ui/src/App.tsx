@@ -145,7 +145,7 @@ export function App() {
                 aria-current={workspace.id === activeId ? "page" : undefined}
                 onClick={() => selectWorkspace(workspace.id)}
               >
-                <Folder size={13} className="workspace-icon" />
+                <Folder size={13} />
                 <span title={workspace.name}>{workspace.name}</span>
               </button>
               <IconButton

@@ -2,8 +2,9 @@
   color-scheme: dark;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-synthesis: none;
-  background: var(--pane);
+  background: var(--canvas);
   color: var(--text);
+  scrollbar-color: var(--border-strong) var(--transparent);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -11,9 +12,10 @@ body { margin: 0; }
 button, input { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .45; }
-button:focus-visible, input:focus-visible { outline: 1px solid var(--focus-ring); outline-offset: -2px; }
+button:focus-visible, input:focus-visible { outline: 1px solid var(--text); outline-offset: -2px; }
 button svg { flex: none; }
 button, h1, h2, p { margin: 0; }
+::selection { background: var(--text-muted); color: var(--canvas); }
 
 .app {
   display: grid;
@@ -36,8 +38,8 @@ button, h1, h2, p { margin: 0; }
   gap: 6px;
   min-width: 0;
   padding: 0 5px;
-  border-bottom: 1px solid var(--divider);
-  background: var(--chrome);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
   user-select: none;
 }
 
@@ -52,7 +54,6 @@ button, h1, h2, p { margin: 0; }
   min-width: 0;
   max-width: min(45vw, 400px);
   overflow: hidden;
-  color: var(--text-soft);
   font-size: 12px;
   font-weight: 600;
   text-overflow: ellipsis;
@@ -63,8 +64,8 @@ button, h1, h2, p { margin: 0; }
   grid-area: sidebar;
   min-width: 0;
   min-height: 0;
-  border-right: 1px solid var(--divider);
-  background: var(--sidebar);
+  border-right: 1px solid var(--border);
+  background: var(--surface);
   overflow: auto;
 }
 
@@ -86,8 +87,8 @@ button, h1, h2, p { margin: 0; }
   border-radius: 4px;
 }
 
-.workspace-row:hover { background: var(--workspace-row-hover); }
-.workspace-row[data-selected="true"] { background: var(--workspace-row-selected); }
+.workspace-row:hover { background: var(--surface-hover); }
+.workspace-row[data-selected="true"] { background: var(--surface-selected); }
 
 .workspace-row[data-selected="true"]::before {
   content: "";
@@ -96,7 +97,7 @@ button, h1, h2, p { margin: 0; }
   width: 2px;
   height: 14px;
   border-radius: 1px;
-  background: var(--workspace-selection-marker);
+  background: var(--text-muted);
   pointer-events: none;
 }
 
@@ -110,7 +111,7 @@ button, h1, h2, p { margin: 0; }
   border: 0;
   border-radius: 4px;
   background: var(--transparent);
-  color: var(--workspace-label);
+  color: var(--text-muted);
   text-align: left;
   font-size: 12px;
 }
@@ -121,19 +122,14 @@ button, h1, h2, p { margin: 0; }
   white-space: nowrap;
 }
 
-.workspace-icon { color: var(--workspace-icon); }
-.workspace-row[data-selected="true"] .workspace-link { color: var(--text-bright); font-weight: 600; }
-.workspace-row[data-selected="true"] .workspace-icon { color: var(--text-soft); }
+.workspace-row:hover .workspace-link { color: var(--text); }
+.workspace-row[data-selected="true"] .workspace-link { color: var(--text); font-weight: 600; }
 
 .workspace-rename { opacity: 0; }
 .workspace-row:hover .workspace-rename, .workspace-row:focus-within .workspace-rename { opacity: 1; }
 
-.workspace-add {
-  margin-top: 2px;
-  color: var(--muted);
-}
-
-.workspace-add:hover { background: var(--surface-highlight); color: var(--text); }
+.workspace-add { margin-top: 2px; }
+.workspace-add:hover { background: var(--surface-hover); color: var(--text); }
 
 .workspace-board {
   grid-area: workspace;
@@ -163,8 +159,8 @@ button, h1, h2, p { margin: 0; }
   padding: 4px 7px;
   border: 1px solid var(--drop-border);
   border-radius: 4px;
-  background: var(--drag-ghost-surface);
-  color: var(--drag-ghost-text);
+  background: var(--surface);
+  color: var(--text);
   font-size: 12px;
 }
 
@@ -173,7 +169,7 @@ button, h1, h2, p { margin: 0; }
   padding: 8px 10px;
   overflow: auto;
   overflow-wrap: anywhere;
-  color: var(--muted);
+  color: var(--text-muted);
   font: 400 12px / 1.55 var(--mono);
 }
 
@@ -185,10 +181,10 @@ button, h1, h2, p { margin: 0; }
   height: 100%;
   width: 100%;
 }
-.empty-workspace h2 { color: var(--muted); font-size: 13px; font-weight: 600; }
+.empty-workspace h2 { color: var(--text-muted); font-size: 13px; font-weight: 600; }
 
 .dialog-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .dialog-heading h2 { font-size: 14px; }
-.workspace-name-form label { display: block; margin-bottom: 5px; color: var(--muted); font-size: var(--font-size-compact); }
+.workspace-name-form label { display: block; margin-bottom: 5px; color: var(--text-muted); font-size: var(--font-size-compact); }
 
 .dialog-actions { display: flex; justify-content: flex-end; gap: 7px; margin-top: 12px; }

@@ -8,8 +8,17 @@
   and SVG fills and strokes. This includes named colors, transparency,
   shadows, and colors inside gradients.
 - Reference a token or inherit a token-backed color with `currentColor` or
-  `inherit`. Reuse one token for a shared color. Resolve tokens when generating
-  assets that require concrete colors, including the native app icons.
+  `inherit`. Choose by visual role across components. Add a color token only
+  for a distinct role or a contrast requirement the existing palette cannot meet.
+- Use `--canvas` for panes, tab bars, and recessed fields. Use `--surface` for
+  the title bar, sidebar, menus, dialogs, and controls. Use `--surface-hover`
+  and `--surface-selected` for interactive states.
+- Use `--text` and `--text-muted` for foregrounds. Use `--border` for subtle
+  separators and `--border-strong` for visible control boundaries and sash feedback.
+- Use `--drop-border` and its derived `--drop-fill` for drag and drop.
+  Share `--scrim` across shadows and modal backdrops. Use `--transparent` for
+  transparent paint. Resolve `--app-icon-surface` and `--app-icon-mark` when
+  generating the native app icons.
 - Use the semantic tokens for shared type, control dimensions, and popup spacing.
 
 ## Components

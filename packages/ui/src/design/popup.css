@@ -27,5 +27,5 @@
 }
 
 .popup-action:hover, .popup-action:focus-visible {
-  background: var(--hover);
+  background: var(--surface-hover);
 }

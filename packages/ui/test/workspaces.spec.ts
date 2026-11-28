@@ -183,7 +183,7 @@ test("tabs switch independently and a workspace restores its layout", async ({ p
 
 test("both tab menus share the workspace theme and overflow close buttons align", async ({ page }) => {
   await page.setViewportSize({ width: 650, height: 650 });
-  const menuColor = await tokenColor(page, "--chrome");
+  const menuColor = await tokenColor(page, "--surface");
   await tab(page, "Scratchpad").click({ button: "right" });
   const context = page.getByRole("menu");
   await expect(context).toHaveCSS("background-color", menuColor);

@@ -3,31 +3,32 @@
 .unimux-dock-theme {
   --dv-tabs-and-actions-container-height: var(--tab-bar-height);
   --dv-tabs-and-actions-container-font-size: var(--font-size-compact);
-  --dv-tabs-and-actions-container-background-color: var(--pane);
-  --dv-activegroup-visiblepanel-tab-background-color: var(--pane);
+  --dv-tabs-and-actions-container-background-color: var(--canvas);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--canvas);
   --dv-activegroup-hiddenpanel-tab-background-color: var(--dv-tabs-and-actions-container-background-color);
-  --dv-inactivegroup-visiblepanel-tab-background-color: var(--surface-highlight);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--surface-selected);
   --dv-inactivegroup-hiddenpanel-tab-background-color: var(--dv-tabs-and-actions-container-background-color);
-  --dv-activegroup-visiblepanel-tab-color: var(--tab-active-text);
-  --dv-activegroup-hiddenpanel-tab-color: var(--text-dim);
-  --dv-inactivegroup-visiblepanel-tab-color: var(--tab-visible-inactive-text);
+  --dv-activegroup-visiblepanel-tab-color: var(--text);
+  --dv-activegroup-hiddenpanel-tab-color: var(--text-muted);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--text);
   --dv-inactivegroup-hiddenpanel-tab-color: var(--dv-activegroup-hiddenpanel-tab-color);
-  --dv-tab-divider-color: var(--tab-divider);
-  --dv-separator-border: var(--divider);
+  --dv-tab-divider-color: var(--border);
+  --dv-separator-border: var(--border);
   --dv-sash-color: var(--transparent);
-  --dv-active-sash-color: var(--sash-active);
-  --dv-group-view-background-color: var(--pane);
-  --dv-icon-hover-background-color: var(--control-hover);
-  --dv-tabs-container-scrollbar-color: var(--tab-scrollbar);
+  --dv-active-sash-color: var(--border-strong);
+  --dv-group-view-background-color: var(--canvas);
+  --dv-icon-hover-background-color: var(--surface-hover);
+  --dv-tabs-container-scrollbar-color: var(--border-strong);
+  --dv-context-menu-background-color: var(--surface);
   --dv-drag-over-background-color: var(--drop-fill);
   --dv-drag-over-border: 2px solid var(--drop-border);
 }
 
-.unimux-dock-theme .dv-tabs-and-actions-container { box-shadow: inset 0 -1px var(--divider); }
+.unimux-dock-theme .dv-tabs-and-actions-container { box-shadow: inset 0 -1px var(--border); }
 .unimux-dock-theme .dv-tabs-container > .dv-tab { min-width: 0; padding: 0; }
 
 .unimux-dock-theme .dv-active-group .dv-tabs-container > .dv-tab.dv-active-tab {
-  box-shadow: inset 0 1px var(--tab-active-marker);
+  box-shadow: inset 0 1px var(--text-muted);
 }
 
 .unimux-dock-theme .dv-void-container { min-width: 21px; }
@@ -38,11 +39,11 @@
   min-width: 148px;
   max-width: 240px;
   padding: var(--popup-padding);
-  border: 1px solid var(--divider);
+  border: 1px solid var(--border);
   border-radius: var(--popup-radius);
-  background: var(--chrome);
+  background: var(--surface);
   color: var(--text);
-  box-shadow: var(--popup-shadow);
+  box-shadow: 0 4px 14px var(--scrim);
   font-size: var(--font-size-compact);
 }
 
@@ -54,8 +55,12 @@
   color: inherit;
 }
 
-.unimux-dock-theme .dv-tabs-overflow-container :is(.dv-active-tab, .dv-tab:hover, .dv-tab:focus-within) {
-  background: var(--hover);
+.unimux-dock-theme .dv-tabs-overflow-container .dv-tab:is(:hover, :focus-within) {
+  background: var(--surface-hover);
+}
+
+.unimux-dock-theme .dv-tabs-overflow-container .dv-tab.dv-active-tab {
+  background: var(--surface-selected);
 }
 
 .unimux-dock-theme :is(.dv-drop-target-container, .dv-drop-target) { --dv-transition-duration: 95ms; }
