@@ -16,7 +16,7 @@ fn main() {
     builder
         .manage(agent_client::AgentConnections::default())
         .setup(|app| {
-            let path = app.path().app_data_dir()?.join("workspaces.json");
+            let path = app.path().app_data_dir()?.join("workspaces-v3.json");
             let store = catalog::Store::open(path)?;
             let saved_windows = store.catalog.windows.clone();
             app.manage(commands::Desktop::new(store));

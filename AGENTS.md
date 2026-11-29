@@ -3,8 +3,8 @@
 unimux is a cross-platform, local-first desktop manager for Claude Code and
 Codex sessions.
 Workspaces organize split panes, and a pane can hold multiple tabs with one
-visible at a time. The UI currently displays placeholder tabs. The daemon
-manages sessions started through unimux and can resume saved conversations.
+visible at a time. New tabs open the Agent window. The agent daemon manages
+sessions started through unimux and can resume saved conversations.
 
 ## Collaboration
 
@@ -24,8 +24,8 @@ manages sessions started through unimux and can resume saved conversations.
   and a Tauri desktop shell for macOS and Windows. Dockview manages pane and tab
   layout. The Tauri process owns the shared desktop workspace catalog and
   authorizes saves from the window displaying a workspace. The browser preview
-  uses browser storage.
-  The UI has yet to connect to the daemon.
+  uses browser storage. The Agent window owns session setup and renders the
+  transcript and controls using the shared agent client.
 - [Agent daemon](packages/agent-daemon/src/daemon.ts) is a Node and TypeScript process that
   owns provider runtimes and session state. The [session manager](packages/agent-daemon/src/sessions/manager.ts)
   owns turn admission, permissions, interrupts, and recovery. SQLite stores
@@ -41,6 +41,10 @@ manages sessions started through unimux and can resume saved conversations.
   Clients resubscribe from a fresh snapshot after reconnecting, track events
   by sequence, and reset their live cursor when the daemon instance changes.
   A send retry uses the same client message ID and prompt text.
+- The Tauri [agent client](packages/ui/src-tauri/src/agent_client.rs) authenticates
+  locally and forwards frames to one shared client per webview. Agent tabs
+  persist their setup or session ID through the Window API. Tab lifetimes
+  control subscriptions, and the agent daemon owns session lifetimes.
 
 ## Repository conventions
 

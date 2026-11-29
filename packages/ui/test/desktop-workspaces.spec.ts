@@ -52,7 +52,7 @@ async function desktop(page: Page, failMove = false, workspaceId = "unimux") {
       },
     });
   }, { fail: failMove, id: workspaceId });
-  await page.goto("/");
+  await page.goto("/test/fixtures/layout.html");
   await expect(page.getByRole("button", { name: "New window", exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: workspaceId === "unimux" ? "Layout" : "New tab", exact: true })).toBeVisible();
 }
@@ -167,7 +167,7 @@ test("desktop windows share open folders and highlight only their own workspace"
         },
       });
     }, `desktop-test-${index}`);
-    await target.goto("/");
+    await target.goto("/test/fixtures/layout.html");
   }
 
   const link = (window: Page, name: string) => window.getByRole("navigation", { name: "Workspaces" })
@@ -246,7 +246,7 @@ for (const command of ["desktop_delete_workspace", "desktop_detach_pane"]) {
       });
     }, command);
 
-    await page.goto("/");
+    await page.goto("/test/fixtures/layout.html");
     const pane = page.locator('[data-content="New tab"]');
     await expect(pane).toBeVisible();
     if (command === "desktop_delete_workspace") {

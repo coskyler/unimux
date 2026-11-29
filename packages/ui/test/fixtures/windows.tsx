@@ -8,10 +8,9 @@ import "../../src/design/controls.css";
 import "../../src/styles.css";
 import "../../src/design/popup.css";
 import "../../src/dockview.css";
-import { appWindows } from "../../src/windows/appWindows";
 import { useOpenWindow } from "../../src/windows/openWindow";
-import { placeholder } from "../../src/windows/Placeholder";
 import { createWindowRegistry, defineWindow, isObject } from "../../src/windows/registry";
+import { fixturePane, layoutWindows } from "./layoutWindows";
 
 type DraftState = { readonly title: string; readonly text: string; readonly edits: number };
 
@@ -64,5 +63,5 @@ function DraftActions() {
 }
 
 createRoot(document.getElementById("root")!).render(
-  <App windows={{ ...appWindows, registry: createWindowRegistry(placeholder, draft) }} headerActions={<DraftActions />} />,
+  <App windows={{ ...layoutWindows, registry: createWindowRegistry(fixturePane, draft) }} headerActions={<DraftActions />} />,
 );

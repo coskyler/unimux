@@ -66,7 +66,7 @@ async function useNativeWindow(page: Page, platform: string) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/test/fixtures/layout.html");
   await expect(page.locator(panels)).toHaveCount(3);
 });
 

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-const storageKey = "unimux.workspaces.v2";
+const storageKey = "unimux.workspaces.v3";
 
 function tab(page: Page, title: string) {
   return page.locator(".dv-tab").filter({ has: page.getByText(title, { exact: true }).and(page.locator(".pane-tab-title")) });
@@ -17,7 +17,7 @@ function savedDraft(page: Page, id: string) {
 test("a registered window owns state across moves, workspace switches, reload, and close", async ({ page }) => {
   await page.goto("/test/fixtures/windows.html");
   await page.getByRole("button", { name: "New tab in Layout pane", exact: true }).click();
-  await expect(page.locator('[data-content="Tab 5"]')).toHaveText("Placeholder tab.");
+  await expect(page.locator('[data-content="Tab 5"]')).toHaveText("Fixture tab.");
   await page.getByRole("button", { name: "Close Tab 5" }).click();
   await openDraft(page);
   const first = page.locator("[data-window-id]").filter({ has: page.getByRole("textbox", { name: "Draft 1 text" }) });

@@ -2,7 +2,7 @@ import type { SerializedDockview } from "dockview-react";
 import { isObject, isWindowRecord, type WindowRecord } from "./windows/registry";
 import type { DesktopView, DesktopWorkspace } from "./workspaceHost";
 
-const STORAGE_KEY = "unimux.workspaces.v2";
+const STORAGE_KEY = "unimux.workspaces.v3";
 const SAVE_FAILED = "Unable to save workspaces. Changes may be lost when you close this window.";
 const SAVE_CONFLICT = "Workspaces changed in another window. Reload to use the latest saved state.";
 const SAVE_LOCKED = "Another window is saving workspaces. This window’s changes won’t be saved.";
