@@ -79,9 +79,6 @@ button, h1, h2, p { margin: 0; }
 
 .workspace-row {
   position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 22px;
-  align-items: center;
   min-height: 28px;
   border-radius: 4px;
 }
@@ -92,15 +89,17 @@ button, h1, h2, p { margin: 0; }
 .workspace-row[data-selected="true"]::before {
   content: "";
   position: absolute;
-  left: 0;
+  inset-block: 0;
+  inset-inline-start: 0;
   width: 2px;
   height: 14px;
+  margin-block: auto;
   border-radius: 1px;
   background: var(--text-muted);
   pointer-events: none;
 }
 
-.workspace-link, .workspace-add {
+.workspace-link, .workspace-add, .workspace-editor {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -115,17 +114,52 @@ button, h1, h2, p { margin: 0; }
   font-size: 12px;
 }
 
+.workspace-link, .workspace-editor { width: 100%; }
+
+.workspace-editor > svg { flex: none; }
+
+.workspace-name-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 10ch;
+  margin-inline-start: -4px;
+}
+
+.workspace-name-field > * {
+  grid-area: 1 / 1;
+  padding-inline: 3px;
+  border: 1px solid var(--transparent);
+}
+
+/* The hidden label sizes the field even in webviews without field-sizing. */
+.workspace-name-field > span {
+  overflow: hidden;
+  visibility: hidden;
+  white-space: pre;
+}
+
+.workspace-name-field > input {
+  inline-size: 0;
+  min-inline-size: 100%;
+  height: var(--field-height);
+  padding-block: 0;
+  border-color: var(--border);
+  border-radius: 2px;
+  outline: none;
+  background: var(--transparent);
+  color: var(--text);
+}
+
+.workspace-name-field > input::selection { background: var(--text-selection); color: var(--text); }
+
 .workspace-link span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.workspace-row:hover .workspace-link { color: var(--text); }
-.workspace-row[data-selected="true"] .workspace-link { color: var(--text); font-weight: 600; }
-
-.workspace-rename { opacity: 0; }
-.workspace-row:hover .workspace-rename, .workspace-row:focus-within .workspace-rename { opacity: 1; }
+.workspace-row:hover :is(.workspace-link, .workspace-editor) { color: var(--text); }
+.workspace-row[data-selected="true"] :is(.workspace-link, .workspace-editor) { color: var(--text); font-weight: 600; }
 
 .workspace-add { margin-top: 2px; }
 .workspace-add:hover { background: var(--surface-hover); color: var(--text); }
@@ -205,9 +239,3 @@ button, h1, h2, p { margin: 0; }
   width: 100%;
 }
 .empty-workspace h2 { color: var(--text-muted); font-size: 13px; font-weight: 600; }
-
-.dialog-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-.dialog-heading h2 { font-size: 14px; }
-.workspace-name-form label { display: block; margin-bottom: 5px; color: var(--text-muted); font-size: var(--font-size-compact); }
-
-.dialog-actions { display: flex; justify-content: flex-end; gap: 7px; margin-top: 12px; }

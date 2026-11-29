@@ -1,8 +1,8 @@
-import { AppWindow, Folder, FolderOpen, PanelLeft, PanelLeftClose, Pencil, Plus, X } from "lucide-react";
+import { PanelLeft, PanelLeftClose } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button, IconButton } from "./design/Button";
-import { Dialog } from "./design/Dialog";
 import { WorkspaceBoard } from "./WorkspaceBoard";
+import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import { appWindows } from "./windows/appWindows";
 import type { OpenWindow, WindowConfiguration } from "./windows/configuration";
 import { OpenWindowContext } from "./windows/openWindow";
@@ -11,7 +11,6 @@ import type { DesktopView, DesktopWorkspace, MovePane } from "./workspaceHost";
 import { createLayoutId, createWorkspaceStore } from "./workspaces";
 import type { Workspace } from "./workspaces";
 
-type WorkspaceEditor = { mode: "create" } | { mode: "rename"; workspace: Workspace };
 const isMac = /Mac/.test(navigator.platform);
 
 interface TauriWindowApi {
@@ -33,11 +32,12 @@ export function App({ windows = appWindows, headerActions, desktop }: {
   const host = desktop?.host;
   const { workspaces, activeId, sidebarVisible } = useSyncExternalStore(store.subscribe, store.getShell);
   const saveError = useSyncExternalStore(store.subscribe, store.getSaveError);
-  const [editor, setEditor] = useState<WorkspaceEditor>();
+  const [editingId, setEditingId] = useState<string>();
   const [boardReady, setBoardReady] = useState(() => !store.getShell().activeId);
   const [moving, setMoving] = useState(false);
   const [actionError, setActionError] = useState<string>();
   const activeAction = useRef<Promise<void> | undefined>(undefined);
+  const pendingRename = useRef(Promise.resolve());
   const workspaceRefresh = useRef(0);
   const activeBoard = useRef<WorkspaceCommands | undefined>(undefined);
   const active = workspaces.find(({ id }) => id === activeId);
@@ -103,8 +103,7 @@ export function App({ windows = appWindows, headerActions, desktop }: {
   useEffect(() => {
     function toggleSidebar(event: KeyboardEvent) {
       if (event.code !== "KeyB" || event.repeat || event.defaultPrevented ||
-        event.altKey || event.shiftKey || (isMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) ||
-        document.querySelector("dialog[open]")) return;
+        event.altKey || event.shiftKey || (isMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return;
       event.preventDefault();
       changeSidebar();
     }
@@ -142,10 +141,11 @@ export function App({ windows = appWindows, headerActions, desktop }: {
     if (sequence === workspaceRefresh.current) store.syncWorkspaceList(workspaces);
   }, [host, store]);
 
-  function switchDesktop(action: () => Promise<DesktopView | null>) {
+  function switchDesktop(action: () => Promise<DesktopView | null>, afterSwitch?: (id: string) => void) {
     runAction(async () => {
       activeBoard.current?.capture();
-      await store.switchDesktop(action, () => { activeBoard.current = undefined; });
+      const view = await store.switchDesktop(action, () => { activeBoard.current = undefined; });
+      if (view) afterSwitch?.(view.shell.activeId);
       await refreshWorkspaces();
     });
   }
@@ -199,6 +199,7 @@ export function App({ windows = appWindows, headerActions, desktop }: {
 
     async function saveForExit() {
       await activeAction.current;
+      await pendingRename.current;
       activeBoard.current?.capture();
       return store.flush();
     }
@@ -255,31 +256,36 @@ export function App({ windows = appWindows, headerActions, desktop }: {
     return () => window.removeEventListener("keydown", desktopShortcuts);
   }, [host, runAction]);
 
-  function saveName(name: string) {
+  function createWorkspace() {
+    if (activeAction.current) return;
     if (host) {
-      if (editor?.mode === "rename") {
-        const { id } = editor.workspace;
-        runAction(async () => {
-          await host.renameWorkspace(id, name);
-          await refreshWorkspaces();
-        });
-      } else {
-        switchDesktop(() => host.createWorkspace(name));
-      }
-      setEditor(undefined);
+      if (!store.getShell().sidebarVisible) store.updateShell((shell) => ({ ...shell, sidebarVisible: true }));
+      switchDesktop(host.createWorkspace, setEditingId);
       return;
     }
-    if (editor?.mode === "rename") {
-      store.updateShell((shell) => ({
-        ...shell,
-        workspaces: shell.workspaces.map((workspace) => workspace.id === editor.workspace.id ? { ...workspace, name } : workspace),
-      }));
-    } else {
-      const workspace: Workspace = { id: createLayoutId(), name };
-      leaveWorkspace();
-      store.updateShell((shell) => ({ ...shell, workspaces: [...shell.workspaces, workspace], activeId: workspace.id }));
+    const names = new Set(store.getShell().workspaces.map(({ name }) => name));
+    let number = 1;
+    while (names.has(`Workspace ${number}`)) number++;
+    const workspace: Workspace = { id: createLayoutId(), name: `Workspace ${number}` };
+    leaveWorkspace();
+    store.updateShell((shell) => ({
+      ...shell, workspaces: [...shell.workspaces, workspace], activeId: workspace.id, sidebarVisible: true,
+    }));
+    setEditingId(workspace.id);
+  }
+
+  function renameWorkspace(id: string, name: string) {
+    if (host) {
+      setActionError(undefined);
+      pendingRename.current = pendingRename.current.then(() => host.renameWorkspace(id, name)).then(refreshWorkspaces).catch((error: unknown) => {
+        setActionError(error instanceof Error ? error.message : String(error));
+      });
+      return;
     }
-    setEditor(undefined);
+    store.updateShell((shell) => ({
+      ...shell,
+      workspaces: shell.workspaces.map((workspace) => workspace.id === id ? { ...workspace, name } : workspace),
+    }));
   }
 
   const toggleLabel = sidebarVisible ? "Hide sidebar" : "Show sidebar";
@@ -300,45 +306,18 @@ export function App({ windows = appWindows, headerActions, desktop }: {
           </IconButton>
           {headerActions}
         </header>
-        <aside id="workspace-sidebar" className="sidebar" aria-label="Workspace sidebar" hidden={!sidebarVisible}>
-          <nav aria-label="Workspaces" className="workspace-list">
-            {workspaces.map((workspace) => {
-              const selected = workspace.id === activeId;
-              const open = selected || workspace.open === true;
-              const Icon = open ? FolderOpen : Folder;
-              return (
-                <div className="workspace-row" key={workspace.id} data-selected={selected}>
-                  <button
-                    type="button"
-                    className="workspace-link"
-                    aria-current={selected ? "page" : undefined}
-                    aria-description={open && !selected ? "Open in another window" : undefined}
-                    onClick={() => selectWorkspace(workspace.id)}
-                  >
-                    <Icon size={13} aria-hidden="true" />
-                    <span title={workspace.name}>{workspace.name}</span>
-                  </button>
-                  <IconButton
-                    className="workspace-rename"
-                    aria-label={`Rename workspace ${workspace.name}`}
-                    title="Rename workspace"
-                    onClick={() => setEditor({ mode: "rename", workspace })}
-                  >
-                    <Pencil size={11} />
-                  </IconButton>
-                </div>
-              );
-            })}
-            <button type="button" className="workspace-add" onClick={() => setEditor({ mode: "create" })}>
-              <Plus size={14} /><span>New workspace</span>
-            </button>
-            {host && (
-              <button type="button" className="workspace-add" onClick={() => runAction(host.newWindow)}>
-                <AppWindow size={14} /><span>New window</span>
-              </button>
-            )}
-          </nav>
-        </aside>
+        <WorkspaceSidebar
+          workspaces={workspaces}
+          activeId={activeId}
+          visible={sidebarVisible}
+          moving={moving}
+          editingId={editingId}
+          onEdit={setEditingId}
+          onRename={renameWorkspace}
+          onSelect={selectWorkspace}
+          onCreate={createWorkspace}
+          onNewWindow={host ? () => runAction(host.newWindow) : undefined}
+        />
         {active ? (
           <WorkspaceBoard
             key={active.id}
@@ -355,67 +334,12 @@ export function App({ windows = appWindows, headerActions, desktop }: {
           <main className="workspace-board" aria-label="Workspace layout">
             <div className="empty-workspace">
               <h2>Create a workspace</h2>
-              <Button onClick={() => setEditor({ mode: "create" })}>New workspace</Button>
+              <Button onClick={createWorkspace}>New workspace</Button>
             </div>
           </main>
         )}
         {(actionError ?? saveError) && <p className="workspace-save-error" role="alert">{actionError ?? saveError}</p>}
-        {editor && (
-          <WorkspaceNameDialog
-            mode={editor.mode}
-            originalName={editor.mode === "rename" ? editor.workspace.name : ""}
-            onSave={saveName}
-            onDismiss={() => setEditor(undefined)}
-          />
-        )}
       </div>
     </OpenWindowContext>
-  );
-}
-
-function WorkspaceNameDialog({
-  mode, originalName, onSave, onDismiss,
-}: {
-  mode: "create" | "rename";
-  originalName: string;
-  onSave(name: string): void;
-  onDismiss(): void;
-}) {
-  const input = useRef<HTMLInputElement>(null);
-  const [name, setName] = useState(originalName);
-  useEffect(() => {
-    input.current?.select();
-  }, []);
-
-  return (
-    <Dialog labelledBy="workspace-form-title" onDismiss={onDismiss}>
-      <form className="workspace-name-form" onSubmit={(event) => {
-        event.preventDefault();
-        if (name.trim()) onSave(name.trim());
-      }}>
-        <div className="dialog-heading">
-          <h2 id="workspace-form-title">{mode === "create" ? "New workspace" : "Rename workspace"}</h2>
-          <IconButton aria-label="Close dialog" onClick={onDismiss}>
-            <X size={16} />
-          </IconButton>
-        </div>
-        <label htmlFor="workspace-name">Workspace name</label>
-        <input
-          className="text-field"
-          id="workspace-name"
-          ref={input}
-          autoFocus
-          value={name}
-          maxLength={60}
-          onChange={(event) => setName(event.target.value)}
-        />
-        <div className="dialog-actions">
-          <Button onClick={onDismiss}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={!name.trim()}>
-            {mode === "create" ? "Create workspace" : "Save name"}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
   );
 }

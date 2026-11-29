@@ -51,7 +51,7 @@ export function getDesktopHost() {
     workspaces: () => invoke<Workspace[]>("desktop_workspaces"),
     save: (patch: SavePatch) => invoke<number>("desktop_save", { patch }),
     openWorkspace: (id: string) => invoke<DesktopView | null>("desktop_open_workspace", { id }),
-    createWorkspace: (name: string) => invoke<DesktopView>("desktop_create_workspace", { name }),
+    createWorkspace: () => invoke<DesktopView>("desktop_create_workspace"),
     renameWorkspace: (id: string, name: string) => invoke<void>("desktop_rename_workspace", { id, name }),
     deleteWorkspace: (id: string, revision: number) => invoke<DesktopView>("desktop_delete_workspace", { id, revision }),
     ready: (board: WorkspaceBoardState) => invoke<void>("desktop_ready", { board }),

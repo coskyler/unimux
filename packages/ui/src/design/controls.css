@@ -39,25 +39,3 @@
 }
 .button--primary:not(:disabled):hover { background: var(--text-muted); }
 .button--primary:focus-visible { outline-color: var(--canvas); }
-
-.dialog {
-  width: min(calc(100% - 30px), 350px);
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: 0 14px 36px var(--scrim);
-}
-
-.dialog::backdrop { background: var(--scrim); }
-
-.text-field {
-  width: 100%;
-  height: var(--field-height);
-  padding: 0 7px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-control);
-  background: var(--canvas);
-  color: var(--text);
-}

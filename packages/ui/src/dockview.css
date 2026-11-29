@@ -73,20 +73,6 @@
 
 .unimux-dock-theme .dv-void-container { min-width: 21px; }
 
-/* Both popovers are portaled into the Dockview shell alongside the grid. */
-.unimux-dock-theme :is(.dv-context-menu, .dv-tabs-overflow-container) {
-  width: max-content;
-  min-width: 148px;
-  max-width: 240px;
-  padding: var(--popup-padding);
-  border: 1px solid var(--border);
-  border-radius: var(--popup-radius);
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: 0 4px 14px var(--scrim);
-  font-size: var(--font-size-compact);
-}
-
 .unimux-dock-theme .dv-tabs-overflow-container .dv-tab {
   padding: 0;
   border: 0;

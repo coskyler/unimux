@@ -115,18 +115,17 @@ manages sessions started through unimux and can resume saved conversations.
 
 - Inherit `--font-ui` for application text. Use the semantic tokens for shared
   type sizes, control dimensions, and popup spacing.
-- Use the shared [buttons](packages/ui/src/design/Button.tsx) and [dialog](packages/ui/src/design/Dialog.tsx)
-  for controls with matching behavior. Shared control and field styles live
-  in [controls.css](packages/ui/src/design/controls.css).
+- Use the shared [buttons](packages/ui/src/design/Button.tsx) for controls
+  with matching behavior. Shared control styles live in
+  [controls.css](packages/ui/src/design/controls.css).
 - Share popup row content through [PopupRow](packages/ui/src/design/PopupRow.tsx).
   [PopupActions](packages/ui/src/design/PopupActions.tsx) provides keyboard handling for
-  command rows inside Dockview's context menu. Dockview owns tab overflow
+  command rows in workspace and tab context menus. Dockview owns tab overflow
   detection and its trigger. Overflow rows allow selecting the tab and
   closing it independently.
-- Pass the workspace theme through Dockview's `theme` option. Put
-  Dockview-specific selectors in [dockview.css](packages/ui/src/dockview.css), where both
-  tab popup surfaces share a rule. The popups mount in the outer shell
-  alongside the pane grid.
+- Pass the workspace theme through Dockview's `theme` option. Shared menu
+  surfaces live in [popup.css](packages/ui/src/design/popup.css). Dockview tab
+  and overflow behavior styles live in [dockview.css](packages/ui/src/dockview.css).
 - Preserve Dockview's pane and tab behavior when changing presentation.
   WorkspaceBoard observes the CSS-sized workspace and resizes Dockview before
   paint. Use native window configuration for platform chrome and keep the

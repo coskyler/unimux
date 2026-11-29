@@ -430,12 +430,17 @@ test("resizing and keyboard focus follow the split layout", async ({ page }) => 
 test("creates and renames a workspace and deletes it when its last tab closes", async ({ page }) => {
   await page.evaluate(() => Object.defineProperty(Crypto.prototype, "randomUUID", { value: undefined, configurable: true }));
   await page.getByRole("button", { name: "New workspace" }).click();
-  await page.getByRole("textbox", { name: "Workspace name" }).fill("Design");
-  await page.getByRole("button", { name: "Create workspace" }).click();
+  const name = page.getByRole("textbox", { name: "Workspace name" });
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue("Workspace 1");
+  expect(await name.evaluate((field: HTMLInputElement) => [field.selectionStart, field.selectionEnd])).toEqual([0, "Workspace 1".length]);
+  await name.fill("Design");
+  await name.press("Enter");
   await expect(page.getByRole("heading", { name: "Design" })).toBeVisible();
-  await page.getByRole("button", { name: "Rename workspace Design", exact: true }).click();
-  await page.getByRole("textbox", { name: "Workspace name" }).fill("UI Design");
-  await page.getByRole("button", { name: "Save name" }).click();
+  await page.getByRole("button", { name: "Design", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
+  await name.fill("UI Design");
+  await name.press("Enter");
   await expect(page.getByRole("button", { name: "UI Design", exact: true })).toHaveAttribute("aria-current", "page");
   await page.getByRole("button", { name: "Close New tab", exact: true }).click();
   await expect(page.getByRole("button", { name: "UI Design", exact: true })).toHaveCount(0);
@@ -459,7 +464,79 @@ test("closing the final workspace with the keyboard leaves an empty catalog", as
   await expect(workspaces).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Create a workspace", exact: true })).toBeVisible();
   await page.getByRole("main").getByRole("button", { name: "New workspace", exact: true }).click();
-  await page.getByRole("textbox", { name: "Workspace name" }).fill("Fresh workspace");
-  await page.getByRole("button", { name: "Create workspace", exact: true }).click();
+  const name = page.getByRole("textbox", { name: "Workspace name" });
+  await name.fill("Fresh workspace");
+  await name.press("Enter");
   await expect(workspaces).toHaveText(["Fresh workspace"]);
+});
+
+test("inline workspace rename supports cancel, blur, and keyboard menu focus", async ({ page }) => {
+  const sidebar = page.getByRole("navigation", { name: "Workspaces" });
+  await sidebar.getByRole("button", { name: "New workspace" }).click();
+  await expect(page.getByRole("heading", { name: "Workspace 1", exact: true })).toBeVisible();
+  const name = page.getByRole("textbox", { name: "Workspace name" });
+  await expect(name).toBeFocused();
+  const scratch = sidebar.getByRole("button", { name: "Scratch", exact: true });
+  await scratch.click();
+  await expect(scratch).toHaveAttribute("aria-current", "page");
+  const workspace = sidebar.getByRole("button", { name: "Workspace 1", exact: true });
+  await expect(workspace).toBeVisible();
+  await expect(name).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await workspace.press("Shift+F10");
+  const rename = page.getByRole("menuitem", { name: "Rename", exact: true });
+  await expect(rename).toBeFocused();
+  await rename.press("Escape");
+  await expect(workspace).toBeFocused();
+  await workspace.press("F2");
+  await expect(name).toBeFocused();
+  await name.fill("Discard this");
+  await name.press("Escape");
+  await expect(workspace).toBeFocused();
+  await workspace.press("F2");
+  await name.fill("    ");
+  await name.press("Enter");
+  await expect(workspace).toBeVisible();
+  await workspace.press("F2");
+  await name.fill("Persist this");
+  await page.getByRole("main").click({ position: { x: 50, y: 40 } });
+  await expect(sidebar.getByRole("button", { name: "Persist this", exact: true })).toBeVisible();
+  await expect(scratch).toHaveAttribute("aria-current", "page");
+});
+
+test("workspace rename highlights the name and keeps the active marker centered", async ({ page }) => {
+  const sidebar = page.getByRole("navigation", { name: "Workspaces" });
+  const row = sidebar.locator('.workspace-row[data-selected="true"]');
+  const markerOffset = () => row.evaluate((element) => {
+    const { top, marginTop, height } = getComputedStyle(element, "::before");
+    return parseFloat(top) + parseFloat(marginTop) + (parseFloat(height) - element.clientHeight) / 2;
+  });
+  const scratch = sidebar.getByRole("button", { name: "Scratch", exact: true });
+  await scratch.click();
+  expect(await markerOffset()).toBeCloseTo(0);
+
+  await scratch.press("F2");
+  const name = sidebar.getByRole("textbox", { name: "Workspace name" });
+  await expect(name).toBeFocused();
+  expect(await markerOffset()).toBeCloseTo(0);
+  const selection = await name.evaluate((input) => {
+    const { backgroundColor, color } = getComputedStyle(input, "::selection");
+    return { backgroundColor, color };
+  });
+  expect(selection.backgroundColor).toBe(await tokenColor(page, "--text-selection"));
+  expect(selection.color).toBe(await tokenColor(page, "--text"));
+
+  await name.fill("");
+  const fieldBounds = await name.boundingBox();
+  const rowBounds = await row.boundingBox();
+  if (!fieldBounds || !rowBounds) throw new Error("Workspace rename field is missing");
+  expect(fieldBounds.width).toBeGreaterThanOrEqual(60);
+  expect(fieldBounds.width).toBeLessThan(rowBounds.width / 2);
+  await name.fill("A workspace name long enough to reach the edge of the list");
+  const expandedBounds = await name.boundingBox();
+  if (!expandedBounds) throw new Error("Workspace rename field is missing");
+  expect(expandedBounds.width).toBeGreaterThan(fieldBounds.width);
+  expect(expandedBounds.x + expandedBounds.width).toBeLessThan(rowBounds.x + rowBounds.width);
+  expect(await markerOffset()).toBeCloseTo(0);
 });

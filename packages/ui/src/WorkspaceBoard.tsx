@@ -112,8 +112,9 @@ export function WorkspaceBoard({
   useEffect(() => {
     if (!api || moving) return;
     function navigate(event: KeyboardEvent) {
-      if (!api || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.defaultPrevented ||
-        document.querySelector("dialog[open]")) return;
+      if (!api || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.defaultPrevented) return;
+      if (event.target instanceof HTMLElement &&
+        (event.target.isContentEditable || event.target.matches("input, textarea, select"))) return;
       const pane = api.activeGroup;
       if (!pane) return;
       if (event.code in directions) {

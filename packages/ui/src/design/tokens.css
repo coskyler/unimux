@@ -10,6 +10,7 @@
   --transparent: transparent;
   --scrim: rgb(0 0 0 / 50%);
   --accent: #579fff;
+  --text-selection: color-mix(in srgb, var(--accent) 52%, var(--canvas));
   --drop-fill: color-mix(in srgb, var(--accent) 28%, var(--transparent));
   --app-icon-surface: #76dfc1;
   --app-icon-mark: #122822;
@@ -19,7 +20,7 @@
   --radius-control: 4px;
   --icon-button-size: 20px;
   --button-height: 27px;
-  --field-height: 30px;
+  --field-height: 22px;
   --tab-bar-height: 20px;
   --popup-row-height: 22px;
   --popup-row-radius: 3px;

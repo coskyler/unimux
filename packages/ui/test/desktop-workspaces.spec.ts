@@ -190,9 +190,11 @@ test("desktop windows share open folders and highlight only their own workspace"
   await expect(link(second, "Scratch").locator(".lucide-folder-open")).toHaveCount(1);
   await expect(link(second, "unimux").locator(".lucide-folder")).toHaveCount(1);
 
-  await second.getByRole("button", { name: "Rename workspace unimux" }).click();
-  await second.getByRole("textbox", { name: "Workspace name" }).fill("Main");
-  await second.getByRole("button", { name: "Save name" }).click();
+  await link(second, "unimux").click({ button: "right" });
+  await second.getByRole("menuitem", { name: "Rename", exact: true }).click();
+  const name = second.getByRole("textbox", { name: "Workspace name" });
+  await name.fill("Main");
+  await name.press("Enter");
   await expect(link(page, "Main")).toBeVisible();
 
   await page.getByRole("tab", { name: "New tab", exact: true }).press("Delete");

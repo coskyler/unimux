@@ -301,15 +301,16 @@ fn next_workspace_name(state: &DesktopState) -> String {
 pub async fn desktop_create_workspace(
     window: WebviewWindow,
     desktop: State<'_, Desktop>,
-    name: String,
 ) -> Result<View> {
-    let name = workspace_name(&name)?.to_owned();
+    let mut state = desktop.state()?;
+    let name = next_workspace_name(&state);
     let id = Uuid::new_v4().simple().to_string();
-    let result = desktop.state()?.store.commit(|catalog| {
+    let result = state.store.commit(|catalog| {
         catalog.workspaces.push(Workspace::new(id.clone(), name));
         catalog.select(window.label(), &id)?;
         current_view(catalog, window.label())
     })?;
+    drop(state);
     let _ = window.app_handle().emit(CATALOG_CHANGED, ());
     Ok(result)
 }
