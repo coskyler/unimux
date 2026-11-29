@@ -1,0 +1,306 @@
+import type { MethodParameters, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
+import { rpcError } from "@unimux/agent-protocol/constants";
+import { fromSnapshot, withEvent, withHistory, type HistoryPage, type SessionState } from "./session";
+import type { AgentConnection, AgentTransport } from "./transport";
+
+interface Results {
+  "providers.list": ProviderStatus[];
+  "sessions.list": SessionSummary[];
+  "session.create": SessionSummary;
+  "session.subscribe": SessionSnapshot;
+  "session.unsubscribe": null;
+  "session.history": HistoryPage;
+  "session.send": { turnId: string };
+  "session.interrupt": { accepted: boolean };
+  "session.respond": null;
+  "session.reopen": SessionSummary;
+}
+
+type Method = keyof Results;
+type Listener = () => void;
+type Phase = "offline" | "connecting" | "ready" | "unavailable";
+interface ConnectionView { phase: Phase; error?: string }
+interface SessionView {
+  phase: "syncing" | "ready" | "error" | "missing";
+  data?: SessionState;
+  error?: string;
+}
+interface SessionEntry {
+  id: string;
+  listeners: Set<Listener>;
+  view: SessionView;
+  attaching?: { events: SessionEvent[] };
+  refresh: number;
+  remote: boolean;
+}
+interface Pending {
+  finish(value: unknown): void;
+  fail(error: Error): void;
+}
+
+const SYNCING: SessionView = { phase: "syncing" };
+
+export class AgentRpcError extends Error {
+  constructor(readonly code: number, message: string) {
+    super(message);
+  }
+}
+
+export class AgentConnectionError extends Error {}
+
+export class AgentClient {
+  private connection?: AgentConnection;
+  private status: ConnectionView;
+  private listeners = new Set<Listener>();
+  private sessions = new Map<string, SessionEntry>();
+  private pending = new Map<number, Pending>();
+  private generation = 0;
+  private nextId = 0;
+  private demand = 0;
+  private attempts = 0;
+  private reconnect?: ReturnType<typeof setTimeout>;
+  private providerList?: Promise<ProviderStatus[]>;
+
+  constructor(private readonly transport?: AgentTransport) {
+    this.status = transport ? { phase: "offline" } : {
+      phase: "unavailable", error: "Open the unimux desktop app to connect to the agent daemon.",
+    };
+  }
+
+  getConnection = () => this.status;
+
+  listen = (listener: Listener) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+
+  retain() {
+    ++this.demand;
+    if (this.demand === 1) this.retry();
+    return () => {
+      if (--this.demand === 0) {
+        queueMicrotask(() => {
+          if (!this.demand && this.transport) {
+            this.reset();
+            this.attempts = 0;
+            this.setConnection({ phase: "offline" });
+          }
+        });
+      }
+    };
+  }
+
+  retry = () => {
+    clearTimeout(this.reconnect);
+    this.reconnect = undefined;
+    if (!this.transport || !this.demand || this.connection || this.status.phase === "connecting") return;
+    this.setConnection({ phase: "connecting", error: this.status.error });
+    const generation = ++this.generation;
+    void this.transport.connect(
+      (frame) => { if (generation === this.generation) this.receive(frame); },
+      () => { if (generation === this.generation) this.lost("Lost connection to the agent daemon."); },
+    ).then((connection) => {
+      if (generation !== this.generation || !this.demand) {
+        connection.close();
+        return;
+      }
+      this.connection = connection;
+      this.attempts = 0;
+      this.setConnection({ phase: "ready" });
+      for (const entry of this.sessions.values()) void this.attach(entry);
+    }, (error: unknown) => {
+      if (generation === this.generation) this.lost(errorText(error));
+    });
+  };
+
+  chooseDirectory(current?: string) {
+    return this.transport?.chooseDirectory(current);
+  }
+
+  providers() {
+    if (!this.providerList) {
+      const result = this.request("providers.list", {});
+      this.providerList = result;
+      void result.catch(() => {
+        if (this.providerList === result) this.providerList = undefined;
+      });
+    }
+    return this.providerList;
+  }
+
+  getSession(id: string): SessionView {
+    return this.sessions.get(id)?.view ?? SYNCING;
+  }
+
+  follow(id: string, listener: Listener) {
+    let entry = this.sessions.get(id);
+    if (!entry) {
+      entry = { id, listeners: new Set(), view: SYNCING, refresh: 0, remote: false };
+      this.sessions.set(id, entry);
+    }
+    entry.listeners.add(listener);
+    if (entry.view === SYNCING) void this.attach(entry);
+    const followed = entry;
+    return () => {
+      followed.listeners.delete(listener);
+      // React may replace a subscriber in the same commit.
+      queueMicrotask(() => this.release(followed));
+    };
+  }
+
+  retrySession(id: string) {
+    const entry = this.sessions.get(id);
+    if (entry) void this.attach(entry);
+  }
+
+  async older(id: string) {
+    const entry = this.sessions.get(id);
+    const before = entry?.view.data?.historyBefore;
+    if (!entry || entry.view.phase !== "ready" || before == null) return;
+    const refresh = entry.refresh;
+    const page = await this.request("session.history", { sessionId: id, before });
+    const state = entry.view.data;
+    if (this.sessions.get(id) === entry && entry.refresh === refresh && state?.historyBefore === before) {
+      this.setSession(entry, { phase: "ready", data: withHistory(state, page) });
+    }
+  }
+
+  request<M extends Method>(method: M, params: MethodParameters<M>): Promise<Results[M]> {
+    const connection = this.connection;
+    if (!connection) return Promise.reject(new AgentConnectionError("Agent daemon is disconnected."));
+    const id = ++this.nextId;
+    return new Promise((resolve, reject) => {
+      const complete = () => {
+        clearTimeout(timeout);
+        this.pending.delete(id);
+      };
+      const timeout = setTimeout(() => {
+        this.pending.get(id)?.fail(new AgentConnectionError("The agent daemon did not reply."));
+      }, 15_000);
+      this.pending.set(id, {
+        finish: (value) => { complete(); resolve(value as Results[M]); },
+        fail: (error) => { complete(); reject(error); },
+      });
+      void connection.send(JSON.stringify({ jsonrpc: "2.0", id, method, params })).catch((error: unknown) => {
+        this.pending.get(id)?.fail(new AgentConnectionError(errorText(error)));
+      });
+    });
+  }
+
+  private async attach(entry: SessionEntry) {
+    if (!this.connection || entry.attaching || !entry.listeners.size) return;
+    const attempt = { events: [] as SessionEvent[] };
+    entry.attaching = attempt;
+    entry.remote = true;
+    ++entry.refresh;
+    this.setSession(entry, { phase: "syncing", data: entry.view.data });
+    try {
+      const snapshot = await this.request("session.subscribe", { sessionId: entry.id });
+      if (entry.attaching !== attempt) return;
+      let data = fromSnapshot(snapshot);
+      for (const event of attempt.events) {
+        if (event.sequence <= data.sequence) continue;
+        if (event.sequence !== data.sequence + 1) {
+          this.lost("Session updates arrived out of order. Reconnecting.");
+          return;
+        }
+        data = withEvent(data, event);
+      }
+      this.setSession(entry, { phase: "ready", data });
+    } catch (error) {
+      if (entry.attaching !== attempt) return;
+      const missing = error instanceof AgentRpcError && error.code === rpcError.notFound;
+      this.setSession(entry, { phase: missing ? "missing" : "error", error: errorText(error), data: entry.view.data });
+    } finally {
+      if (entry.attaching === attempt) entry.attaching = undefined;
+      this.release(entry);
+    }
+  }
+
+  private release(entry: SessionEntry) {
+    if (entry.listeners.size || entry.attaching || this.sessions.get(entry.id) !== entry) return;
+    this.sessions.delete(entry.id);
+    if (entry.remote && this.connection) {
+      void this.request("session.unsubscribe", { sessionId: entry.id }).catch(() => {});
+    }
+  }
+
+  private receive(frame: string) {
+    let packet: unknown;
+    try {
+      packet = JSON.parse(frame);
+    } catch {
+      this.lost("The agent daemon sent an unreadable message.");
+      return;
+    }
+    if (!packet || typeof packet !== "object" || !("jsonrpc" in packet) || packet.jsonrpc !== "2.0") return;
+    if ("id" in packet && typeof packet.id === "number") {
+      const request = this.pending.get(packet.id);
+      if ("error" in packet) {
+        const error = packet.error as { code: number; message: string };
+        request?.fail(new AgentRpcError(error.code, error.message));
+      } else {
+        request?.finish("result" in packet ? packet.result : undefined);
+      }
+    } else if ("method" in packet && packet.method === "session.event" && "params" in packet) {
+      this.event(packet.params as SessionEvent);
+    }
+  }
+
+  private event(event: SessionEvent) {
+    const entry = this.sessions.get(event.sessionId);
+    if (!entry) return;
+    if (entry.attaching) {
+      if (entry.attaching.events.length >= 2048) {
+        this.lost("The session sent updates faster than it could synchronize. Reconnecting.");
+      } else {
+        entry.attaching.events.push(event);
+      }
+      return;
+    }
+    const data = entry.view.data;
+    if (entry.view.phase !== "ready" || !data || event.sequence <= data.sequence) return;
+    if (event.sequence !== data.sequence + 1) {
+      void this.attach(entry);
+      return;
+    }
+    this.setSession(entry, { phase: "ready", data: withEvent(data, event) });
+  }
+
+  private reset() {
+    ++this.generation;
+    clearTimeout(this.reconnect);
+    this.reconnect = undefined;
+    this.connection?.close();
+    this.connection = undefined;
+    this.providerList = undefined;
+    for (const entry of this.sessions.values()) {
+      entry.attaching = undefined;
+      entry.remote = false;
+      ++entry.refresh;
+      this.setSession(entry, { phase: "syncing", data: entry.view.data });
+      this.release(entry);
+    }
+    for (const request of this.pending.values()) request.fail(new AgentConnectionError("Agent daemon disconnected."));
+  }
+
+  private lost(error: string) {
+    this.reset();
+    this.setConnection({ phase: "offline", error });
+    if (this.demand) this.reconnect = setTimeout(this.retry, Math.min(500 * 2 ** this.attempts++, 8000));
+  }
+
+  private setConnection(status: ConnectionView) {
+    this.status = status;
+    for (const listener of this.listeners) listener();
+  }
+
+  private setSession(entry: SessionEntry, view: SessionView) {
+    entry.view = view;
+    for (const listener of entry.listeners) listener();
+  }
+}
+
+export function errorText(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}

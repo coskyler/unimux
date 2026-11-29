@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "pnpm check:colors && tsc --noEmit && vite build",
+    "dev": "pnpm --filter @unimux/agent-protocol build && vite",
+    "build": "pnpm --filter @unimux/agent-protocol build && pnpm check:colors && tsc --noEmit && vite build",
     "test": "pnpm check:colors && playwright test",
     "check:colors": "node scripts/check-colors.mjs",
     "icons:generate": "node scripts/generate-icons.mjs",
@@ -12,6 +12,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@unimux/agent-protocol": "workspace:*",
     "dockview-react": "8.10.0",
     "lucide-react": "1.81.0",
     "react": "19.3.1",

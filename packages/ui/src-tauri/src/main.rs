@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent_client;
 mod desktop;
 use desktop::{catalog, commands, windows};
 use tauri::{Manager, RunEvent, WindowEvent};
@@ -13,6 +14,7 @@ fn main() {
     let builder = builder.plugin(tauri_plugin_window_controls::init());
 
     builder
+        .manage(agent_client::AgentConnections::default())
         .setup(|app| {
             let path = app.path().app_data_dir()?.join("workspaces.json");
             let store = catalog::Store::open(path)?;
@@ -24,6 +26,10 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            agent_client::agent_connect,
+            agent_client::agent_send,
+            agent_client::agent_disconnect,
+            agent_client::agent_choose_directory,
             commands::desktop_bootstrap,
             commands::desktop_workspaces,
             commands::desktop_save,
@@ -40,6 +46,9 @@ fn main() {
         ])
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => commands::request_close(window, api),
+            WindowEvent::Destroyed => window
+                .state::<agent_client::AgentConnections>()
+                .forget_window(window.label()),
             WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                 if let Some(window) = window.get_webview_window(window.label()) {
                     commands::record_bounds(&window);

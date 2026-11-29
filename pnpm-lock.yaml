@@ -42,6 +42,9 @@ importers:
 
   packages/ui:
     dependencies:
+      '@unimux/agent-protocol':
+        specifier: workspace:*
+        version: link:../agent-protocol
       dockview-react:
         specifier: 8.10.0
         version: 8.10.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

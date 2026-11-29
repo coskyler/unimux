@@ -1,0 +1,327 @@
+use futures_util::{SinkExt, StreamExt};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap, env, fs::File, io::Read, path::PathBuf, sync::Mutex, time::Duration,
+};
+use tauri::{ipc::Channel, Manager, State, WebviewWindow};
+use tokio::sync::mpsc;
+use tokio_tungstenite::{
+    connect_async_with_config,
+    tungstenite::{protocol::WebSocketConfig, Message},
+    MaybeTlsStream, WebSocketStream,
+};
+use uuid::Uuid;
+
+const DISCOVERY_LIMIT: u64 = 8 * 1024;
+const MAX_REQUEST_BYTES: usize = 512 * 1024;
+const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+const IO_TIMEOUT: Duration = Duration::from_secs(6);
+
+#[derive(Default)]
+pub struct AgentConnections(Mutex<HashMap<String, Connection>>);
+
+struct Connection {
+    id: String,
+    send: mpsc::Sender<String>,
+}
+
+impl AgentConnections {
+    fn remove(&self, label: &str, id: Option<&str>) {
+        if let Ok(mut active) = self.0.lock() {
+            if id.is_none()
+                || active
+                    .get(label)
+                    .is_some_and(|connection| Some(connection.id.as_str()) == id)
+            {
+                active.remove(label);
+            }
+        }
+    }
+
+    pub fn forget_window(&self, label: &str) {
+        self.remove(label, None);
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Discovery {
+    url: String,
+    token: String,
+    version: u32,
+    instance_id: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Connected {
+    connection_id: String,
+    instance_id: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum AgentMessage {
+    Frame { frame: String },
+    Closed,
+}
+
+fn env_path(name: &str) -> Option<PathBuf> {
+    env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn discovery_path(window: &WebviewWindow) -> Result<PathBuf, String> {
+    if let Some(directory) = env_path("UNIMUX_DATA_DIR") {
+        return Ok(directory.join("discovery.json"));
+    }
+    let home = || {
+        window
+            .path()
+            .home_dir()
+            .map_err(|_| "Unable to locate the agent daemon directory")
+    };
+    #[cfg(windows)]
+    let root = env_path("LOCALAPPDATA")
+        .map(Ok)
+        .unwrap_or_else(|| home().map(|path| path.join("AppData").join("Local")))?;
+    #[cfg(not(windows))]
+    let root = env_path("XDG_STATE_HOME")
+        .map(Ok)
+        .unwrap_or_else(|| home().map(|path| path.join(".local").join("state")))?;
+    Ok(root.join("unimux").join("discovery.json"))
+}
+
+fn read_discovery(path: PathBuf, version: u32) -> Result<Discovery, String> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(DISCOVERY_LIMIT + 1).read_to_end(&mut bytes))
+        .map_err(|_| "Agent daemon is unavailable. Start it with pnpm start.")?;
+    if bytes.len() as u64 > DISCOVERY_LIMIT {
+        return Err("Invalid agent daemon discovery file".into());
+    }
+    let discovery: Discovery =
+        serde_json::from_slice(&bytes).map_err(|_| "Invalid agent daemon discovery file")?;
+    if discovery.version != version {
+        return Err("The app and agent daemon use different protocol versions".into());
+    }
+    let port = discovery
+        .url
+        .strip_prefix("ws://127.0.0.1:")
+        .and_then(|value| value.strip_suffix("/rpc"))
+        .and_then(|value| value.parse::<u16>().ok());
+    if !port.is_some_and(|port| discovery.url == format!("ws://127.0.0.1:{port}/rpc") && port != 0)
+        || discovery.token.len() != 64
+        || !discovery.token.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || Uuid::parse_str(&discovery.instance_id).is_err()
+    {
+        return Err("Invalid agent daemon discovery file".into());
+    }
+    Ok(discovery)
+}
+
+async fn open_socket(
+    discovery: &Discovery,
+) -> Result<WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>, String> {
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(MAX_RESPONSE_BYTES))
+        .max_frame_size(Some(MAX_RESPONSE_BYTES));
+    let (mut socket, _) = tokio::time::timeout(
+        IO_TIMEOUT,
+        connect_async_with_config(&discovery.url, Some(config), true),
+    )
+    .await
+    .map_err(|_| "Agent daemon connection timed out")?
+    .map_err(|_| "Unable to connect to the agent daemon")?;
+
+    tokio::time::timeout(IO_TIMEOUT, async {
+        let hello = json!({
+            "jsonrpc": "2.0", "id": 0, "method": "hello",
+            "params": { "version": discovery.version, "token": discovery.token },
+        });
+        socket
+            .send(Message::Text(hello.to_string().into()))
+            .await
+            .ok()?;
+        let reply = socket.next().await?.ok()?.into_text().ok()?;
+        let envelope: Value = serde_json::from_str(&reply).ok()?;
+        (envelope["jsonrpc"] == "2.0"
+            && envelope["id"] == 0
+            && envelope["result"]["version"] == discovery.version
+            && envelope["result"]["instanceId"] == discovery.instance_id)
+            .then_some(())
+    })
+    .await
+    .map_err(|_| "Agent daemon authentication timed out")?
+    .ok_or("Unable to authenticate with the agent daemon")?;
+    Ok(socket)
+}
+
+#[tauri::command]
+pub async fn agent_connect(
+    window: WebviewWindow,
+    connections: State<'_, AgentConnections>,
+    version: u32,
+    messages: Channel<AgentMessage>,
+) -> Result<Connected, String> {
+    let discovery = read_discovery(discovery_path(&window)?, version)?;
+    let mut socket = open_socket(&discovery).await?;
+    let label = window.label().to_owned();
+    let connection_id = Uuid::new_v4().to_string();
+    let id = connection_id.clone();
+    let (send, mut outbound) = mpsc::channel::<String>(32);
+    {
+        let mut active = connections
+            .0
+            .lock()
+            .map_err(|_| "Agent connection is unavailable")?;
+        if window.get_webview_window(&label).is_none() {
+            return Err("The desktop window closed".into());
+        }
+        active.insert(
+            label.clone(),
+            Connection {
+                id: id.clone(),
+                send,
+            },
+        );
+    }
+    let app = window.app_handle().clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::select! {
+                frame = outbound.recv() => {
+                    let Some(frame) = frame else { break };
+                    if !matches!(tokio::time::timeout(IO_TIMEOUT, socket.send(Message::Text(frame.into()))).await, Ok(Ok(()))) {
+                        break;
+                    }
+                }
+                incoming = socket.next() => match incoming {
+                    Some(Ok(Message::Text(frame))) => {
+                        if messages.send(AgentMessage::Frame { frame: frame.to_string() }).is_err() { break }
+                    }
+                    Some(Ok(Message::Ping(_))) => {
+                        if !matches!(tokio::time::timeout(IO_TIMEOUT, socket.flush()).await, Ok(Ok(()))) { break }
+                    }
+                    Some(Ok(Message::Pong(_))) => {}
+                    _ => break,
+                },
+            }
+        }
+        app.state::<AgentConnections>().remove(&label, Some(&id));
+        let _ = messages.send(AgentMessage::Closed);
+    });
+
+    Ok(Connected {
+        connection_id,
+        instance_id: discovery.instance_id,
+    })
+}
+
+#[tauri::command]
+pub fn agent_send(
+    window: WebviewWindow,
+    connections: State<'_, AgentConnections>,
+    connection_id: &str,
+    frame: String,
+) -> Result<(), String> {
+    if frame.len() > MAX_REQUEST_BYTES {
+        return Err("Agent request is too large".into());
+    }
+    let active = connections
+        .0
+        .lock()
+        .map_err(|_| "Agent connection is unavailable")?;
+    let connection = active
+        .get(window.label())
+        .filter(|connection| connection.id == connection_id)
+        .ok_or("Agent connection is unavailable")?;
+    connection
+        .send
+        .try_send(frame)
+        .map_err(|_| "Agent connection cannot accept requests right now".into())
+}
+
+#[tauri::command]
+pub fn agent_disconnect(
+    window: WebviewWindow,
+    connections: State<'_, AgentConnections>,
+    connection_id: &str,
+) {
+    connections.remove(window.label(), Some(connection_id));
+}
+
+#[tauri::command]
+pub async fn agent_choose_directory(
+    window: WebviewWindow,
+    current: Option<PathBuf>,
+) -> Option<PathBuf> {
+    let mut dialog = rfd::AsyncFileDialog::new().set_parent(&window);
+    if let Some(directory) = current.filter(|path| path.is_dir()) {
+        dialog = dialog.set_directory(directory);
+    }
+    dialog
+        .pick_folder()
+        .await
+        .map(|folder| folder.path().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discovery_requires_the_exact_daemon_loopback_address_and_version() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("discovery.json");
+        let write = |url: &str| {
+            std::fs::write(&path, json!({
+                "url": url, "token": "a".repeat(64), "version": 1, "instanceId": Uuid::new_v4().to_string(),
+            }).to_string()).unwrap();
+        };
+        write("ws://127.0.0.1:12345/rpc");
+        assert!(read_discovery(path.clone(), 1).is_ok());
+        assert!(read_discovery(path.clone(), 2).is_err());
+        for url in [
+            "ws://127.0.0.1:0/rpc",
+            "ws://localhost:12345/rpc",
+            "ws://127.0.0.1:12345/other",
+            "ws://127.0.0.1:12345/rpc?token=secret",
+        ] {
+            write(url);
+            assert!(read_discovery(path.clone(), 1).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn authenticates_with_the_discovered_instance_before_forwarding_frames() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let discovery = Discovery {
+            url: format!("ws://{}/rpc", listener.local_addr().unwrap()),
+            token: "a".repeat(64),
+            version: 1,
+            instance_id: Uuid::new_v4().to_string(),
+        };
+        let instance = discovery.instance_id.clone();
+        let token = discovery.token.clone();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let hello = socket.next().await.unwrap().unwrap().into_text().unwrap();
+            let hello: Value = serde_json::from_str(&hello).unwrap();
+            assert_eq!(hello["method"], "hello");
+            assert_eq!(hello["params"]["token"], token);
+            let reply = json!({
+                "jsonrpc": "2.0", "id": 0, "result": { "version": 1, "instanceId": instance },
+            });
+            socket
+                .send(Message::Text(reply.to_string().into()))
+                .await
+                .unwrap();
+        });
+        assert!(open_socket(&discovery).await.is_ok());
+        server.await.unwrap();
+    }
+}
