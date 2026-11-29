@@ -80,7 +80,7 @@ button, h1, h2, p { margin: 0; }
 .workspace-row {
   position: relative;
   min-height: 28px;
-  border-radius: 4px;
+  border-radius: var(--radius-control);
 }
 
 .workspace-row:hover { background: var(--surface-hover); }
@@ -94,7 +94,7 @@ button, h1, h2, p { margin: 0; }
   width: 2px;
   height: 14px;
   margin-block: auto;
-  border-radius: 1px;
+  border-radius: var(--radius-round);
   background: var(--text-muted);
   pointer-events: none;
 }
@@ -102,20 +102,17 @@ button, h1, h2, p { margin: 0; }
 .workspace-link, .workspace-add, .workspace-editor {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 7px;
   min-width: 0;
   min-height: 28px;
   padding: 0 7px;
-  border: 0;
-  border-radius: 4px;
-  background: var(--transparent);
-  color: var(--text-muted);
-  text-align: left;
-  font-size: 12px;
+  font-size: var(--font-size-compact);
 }
 
 .workspace-link, .workspace-editor { width: 100%; }
 
+.workspace-editor { color: var(--text-muted); }
 .workspace-editor > svg { flex: none; }
 
 .workspace-name-field {
@@ -125,32 +122,21 @@ button, h1, h2, p { margin: 0; }
   margin-inline-start: -4px;
 }
 
-.workspace-name-field > * {
-  grid-area: 1 / 1;
-  padding-inline: 3px;
-  border: 1px solid var(--transparent);
-}
+.workspace-name-field > * { grid-area: 1 / 1; }
 
 /* The hidden label sizes the field even in webviews without field-sizing. */
 .workspace-name-field > span {
+  padding-inline: 4px;
   overflow: hidden;
   visibility: hidden;
   white-space: pre;
 }
 
-.workspace-name-field > input {
+.workspace-name-field > .input {
   inline-size: 0;
   min-inline-size: 100%;
   height: var(--field-height);
-  padding-block: 0;
-  border-color: var(--border);
-  border-radius: 2px;
-  outline: none;
-  background: var(--transparent);
-  color: var(--text);
 }
-
-.workspace-name-field > input::selection { background: var(--text-selection); color: var(--text); }
 
 .workspace-link span {
   overflow: hidden;
@@ -162,7 +148,6 @@ button, h1, h2, p { margin: 0; }
 .workspace-row[data-selected="true"] :is(.workspace-link, .workspace-editor) { color: var(--text); font-weight: 600; }
 
 .workspace-add { margin-top: 2px; }
-.workspace-add:hover { background: var(--surface-hover); color: var(--text); }
 
 .workspace-board {
   grid-area: workspace;
@@ -191,7 +176,7 @@ button, h1, h2, p { margin: 0; }
   gap: 5px;
   padding: 4px 7px;
   border: 1px solid var(--accent);
-  border-radius: 4px;
+  border-radius: var(--radius-surface);
   background: var(--surface);
   color: var(--text);
   font-size: 12px;
@@ -214,7 +199,7 @@ button, h1, h2, p { margin: 0; }
   max-width: min(calc(100% - 16px), 400px);
   padding: 6px 9px;
   border: 1px solid var(--border-strong);
-  border-radius: 4px;
+  border-radius: var(--radius-surface);
   background: var(--surface);
   color: var(--text);
   font-size: var(--font-size-compact);

@@ -2,9 +2,9 @@
   width: max-content;
   min-width: 148px;
   max-width: 240px;
-  padding: var(--popup-padding);
-  border: 1px solid var(--border);
-  border-radius: var(--popup-radius);
+  padding: var(--surface-padding);
+  border: var(--surface-border-width) solid var(--border);
+  border-radius: var(--radius-surface);
   background: var(--surface);
   color: var(--text);
   box-shadow: 0 4px 14px var(--scrim);
@@ -33,11 +33,9 @@
 .popup-action {
   display: block;
   width: 100%;
+  min-height: 0;
   padding: 0;
-  border: 0;
-  border-radius: var(--popup-row-radius);
   color: inherit;
-  background: var(--transparent);
   text-align: start;
 }
 

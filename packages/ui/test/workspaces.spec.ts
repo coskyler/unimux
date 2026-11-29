@@ -262,10 +262,18 @@ test("tabs switch independently and a workspace restores its layout", async ({ p
 test("both tab menus share the workspace theme and overflow close buttons align", async ({ page }) => {
   await page.setViewportSize({ width: 650, height: 650 });
   const menuColor = await tokenColor(page, "--surface");
+  const radius = await page.evaluate(() => {
+    const probe = document.createElement("div");
+    probe.style.borderRadius = "var(--radius-surface)";
+    document.body.append(probe);
+    const value = getComputedStyle(probe).borderRadius;
+    probe.remove();
+    return value;
+  });
   await tab(page, "Scratchpad").click({ button: "right" });
   const context = page.getByRole("menu");
   await expect(context).toHaveCSS("background-color", menuColor);
-  await expect(context).toHaveCSS("border-radius", "5px");
+  await expect(context).toHaveCSS("border-radius", radius);
   await expect(context.getByRole("menuitem", { name: "Split right" })).toHaveCSS("height", "22px");
   await page.keyboard.press("Escape");
   await expect(context).toBeHidden();
@@ -277,7 +285,7 @@ test("both tab menus share the workspace theme and overflow close buttons align"
   await group.locator(".dv-tabs-overflow-dropdown-default").click();
   const overflow = page.locator(".dv-tabs-overflow-container");
   await expect(overflow).toHaveCSS("background-color", menuColor);
-  await expect(overflow).toHaveCSS("border-radius", "5px");
+  await expect(overflow).toHaveCSS("border-radius", radius);
   await expect(overflow.locator(".popup-row").first()).toHaveCSS("height", "22px");
   await expect.poll(async () => {
     const bounds = await overflow.boundingBox();

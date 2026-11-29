@@ -334,7 +334,7 @@ export function App({ windows = appWindows, headerActions, desktop }: {
           <main className="workspace-board" aria-label="Workspace layout">
             <div className="empty-workspace">
               <h2>Create a workspace</h2>
-              <Button onClick={createWorkspace}>New workspace</Button>
+              <Button variant="primary" onClick={createWorkspace}>New workspace</Button>
             </div>
           </main>
         )}

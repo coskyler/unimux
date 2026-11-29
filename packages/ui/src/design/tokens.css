@@ -17,13 +17,16 @@
 
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-size-compact: 12px;
-  --radius-control: 4px;
+  --surface-padding: 4px;
+  --surface-pill-padding: 8px;
+  --surface-border-width: 1px;
+  --radius-control: 8px;
+  --radius-surface: calc(var(--button-pill-height) / 2 + var(--surface-pill-padding) + var(--surface-border-width));
+  --radius-round: 9999px;
   --icon-button-size: 20px;
   --button-height: 27px;
+  --button-pill-height: calc(var(--button-height) + 4px);
   --field-height: 22px;
   --tab-bar-height: 20px;
   --popup-row-height: 22px;
-  --popup-row-radius: 3px;
-  --popup-padding: 3px;
-  --popup-radius: 5px;
 }

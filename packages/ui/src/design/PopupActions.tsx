@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { Button } from "./Button";
 import { PopupRow } from "./PopupRow";
 
 export function PopupActions({ actions, onDismiss, onSelect }: {
@@ -39,9 +40,9 @@ export function PopupActions({ actions, onDismiss, onSelect }: {
   return (
     <div ref={list} onKeyDown={navigate}>
       {actions.map(({ label, run }) => (
-        <button
+        <Button
           key={label}
-          type="button"
+          variant="ghost"
           className="popup-action"
           role="menuitem"
           tabIndex={-1}
@@ -51,7 +52,7 @@ export function PopupActions({ actions, onDismiss, onSelect }: {
           }}
         >
           <PopupRow label={label} />
-        </button>
+        </Button>
       ))}
     </div>
   );

@@ -76,7 +76,7 @@
 .unimux-dock-theme .dv-tabs-overflow-container .dv-tab {
   padding: 0;
   border: 0;
-  border-radius: var(--popup-row-radius);
+  border-radius: var(--radius-control);
   background: var(--transparent);
   color: inherit;
 }
@@ -92,7 +92,7 @@
 .unimux-dock-theme :is(.dv-drop-target-container, .dv-drop-target) { --dv-transition-duration: 95ms; }
 .unimux-dock-theme :is(.dv-drop-target-anchor, .dv-drop-target-selection) {
   box-sizing: border-box;
-  border-radius: var(--popup-row-radius);
+  border-radius: var(--radius-control);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,5 +1,7 @@
 import { AppWindow, Folder, FolderOpen, Plus } from "lucide-react";
 import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { Button } from "./design/Button";
+import { Input } from "./design/Input";
 import { PopupMenu, type PopupAnchor } from "./design/PopupMenu";
 import type { Workspace, WorkspaceShell } from "./workspaces";
 
@@ -80,12 +82,12 @@ export function WorkspaceSidebar({
                   />
                 </div>
               ) : (
-                <button
+                <Button
                   ref={(button) => {
                     if (button) buttons.current.set(workspace.id, button);
                     else buttons.current.delete(workspace.id);
                   }}
-                  type="button"
+                  variant="ghost"
                   className="workspace-link"
                   aria-current={selected ? "page" : undefined}
                   aria-description={open && !selected ? "Open in another window" : undefined}
@@ -97,18 +99,18 @@ export function WorkspaceSidebar({
                 >
                   <Icon size={13} aria-hidden="true" />
                   <span title={workspace.name}>{workspace.name}</span>
-                </button>
+                </Button>
               )}
             </div>
           );
         })}
-        <button type="button" className="workspace-add" onClick={onCreate}>
+        <Button variant="ghost" className="workspace-add" onClick={onCreate}>
           <Plus size={14} /><span>New workspace</span>
-        </button>
+        </Button>
         {onNewWindow && (
-          <button type="button" className="workspace-add" onClick={onNewWindow}>
+          <Button variant="ghost" className="workspace-add" onClick={onNewWindow}>
             <AppWindow size={14} /><span>New window</span>
-          </button>
+          </Button>
         )}
       </nav>
       {menuOpen && menu && (
@@ -148,8 +150,9 @@ function WorkspaceNameInput({ name, canFocus, onFinish }: {
   return (
     <span className="workspace-name-field">
       <span aria-hidden="true">{draft}</span>
-      <input
+      <Input
         ref={input}
+        variant="inline"
         aria-label="Workspace name"
         value={draft}
         maxLength={60}

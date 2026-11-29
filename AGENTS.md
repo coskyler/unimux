@@ -119,9 +119,19 @@ sessions started through unimux and can resume saved conversations.
 
 - Inherit `--font-ui` for application text. Use the semantic tokens for shared
   type sizes, control dimensions, and popup spacing.
-- Use the shared [buttons](packages/ui/src/design/Button.tsx) for controls
-  with matching behavior. Shared control styles live in
-  [controls.css](packages/ui/src/design/controls.css).
+- Use [Button and IconButton](packages/ui/src/design/Button.tsx) for actions.
+  Use the solid accent primary style for the main action, secondary for
+  alternatives, and ghost for actions embedded in toolbars and lists.
+  Use [Input](packages/ui/src/design/Input.tsx) for single-line text fields.
+  Shared control styles live in [controls.css](packages/ui/src/design/controls.css).
+- Use [Dialog](packages/ui/src/design/Dialog.tsx) for modal flows. It owns the
+  backdrop, title, dismissal and focus handling. Use the shared controls inside it.
+  Use `--radius-control` for controls and rows, `--radius-surface` for surfaces
+  including dialogs, popups, cards, and chat, and `--radius-round` for pill
+  buttons and circular indicators.
+  For aligned nested corners, add the padding and border width to the inner
+  radius. Use `--surface-pill-padding` when a pill button sits against a
+  surface's corner.
 - Share popup row content through [PopupRow](packages/ui/src/design/PopupRow.tsx).
   [PopupActions](packages/ui/src/design/PopupActions.tsx) provides keyboard handling for
   command rows in workspace and tab context menus. Dockview owns tab overflow

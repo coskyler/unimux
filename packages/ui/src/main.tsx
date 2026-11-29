@@ -7,6 +7,7 @@ import { App } from "./App";
 import { getDesktopHost, type DesktopWorkspace } from "./workspaceHost";
 import "./design/tokens.css";
 import "./design/controls.css";
+import "./design/dialog.css";
 import "./styles.css";
 import "./design/popup.css";
 import "./dockview.css";
