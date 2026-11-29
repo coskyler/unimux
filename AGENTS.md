@@ -84,9 +84,11 @@ manages sessions started through unimux and can resume saved conversations.
   through the host. The workspace catalog writes layout and window records together.
 - Each workspace can be displayed in at most one native window. Move an entire Dockview group
   through the desktop host so both workspace updates commit together.
-- Closing or transferring the last tab deletes its workspace. Select the next
-  available workspace in sidebar order, wrapping at the end. Show the create
-  workspace page when none are available.
+- Closing or transferring the last tab deletes its workspace. Deletion and
+  New Window find the next available workspace in the desktop catalog.
+  Search below the current row first, then above it starting with the closest
+  row. Start at the top when the source window has no workspace. Skip open
+  workspaces and show the create workspace page when none are available.
 
 ### Color tokens
 

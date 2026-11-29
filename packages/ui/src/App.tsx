@@ -150,27 +150,21 @@ export function App({ windows = appWindows, headerActions, desktop }: {
     });
   }
 
-  const closeLastTab = useCallback((id: string, restore: () => void) => {
-    if (activeAction.current || store.getShell().activeId !== id) {
-      restore();
-      return;
-    }
+  const closeLastTab = useCallback((id: string) => {
+    if (activeAction.current || store.getShell().activeId !== id) return;
     if (!host) {
       activeBoard.current = undefined;
       store.deletePreviewWorkspace(id);
       return;
     }
     runAction(async () => {
+      activeBoard.current?.capture();
       const replacement = await store.switchDesktop(() => {
         const revision = store.getRevision(id);
         if (revision === undefined) throw new Error("The active workspace changed.");
         return host.deleteWorkspace(id, revision);
-      }, () => { activeBoard.current = undefined; }).catch((error: unknown) => {
-        restore();
-        throw error;
-      });
-      if (replacement === false) restore();
-      else if (replacement) await refreshWorkspaces();
+      }, () => { activeBoard.current = undefined; });
+      if (replacement) await refreshWorkspaces();
     });
   }, [host, refreshWorkspaces, runAction, store]);
 

@@ -49,7 +49,7 @@ export function WorkspaceBoard({
   store: WorkspaceStore;
   windows: WindowConfiguration;
   onReady(commands: WorkspaceCommands): void;
-  onCloseLastTab(id: string, restore: () => void): void;
+  onCloseLastTab(id: string): void;
   moving: boolean;
   detachPane?: MovePane;
   runAction(action: () => Promise<unknown>): void;
@@ -58,10 +58,10 @@ export function WorkspaceBoard({
   const [dock, setDock] = useState<ReturnType<typeof createWorkspaceDock>>();
   const api = dock?.api;
   const handleReady = useCallback(({ api }: DockviewReadyEvent) => {
-    const workspaceDock = createWorkspaceDock(api, workspaceId, store, windows);
+    const workspaceDock = createWorkspaceDock(api, workspaceId, store, windows, onCloseLastTab);
     setDock(workspaceDock);
     onReady(workspaceDock);
-  }, [onReady, store, windows, workspaceId]);
+  }, [onCloseLastTab, onReady, store, windows, workspaceId]);
 
   const openDefault = useCallback((placement?: WindowPlacement) => dock?.openDefault(placement), [dock]);
   const movePane = useMemo(() => dock && detachPane
@@ -106,9 +106,8 @@ export function WorkspaceBoard({
     const { api, capture } = dock;
     capture();
     const layout = api.onDidLayoutChange(capture);
-    const stopWatching = dock.watchLastTab(onCloseLastTab);
-    return () => { layout.dispose(); stopWatching(); };
-  }, [dock, onCloseLastTab]);
+    return () => layout.dispose();
+  }, [dock]);
 
   useEffect(() => {
     if (!api || moving) return;
@@ -145,7 +144,15 @@ export function WorkspaceBoard({
       className="workspace-board"
       style={workspaceStyle}
       aria-label="Workspace layout"
-      onKeyDownCapture={openFocusedTabMenu}
+      onKeyDownCapture={(event) => {
+        const tab = event.target instanceof HTMLElement && event.target.getAttribute("role") === "tab";
+        if (tab && (event.key === "Delete" || event.key === "Backspace") && dock?.requestLastTabClose()) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        openFocusedTabMenu(event);
+      }}
     >
       <WorkspaceWindowsContext.Provider value={windowContext}>
         <DockviewReact

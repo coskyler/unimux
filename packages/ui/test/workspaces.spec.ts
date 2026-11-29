@@ -439,10 +439,10 @@ test("creates and renames a workspace and deletes it when its last tab closes", 
   await expect(page.getByRole("button", { name: "UI Design", exact: true })).toHaveAttribute("aria-current", "page");
   await page.getByRole("button", { name: "Close New tab", exact: true }).click();
   await expect(page.getByRole("button", { name: "UI Design", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "unimux", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Scratch", exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("button", { name: "UI Design", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "unimux", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Scratch", exact: true })).toBeVisible();
 });
 
 test("closing the final workspace with the keyboard leaves an empty catalog", async ({ page }) => {

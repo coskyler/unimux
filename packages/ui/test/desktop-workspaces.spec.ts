@@ -5,7 +5,7 @@ import type { WorkspaceBoardState } from "../src/workspaces";
 interface HostCall {
   command: string;
   arguments?: {
-    request?: { revision: number; group: SerializedDockviewGroup; remainingLayout: SerializedDockview };
+    request?: { revision: number; group: SerializedDockviewGroup; remainingLayout?: SerializedDockview };
     patch?: { workspace?: { board: WorkspaceBoardState } };
   };
 }
@@ -73,7 +73,7 @@ test("desktop pane transfer keeps the tab IDs and saves the source before moving
   const request = calls[moveIndex]?.arguments?.request;
   expect(request?.revision).toBeGreaterThan(0);
   expect(request?.group.group.views.map((id) => request.group.panels[id]?.title)).toEqual(["Layout", "Notes"]);
-  expect(Object.values(request?.remainingLayout.panels ?? {}).map(({ title }) => title)).toEqual(["Scratchpad", "Preview"]);
+  expect(Object.values(request?.remainingLayout?.panels ?? {}).map(({ title }) => title)).toEqual(["Scratchpad", "Preview"]);
   const records = saved?.arguments?.patch?.workspace?.board.windows;
   expect(request?.group.group.views.every((id) => records && Object.hasOwn(records, id))).toBe(true);
 });
@@ -142,8 +142,11 @@ test("desktop windows share open folders and highlight only their own workspace"
           await emitChange();
           return;
         case "desktop_delete_workspace": {
+          const order = [...names.keys()];
+          const index = order.indexOf(args!.id);
           names.delete(args!.id);
-          const replacement = [...names.keys()].find((id) => ![...active.values()].includes(id)) ?? "";
+          const candidates = [...order.slice(index + 1), ...order.slice(0, index).reverse()];
+          const replacement = candidates.find((id) => ![...active.values()].includes(id)) ?? "";
           active.set(target, replacement);
           await emitChange();
           return view(target);
@@ -207,3 +210,54 @@ test("desktop windows share open folders and highlight only their own workspace"
   await expect(link(second, "Main").locator(".lucide-folder")).toHaveCount(1);
   await expect(second.getByRole("heading", { name: "Create a workspace", exact: true })).toBeVisible();
 });
+
+for (const command of ["desktop_delete_workspace", "desktop_detach_pane"]) {
+  test(`${command} keeps the source pane visible until the desktop switches workspaces`, async ({ page }) => {
+    await page.addInitScript((operation) => {
+      const hostWindow = window as Window & {
+        releaseWorkspaceChange?: () => void;
+      };
+      const workspace = (id: string, name: string) => ({ id, name, open: true });
+      const view = (id: string, name: string) => ({
+        shell: { activeId: id, sidebarVisible: true, workspaces: [workspace(id, name)] },
+        board: { windows: {} },
+        revision: 0,
+        stagedGroup: null,
+        staged: false,
+      });
+      let current = view("scratch", "Scratch");
+      Object.assign(window, {
+        __TAURI__: {
+          window: { getCurrentWindow: () => ({ label: "desktop-test", setTitle: async () => {} }) },
+          event: { listen: async () => () => {} },
+          core: { async invoke(name: string) {
+            if (name === "desktop_bootstrap") return current;
+            if (name === "desktop_workspaces") return current.shell.workspaces;
+            if (name === "desktop_save") return 1;
+            if (name === operation) {
+              await new Promise<void>((release) => { hostWindow.releaseWorkspaceChange = release; });
+              current = view("experiments", "Experiments");
+              return current;
+            }
+          } },
+        },
+      });
+    }, command);
+
+    await page.goto("/");
+    const pane = page.locator('[data-content="New tab"]');
+    await expect(pane).toBeVisible();
+    if (command === "desktop_delete_workspace") {
+      await page.getByRole("button", { name: "Close New tab", exact: true }).click();
+    } else {
+      await movePane(page, "New tab");
+    }
+    await page.waitForFunction(() => !!(window as Window & { releaseWorkspaceChange?: () => void }).releaseWorkspaceChange);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(pane).toBeVisible();
+    await expect(page.locator("h1")).toHaveText("Scratch");
+    await page.evaluate(() => (window as Window & { releaseWorkspaceChange?: () => void }).releaseWorkspaceChange?.());
+    await expect(page.getByRole("heading", { name: "Experiments", exact: true })).toBeVisible();
+    await expect(pane).toBeVisible();
+  });
+}

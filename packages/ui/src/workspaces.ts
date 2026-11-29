@@ -237,7 +237,7 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
       const index = catalog.shell.workspaces.findIndex((workspace) => workspace.id === id);
       if (index < 0 || catalog.shell.activeId !== id) return;
       const workspaces = catalog.shell.workspaces.filter((workspace) => workspace.id !== id);
-      const activeId = (workspaces[index] ?? workspaces[0])?.id ?? "";
+      const activeId = (workspaces[index] ?? workspaces[index - 1])?.id ?? "";
       catalog.shell = { ...catalog.shell, workspaces, activeId };
       delete catalog.boards[id];
       changed();

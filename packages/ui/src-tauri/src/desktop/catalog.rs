@@ -140,20 +140,55 @@ impl Catalog {
         Ok(())
     }
 
+    fn workspace_index(&self, id: &str) -> Result<usize> {
+        self.workspaces
+            .iter()
+            .position(|workspace| workspace.id == id)
+            .ok_or_else(|| "Workspace no longer exists".into())
+    }
+
+    fn next_available_workspace(&self, anchor: Option<usize>) -> Option<String> {
+        let (above, below) = self.workspaces.split_at(anchor.unwrap_or(0));
+        below
+            .iter()
+            .skip(usize::from(anchor.is_some()))
+            .chain(above.iter().rev())
+            .find(|workspace| self.open_window(&workspace.id).is_none())
+            .map(|workspace| workspace.id.clone())
+    }
+
+    pub fn open_next_window(
+        &mut self,
+        source_label: &str,
+        label: &str,
+        bounds: Option<Bounds>,
+    ) -> Result<()> {
+        let anchor = self
+            .window(source_label)?
+            .active_id
+            .as_deref()
+            .map(|id| self.workspace_index(id))
+            .transpose()?;
+        let next = self.next_available_workspace(anchor);
+        self.windows.insert(
+            label.into(),
+            DesktopWindow {
+                bounds,
+                ..DesktopWindow::new(None)
+            },
+        );
+        if let Some(id) = next {
+            self.select(label, &id)?;
+        }
+        Ok(())
+    }
+
     pub fn delete_active(&mut self, label: &str, id: &str) -> Result<()> {
         if self.window(label)?.active_id.as_deref() != Some(id) {
             return Err("The active workspace changed".into());
         }
-        let index = self
-            .workspaces
-            .iter()
-            .position(|workspace| workspace.id == id)
-            .ok_or("Workspace no longer exists")?;
-        let replacement = self.workspaces[index + 1..]
-            .iter()
-            .chain(self.workspaces[..index].iter())
-            .find(|workspace| self.open_window(&workspace.id).is_none())
-            .map(|workspace| workspace.id.clone());
+        let index = self.workspace_index(id)?;
+        let replacement = self.next_available_workspace(Some(index));
         self.workspaces.remove(index);
         if let Some(replacement) = replacement {
             self.select(label, &replacement)?;
@@ -304,12 +339,25 @@ mod tests {
     }
 
     #[test]
-    fn scans_down_and_wraps_to_the_top_before_using_the_create_page() {
+    fn scans_up_from_the_deleted_workspace_after_exhausting_rows_below() {
         let mut catalog = Catalog::default();
-        catalog.select(FIRST_WINDOW, "experiments").unwrap();
+        catalog.workspaces.extend([
+            Workspace::new("selected".into(), "Selected".into()),
+            Workspace::new("below".into(), "Below".into()),
+        ]);
+        catalog.select(FIRST_WINDOW, "selected").unwrap();
         catalog.windows.insert(
-            "desktop-other".into(),
+            "desktop-above".into(),
             DesktopWindow::new(Some("scratch".into())),
+        );
+        catalog.windows.insert(
+            "desktop-below".into(),
+            DesktopWindow::new(Some("below".into())),
+        );
+        catalog.delete_active(FIRST_WINDOW, "selected").unwrap();
+        assert_eq!(
+            catalog.window(FIRST_WINDOW).unwrap().active_id.as_deref(),
+            Some("experiments")
         );
         catalog.delete_active(FIRST_WINDOW, "experiments").unwrap();
         assert_eq!(
@@ -318,6 +366,40 @@ mod tests {
         );
         catalog.delete_active(FIRST_WINDOW, "unimux").unwrap();
         assert!(catalog.window(FIRST_WINDOW).unwrap().active_id.is_none());
-        assert_eq!(catalog.open_window("scratch"), Some("desktop-other"));
+        assert_eq!(catalog.open_window("scratch"), Some("desktop-above"));
+        assert_eq!(catalog.open_window("below"), Some("desktop-below"));
+    }
+
+    #[test]
+    fn new_window_claims_an_available_neighbor_without_adding_a_workspace() {
+        let mut catalog = Catalog::default();
+        catalog.select(FIRST_WINDOW, "experiments").unwrap();
+        let scratch = catalog.workspace_mut("scratch").unwrap();
+        scratch.board.layout = Some(serde_json::json!({ "panels": { "saved-tab": {} } }));
+        let revision = scratch.revision;
+
+        catalog
+            .open_next_window(FIRST_WINDOW, "below", None)
+            .unwrap();
+        assert_eq!(catalog.open_window("scratch"), Some("below"));
+        let scratch = catalog.workspace("scratch").unwrap();
+        assert!(scratch.board.panel_ids().unwrap().contains("saved-tab"));
+        assert_eq!(scratch.revision, revision + 1);
+
+        catalog
+            .open_next_window(FIRST_WINDOW, "above", None)
+            .unwrap();
+        assert_eq!(catalog.open_window("unimux"), Some("above"));
+        catalog
+            .open_next_window(FIRST_WINDOW, "empty", None)
+            .unwrap();
+        assert!(catalog.window("empty").unwrap().active_id.is_none());
+
+        catalog.windows.remove("above");
+        catalog.windows.remove("below");
+        catalog.open_next_window("empty", "from-top", None).unwrap();
+        assert_eq!(catalog.open_window("unimux"), Some("from-top"));
+        assert_eq!(catalog.open_window("experiments"), Some(FIRST_WINDOW));
+        assert_eq!(catalog.workspaces.len(), 3);
     }
 }

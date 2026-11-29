@@ -21,7 +21,7 @@ interface SavePatch {
 interface DetachRequest {
   workspaceId: string;
   revision: number;
-  remainingLayout: SerializedDockview;
+  remainingLayout?: SerializedDockview;
   group: SerializedDockviewGroup;
 }
 

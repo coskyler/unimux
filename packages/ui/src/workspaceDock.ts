@@ -1,4 +1,4 @@
-import type { DockviewApi, IDockviewPanel, SerializedDockview } from "dockview-react";
+import type { DockviewApi, IDockviewPanel } from "dockview-react";
 import type { WindowConfiguration, WindowPlacement } from "./windows/configuration";
 import type { WindowRecord } from "./windows/registry";
 import type { MovePane } from "./workspaceHost";
@@ -6,10 +6,10 @@ import { createLayoutId, type WorkspaceStore } from "./workspaces";
 
 export const WINDOW_HOST_COMPONENT = "window";
 
-export function createWorkspaceDock(api: DockviewApi, workspaceId: string, store: WorkspaceStore, windows: WindowConfiguration) {
+export function createWorkspaceDock(
+  api: DockviewApi, workspaceId: string, store: WorkspaceStore, windows: WindowConfiguration, onCloseLastTab: (id: string) => void,
+) {
   let transferring = false;
-  let deleting = false;
-  let rollingBackAdd = false;
   function mount(id: string, title: string, { groupId, direction = "within" }: WindowPlacement) {
     return api.addPanel({
       id,
@@ -29,12 +29,7 @@ export function createWorkspaceDock(api: DockviewApi, workspaceId: string, store
     try {
       return mount(id, window.title, placement);
     } catch (error) {
-      rollingBackAdd = true;
-      try {
-        api.getPanel(id)?.api.close();
-      } finally {
-        rollingBackAdd = false;
-      }
+      api.getPanel(id)?.api.close();
       store.setWindow(workspaceId, id, undefined);
       throw error;
     }
@@ -77,7 +72,7 @@ export function createWorkspaceDock(api: DockviewApi, workspaceId: string, store
   }
 
   function capture() {
-    if (!transferring && !deleting && store.getShell().activeId === workspaceId) store.setLayout(workspaceId, api.toJSON());
+    if (!transferring && store.getShell().activeId === workspaceId) store.setLayout(workspaceId, api.toJSON());
   }
 
   function open(record: WindowRecord, { groupId = api.activeGroup?.id, direction }: WindowPlacement = {}) {
@@ -86,34 +81,19 @@ export function createWorkspaceDock(api: DockviewApi, workspaceId: string, store
     return panel.id;
   }
 
+  function requestLastTabClose() {
+    if (api.panels.length !== 1) return false;
+    if (!transferring && !store.isStaged() && store.getShell().activeId === workspaceId) {
+      onCloseLastTab(workspaceId);
+    }
+    return true;
+  }
+
   return {
     api,
     capture,
     open,
-    watchLastTab(onClose: (id: string, restore: () => void) => void) {
-      let beforeClose: SerializedDockview | undefined;
-      let disposed = false;
-      const before = api.onWillMutateLayout(({ kind }) => {
-        if (kind === "remove" && api.panels.length === 1 && !transferring && !deleting && !rollingBackAdd &&
-          !store.isStaged() && store.getShell().activeId === workspaceId) beforeClose = api.toJSON();
-      });
-      const after = api.onDidMutateLayout(() => {
-        const previous = beforeClose;
-        beforeClose = undefined;
-        if (!previous || api.panels.length) return;
-        deleting = true;
-        queueMicrotask(() => {
-          if (disposed) return;
-          onClose(workspaceId, () => {
-            if (disposed) return;
-            api.fromJSON(previous);
-            deleting = false;
-            capture();
-          });
-        });
-      });
-      return () => { disposed = true; before.dispose(); after.dispose(); };
-    },
+    requestLastTabClose,
     openDefault(placement?: WindowPlacement) {
       open(windows.newWindow(api.panels.map((panel) => panel.title)), placement);
     },
@@ -129,9 +109,11 @@ export function createWorkspaceDock(api: DockviewApi, workspaceId: string, store
         if (!await store.flush()) throw new Error("Save the workspace before moving the pane.");
         const revision = store.getRevision(workspaceId);
         if (revision === undefined) throw new Error("The workspace has no saved desktop state.");
-        removed = true;
-        api.removeGroup(group);
-        const nextRevision = await move({ workspaceId, revision, group: pane, remainingLayout: api.toJSON() });
+        if (pane.group.views.length < api.panels.length) {
+          removed = true;
+          api.removeGroup(group);
+        }
+        const nextRevision = await move({ workspaceId, revision, group: pane, remainingLayout: removed ? api.toJSON() : undefined });
         store.adoptRevision(workspaceId, nextRevision);
       } catch (error) {
         if (removed) api.fromJSON(before);
@@ -143,7 +125,7 @@ export function createWorkspaceDock(api: DockviewApi, workspaceId: string, store
     },
     close(windowId: string) {
       const panel = api.getPanel(windowId);
-      if (!panel) return;
+      if (!panel || requestLastTabClose()) return;
       panel.api.close();
       capture();
     },
