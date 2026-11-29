@@ -4,12 +4,39 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import type { SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
+import type { ProviderCommand, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
 import { startDaemon } from "../src/daemon.js";
 import { codexProvider } from "../src/providers/codex/adapter.js";
 import { connect } from "./client.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-codex.js", import.meta.url));
+
+test("Codex lists enabled project skills and dispatches skills and compaction through App Server", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-commands-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
+  t.after(async () => {
+    await daemon.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const client = await connect(daemon.discovery);
+  const commands = await client.rpc<ProviderCommand[]>("provider.commands", { provider: "codex", cwd: dataDir });
+  assert.deepEqual(commands.map(({ id }) => id), ["fixture-skill", "compact"]);
+  assert.ok(commands.every((entry) => !("path" in entry)));
+  assert.deepEqual(await client.rpc("sessions.list"), []);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const command = (id: string, args: string) => client.rpc<{ turnId: string }>("session.command", {
+    sessionId, clientMessageId: id, commandId: id, args,
+  });
+  const settled = (turnId: string) => client.event((event) =>
+    event.type === "session.status" && event.turnId === turnId && !!event.outcome);
+  const skill = await settled((await command("fixture-skill", "inspect")).turnId);
+  assert.ok(skill.type === "session.status" && skill.outcome === "completed");
+  assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "skill received"));
+  assert.deepEqual(await client.rpc("provider.commands", { sessionId }), commands);
+  const compact = await settled((await command("compact", "")).turnId);
+  assert.ok(compact.type === "session.status" && compact.outcome === "completed");
+});
 
 test("Codex runs through WebSocket and stdio, handles requests, and recovers its native thread", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-"));

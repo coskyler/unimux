@@ -1,5 +1,11 @@
 export type SessionStatus = "idle" | "running" | "waiting" | "closed";
 export type TurnOutcome = "completed" | "interrupted" | "failed";
+export type TurnErrorCode = "authentication_required" | "rate_limit";
+export interface TurnResult {
+  outcome: TurnOutcome;
+  error?: string;
+  errorCode?: TurnErrorCode;
+}
 
 export interface SessionSummary {
   id: string;
@@ -45,7 +51,7 @@ export type ProviderUpdate =
   | ToolUpdate;
 
 export type SessionEventBody =
-  | { type: "session.status"; status: SessionStatus; turnId: string | null; outcome?: TurnOutcome; error?: string }
+  | ({ type: "session.status"; status: SessionStatus; turnId: string | null } & Partial<TurnResult>)
   | { type: "message.user"; turnId: string; text: string }
   | ({ type: "message.assistant" } & AssistantMessage)
   | { type: "turn.outputTruncated"; turnId: string; limitChars: number }
@@ -80,4 +86,22 @@ export interface ProviderStatus {
   name: string;
   available: boolean;
   detail?: string;
+  canSignIn?: boolean;
+}
+
+export type ProviderAuthState =
+  | { status: "signed_in" | "signed_out" | "unknown" }
+  | { status: "signing_in"; browserUrl?: string; acceptsCode?: true }
+  | { status: "failed"; message: string };
+
+export type ProviderAuthAction =
+  | { action: "status" | "start" | "cancel" }
+  | { action: "code"; code: string };
+
+export interface ProviderCommand {
+  id: string;
+  name: string;
+  description: string;
+  argumentHint?: string;
+  requiresSession?: boolean;
 }

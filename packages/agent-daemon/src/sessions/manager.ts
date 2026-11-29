@@ -4,8 +4,8 @@ import { isAbsolute } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   MAX_OUTPUT_BUFFER_BYTES, rpcError, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
-  type ProviderUpdate, type SessionEvent, type SessionEventBody, type SessionListCursor, type SessionSnapshot,
-  type SessionSummary, type ToolUpdate, type TurnOutcome,
+  type ProviderCommand, type ProviderUpdate, type SessionEvent, type SessionEventBody, type SessionListCursor,
+  type SessionSnapshot, type SessionSummary, type ToolUpdate, type TurnOutcome, type TurnResult,
 } from "@unimux/agent-protocol";
 import { errorMessage, RpcError } from "../errors.js";
 import type { ProviderRegistry } from "../providers/registry.js";
@@ -22,7 +22,8 @@ const MAX_IDLE_SWEEP_INTERVAL_MS = 60_000;
 const SETTLEMENT_RETRY_MS = 5000;
 const SESSION_LIST_BYTE_BUDGET = MAX_OUTPUT_BUFFER_BYTES - 1024; // Reserve space for the RPC envelope and request ID.
 
-type TurnResult = { outcome: TurnOutcome; error?: string };
+type Command = { id: string; args: string };
+type SendMode = { command: Command } | { literal: true };
 
 export interface SessionTiming {
   interruptTimeoutMs?: number;
@@ -114,14 +115,7 @@ export class SessionManager {
 
   async create(config: { provider: string; cwd: string; model?: string }): Promise<SessionSummary> {
     this.registry.get(config.provider);
-    if (!isAbsolute(config.cwd)) throw new RpcError(rpcError.invalidParams, "cwd must be an absolute directory");
-    let cwd: string;
-    try {
-      cwd = await realpath(config.cwd);
-      if (!(await stat(cwd)).isDirectory()) throw new Error("Not a directory");
-    } catch {
-      throw new RpcError(rpcError.invalidParams, "cwd must be an existing directory");
-    }
+    const cwd = await existingDirectory(config.cwd);
     if (this.stopping) throw new RpcError(rpcError.unavailable, "Daemon is stopping");
     const now = new Date().toISOString();
     const session: SessionSummary = {
@@ -151,9 +145,35 @@ export class SessionManager {
     return this.store.history(id, before, limit);
   }
 
-  send(id: string, clientMessageId: string, text: string): { turnId: string } {
+  async commands(scope: { sessionId: string } | { provider: string; cwd: string }): Promise<ProviderCommand[]> {
+    if ("sessionId" in scope) {
+      const session = this.get(scope.sessionId);
+      const { provider, cwd } = session.summary;
+      const runtime = session.runtime;
+      return (runtime && !runtime.closed && !session.releasing ? await runtime.commands?.() : undefined) ??
+        await this.registry.get(provider).commands?.(cwd) ?? [];
+    }
+    const provider = this.registry.get(scope.provider);
+    const cwd = await existingDirectory(scope.cwd);
+    return await provider.commands?.(cwd) ?? [];
+  }
+
+  send(id: string, clientMessageId: string, text: string, literal?: true): { turnId: string } {
+    return this.admit(id, clientMessageId, text, literal ? { literal } : undefined);
+  }
+
+  command(id: string, clientMessageId: string, commandId: string, args: string): { turnId: string } {
+    if (!/^[a-z\d][a-z\d_:-]{0,79}$/i.test(commandId)) {
+      throw new RpcError(rpcError.invalidParams, "Invalid provider command ID");
+    }
+    const text = args ? `/${commandId} ${args}` : `/${commandId}`;
+    return this.admit(id, clientMessageId, text, { command: { id: commandId, args } });
+  }
+
+  private admit(id: string, clientMessageId: string, text: string, mode?: SendMode): { turnId: string } {
     const session = this.get(id);
-    const promptHash = createHash("sha256").update(text).digest("hex");
+    const digest = createHash("sha256").update(text).digest("hex");
+    const promptHash = mode ? `${"command" in mode ? "command" : "literal"}:${digest}` : digest;
     const receipt = this.store.receipt(id, clientMessageId);
     if (receipt) {
       if (receipt.prompt_hash !== promptHash) {
@@ -193,7 +213,7 @@ export class SessionManager {
     session.idleSince = undefined;
     session.active = turn;
     this.publish(session, status, user);
-    turn.done = this.run(session, turn, text).catch((error: unknown) => {
+    turn.done = this.run(session, turn, text, mode).catch((error: unknown) => {
       // A failed store write is unexpected and should be visible to the operator.
       console.error("Unable to settle turn:", errorMessage(error));
     });
@@ -354,7 +374,7 @@ export class SessionManager {
     return turn.retirement;
   }
 
-  private async run(session: ManagedSession, turn: ActiveTurn, text: string): Promise<void> {
+  private async run(session: ManagedSession, turn: ActiveTurn, text: string, mode?: SendMode): Promise<void> {
     let result: TurnResult;
     try {
       if (session.releasing) await session.releasing;
@@ -378,8 +398,9 @@ export class SessionManager {
         const runtime = session.runtime;
         if (!runtime) throw new Error("Provider runtime is unavailable");
         turn.runtime = runtime;
-        const run = turn.runtime.run(text, {
+        const context: Parameters<ProviderSession["run"]>[1] = {
           signal: turn.controller.signal,
+          ...(mode && "literal" in mode ? mode : {}),
           saveSessionId: (nativeId) => {
             if (session.active !== turn || session.nativeId === nativeId) return;
             this.store.setNativeId(session.summary.id, nativeId);
@@ -387,8 +408,18 @@ export class SessionManager {
           },
           update: (update) => this.update(session, turn, update),
           request: (interaction, signal) => this.request(session, turn, interaction, signal),
-        });
+        };
+        const command = mode && "command" in mode ? mode.command : undefined;
+        const run = command
+          ? runtime.runCommand?.(command.id, command.args, context) ??
+            Promise.resolve<TurnResult>({ outcome: "failed", error: "This provider does not support that command." })
+          : runtime.run(text, context);
         result = await Promise.race([run, turn.forcedResult.promise]);
+        if (result.errorCode === "authentication_required" && !turn.cancelled) {
+          // Reopen with fresh credentials when the provider confirms release is safe.
+          const releasable = await Promise.resolve().then(() => runtime.canReleaseIdle?.()).catch(() => false);
+          if (releasable && !turn.cancelled) await this.releaseRuntime(session, runtime).catch(() => {});
+        }
       }
     } catch (error) {
       if (turn.cancelled && turn.runtime) this.retireInterruptedRuntime(session, turn, turn.runtime);
@@ -568,6 +599,15 @@ export class SessionManager {
 
 function historyMessage(event: Extract<SessionEvent, { type: "message.assistant" }>): SessionEvent {
   return { ...event, sequence: event.startSequence, at: event.startedAt };
+}
+
+async function existingDirectory(path: string): Promise<string> {
+  if (!isAbsolute(path)) throw new RpcError(rpcError.invalidParams, "cwd must be an absolute directory");
+  try {
+    const directory = await realpath(path);
+    if ((await stat(directory)).isDirectory()) return directory;
+  } catch {}
+  throw new RpcError(rpcError.invalidParams, "cwd must be an existing directory");
 }
 
 async function closeWithDeadline(runtime: ProviderSession): Promise<void> {

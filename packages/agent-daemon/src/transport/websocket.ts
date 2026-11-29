@@ -65,6 +65,8 @@ export async function openWebSocket(options: {
     };
     const handlers: Record<Exclude<keyof typeof methods, "hello">, Handler> = {
       "providers.list": route(methods["providers.list"], () => registry.list()),
+      "provider.auth": route(methods["provider.auth"], ({ provider, ...input }) => registry.auth(provider, input)),
+      "provider.commands": route(methods["provider.commands"], (scope) => manager.commands(scope)),
       "sessions.list": route(methods["sessions.list"], (params) => manager.list(params)),
       "session.create": route(methods["session.create"], (params) => manager.create(params)),
       "session.subscribe": route(methods["session.subscribe"], ({ sessionId }) => {
@@ -78,8 +80,10 @@ export async function openWebSocket(options: {
       "session.unsubscribe": route(methods["session.unsubscribe"], ({ sessionId }) => removeSubscription(sessionId)),
       "session.history": route(methods["session.history"], ({ sessionId, before, limit }) =>
         manager.history(sessionId, before, limit)),
-      "session.send": route(methods["session.send"], ({ sessionId, clientMessageId, text }) =>
-        manager.send(sessionId, clientMessageId, text)),
+      "session.send": route(methods["session.send"], ({ sessionId, clientMessageId, text, literal }) =>
+        manager.send(sessionId, clientMessageId, text, literal)),
+      "session.command": route(methods["session.command"], ({ sessionId, clientMessageId, commandId, args }) =>
+        manager.command(sessionId, clientMessageId, commandId, args)),
       "session.interrupt": route(methods["session.interrupt"], ({ sessionId, turnId }) =>
         manager.interrupt(sessionId, turnId)),
       "session.respond": route(methods["session.respond"], ({ sessionId, requestId, response }) =>

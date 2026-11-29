@@ -5,24 +5,27 @@ import { promisify } from "node:util";
 import type {
   CanUseTool, Options, Query, SDKMessage, SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { Question, TurnOutcome } from "@unimux/agent-protocol";
+import type { ProviderCommand, Question, TurnResult } from "@unimux/agent-protocol";
 import { errorMessage } from "../../errors.js";
 import type { Provider, ProviderConfig, ProviderSession, ProviderTurn } from "../types.js";
+import { claudeAuth } from "./auth.js";
 import { claudeExecutable } from "./executable.js";
 import { ClaudeRuntimeSafety } from "./runtime-safety.js";
 
 const execFileAsync = promisify(execFile);
 const APPROVALS = [{ id: "allow", label: "Approve" }, { id: "deny", label: "Decline" }];
 const CORRELATION_GRACE_MS = 5000;
+const CHAT_BUILTINS = new Set(["compact", "context", "usage"]);
 
 type ClaudeQuery = Pick<Query, typeof Symbol.asyncIterator | "interrupt" | "close"> & {
   cancelAsyncMessage?(uuid: string): Promise<boolean>;
+  supportedCommands?: Query["supportedCommands"];
 };
 type QueryFactory = (options: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => ClaudeQuery;
 
 interface ActiveTurn {
   context: ProviderTurn;
-  done: PromiseWithResolvers<{ outcome: TurnOutcome; error?: string }>;
+  done: PromiseWithResolvers<TurnResult>;
   prompt: SDKUserMessage & { uuid: string; message: { role: "user"; content: string } };
   submitted: boolean;
   acknowledged?: boolean;
@@ -31,6 +34,7 @@ interface ActiveTurn {
   streamed: Map<string, Map<number, number>>;
   tools: Map<string, string>;
   hasText: boolean;
+  diagnostic?: { code: string; text: string };
 }
 
 export function claudeProvider(options: {
@@ -38,20 +42,24 @@ export function claudeProvider(options: {
   loadQuery?: () => Promise<QueryFactory>;
 } = {}): Provider {
   const load = options.loadQuery ?? (async () => (await import("@anthropic-ai/claude-agent-sdk")).query);
+  const executable = () => claudeExecutable(options.executable);
   return {
     id: "claude",
     name: "Claude Code",
+    ...claudeAuth(executable),
+    async commands(cwd) {
+      return discoverClaudeCommands(await load(), executable(), cwd);
+    },
     async probe() {
       try {
-        const executable = claudeExecutable(options.executable);
-        const { stdout } = await execFileAsync(executable, ["--version"], { timeout: 5000, windowsHide: true });
+        const { stdout } = await execFileAsync(executable(), ["--version"], { timeout: 5000, windowsHide: true });
         return { available: true, detail: stdout.trim() };
       } catch (error) {
         return { available: false, detail: errorMessage(error) };
       }
     },
     async open(config) {
-      return new ClaudeSession(config, claudeExecutable(options.executable), await load());
+      return new ClaudeSession(config, executable(), await load());
     },
   };
 }
@@ -65,12 +73,15 @@ class ClaudeSession implements ProviderSession {
   private mainTurnInFlight = false;
   private query?: ClaudeQuery;
   private pump?: Promise<void>;
+  private hasConversation: boolean;
 
   constructor(
     private readonly config: ProviderConfig,
     private readonly executable: string,
     private readonly launch: QueryFactory,
-  ) {}
+  ) {
+    this.hasConversation = !!config.nativeSessionId;
+  }
 
   get closed(): boolean {
     return this.lifetime.signal.aborted;
@@ -80,7 +91,33 @@ class ClaudeSession implements ProviderSession {
     return !this.active && !this.mainTurnInFlight && this.runtimeSafety.canRelease();
   }
 
-  async run(text: string, context: ProviderTurn): Promise<{ outcome: TurnOutcome; error?: string }> {
+  commands() {
+    return this.query ? claudeCommands(this.query, this.lifetime.signal) : Promise.resolve(undefined);
+  }
+
+  async runCommand(id: string, args: string, context: ProviderTurn): Promise<TurnResult> {
+    let available: ProviderCommand[];
+    try {
+      available = this.query ? await claudeCommands(this.query, context.signal) :
+        await discoverClaudeCommands(this.launch, this.executable, this.config.cwd, context.signal);
+    } catch {
+      if (context.signal.aborted) return { outcome: "interrupted" };
+      return { outcome: "failed", error: "Claude could not load the command list." };
+    }
+    if (context.signal.aborted) return { outcome: "interrupted" };
+    const command = available.find((entry) => entry.id === id);
+    if (!command || (command.requiresSession && !this.hasConversation)) {
+      return { outcome: "failed", error: "This Claude command is unavailable in this conversation." };
+    }
+    return this.submitPrompt(args ? `/${command.name} ${args}` : `/${command.name}`, context);
+  }
+
+  run(text: string, context: ProviderTurn): Promise<TurnResult> {
+    // Keep a plain prompt literal even when it starts with native slash syntax.
+    return this.submitPrompt(context.literal ? text.replace(/^(\s*)\//, "$1\\/") : text, context);
+  }
+
+  private async submitPrompt(text: string, context: ProviderTurn): Promise<TurnResult> {
     if (this.closed) throw new Error("Claude session is closed");
     const active: ActiveTurn = {
       context, done: Promise.withResolvers(), streamed: new Map(), tools: new Map(), hasText: false,
@@ -173,7 +210,8 @@ class ClaudeSession implements ProviderSession {
       const stopped = this.closed;
       this.lifetime.abort();
       query.close();
-      this.active?.done.resolve(stopped ? { outcome: "interrupted" } : { outcome: "failed", error: failure });
+      const diagnostic = this.active?.diagnostic;
+      this.active?.done.resolve(stopped ? { outcome: "interrupted" } : failedTurn(failure, diagnostic));
     }
   }
 
@@ -250,6 +288,13 @@ class ClaudeSession implements ProviderSession {
       }
     } else if (message.type === "assistant" && message.parent_tool_use_id === null) {
       const { id, content } = message.message;
+      if (message.error) {
+        active.diagnostic = {
+          code: message.error,
+          text: content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n"),
+        };
+        return;
+      }
       const blocks = active.streamed.get(id);
       for (const [index, block] of content.entries()) {
         if (block.type === "text") {
@@ -275,11 +320,12 @@ class ClaudeSession implements ProviderSession {
     } else if (message.type === "result") {
       active.context.saveSessionId(message.session_id);
       if (message.subtype === "success" && !message.is_error) {
+        this.hasConversation = true;
         if (!active.hasText) this.delta(active, message.uuid, message.result);
         active.done.resolve({ outcome: "completed" });
       } else {
         const error = message.subtype === "success" ? message.result : message.errors?.join("\n");
-        active.done.resolve({ outcome: "failed", error: error?.slice(0, 4000) || `Claude stopped: ${message.subtype}` });
+        active.done.resolve(failedTurn(error, active.diagnostic));
       }
     }
   }
@@ -317,6 +363,66 @@ class ClaudeSession implements ProviderSession {
     }
     return { behavior: "deny", message: "The user declined or the request was cancelled" };
   };
+}
+
+function failedTurn(error?: string, diagnostic?: ActiveTurn["diagnostic"]): TurnResult {
+  const message = (error?.trim() || diagnostic?.text.trim() || "Claude Code did not complete the turn.").slice(0, 4000);
+  const errorCode = diagnostic?.code === "authentication_failed" ||
+    /^not logged in\s*[·.]?\s*please run \/login\.?$/i.test(message) ? "authentication_required" :
+    diagnostic?.code === "rate_limit" ? "rate_limit" : undefined;
+  return { outcome: "failed", error: message, ...(errorCode ? { errorCode } : {}) };
+}
+
+async function* emptyInput(): AsyncGenerator<SDKUserMessage> {}
+
+async function discoverClaudeCommands(
+  launch: QueryFactory, executable: string, cwd: string, signal?: AbortSignal,
+): Promise<ProviderCommand[]> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) return [];
+  signal?.addEventListener("abort", abort, { once: true });
+  let query: ClaudeQuery | undefined;
+  try {
+    // Discover project commands without a prompt or a resumable conversation.
+    query = launch({
+      prompt: emptyInput(),
+      options: {
+        cwd, pathToClaudeCodeExecutable: executable, abortController: controller,
+        persistSession: false, tools: [], canUseTool: async () => ({ behavior: "deny", message: "Command discovery" }),
+      },
+    });
+    return await claudeCommands(query, controller.signal);
+  } finally {
+    signal?.removeEventListener("abort", abort);
+    controller.abort();
+    query?.close();
+  }
+}
+
+async function claudeCommands(query: ClaudeQuery, signal: AbortSignal): Promise<ProviderCommand[]> {
+  if (!query.supportedCommands) return [];
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+  return new Promise<ProviderCommand[]>((resolve, reject) => {
+    const stop = () => reject(new Error("Claude command discovery timed out or closed."));
+    if (deadline.aborted) return stop();
+    deadline.addEventListener("abort", stop, { once: true });
+    void query.supportedCommands!().then((entries) => {
+      const commands = new Map<string, ProviderCommand>();
+      // Claude lists terminal-only operations too. Expose the built-ins we can run in a pane.
+      for (const entry of entries) {
+        if (!/^[a-z\d][a-z\d_:-]{0,79}$/i.test(entry.name) ||
+            (entry.builtin && !CHAT_BUILTINS.has(entry.name)) || ["login", "logout", "help"].includes(entry.name)) continue;
+        if (commands.has(entry.name) && !entry.builtin) continue;
+        commands.set(entry.name, {
+          id: entry.name, name: entry.name, description: entry.description.slice(0, 400),
+          ...(entry.argumentHint ? { argumentHint: entry.argumentHint.slice(0, 160) } : {}),
+          ...(entry.name === "compact" ? { requiresSession: true } : {}),
+        });
+      }
+      return [...commands.values()].slice(0, 300);
+    }).then(resolve, reject).finally(() => deadline.removeEventListener("abort", stop));
+  });
 }
 
 interface CommandLifecycle {

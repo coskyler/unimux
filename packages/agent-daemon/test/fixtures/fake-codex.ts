@@ -40,6 +40,22 @@ lines.on("line", (line) => {
     reply(id, { userAgent: "fixture" });
   }
   if (method === "thread/start") reply(id, { thread: { id: threadId } });
+  if (method === "skills/list") {
+    reply(id, { data: [{ cwd: process.cwd(), skills: [
+      { name: "fixture-skill", path: "fixture/SKILL.md", description: "Fixture skill", enabled: true },
+      { name: "disabled", path: "disabled/SKILL.md", enabled: false },
+    ] }] });
+  }
+  if (method === "thread/compact/start") {
+    // The native acknowledgment has no turn ID, and notifications can arrive before it.
+    notify("turn/completed", { turn: { id: "unrelated", status: "completed" } });
+    turnId = `compact-${++turn}`;
+    const item = { id: "compaction", type: "contextCompaction" };
+    notify("item/started", { item });
+    notify("item/completed", { item });
+    notify("turn/completed", { turn: { id: turnId, status: "completed" } });
+    reply(id, {});
+  }
   if (method === "thread/loaded/list") reply(id, { data: background ? [threadId, "child"] : [threadId], nextCursor: null });
   if (method === "thread/read") reply(id, { thread: { status: { type: "idle" } } });
   if (method === "thread/backgroundTerminals/list") {
@@ -66,7 +82,7 @@ lines.on("line", (line) => {
   }
   if (method === "turn/start") {
     turnId = `fixture-turn-${++turn}`;
-    const input = params?.input as { text: string }[];
+    const input = params?.input as { type?: string; text?: string; name?: string; path?: string }[];
     const text = input[0]?.text;
     if (text === "early unrelated") {
       notify("turn/started", { turn: { id: "autonomous", status: "inProgress" } });
@@ -82,6 +98,12 @@ lines.on("line", (line) => {
     interruptCommands = text === "interrupt commands" || text === "interrupt cleanup failure";
     terminalCleanupFails = text === "interrupt cleanup failure";
     switch (text) {
+      case "$fixture-skill inspect": {
+        const skill = input[1];
+        finish(skill?.type === "skill" && skill.name === "fixture-skill" && skill.path === "fixture/SKILL.md"
+          ? "skill received" : "invalid skill input");
+        break;
+      }
       case "approve":
         notify("item/started", { item: { id: "tool", type: "commandExecution", command: "echo ready", cwd: process.cwd() } });
         send({ id: "approve", method: "item/commandExecution/requestApproval", params: {

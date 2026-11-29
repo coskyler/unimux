@@ -1,4 +1,4 @@
-import { rpcError, type ProviderStatus } from "@unimux/agent-protocol";
+import { rpcError, type ProviderAuthAction, type ProviderStatus } from "@unimux/agent-protocol";
 import { errorMessage, RpcError } from "../errors.js";
 import type { Provider } from "./types.js";
 
@@ -21,10 +21,20 @@ export class ProviderRegistry {
   list(): Promise<ProviderStatus[]> {
     return Promise.all([...this.providers.values()].map(async (provider) => {
       try {
-        return { id: provider.id, name: provider.name, ...await provider.probe() };
+        return { id: provider.id, name: provider.name, canSignIn: !!provider.auth, ...await provider.probe() };
       } catch (error) {
         return { id: provider.id, name: provider.name, available: false, detail: errorMessage(error) };
       }
     }));
+  }
+
+  auth(id: string, input: ProviderAuthAction) {
+    const provider = this.get(id);
+    if (!provider.auth) throw new RpcError(rpcError.unavailable, "Sign-in is unavailable for this provider");
+    return provider.auth(input);
+  }
+
+  async shutdown(): Promise<void> {
+    await Promise.allSettled([...this.providers.values()].map((provider) => provider.shutdown?.()));
   }
 }

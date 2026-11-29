@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
+import type { ProviderCommand, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
 import { startDaemon } from "../src/daemon.js";
 import { claudeProvider } from "../src/providers/claude/adapter.js";
 import { ClaudeRuntimeSafety } from "../src/providers/claude/runtime-safety.js";
@@ -19,8 +19,15 @@ function claudeFixture(observed: Options[]) {
     const nativeId = options.resume ?? "claude-fixture";
     let interrupt = () => {};
     return {
+      async supportedCommands() {
+        return [
+          { name: "compact", description: "Reduce context", argumentHint: "[instructions]", builtin: true },
+          { name: "project-check", description: "Check the project", argumentHint: "[file]" },
+          { name: "logout", description: "Sign out", argumentHint: "", builtin: true },
+        ];
+      },
       async *[Symbol.asyncIterator]() {
-        yield { type: "system", subtype: "init", session_id: nativeId } as SDKMessage;
+        yield { type: "system", subtype: "init", session_id: nativeId, claude_code_version: "2.1.400" } as SDKMessage;
         for await (const input of prompt) {
           const text = input.message.content;
           if (text === "exit") return;
@@ -60,6 +67,14 @@ function claudeFixture(observed: Options[]) {
             yield stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: reply.slice(0, 2) } });
             yield { type: "assistant", parent_tool_use_id: null,
               message: { id: "message", content: [{ type: "text", text: reply }] } } as SDKMessage;
+          }
+          if (text === "auth error") {
+            const diagnostic = "Not logged in · Please run /login";
+            yield { type: "assistant", parent_tool_use_id: null, error: "authentication_failed",
+              message: { id: "synthetic", content: [{ type: "text", text: diagnostic }] } } as SDKMessage;
+            yield { type: "result", subtype: "success", is_error: true, session_id: nativeId,
+              uuid: "result", result: diagnostic } as unknown as SDKMessage;
+            continue;
           }
           yield { type: "result", subtype: "success", is_error: false, session_id: nativeId,
             uuid: "result", result: reply } as unknown as SDKMessage;
@@ -226,6 +241,54 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
   const again = await send("Again");
   await settled(again.turnId);
   assert.equal(options[1]?.resume, "claude-fixture");
+});
+
+test("Claude command discovery starts no conversation and sign-in failures preserve genuine output", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-commands-"));
+  const options: Options[] = [];
+  const daemon = await startDaemon({ dataDir, port: 0 }, [claudeProvider({
+    executable: process.execPath, loadQuery: async () => claudeFixture(options),
+  })]);
+  t.after(async () => {
+    await daemon.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const client = await connect(daemon.discovery);
+  assert.deepEqual((await client.rpc<ProviderCommand[]>("provider.commands", { provider: "claude", cwd: dataDir }))
+    .map(({ id, requiresSession }) => [id, requiresSession]), [["compact", true], ["project-check", undefined]]);
+  assert.equal(options[0]?.persistSession, false);
+  assert.deepEqual(await client.rpc("sessions.list"), []);
+
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const settled = (turnId: string) => client.event((event) =>
+    event.type === "session.status" && event.turnId === turnId && !!event.outcome);
+  const request = { sessionId, clientMessageId: "command", commandId: "project-check", args: "file.txt" };
+  const { turnId: command } = await client.rpc<{ turnId: string }>("session.command", request);
+  assert.deepEqual(await client.rpc("session.command", request), { turnId: command });
+  await assert.rejects(client.rpc("session.send", { sessionId, clientMessageId: "command", text: "/project-check file.txt" }),
+    /already belongs/);
+  await settled(command);
+  assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "/project-check file.txt"));
+
+  const { turnId: failure } = await client.rpc<{ turnId: string }>("session.send", {
+    sessionId, clientMessageId: "auth-error", text: "auth error",
+  });
+  const failed = await settled(failure);
+  assert.ok(failed.type === "session.status" && failed.outcome === "failed");
+  assert.equal(failed.errorCode, "authentication_required");
+  assert.equal(failed.error, "Not logged in · Please run /login");
+  const { timeline } = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.deepEqual(timeline.flatMap((event) =>
+    event.type === "message.assistant" && event.turnId === failure ? [event.text] : []), ["auth error"]);
+
+  const { turnId: retried } = await client.rpc<{ turnId: string }>("session.send", {
+    sessionId, clientMessageId: "new-turn", text: "/plain", literal: true,
+  });
+  await settled(retried);
+  assert.equal(options.at(-1)?.resume, "claude-fixture");
+  assert.ok(client.events.some((event) => event.type === "message.user" && event.turnId === retried && event.text === "/plain"));
+  assert.ok(client.events.some((event) => event.type === "message.assistant" && event.turnId === retried && event.text === "\\/plain"));
 });
 
 test("Claude keeps runtimes with active background tasks, pending delivery, or schedules", () => {

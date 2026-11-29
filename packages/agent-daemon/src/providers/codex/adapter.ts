@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { Question, TurnOutcome } from "@unimux/agent-protocol";
+import type { ProviderCommand, Question, TurnResult } from "@unimux/agent-protocol";
 import { errorMessage } from "../../errors.js";
 import type { Provider, ProviderSession, ProviderTurn } from "../types.js";
 import type { InitializeParams } from "./generated/InitializeParams.js";
@@ -26,7 +26,8 @@ const APPROVALS = [
 
 interface ActiveTurn {
   context: ProviderTurn;
-  completed: PromiseWithResolvers<{ outcome: TurnOutcome; error?: string }>;
+  completed: PromiseWithResolvers<TurnResult>;
+  compaction?: PromiseWithResolvers<string>;
   started?: Promise<string>;
   remoteId?: string;
   terminal?: true;
@@ -44,6 +45,10 @@ type ApprovalItem =
   | { kind: "fileChange"; patch: string }
   | { kind: "commandExecution"; command?: string; cwd?: string };
 
+const COMPACT: ProviderCommand = {
+  id: "compact", name: "compact", description: "Reduce the conversation’s context usage.", requiresSession: true,
+};
+
 export function codexProvider(
   command = process.env.UNIMUX_CODEX_PATH || "codex",
   args: readonly string[] = ["app-server"],
@@ -59,20 +64,19 @@ export function codexProvider(
         return { available: false, detail: "Install Codex or point UNIMUX_CODEX_PATH at its executable" };
       }
     },
+    async commands(cwd) {
+      const rpc = new CodexRpc(command, cwd, args);
+      try {
+        await initialize(rpc);
+        return [...(await listSkills(rpc, cwd)).map(({ path: _, ...command }) => command), COMPACT];
+      } finally {
+        await rpc.close();
+      }
+    },
     async open(config) {
       const rpc = new CodexRpc(command, config.cwd, args);
       try {
-        const init: InitializeParams = {
-          clientInfo: { name: "unimux", title: "unimux", version: "0.1.0" },
-          capabilities: {
-            experimentalApi: true,
-            requestAttestation: false,
-            // Like T3 Code, skip cumulative diffs that the client does not render.
-            optOutNotificationMethods: ["turn/diff/updated"],
-          },
-        };
-        await rpc.request("initialize", init);
-        rpc.notify("initialized");
+        await initialize(rpc);
         const { cwd, model, nativeSessionId } = config;
         const result = nativeSessionId
           ? await rpc.request("thread/resume", { threadId: nativeSessionId, cwd, model, excludeTurns: true } satisfies ThreadResumeParams)
@@ -81,7 +85,7 @@ export function codexProvider(
         if (typeof threadId !== "string" || (nativeSessionId && threadId !== nativeSessionId)) {
           throw new Error("Codex App Server did not return the requested thread");
         }
-        return new CodexSession(rpc, threadId);
+        return new CodexSession(rpc, threadId, cwd, !!nativeSessionId);
       } catch (error) {
         await rpc.close();
         throw error;
@@ -90,12 +94,54 @@ export function codexProvider(
   };
 }
 
+async function initialize(rpc: CodexRpc): Promise<void> {
+  const init: InitializeParams = {
+    clientInfo: { name: "unimux", title: "unimux", version: "0.1.0" },
+    capabilities: {
+      experimentalApi: true,
+      requestAttestation: false,
+      // Like T3 Code, skip cumulative diffs that the client does not render.
+      optOutNotificationMethods: ["turn/diff/updated"],
+    },
+  };
+  await rpc.request("initialize", init);
+  rpc.notify("initialized");
+}
+
+async function listSkills(rpc: CodexRpc, cwd: string): Promise<(ProviderCommand & { path: string })[]> {
+  const data = record(await rpc.request("skills/list", { cwds: [cwd] }))?.data;
+  const skills = Array.isArray(data) ? record(data[0])?.skills : undefined;
+  if (!Array.isArray(skills)) return [];
+  const commands = new Map<string, ProviderCommand & { path: string }>();
+  for (const value of skills) {
+    const skill = record(value);
+    if (!skill?.enabled || typeof skill.name !== "string" || typeof skill.path !== "string" ||
+        !/^[a-z\d][a-z\d_-]{0,79}$/i.test(skill.name) ||
+        ["compact", "help", "login"].includes(skill.name) || commands.has(skill.name)) continue;
+    const short = record(skill.interface)?.shortDescription ?? skill.description;
+    commands.set(skill.name, {
+      id: skill.name, name: skill.name, description: typeof short === "string" ? short.slice(0, 400) : "",
+      argumentHint: "[instructions]", path: skill.path,
+    });
+    if (commands.size >= 299) break;
+  }
+  return [...commands.values()];
+}
+
 class CodexSession implements ProviderSession {
   private active?: ActiveTurn;
   private activityRevision = 0;
 
-  constructor(private readonly rpc: CodexRpc, private readonly threadId: string) {
-    rpc.onClose((error) => this.active?.completed.resolve({ outcome: "failed", error: error.message }));
+  constructor(
+    private readonly rpc: CodexRpc,
+    private readonly threadId: string,
+    private readonly cwd: string,
+    private hasConversation: boolean,
+  ) {
+    rpc.onClose((error) => {
+      this.active?.compaction?.reject(error);
+      this.active?.completed.resolve({ outcome: "failed", error: error.message });
+    });
     rpc.onNotification((method, params, frameChars) => this.notify(method, params, frameChars));
     rpc.handle("item/commandExecution/requestApproval", (params, id) => this.approve("commandExecution", params, id));
     rpc.handle("item/fileChange/requestApproval", (params, id) => this.approve("fileChange", params, id));
@@ -131,17 +177,61 @@ class CodexSession implements ProviderSession {
     return stillIdle() && (goal === null || goalStatus === "paused" || goalStatus === "complete");
   }
 
-  async run(text: string, context: ProviderTurn): Promise<{ outcome: TurnOutcome; error?: string }> {
+  async commands() {
+    return [...(await listSkills(this.rpc, this.cwd)).map(({ path: _, ...command }) => command), COMPACT];
+  }
+
+  async runCommand(id: string, args: string, context: ProviderTurn): Promise<TurnResult> {
+    if (context.signal.aborted) return { outcome: "interrupted" };
+    if (id === COMPACT.id) {
+      if (!this.hasConversation || args) return { outcome: "failed", error: "Codex /compact needs an existing chat and takes no arguments." };
+      return this.runTurn(context);
+    }
+    const stopped = Promise.withResolvers<undefined>();
+    const cancel = () => stopped.resolve(undefined);
+    context.signal.addEventListener("abort", cancel, { once: true });
+    let available: Awaited<ReturnType<typeof listSkills>> | undefined;
+    try {
+      available = await Promise.race([listSkills(this.rpc, this.cwd), stopped.promise]);
+    } catch {
+      return context.signal.aborted ? { outcome: "interrupted" } :
+        { outcome: "failed", error: "Codex could not load the skill list." };
+    } finally {
+      context.signal.removeEventListener("abort", cancel);
+    }
+    if (context.signal.aborted) return { outcome: "interrupted" };
+    const skill = available?.find((entry) => entry.id === id);
+    if (!skill) return { outcome: "failed", error: "This Codex skill is unavailable in this project." };
+    const text = args ? `$${skill.name} ${args}` : `$${skill.name}`;
+    return this.runTurn(context, [
+      { type: "text", text, text_elements: [] },
+      { type: "skill", name: skill.name, path: skill.path },
+    ]);
+  }
+
+  run(text: string, context: ProviderTurn): Promise<TurnResult> {
+    return this.runTurn(context, [{ type: "text", text, text_elements: [] }]);
+  }
+
+  private async runTurn(context: ProviderTurn, input?: TurnStartParams["input"]): Promise<TurnResult> {
     const active: ActiveTurn = {
       context, completed: Promise.withResolvers(), messages: new Set(), requests: new Map(), resolvedRequests: new Set(),
       approvalItems: new Map(), commands: new Map(), early: [], earlyChars: 0,
     };
     this.active = active;
-    const params: TurnStartParams = { threadId: this.threadId, input: [{ type: "text", text, text_elements: [] }] };
-    const started = this.rpc.request("turn/start", params).then((value) => {
-      const id = record(record(value)?.turn)?.id;
+    let timer: NodeJS.Timeout | undefined;
+    const start = input ? this.rpc.request("turn/start", { threadId: this.threadId, input }).then((value) =>
+      record(record(value)?.turn)?.id) : (() => {
+        const compaction = active.compaction = Promise.withResolvers<string>();
+        timer = setTimeout(() => compaction.reject(new Error("Codex did not identify its compaction turn")), 15000);
+        // The compaction RPC acknowledges without a turn ID. Use the native compaction item to identify it.
+        return Promise.all([this.rpc.request("thread/compact/start", { threadId: this.threadId }), compaction.promise])
+          .then(([, id]) => id);
+      })();
+    const started = start.then((id) => {
       if (typeof id !== "string") throw new Error("Codex App Server did not return a turn ID");
       active.remoteId = id;
+      this.hasConversation = true;
       active.context.saveSessionId(this.threadId);
       for (const { method, params } of active.early) this.route(active, method, params);
       active.early = [];
@@ -155,6 +245,7 @@ class CodexSession implements ProviderSession {
       await active.interruption;
       return result;
     } finally {
+      clearTimeout(timer);
       this.active = undefined;
       for (const controller of active.requests.values()) controller.abort();
     }
@@ -229,6 +320,10 @@ class CodexSession implements ProviderSession {
     // turn/start is the authority. A notification for a previous or autonomous
     // turn may arrive before its response, even in the same pipe read.
     if (!active.remoteId) {
+      if (active.compaction && (method === "item/started" || method === "item/completed") &&
+          record(params.item)?.type === "contextCompaction" && typeof params.turnId === "string") {
+        active.compaction.resolve(params.turnId);
+      }
       active.earlyChars += frameChars;
       if (active.early.length >= MAX_EARLY_NOTIFICATIONS || active.earlyChars > MAX_EARLY_NOTIFICATION_CHARS) {
         throw new Error("Codex exceeded the notification buffer before confirming the turn");
@@ -254,6 +349,11 @@ class CodexSession implements ProviderSession {
       active.terminal = true;
       const status = turn.status;
       const error = record(turn.error)?.message;
+      if (status === "completed" && active.compaction) {
+        const itemId = `compaction:${active.remoteId}`;
+        active.context.update({ type: "message.delta", itemId, delta: "Conversation context compacted." });
+        active.context.update({ type: "message.completed", itemId });
+      }
       active.completed.resolve({
         outcome: status === "completed" ? "completed" : status === "interrupted" ? "interrupted" : "failed",
         ...(status !== "completed" && status !== "interrupted" ? {
