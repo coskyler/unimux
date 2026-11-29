@@ -26,15 +26,15 @@ manages sessions started through unimux and can resume saved conversations.
   authorizes saves from the window displaying a workspace. The browser preview
   uses browser storage.
   The UI has yet to connect to the daemon.
-- [Daemon](packages/daemon/src/daemon.ts) is a Node and TypeScript process that
-  owns provider runtimes and session state. The [session manager](packages/daemon/src/sessions/manager.ts)
+- [Agent daemon](packages/agent-daemon/src/daemon.ts) is a Node and TypeScript process that
+  owns provider runtimes and session state. The [session manager](packages/agent-daemon/src/sessions/manager.ts)
   owns turn admission, permissions, interrupts, and recovery. SQLite stores
   the application transcript and prompt receipts.
-- [Providers](packages/daemon/src/providers/types.ts) implement a common
+- [Providers](packages/agent-daemon/src/providers/types.ts) implement a common
   adapter interface. Claude uses the Agent SDK and Codex uses App Server
   over stdio. Adapters manage process and native conversation lifecycles
   and translate provider events into shared types.
-- [Protocol](packages/protocol/src/index.ts) defines the shared WebSocket
+- [Agent protocol](packages/agent-protocol/src/index.ts) defines the shared WebSocket
   schemas and event types. The [README](README.md#websocket-api) describes the
   client contract. The daemon binds to loopback and publishes discovery
   information locally. The first request is an authenticated `hello`.

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { Question, TurnOutcome } from "@unimux/protocol";
+import type { Question, TurnOutcome } from "@unimux/agent-protocol";
 import { errorMessage } from "../../errors.js";
 import type { Provider, ProviderSession, ProviderTurn } from "../types.js";
 import type { InitializeParams } from "./generated/InitializeParams.js";

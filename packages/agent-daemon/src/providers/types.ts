@@ -1,6 +1,6 @@
 import type {
   Interaction, InteractionResponse, ProviderStatus, ProviderUpdate, TurnOutcome,
-} from "@unimux/protocol";
+} from "@unimux/agent-protocol";
 
 export interface ProviderConfig {
   cwd: string;

@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import {
   MAX_FRAME_BYTES, MAX_OUTPUT_BUFFER_BYTES, PROTOCOL_VERSION, methods, requestEnvelope, rpcError, type SessionEvent,
-} from "@unimux/protocol";
+} from "@unimux/agent-protocol";
 import { errorMessage, RpcError } from "../errors.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { SessionManager } from "../sessions/manager.js";

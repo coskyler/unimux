@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
-import type { SessionSnapshot, SessionSummary } from "@unimux/protocol";
+import type { SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
 import { startDaemon } from "../src/daemon.js";
 import type { Provider } from "../src/providers/types.js";
 import { connect } from "./client.js";

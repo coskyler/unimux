@@ -15,14 +15,14 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
 
-  packages/daemon:
+  packages/agent-daemon:
     dependencies:
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.332
         version: 0.3.332(@anthropic-ai/sdk@1.14.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(zod@4.6.7)
-      '@unimux/protocol':
+      '@unimux/agent-protocol':
         specifier: workspace:*
-        version: link:../protocol
+        version: link:../agent-protocol
       json-rpc-2.0:
         specifier: 1.8.1
         version: 1.8.1
@@ -34,7 +34,7 @@ importers:
         specifier: 8.18.1
         version: 8.18.1
 
-  packages/protocol:
+  packages/agent-protocol:
     dependencies:
       zod:
         specifier: 4.6.7

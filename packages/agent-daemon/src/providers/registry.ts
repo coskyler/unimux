@@ -1,4 +1,4 @@
-import { rpcError, type ProviderStatus } from "@unimux/protocol";
+import { rpcError, type ProviderStatus } from "@unimux/agent-protocol";
 import { errorMessage, RpcError } from "../errors.js";
 import type { Provider } from "./types.js";
 

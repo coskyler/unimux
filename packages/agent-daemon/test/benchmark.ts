@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as yieldToIo, setTimeout as delay } from "node:timers/promises";
-import type { SessionEvent, SessionSummary } from "@unimux/protocol";
+import type { SessionEvent, SessionSummary } from "@unimux/agent-protocol";
 import { startDaemon } from "../src/daemon.js";
 import type { Provider, ProviderTurn } from "../src/providers/types.js";
 import { connect } from "./client.js";

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { SessionSummary } from "@unimux/protocol";
+import type { SessionSummary } from "@unimux/agent-protocol";
 import { readConfig } from "../src/config.js";
 import type { Discovery } from "../src/transport/auth.js";
 import { connect } from "./client.js";

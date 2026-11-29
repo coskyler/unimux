@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import type {
   CanUseTool, Options, Query, SDKMessage, SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { Question, TurnOutcome } from "@unimux/protocol";
+import type { Question, TurnOutcome } from "@unimux/agent-protocol";
 import { errorMessage } from "../../errors.js";
 import type { Provider, ProviderConfig, ProviderSession, ProviderTurn } from "../types.js";
 import { claudeExecutable } from "./executable.js";

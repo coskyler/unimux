@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import type { SessionSummary } from "@unimux/protocol";
+import type { SessionSummary } from "@unimux/agent-protocol";
 import { startDaemon } from "../src/daemon.js";
 import { claudeProvider } from "../src/providers/claude/adapter.js";
 import { connect } from "./client.js";

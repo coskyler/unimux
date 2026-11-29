@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { PROTOCOL_VERSION } from "@unimux/protocol";
+import { PROTOCOL_VERSION } from "@unimux/agent-protocol";
 import type { DaemonConfig } from "./config.js";
 import { ProviderRegistry } from "./providers/registry.js";
 import type { Provider } from "./providers/types.js";

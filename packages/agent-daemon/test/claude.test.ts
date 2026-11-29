@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { SessionSnapshot, SessionSummary } from "@unimux/protocol";
+import type { SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
 import { startDaemon } from "../src/daemon.js";
 import { claudeProvider } from "../src/providers/claude/adapter.js";
 import { ClaudeRuntimeSafety } from "../src/providers/claude/runtime-safety.js";

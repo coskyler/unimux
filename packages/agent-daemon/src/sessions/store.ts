@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import type { SessionEvent, SessionListCursor, SessionSummary, ToolUpdate } from "@unimux/protocol";
+import type { SessionEvent, SessionListCursor, SessionSummary, ToolUpdate } from "@unimux/agent-protocol";
 
 const BUSY_TIMEOUT_MS = 1000;
 

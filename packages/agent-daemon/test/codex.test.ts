@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import type { SessionSnapshot, SessionSummary } from "@unimux/protocol";
+import type { SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
 import { startDaemon } from "../src/daemon.js";
 import { codexProvider } from "../src/providers/codex/adapter.js";
 import { connect } from "./client.js";

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const output = fileURLToPath(new URL("../packages/daemon/src/providers/codex/generated/", import.meta.url));
+const output = fileURLToPath(new URL("../packages/agent-daemon/src/providers/codex/generated/", import.meta.url));
 const codex = process.env.UNIMUX_CODEX_PATH || "codex";
 const temporary = mkdtempSync(join(tmpdir(), "unimux-codex-types-"));
 const entries = [

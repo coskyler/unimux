@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import type { SessionSnapshot, SessionSummary } from "@unimux/protocol";
+import type { SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
 import type { Discovery } from "../src/transport/auth.js";
 import { connect } from "./client.js";
 

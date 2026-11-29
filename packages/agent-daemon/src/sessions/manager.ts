@@ -6,7 +6,7 @@ import {
   MAX_OUTPUT_BUFFER_BYTES, rpcError, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
   type ProviderUpdate, type SessionEvent, type SessionEventBody, type SessionListCursor, type SessionSnapshot,
   type SessionSummary, type ToolUpdate, type TurnOutcome,
-} from "@unimux/protocol";
+} from "@unimux/agent-protocol";
 import { errorMessage, RpcError } from "../errors.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { ProviderSession } from "../providers/types.js";

@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
-import type { SessionEvent } from "@unimux/protocol";
+import type { SessionEvent } from "@unimux/agent-protocol";
 import type { Discovery } from "../src/transport/auth.js";
 
 export async function connect(discovery: Discovery) {
