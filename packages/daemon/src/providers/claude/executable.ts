@@ -9,8 +9,8 @@ export function claudeExecutable(override = process.env.UNIMUX_CLAUDE_PATH): str
     return override;
   }
 
-  // Resolve the SDK's platform package from the SDK, so pnpm's optional
-  // dependency layout works alongside npm's. Give Windows the native .exe.
+  // Resolve the optional platform package relative to the SDK so both npm
+  // and pnpm can find it.
   const sdkRequire = createRequire(require.resolve("@anthropic-ai/claude-agent-sdk"));
   const { platform, arch } = process;
   const linux = platform === "linux";

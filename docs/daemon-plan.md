@@ -1,10 +1,10 @@
 # Daemon v1
 
-unimux is a Windows-first, local daemon for Claude Code and Codex. Clients connect through a versioned WebSocket API. The daemon launches and owns sessions initiated through unimux. It can reopen their saved conversations after a restart.
+The unimux daemon runs Claude Code and Codex locally across platforms. Clients connect through a versioned WebSocket API. The daemon launches and owns sessions initiated through unimux. It can reopen their saved conversations after a restart.
 
 ## Acceptance criteria
 
-- Run on Node 24 with TypeScript and pnpm. Start one daemon per data directory. Agents launch on demand, and provider availability is independent.
+- Run on Node 24 with TypeScript and pnpm. Resolve native provider executables and per-user state on the host platform. Start one daemon per data directory. Agents launch on demand, and provider availability is independent.
 - Bind to loopback. Authenticate clients with a per-process secret from a per-user discovery file before accepting requests. Validate message schemas and bound remote input and socket buffering.
 - List providers and sessions. Create a session in an existing absolute directory. Subscribe to a sequenced snapshot and live events. Submit text, interrupt the active turn, answer approvals and questions, and close or reopen a session.
 - Run different sessions concurrently, with one active turn per session. A repeated prompt ID returns the original turn receipt. Disconnected clients can reconnect to active work and see pending requests. A provider exit settles the turn. A daemon restart preserves completed history, marks unfinished work interrupted, and resumes on demand without replaying a prompt.
@@ -20,7 +20,7 @@ The first version covers a daemon and its protocol. A UI, terminal emulation, re
 - [Paseo provider interface and data flow](https://github.com/getpaseo/paseo/blob/main/docs/architecture.md#agent-providers) and [agent lifecycle](https://github.com/getpaseo/paseo/blob/main/docs/agent-lifecycle.md) guide the adapter interface and separation between saved sessions and running processes.
 - [T3 Code's architecture](https://github.com/pingdotgg/t3code/blob/main/docs/internals/01_architecture.md) and [connection runtime](https://github.com/pingdotgg/t3code/blob/main/docs/internals/connection-runtime.md) guide subscription ordering and interruption on recovery.
 - [Paseo's Codex transport](https://github.com/getpaseo/paseo/blob/main/packages/server/src/server/agent/providers/codex/app-server-transport.ts) and [OpenAI's App Server protocol](https://learn.chatgpt.com/docs/app-server) guide the bidirectional pipe and response routing.
-- [Paseo's Claude launcher](https://github.com/getpaseo/paseo/blob/main/packages/server/src/server/agent/providers/claude/query.ts), [T3 Code's Windows executable resolution fix](https://github.com/pingdotgg/t3code/pull/15021), and [Anthropic's Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) guide launch, streaming, and permission handling.
+- [Paseo's Claude launcher](https://github.com/getpaseo/paseo/blob/main/packages/server/src/server/agent/providers/claude/query.ts), [T3 Code's executable resolution fix](https://github.com/pingdotgg/t3code/pull/15021), and [Anthropic's Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) guide provider executable discovery, streaming, and permission handling.
 
 ## Planned commits
 

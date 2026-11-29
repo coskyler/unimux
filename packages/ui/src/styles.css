@@ -43,12 +43,11 @@ button, h1, h2, p { margin: 0; }
   user-select: none;
 }
 
+/* Reserve space for each platform's native window controls. */
+.app[data-native-chrome="macos"] .app-chrome { padding-inline-start: 78px; }
 .app[data-native-chrome="windows"] .app-chrome {
-  /* The Windows overlay draws three 46px caption buttons above the webview. */
   padding-inline: 10px 144px;
 }
-
-.app[data-native-chrome="macos"] .app-chrome { padding-inline-start: 78px; }
 
 .app-chrome h1 {
   min-width: 0;

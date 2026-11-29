@@ -1,6 +1,7 @@
 # unimux
 
-unimux is a local-first desktop manager for Claude Code and Codex sessions.
+unimux is a cross-platform, local-first desktop manager for Claude Code and
+Codex sessions.
 Workspaces organize split panes, and a pane can hold multiple tabs with one
 visible at a time. The UI currently displays placeholder tabs. The daemon
 manages sessions started through unimux and can resume saved conversations.
@@ -19,9 +20,10 @@ manages sessions started through unimux and can resume saved conversations.
 
 ## Architecture
 
-- [UI](packages/ui) is a React and TypeScript client with a Tauri
-  window on Windows and macOS. Dockview manages pane and tab layout. The UI
-  persists workspace layout locally and has yet to connect to the daemon.
+- [UI](packages/ui) is a React and TypeScript client with a browser preview
+  and a Tauri desktop shell for macOS and Windows. Dockview manages pane and tab
+  layout. The UI persists workspace layout locally and has yet to connect to the
+  daemon.
 - [Daemon](packages/daemon/src/daemon.ts) is a Node and TypeScript process that
   owns provider runtimes and session state. The [session manager](packages/daemon/src/sessions/manager.ts)
   owns turn admission, permissions, interrupts, and recovery. SQLite stores
@@ -40,6 +42,9 @@ manages sessions started through unimux and can resume saved conversations.
 
 ## Repository conventions
 
+- Design shared behavior and development commands to work across platforms.
+  Keep platform differences at integration boundaries such as native window
+  controls, executable discovery, and local state paths.
 - Use the pnpm version pinned in `package.json` and commit lockfile updates
   with dependency changes.
 - Use Conventional Commits with a scope where helpful. Keep PR descriptions

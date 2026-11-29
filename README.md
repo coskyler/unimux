@@ -1,14 +1,14 @@
 # unimux
 
-unimux runs Claude Code and Codex behind a local WebSocket API. The daemon owns agent processes and saved sessions. A client can connect, disconnect, and return while a run continues.
+unimux is a cross-platform workspace for Claude Code and Codex. Its local daemon owns agent processes and saved sessions behind a WebSocket API. A client can connect, disconnect, and return while a run continues.
 
 ## Run
 
-Use Node 24.15 or later and pnpm 11.
+Use Node 24.15 or later and pnpm 11. Install workspace dependencies with `pnpm install --frozen-lockfile`.
 
 ### Workspace UI
 
-Run `pnpm install --frozen-lockfile`, then `pnpm ui` to open the workspace UI at `http://127.0.0.1:1420`. On Windows or macOS, run `pnpm ui:desktop` for the Tauri window after installing the platform's [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+Run `pnpm ui` for the browser preview at `http://127.0.0.1:1420`. Run `pnpm ui:desktop` for the native dev app on macOS and Windows after installing the [Tauri prerequisites for your platform](https://v2.tauri.app/start/prerequisites/).
 
 Use the left sidebar to switch workspaces and the title strip to hide or show it. Drag a tab to a pane edge to split or onto a tab bar to stack it. The tab context menu also has split commands. Drag the empty space in a tab bar to move the whole pane. Each workspace remembers its layout locally. The tabs currently show placeholders for future agent sessions.
 
@@ -19,7 +19,6 @@ Run `pnpm --filter @unimux/ui check:colors` to check UI color usage. After editi
 ### Daemon
 
 ```sh
-pnpm install --frozen-lockfile
 pnpm build
 pnpm start
 ```
@@ -30,11 +29,18 @@ Run `pnpm smoke codex` or `pnpm smoke claude` in a second terminal to check a li
 
 | Environment variable | Use |
 | --- | --- |
-| `UNIMUX_DATA_DIR` | Private per-user directory for SQLite and discovery. Defaults to `%LOCALAPPDATA%\unimux` on Windows or `$XDG_STATE_HOME/unimux` on Unix, with `~/.local/state/unimux` as the Unix fallback. |
+| `UNIMUX_DATA_DIR` | Override the private per-user directory for SQLite and discovery. See [local state paths](#local-state-paths). |
 | `UNIMUX_PORT` | Optional loopback port. The default of `0` selects a free port. |
 | `UNIMUX_ORIGIN` | Optional exact browser origin. Requests that carry an Origin header require a match. |
-| `UNIMUX_CODEX_PATH` | Override the Codex executable found on PATH. Use the native executable on Windows. |
+| `UNIMUX_CODEX_PATH` | Path to the platform's native Codex executable. Defaults to looking up `codex` on `PATH`. |
 | `UNIMUX_CLAUDE_PATH` | Absolute path to an alternative Claude Code executable that reports prompt UUIDs or command lifecycle events. |
+
+#### Local state paths
+
+| Platform | Default directory | Fallback |
+| --- | --- | --- |
+| macOS and Linux | `$XDG_STATE_HOME/unimux` | `~/.local/state/unimux` |
+| Windows | `%LOCALAPPDATA%\unimux` | `%USERPROFILE%\AppData\Local\unimux` |
 
 ## WebSocket API
 

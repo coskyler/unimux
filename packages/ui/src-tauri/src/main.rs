@@ -22,7 +22,7 @@ fn main() {
             let window = WebviewWindowBuilder::from_config(app, config)?;
             #[cfg(windows)]
             let window = window
-                // Dockview needs WebView2's HTML drag events for in-window pane moves.
+                // Dockview handles pane moves through the webview's HTML drag events.
                 .disable_drag_drop_handler()
                 .window_controls_height(32);
             #[cfg(target_os = "macos")]
