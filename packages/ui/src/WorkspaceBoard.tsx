@@ -1,33 +1,27 @@
 import {
   DockviewReact,
   themeDark,
-  type DockviewApi,
-  type DockviewGroupPanel,
   type DockviewReadyEvent,
   type GetTabContextMenuItemsParams,
   type IDockviewHeaderActionsProps,
   type IDockviewPanelHeaderProps,
-  type IDockviewPanelProps,
-  type IWatermarkPanelProps,
   type ReactContextMenuItemConfig,
-  type SerializedDockview,
 } from "dockview-react";
 import { Grip, Plus, X } from "lucide-react";
 import {
-  useCallback, useEffect, useLayoutEffect, useRef, useState,
+  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type CSSProperties, type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { Button, IconButton } from "./design/Button";
+import { IconButton } from "./design/Button";
 import { PopupActions } from "./design/PopupActions";
 import { PopupRow } from "./design/PopupRow";
-import { createLayoutId } from "./workspaces";
-import type { Workspace } from "./workspaces";
+import type { WindowConfiguration, WindowPlacement } from "./windows/configuration";
+import { WindowHost, WorkspaceWindowsContext, useWindow, useWorkspaceWindows } from "./windows/WindowHost";
+import { WINDOW_HOST_COMPONENT, createWorkspaceDock, type WorkspaceCommands } from "./workspaceDock";
+import type { WorkspaceStore } from "./workspaces";
+import type { MovePane } from "./workspaceHost";
 
-type Placement = "within" | "right" | "below";
-type TabContent = { detail: string };
-
-const TAB_COMPONENT = "placeholder";
-const panels = { [TAB_COMPONENT]: Placeholder };
+const panels = { [WINDOW_HOST_COMPONENT]: WindowHost };
 const workspaceTheme = {
   ...themeDark,
   name: "unimux",
@@ -49,29 +43,38 @@ const directions = {
 } as const;
 
 export function WorkspaceBoard({
-  workspace, initialLayout, onLayoutChange, onReady,
+  workspaceId, store, windows, onReady, onCloseLastTab, moving, detachPane, runAction,
 }: {
-  workspace: Workspace;
-  initialLayout?: SerializedDockview;
-  onLayoutChange(id: string, layout: SerializedDockview): void;
-  onReady(id: string, api: DockviewApi): void;
+  workspaceId: string;
+  store: WorkspaceStore;
+  windows: WindowConfiguration;
+  onReady(commands: WorkspaceCommands): void;
+  onCloseLastTab(id: string, restore: () => void): void;
+  moving: boolean;
+  detachPane?: MovePane;
+  runAction(action: () => Promise<unknown>): void;
 }) {
   const boardRef = useRef<HTMLElement>(null);
-  const [api, setApi] = useState<DockviewApi>();
+  const [dock, setDock] = useState<ReturnType<typeof createWorkspaceDock>>();
+  const api = dock?.api;
   const handleReady = useCallback(({ api }: DockviewReadyEvent) => {
-    if (initialLayout) {
-      try {
-        api.fromJSON(initialLayout);
-      } catch {
-        api.clear();
-        seedWorkspace(api, workspace.id);
-      }
-    } else {
-      seedWorkspace(api, workspace.id);
-    }
-    setApi(api);
-    onReady(workspace.id, api);
-  }, [initialLayout, onReady, workspace.id]);
+    const workspaceDock = createWorkspaceDock(api, workspaceId, store, windows);
+    setDock(workspaceDock);
+    onReady(workspaceDock);
+  }, [onReady, store, windows, workspaceId]);
+
+  const openDefault = useCallback((placement?: WindowPlacement) => dock?.openDefault(placement), [dock]);
+  const movePane = useMemo(() => dock && detachPane
+    ? (groupId: string) => runAction(() => dock.detach(groupId, detachPane))
+    : undefined, [dock, detachPane, runAction]);
+  const windowContext = useMemo(() => ({
+    workspaceId,
+    store,
+    registry: windows.registry,
+    openDefault,
+    close: (windowId: string) => dock?.close(windowId),
+  }), [dock, openDefault, store, windows.registry, workspaceId]);
+  const getTabContextMenuItems = useCallback((params: GetTabContextMenuItemsParams) => tabMenu(params, openDefault, movePane), [openDefault, movePane]);
 
   useLayoutEffect(() => {
     const board = boardRef.current;
@@ -99,23 +102,16 @@ export function WorkspaceBoard({
   }, [api]);
 
   useEffect(() => {
-    if (!api) return;
-    function capture(api: DockviewApi) {
-      onLayoutChange(workspace.id, api.toJSON());
-    }
-    capture(api);
-    const layout = api.onDidLayoutChange(() => capture(api));
-    const group = api.onDidActiveGroupChange(() => capture(api));
-    const tab = api.onDidActivePanelChange(() => capture(api));
-    return () => {
-      layout.dispose();
-      group.dispose();
-      tab.dispose();
-    };
-  }, [api, onLayoutChange, workspace.id]);
+    if (!dock) return;
+    const { api, capture } = dock;
+    capture();
+    const layout = api.onDidLayoutChange(capture);
+    const stopWatching = dock.watchLastTab(onCloseLastTab);
+    return () => { layout.dispose(); stopWatching(); };
+  }, [dock, onCloseLastTab]);
 
   useEffect(() => {
-    if (!api) return;
+    if (!api || moving) return;
     function navigate(event: KeyboardEvent) {
       if (!api || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.defaultPrevented ||
         document.querySelector("dialog[open]")) return;
@@ -141,7 +137,7 @@ export function WorkspaceBoard({
     // handling for keyboard focus within individual tab bars.
     window.addEventListener("keydown", navigate, true);
     return () => window.removeEventListener("keydown", navigate, true);
-  }, [api]);
+  }, [api, moving]);
 
   return (
     <main
@@ -151,19 +147,21 @@ export function WorkspaceBoard({
       aria-label="Workspace layout"
       onKeyDownCapture={openFocusedTabMenu}
     >
-      <DockviewReact
-        className="unimux-dock"
-        theme={workspaceTheme}
-        components={panels}
-        defaultTabComponent={Tab}
-        rightHeaderActionsComponent={PaneActions}
-        groupDragGhostComponent={PaneDragGhost}
-        getTabContextMenuItems={tabMenu}
-        watermarkComponent={EmptyWorkspace}
-        disableAutoResizing
-        disableFloatingGroups
-        onReady={handleReady}
-      />
+      <WorkspaceWindowsContext.Provider value={windowContext}>
+        <DockviewReact
+          className="unimux-dock"
+          theme={workspaceTheme}
+          components={panels}
+          defaultTabComponent={Tab}
+          rightHeaderActionsComponent={PaneActions}
+          groupDragGhostComponent={PaneDragGhost}
+          getTabContextMenuItems={getTabContextMenuItems}
+          watermarkComponent={EmptyWorkspaceTransition}
+          disableAutoResizing
+          disableFloatingGroups
+          onReady={handleReady}
+        />
+      </WorkspaceWindowsContext.Provider>
     </main>
   );
 }
@@ -183,9 +181,16 @@ function openFocusedTabMenu(event: ReactKeyboardEvent<HTMLElement>) {
   }));
 }
 
-function tabMenu({ api, group, event }: GetTabContextMenuItemsParams): ReactContextMenuItemConfig[] {
+function tabMenu(
+  { group, event }: GetTabContextMenuItemsParams,
+  openDefault: (placement: WindowPlacement) => void,
+  movePane?: (groupId: string) => void,
+): ReactContextMenuItemConfig[] {
   const tab = event.target instanceof Element ? event.target.closest<HTMLElement>('[role="tab"]') : null;
-  const actions = splitActions.map(({ label, placement }) => ({ label, run: () => addTab(api, group, placement) }));
+  const actions: { label: string; run: () => void }[] = splitActions.map(({ label, placement }) => ({
+    label, run: () => openDefault({ groupId: group.id, direction: placement }),
+  }));
+  if (movePane) actions.push({ label: "Move Pane to New Window", run: () => movePane(group.id) });
   return [{
     component: ({ close }) => (
       <PopupActions
@@ -201,7 +206,8 @@ function tabMenu({ api, group, event }: GetTabContextMenuItemsParams): ReactCont
 }
 
 function Tab({ api, tabLocation }: IDockviewPanelHeaderProps) {
-  const title = api.title ?? "New tab";
+  const { close } = useWorkspaceWindows();
+  const title = useWindow(api.id)?.title ?? api.title ?? "Unavailable tab";
   const closeButton = (
     <IconButton
       className="tab-close"
@@ -210,7 +216,7 @@ function Tab({ api, tabLocation }: IDockviewPanelHeaderProps) {
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => {
         event.stopPropagation();
-        api.close();
+        close(api.id);
       }}
     >
       <X size={12} />
@@ -225,9 +231,10 @@ function Tab({ api, tabLocation }: IDockviewPanelHeaderProps) {
   );
 }
 
-function PaneActions({ containerApi, group, activePanel }: IDockviewHeaderActionsProps) {
+function PaneActions({ group, activePanel }: IDockviewHeaderActionsProps) {
+  const { openDefault } = useWorkspaceWindows();
   const actions = useRef<HTMLDivElement>(null);
-  const activeTitle = activePanel?.title ?? "pane";
+  const activeTitle = useWindow(activePanel?.id)?.title ?? activePanel?.title ?? "pane";
   useLayoutEffect(() => {
     // Dockview gives the empty part of the tab strip whole-group drag semantics.
     const grip = actions.current?.closest(".dv-tabs-and-actions-container")?.querySelector(".dv-void-container");
@@ -236,7 +243,7 @@ function PaneActions({ containerApi, group, activePanel }: IDockviewHeaderAction
   return (
     <div ref={actions} className="pane-actions">
       <IconButton aria-label={`New tab in ${activeTitle} pane`} title="New tab in this pane"
-        onClick={() => addTab(containerApi, group)}>
+        onClick={() => openDefault({ groupId: group.id })}>
         <Plus size={13} />
       </IconButton>
     </div>
@@ -247,48 +254,6 @@ function PaneDragGhost({ group }: { group: { panels: readonly unknown[] } }) {
   return <div className="pane-drag-ghost"><Grip size={14} />{group.panels.length} {group.panels.length === 1 ? "tab" : "tabs"}</div>;
 }
 
-function Placeholder({ api, params }: IDockviewPanelProps<TabContent>) {
-  return <p className="pane-content" data-content={api.title}>{params?.detail ?? "Placeholder tab."}</p>;
-}
-
-function EmptyWorkspace({ containerApi }: IWatermarkPanelProps) {
-  return (
-    <div className="empty-workspace">
-      <h2>Empty workspace</h2>
-      <Button onClick={() => addTab(containerApi)}>
-        <Plus size={15} /><span>Add a pane</span>
-      </Button>
-    </div>
-  );
-}
-
-function addTab(api: DockviewApi, group = api.activeGroup, placement: Placement = "within") {
-  let index = api.panels.length + 1;
-  const titles = new Set(api.panels.map((panel) => panel.title));
-  while (titles.has(`Tab ${index}`)) index++;
-  return addPanel(api, `Tab ${index}`, "Placeholder tab.", group, placement);
-}
-
-function addPanel(api: DockviewApi, title: string, detail: string, group?: DockviewGroupPanel, placement: Placement = "within") {
-  return api.addPanel<TabContent>({
-    id: createLayoutId(),
-    component: TAB_COMPONENT,
-    title,
-    params: { detail },
-    minimumWidth: 150,
-    minimumHeight: 88,
-    position: group && { referenceGroup: group, direction: placement },
-  });
-}
-
-function seedWorkspace(api: DockviewApi, id: string) {
-  if (id !== "unimux") {
-    addPanel(api, "New tab", "Placeholder tab.");
-    return;
-  }
-  const layout = addPanel(api, "Layout", "Drag a tab to an edge to split, or into a tab bar to stack.");
-  addPanel(api, "Notes", "A place for quick notes.", layout.group);
-  const scratch = addPanel(api, "Scratchpad", "A spare pane for quick work.", layout.group, "right");
-  addPanel(api, "Preview", "A separate pane for a future session.", scratch.group, "below");
-  layout.api.setActive();
+function EmptyWorkspaceTransition() {
+  return null;
 }

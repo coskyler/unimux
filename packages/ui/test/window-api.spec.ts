@@ -1,0 +1,206 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const storageKey = "unimux.workspaces.v2";
+
+function tab(page: Page, title: string) {
+  return page.locator(".dv-tab").filter({ has: page.getByText(title, { exact: true }).and(page.locator(".pane-tab-title")) });
+}
+
+function openDraft(page: Page) {
+  return page.getByRole("button", { name: "Open draft", exact: true }).click();
+}
+
+function savedDraft(page: Page, id: string) {
+  return page.evaluate(({ key, id }) => JSON.parse(localStorage.getItem(key) ?? "null")?.boards.unimux.windows[id], { key: storageKey, id });
+}
+
+test("a registered window owns state across moves, workspace switches, reload, and close", async ({ page }) => {
+  await page.goto("/test/fixtures/windows.html");
+  await page.getByRole("button", { name: "New tab in Layout pane", exact: true }).click();
+  await expect(page.locator('[data-content="Tab 5"]')).toHaveText("Placeholder tab.");
+  await page.getByRole("button", { name: "Close Tab 5" }).click();
+  await openDraft(page);
+  const first = page.locator("[data-window-id]").filter({ has: page.getByRole("textbox", { name: "Draft 1 text" }) });
+  await expect(first).toHaveAttribute("data-active", "true");
+  await expect(first).toHaveAttribute("data-visible", "true");
+  const firstId = await first.getAttribute("data-window-id");
+  await first.getByRole("textbox").fill("first draft");
+  await expect(first.locator("output")).toHaveText("1");
+  await first.getByRole("button", { name: "Rename Draft 1" }).click();
+
+  await page.getByRole("button", { name: "Open draft in split", exact: true }).click();
+  const second = page.locator("[data-window-id]").filter({ has: page.getByRole("textbox", { name: "Draft 2 text" }) });
+  await expect(second).toHaveAttribute("data-active", "true");
+  const secondId = await second.getAttribute("data-window-id");
+  expect(firstId).not.toBe(secondId);
+  await expect(page.locator(`[data-window-id="${firstId}"]`)).toHaveAttribute("data-active", "false");
+  await expect(page.locator(`[data-window-id="${firstId}"]`)).toHaveAttribute("data-visible", "true");
+
+  const firstPane = page.locator(".dv-groupview").filter({ has: tab(page, "Draft 1 renamed") });
+  await tab(page, "Draft 2").dragTo(firstPane.locator(".dv-void-container"));
+  await expect(firstPane.locator(".pane-tab-title")).toHaveText(["Layout", "Notes", "Draft 1 renamed", "Draft 2"]);
+  await expect(second).toHaveAttribute("data-window-id", secondId!);
+  await second.getByRole("textbox").fill("second draft");
+  await page.getByRole("button", { name: "Experiments", exact: true }).click();
+  await page.getByRole("button", { name: "unimux", exact: true }).click();
+  await expect(second.getByRole("textbox")).toHaveValue("second draft");
+
+  await page.reload();
+  await expect(second.getByRole("textbox")).toHaveValue("second draft");
+  await tab(page, "Draft 1 renamed").click();
+  const restoredFirst = page.locator(`[data-window-id="${firstId}"]`);
+  await expect(restoredFirst.getByRole("textbox")).toHaveValue("first draft");
+  await expect(restoredFirst.locator("output")).toHaveText("1");
+  await page.getByRole("button", { name: "Close Draft 1 renamed" }).click();
+  await page.reload();
+  await expect(tab(page, "Draft 1 renamed")).toHaveCount(0);
+  await expect(second.getByRole("textbox")).toHaveValue("second draft");
+  const windows = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).boards.unimux.windows, storageKey);
+  expect(Object.keys(windows)).not.toContain(firstId);
+  expect(Object.keys(windows)).toContain(secondId);
+});
+
+test("an unknown window kind stays in its tab while the other windows restore", async ({ page }) => {
+  await page.goto("/test/fixtures/windows.html");
+  await openDraft(page);
+  const draft = page.locator("[data-window-id]");
+  const id = await draft.getAttribute("data-window-id");
+
+  await page.addInitScript(({ key, id }) => {
+    const catalog = JSON.parse(localStorage.getItem(key)!);
+    catalog.boards.unimux.windows[id!].kind = "unregistered";
+    localStorage.setItem(key, JSON.stringify(catalog));
+  }, { key: storageKey, id });
+
+  await page.reload();
+  await expect(page.getByRole("tabpanel", { name: "Draft 1" }).getByRole("status")).toHaveText("Unable to open this tab.");
+  await expect(tab(page, "Draft 1")).toBeVisible();
+  await expect(page.locator('[data-content="Scratchpad"]')).toBeVisible();
+  await tab(page, "Layout").click();
+  await expect(page.locator('[data-content="Layout"]')).toBeVisible();
+});
+
+test("a damaged layout falls back to a stack with the saved windows", async ({ page }) => {
+  await page.goto("/test/fixtures/windows.html");
+  await openDraft(page);
+  await page.getByRole("textbox", { name: "Draft 1 text" }).fill("recover this draft");
+
+  await page.addInitScript((key) => {
+    const catalog = JSON.parse(localStorage.getItem(key)!);
+    catalog.boards.unimux.layout = { panels: {} };
+    localStorage.setItem(key, JSON.stringify(catalog));
+  }, storageKey);
+  await page.reload();
+
+  await expect(page.locator(".dv-groupview")).toHaveCount(1);
+  await expect(page.locator(".pane-tab-title")).toHaveText(["Layout", "Notes", "Scratchpad", "Preview", "Draft 1"]);
+  await expect(page.getByRole("textbox", { name: "Draft 1 text" })).toHaveValue("recover this draft");
+});
+
+test("keyboard close removes window records and keeps focus in the tab list", async ({ page }) => {
+  await page.goto("/test/fixtures/windows.html");
+  for (const [index, key] of ["Delete", "Backspace"].entries()) {
+    await openDraft(page);
+    const title = `Draft ${index + 1}`;
+    const id = (await page.locator("[data-window-id]").getAttribute("data-window-id"))!;
+    await page.getByRole("textbox", { name: `${title} text` }).fill("discard this state");
+    await expect.poll(async () => (await savedDraft(page, id))?.state.text).toBe("discard this state");
+    await tab(page, title).press(key);
+    await expect(tab(page, title)).toHaveCount(0);
+    await expect(tab(page, "Notes")).toBeFocused();
+    await expect.poll(() => savedDraft(page, id)).toBeUndefined();
+  }
+
+  await page.addInitScript((key) => {
+    const catalog = JSON.parse(localStorage.getItem(key)!);
+    catalog.boards.unimux.layout = { panels: {} };
+    localStorage.setItem(key, JSON.stringify(catalog));
+  }, storageKey);
+  await page.reload();
+  await expect(page.locator(".pane-tab-title")).toHaveText(["Layout", "Notes", "Scratchpad", "Preview"]);
+});
+
+for (const supportsLocks of [true, false]) {
+  test(`a second page cannot overwrite a newer draft ${supportsLocks ? "with Web Locks" : "without Web Locks"}`, async ({ page, context }) => {
+    if (!supportsLocks) await context.addInitScript(() => Object.defineProperty(navigator, "locks", { value: undefined }));
+    await page.goto("/test/fixtures/windows.html");
+    await openDraft(page);
+    const id = (await page.locator("[data-window-id]").getAttribute("data-window-id"))!;
+    const draft = page.getByRole("textbox", { name: "Draft 1 text" });
+    await draft.fill("original draft");
+    await expect.poll(async () => (await savedDraft(page, id))?.state.text).toBe("original draft");
+
+    const second = await context.newPage();
+    await second.goto("/test/fixtures/windows.html");
+    await expect(second.getByRole("textbox", { name: "Draft 1 text" })).toHaveValue("original draft");
+    if (supportsLocks) await expect(second.getByText("Another window is saving workspaces.", { exact: false })).toBeVisible();
+
+    await draft.fill("newer draft");
+    await expect.poll(async () => (await savedDraft(page, id))?.state.text).toBe("newer draft");
+    const conflict = second.getByText("Workspaces changed in another window.", { exact: false });
+    await expect(conflict).toBeVisible();
+    await second.getByRole("button", { name: "Hide sidebar" }).click();
+    await second.reload();
+    await expect(second.getByRole("textbox", { name: "Draft 1 text" })).toHaveValue("newer draft");
+    await expect(second.getByRole("button", { name: "Hide sidebar" })).toBeVisible();
+    await second.close();
+  });
+}
+
+test("invalid and oversized state leave the last valid state available", async ({ page }) => {
+  await page.goto("/test/fixtures/windows.html");
+  await openDraft(page);
+  const draft = page.getByRole("textbox", { name: "Draft 1 text" });
+  await draft.fill("valid draft");
+  await page.getByRole("button", { name: "Try invalid state" }).click();
+  await expect(page.getByText("Unable to save this tab. Its state is invalid.")).toBeVisible();
+  await expect(draft).toHaveValue("valid draft");
+  await page.getByRole("button", { name: "Try oversized state" }).click();
+  await expect(page.getByText("Unable to save this tab. Its state exceeds 64 KiB.")).toBeVisible();
+  await expect(draft).toHaveValue("valid draft");
+  await page.getByRole("button", { name: "Dismiss tab save error" }).click();
+  await expect(page.getByText("Unable to save this tab.", { exact: false })).toHaveCount(0);
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await page.reload();
+  await expect(draft).toHaveValue("valid draft");
+  await expect(page.getByRole("button", { name: "Show sidebar" })).toBeVisible();
+});
+
+test("a storage failure is visible and the next successful save includes the draft", async ({ page }) => {
+  await page.goto("/test/fixtures/windows.html");
+  await openDraft(page);
+  const id = (await page.locator("[data-window-id]").getAttribute("data-window-id"))!;
+  const draft = page.getByRole("textbox", { name: "Draft 1 text" });
+  await draft.fill("original draft");
+  await expect.poll(async () => (await savedDraft(page, id))?.state.text).toBe("original draft");
+
+  await page.evaluate((key) => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (item, value) {
+      if (item === key) throw new DOMException("Storage quota exceeded", "QuotaExceededError");
+      setItem.call(this, item, value);
+    };
+    window.addEventListener("restore-test-storage", () => { Storage.prototype.setItem = setItem; }, { once: true });
+  }, storageKey);
+  await draft.fill("unsaved draft");
+  const alert = page.getByText("Unable to save workspaces.", { exact: false });
+  await expect(alert).toBeVisible();
+  expect((await savedDraft(page, id)).state.text).toBe("original draft");
+
+  await page.evaluate(() => window.dispatchEvent(new Event("restore-test-storage")));
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await expect(alert).toHaveCount(0);
+  await page.reload();
+  await expect(draft).toHaveValue("unsaved draft");
+});
+
+test("a window component that fails to render leaves its tab and neighbors usable", async ({ page }) => {
+  await page.goto("/test/fixtures/windows.html");
+  await openDraft(page);
+  await page.getByRole("textbox", { name: "Draft 1 text" }).fill("throw on render");
+  await expect(page.getByRole("tabpanel", { name: "Draft 1" }).getByRole("status")).toHaveText("Unable to open this tab.");
+  await expect(page.getByRole("heading", { name: "unimux" })).toBeVisible();
+  await page.getByRole("button", { name: "Close Draft 1" }).click();
+  await tab(page, "Layout").click();
+  await expect(page.locator('[data-content="Layout"]')).toBeVisible();
+});

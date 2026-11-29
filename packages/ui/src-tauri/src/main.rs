@@ -1,37 +1,69 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::WebviewWindowBuilder;
-
-#[cfg(windows)]
-use tauri_plugin_window_controls::WindowControlsBuilderExt;
+mod desktop;
+use desktop::{catalog, commands, windows};
+use tauri::{Manager, RunEvent, WindowEvent};
 
 fn main() {
-    let builder = tauri::Builder::default();
+    let builder =
+        tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            commands::focus_existing(app);
+        }));
     #[cfg(windows)]
     let builder = builder.plugin(tauri_plugin_window_controls::init());
 
     builder
         .setup(|app| {
-            let config = app
-                .config()
-                .app
-                .windows
-                .iter()
-                .find(|window| window.label == "main")
-                .ok_or("missing main window configuration")?;
-            let window = WebviewWindowBuilder::from_config(app, config)?;
-            #[cfg(windows)]
-            let window = window
-                // Dockview handles pane moves through the webview's HTML drag events.
-                .disable_drag_drop_handler()
-                .window_controls_height(32);
-            #[cfg(target_os = "macos")]
-            let window = window
-                .title_bar_style(tauri::TitleBarStyle::Overlay)
-                .hidden_title(true);
-            window.build()?;
+            let path = app.path().app_data_dir()?.join("workspaces.json");
+            let store = catalog::Store::open(path)?;
+            let saved_windows = store.catalog.windows.clone();
+            app.manage(commands::Desktop::new(store));
+            for (label, saved) in saved_windows {
+                windows::create(app.handle(), &label, saved.bounds)?;
+            }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("unable to launch unimux");
+        .invoke_handler(tauri::generate_handler![
+            commands::desktop_bootstrap,
+            commands::desktop_workspaces,
+            commands::desktop_save,
+            commands::desktop_open_workspace,
+            commands::desktop_create_workspace,
+            commands::desktop_rename_workspace,
+            commands::desktop_delete_workspace,
+            commands::desktop_ready,
+            commands::desktop_new_window,
+            commands::desktop_detach_pane,
+            commands::desktop_close_window,
+            commands::desktop_quit,
+            commands::desktop_quit_ready,
+        ])
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => commands::request_close(window, api),
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                if let Some(window) = window.get_webview_window(window.label()) {
+                    commands::record_bounds(&window);
+                }
+            }
+            _ => {}
+        })
+        .build(tauri::generate_context!())
+        .expect("unable to launch unimux")
+        .run(|app, event| match event {
+            RunEvent::ExitRequested { api, .. } => {
+                if commands::request_quit(app) {
+                    api.prevent_exit();
+                }
+            }
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } => {
+                if let Err(error) = commands::reopen(app) {
+                    eprintln!("Unable to reopen unimux: {error}");
+                }
+            }
+            _ => {}
+        });
 }

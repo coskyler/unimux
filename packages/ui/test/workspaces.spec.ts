@@ -422,10 +422,12 @@ test("resizing and keyboard focus follow the split layout", async ({ page }) => 
   await page.keyboard.press("Alt+ArrowLeft");
   await expect(pane(page, "Notes")).toHaveClass(/dv-active-group/);
   await page.reload();
+  await expect(view(page, "Notes")).toBeVisible();
+  await expect(pane(page, "Notes")).toHaveClass(/dv-active-group/);
   await expect.poll(async () => (await pane(page, "Notes").boundingBox())?.width).toBeGreaterThan(before.width + 60);
 });
 
-test("creates and renames a workspace and can rebuild an empty layout", async ({ page }) => {
+test("creates and renames a workspace and deletes it when its last tab closes", async ({ page }) => {
   await page.evaluate(() => Object.defineProperty(Crypto.prototype, "randomUUID", { value: undefined, configurable: true }));
   await page.getByRole("button", { name: "New workspace" }).click();
   await page.getByRole("textbox", { name: "Workspace name" }).fill("Design");
@@ -436,10 +438,28 @@ test("creates and renames a workspace and can rebuild an empty layout", async ({
   await page.getByRole("button", { name: "Save name" }).click();
   await expect(page.getByRole("button", { name: "UI Design", exact: true })).toHaveAttribute("aria-current", "page");
   await page.getByRole("button", { name: "Close New tab", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Empty workspace" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "UI Design", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "unimux", exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Empty workspace" })).toBeVisible();
-  await page.getByRole("button", { name: "Add a pane", exact: true }).click();
-  await expect(page.locator(panels)).toHaveCount(1);
-  await expect(view(page, "Tab 1")).toBeVisible();
+  await expect(page.getByRole("button", { name: "UI Design", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "unimux", exact: true })).toBeVisible();
+});
+
+test("closing the final workspace with the keyboard leaves an empty catalog", async ({ page }) => {
+  for (const title of ["Layout", "Notes", "Scratchpad", "Preview"]) {
+    await page.getByRole("button", { name: `Close ${title}`, exact: true }).click();
+  }
+  await expect(page.getByRole("heading", { name: "Experiments", exact: true })).toBeVisible();
+  await tab(page, "New tab").press("Delete");
+  await expect(page.getByRole("heading", { name: "Scratch", exact: true })).toBeVisible();
+  await tab(page, "New tab").press("Backspace");
+  const workspaces = page.getByRole("navigation", { name: "Workspaces" }).locator(".workspace-link");
+  await expect(workspaces).toHaveCount(0);
+  await page.reload();
+  await expect(workspaces).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Create a workspace", exact: true })).toBeVisible();
+  await page.getByRole("main").getByRole("button", { name: "New workspace", exact: true }).click();
+  await page.getByRole("textbox", { name: "Workspace name" }).fill("Fresh workspace");
+  await page.getByRole("button", { name: "Create workspace", exact: true }).click();
+  await expect(workspaces).toHaveText(["Fresh workspace"]);
 });

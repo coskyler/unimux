@@ -173,6 +173,29 @@ button, h1, h2, p { margin: 0; }
   line-height: 1.55;
 }
 
+.workspace-save-error, .window-save-error {
+  inset-inline-end: 8px;
+  inset-block-end: 8px;
+  z-index: 1;
+  max-width: min(calc(100% - 16px), 400px);
+  padding: 6px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--font-size-compact);
+  pointer-events: none;
+}
+
+.workspace-save-error { position: fixed; }
+.window-save-error {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: auto;
+}
+
 .empty-workspace {
   display: grid;
   align-content: center;

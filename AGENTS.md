@@ -22,8 +22,10 @@ manages sessions started through unimux and can resume saved conversations.
 
 - [UI](packages/ui) is a React and TypeScript client with a browser preview
   and a Tauri desktop shell for macOS and Windows. Dockview manages pane and tab
-  layout. The UI persists workspace layout locally and has yet to connect to the
-  daemon.
+  layout. The Tauri process owns the shared desktop workspace catalog and
+  authorizes saves from the window displaying a workspace. The browser preview
+  uses browser storage.
+  The UI has yet to connect to the daemon.
 - [Daemon](packages/daemon/src/daemon.ts) is a Node and TypeScript process that
   owns provider runtimes and session state. The [session manager](packages/daemon/src/sessions/manager.ts)
   owns turn admission, permissions, interrupts, and recovery. SQLite stores
@@ -42,6 +44,9 @@ manages sessions started through unimux and can resume saved conversations.
 
 ## Repository conventions
 
+- unimux is in early development. Replace superseded schemas and APIs directly.
+  Add migrations, legacy readers, or compatibility shims only when explicitly
+  requested. An incompatible local development state format may start fresh.
 - Design shared behavior and development commands to work across platforms.
   Keep platform differences at integration boundaries such as native window
   controls, executable discovery, and local state paths.
@@ -71,6 +76,17 @@ manages sessions started through unimux and can resume saved conversations.
   user's approval before changing the spec or implementing a deviation.
 
 ## Workspace UI
+
+- Dockview owns pane and tab placement. Each panel ID identifies a window
+  record, and the window host renders its registered React component. Keep
+  window kinds out of workspace and tab code. App features open registered
+  types through `useOpenWindow`. Window components save small JSON values
+  through the host. The workspace catalog writes layout and window records together.
+- Each workspace can be displayed in at most one native window. Move an entire Dockview group
+  through the desktop host so both workspace updates commit together.
+- Closing or transferring the last tab deletes its workspace. Select the next
+  available workspace in sidebar order, wrapping at the end. Show the create
+  workspace page when none are available.
 
 ### Color tokens
 
