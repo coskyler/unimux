@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap, env, fs::File, io::Read, path::PathBuf, sync::Mutex, time::Duration,
 };
-use tauri::{ipc::Channel, Manager, State, WebviewWindow};
+use tauri::{ipc::Channel, Manager, State, Url, WebviewWindow};
 use tokio::sync::mpsc;
 use tokio_tungstenite::{
     connect_async_with_config,
@@ -268,9 +268,54 @@ pub async fn agent_choose_directory(
         .map(|folder| folder.path().to_owned())
 }
 
+#[tauri::command]
+pub async fn agent_open_sign_in_page(url: String) -> Result<(), &'static str> {
+    let url = sign_in_url(&url).ok_or("The provider returned an invalid sign-in page")?;
+    let message = "Could not open the sign-in page in your browser";
+    tauri::async_runtime::spawn_blocking(move || {
+        open::that_detached(url.as_str()).map_err(|_| message)
+    })
+    .await
+    .map_err(|_| message)?
+}
+
+fn sign_in_url(raw: &str) -> Option<Url> {
+    let url = Url::parse(raw).ok()?;
+    let valid = url.scheme() == "https"
+        && matches!(
+            url.host_str(),
+            Some("claude.ai" | "claude.com" | "console.anthropic.com" | "platform.claude.com")
+        )
+        && matches!(url.path(), "/oauth/authorize" | "/cai/oauth/authorize")
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none();
+    valid.then_some(url)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_official_https_sign_in_pages_can_open() {
+        for url in [
+            "https://claude.com/cai/oauth/authorize?state=a&redirect_uri=http%3A%2F%2Flocalhost",
+            "https://platform.claude.com/oauth/authorize",
+        ] {
+            assert!(sign_in_url(url).is_some());
+        }
+        for url in [
+            "http://claude.com/cai/oauth/authorize",
+            "https://claude.com.invalid/cai/oauth/authorize",
+            "https://user@claude.com/cai/oauth/authorize",
+            "https://claude.com:444/cai/oauth/authorize",
+            "https://claude.com/other",
+            "file:///cai/oauth/authorize",
+        ] {
+            assert!(sign_in_url(url).is_none());
+        }
+    }
 
     #[test]
     fn discovery_requires_the_exact_daemon_loopback_address_and_version() {

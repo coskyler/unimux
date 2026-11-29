@@ -30,6 +30,7 @@ fn main() {
             agent_client::agent_send,
             agent_client::agent_disconnect,
             agent_client::agent_choose_directory,
+            agent_client::agent_open_sign_in_page,
             commands::desktop_bootstrap,
             commands::desktop_workspaces,
             commands::desktop_save,

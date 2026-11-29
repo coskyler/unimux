@@ -8,6 +8,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 futures-util = { version = "0.3", features = ["sink"] }
+open = { version = "5.4", features = ["shellexecute-on-windows"] }
 rfd = "0.17"
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
