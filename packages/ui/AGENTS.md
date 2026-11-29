@@ -20,10 +20,11 @@
   Share `--scrim` across shadows and modal backdrops. Use `--transparent` for
   transparent paint. Resolve `--app-icon-surface` and `--app-icon-mark` when
   generating the native app icons.
-- Use the semantic tokens for shared type, control dimensions, and popup spacing.
 
 ## Components
 
+- Inherit `--font-ui` for application text. Use the semantic tokens for shared
+  type sizes, control dimensions, and popup spacing.
 - Use the shared [buttons](src/design/Button.tsx) and [dialog](src/design/Dialog.tsx)
   for controls with matching behavior. Shared control and field styles live
   in [controls.css](src/design/controls.css).
