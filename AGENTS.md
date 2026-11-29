@@ -5,8 +5,6 @@ Workspaces organize split panes, and a pane can hold multiple tabs with one
 visible at a time. The UI currently displays placeholder tabs. The daemon
 manages sessions started through unimux and can resume saved conversations.
 
-Read the relevant scoped `AGENTS.md` when working in a package.
-
 ## Collaboration
 
 - Verify requirements, intent, and system behavior against available evidence.
@@ -21,7 +19,7 @@ Read the relevant scoped `AGENTS.md` when working in a package.
 
 ## Architecture
 
-- [UI](packages/ui/AGENTS.md) is a React and TypeScript client with a Tauri
+- [UI](packages/ui) is a React and TypeScript client with a Tauri
   window on Windows and macOS. Dockview manages pane and tab layout. The UI
   persists workspace layout locally and has yet to connect to the daemon.
 - [Daemon](packages/daemon/src/daemon.ts) is a Node and TypeScript process that
@@ -52,8 +50,8 @@ Read the relevant scoped `AGENTS.md` when working in a package.
 ## Documentation and comments
 
 - Keep setup, configuration references, and check commands in the root README.
-  Use `AGENTS.md` for lasting context and instructions at the narrowest
-  applicable scope. Avoid per-folder READMEs and repeating wider guidance.
+  Use `AGENTS.md` for lasting project context and instructions. Avoid per-folder
+  READMEs and duplicate guidance.
 - Document the current state. Replace stale material when behavior changes
   and omit histories of previous implementations or abandoned approaches.
   A code change alone does not require a documentation change.
@@ -66,3 +64,50 @@ Read the relevant scoped `AGENTS.md` when working in a package.
 - Use the shared protocol and existing API documentation for the wire contract.
   Explain proposed deviations from an agreed product or API spec and get the
   user's approval before changing the spec or implementing a deviation.
+
+## Workspace UI
+
+### Color tokens
+
+- Every authored UI color must come from [tokens.css](packages/ui/src/design/tokens.css).
+  Color literals are forbidden anywhere else, including CSS declarations and
+  fallbacks, JSX and inline styles, browser metadata, native configuration,
+  and SVG fills and strokes. This includes named colors, transparency,
+  shadows, and colors inside gradients.
+- Reference a token or inherit a token-backed color with `currentColor` or
+  `inherit`. Choose by visual role across components. Add a color token only
+  for a distinct role or a contrast requirement the existing palette cannot meet.
+- Use `--canvas` for panes, tab bars, and recessed fields. Use `--surface` for
+  the title bar, sidebar, menus, dialogs, and controls. Use `--surface-hover`
+  and `--surface-selected` for interactive states.
+- Use `--text` and `--text-muted` for foregrounds. Use `--border` for subtle
+  separators and `--border-strong` for visible control boundaries and sash feedback.
+- Use `--accent` for the focused pane's active-tab marker and drop outline.
+  Use its derived `--drop-fill` for the drop preview.
+  Share `--scrim` across shadows and modal backdrops. Use `--transparent` for
+  transparent paint. Resolve `--app-icon-surface` and `--app-icon-mark` when
+  generating the native app icons.
+
+### Components
+
+- Inherit `--font-ui` for application text. Use the semantic tokens for shared
+  type sizes, control dimensions, and popup spacing.
+- Use the shared [buttons](packages/ui/src/design/Button.tsx) and [dialog](packages/ui/src/design/Dialog.tsx)
+  for controls with matching behavior. Shared control and field styles live
+  in [controls.css](packages/ui/src/design/controls.css).
+- Share popup row content through [PopupRow](packages/ui/src/design/PopupRow.tsx).
+  [PopupActions](packages/ui/src/design/PopupActions.tsx) provides keyboard handling for
+  command rows inside Dockview's context menu. Dockview owns tab overflow
+  detection and its trigger. Overflow rows allow selecting the tab and
+  closing it independently.
+- Pass the workspace theme through Dockview's `theme` option. Put
+  Dockview-specific selectors in [dockview.css](packages/ui/src/dockview.css), where both
+  tab popup surfaces share a rule. The popups mount in the outer shell
+  alongside the pane grid.
+- Preserve Dockview's pane and tab behavior when changing presentation.
+  WorkspaceBoard observes the CSS-sized workspace and resizes Dockview before
+  paint. Use native window configuration for platform chrome and keep the
+  webview's in-window drag events available to Dockview.
+- Verify each menu's commands, dismissal, and focus when changing its
+  interaction. Check pane rearrangement and saved layout restore when
+  changing the tab strip or Dockview integration.
