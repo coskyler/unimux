@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import { AgentRpcError, errorText } from "../../agentClient/client";
 import { useAgentClient } from "../../agentClient/context";
 import { Button } from "../../design/Button";
+import { Input } from "../../design/Input";
 
 export function InteractionCard({ sessionId, request, online }: {
   sessionId: string;
@@ -33,7 +34,7 @@ export function InteractionCard({ sessionId, request, online }: {
       {request.kind === "approval" ? (
         <>
           <h3>{request.title}</h3>
-          {request.detail && <pre>{request.detail}</pre>}
+          {request.detail && <pre className="agent-approval-detail" tabIndex={0}>{request.detail}</pre>}
           <div className="agent-actions">
             {request.choices.map(({ id, label }) => (
               <Button key={id} disabled={!enabled} onClick={() => void respond({ choice: id })}>{label}</Button>
@@ -89,7 +90,7 @@ function QuestionField({ question, disabled, onChange }: { question: Question; d
         </label>
       ))}
       {(options.length === 0 || question.allowOther) && (
-        <input className="agent-field" type={question.secret ? "password" : "text"} maxLength={4096} value={freeText}
+        <Input type={question.secret ? "password" : "text"} maxLength={4096} value={freeText}
           autoComplete="off" aria-label={options.length ? `Other answer for ${question.prompt}` : question.prompt}
           onChange={(event) => update(question.multiple ? selected : [], event.currentTarget.value)} />
       )}

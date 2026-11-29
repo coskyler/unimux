@@ -1,16 +1,21 @@
-import type { MethodParameters, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
+import type {
+  MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
+} from "@unimux/agent-protocol";
 import { rpcError } from "@unimux/agent-protocol/constants";
 import { fromSnapshot, withEvent, withHistory, type HistoryPage, type SessionState } from "./session";
 import type { AgentConnection, AgentTransport } from "./transport";
 
 interface Results {
   "providers.list": ProviderStatus[];
+  "provider.auth": ProviderAuthState;
+  "provider.commands": ProviderCommand[];
   "sessions.list": SessionSummary[];
   "session.create": SessionSummary;
   "session.subscribe": SessionSnapshot;
   "session.unsubscribe": null;
   "session.history": HistoryPage;
   "session.send": { turnId: string };
+  "session.command": { turnId: string };
   "session.interrupt": { accepted: boolean };
   "session.respond": null;
   "session.reopen": SessionSummary;
@@ -60,6 +65,7 @@ export class AgentClient {
   private attempts = 0;
   private reconnect?: ReturnType<typeof setTimeout>;
   private providerList?: Promise<ProviderStatus[]>;
+  private commandLists = new Map<string, { expires: number; result: Promise<ProviderCommand[]> }>();
 
   constructor(private readonly transport?: AgentTransport) {
     this.status = transport ? { phase: "offline" } : {
@@ -117,6 +123,11 @@ export class AgentClient {
     return this.transport?.chooseDirectory(current);
   }
 
+  async openSignInPage(url: string) {
+    if (!this.transport) throw new AgentConnectionError("Open the desktop app to launch the sign-in page.");
+    await this.transport.openSignInPage(url);
+  }
+
   providers() {
     if (!this.providerList) {
       const result = this.request("providers.list", {});
@@ -126,6 +137,21 @@ export class AgentClient {
       });
     }
     return this.providerList;
+  }
+
+  commands(scope: MethodParameters<"provider.commands">) {
+    const key = JSON.stringify(scope);
+    const cached = this.commandLists.get(key);
+    if (cached && cached.expires > Date.now()) return cached.result;
+    this.commandLists.delete(key);
+    if (this.commandLists.size >= 32) this.commandLists.delete(this.commandLists.keys().next().value!);
+    const result = this.request("provider.commands", scope);
+    const entry = { result, expires: Date.now() + 20_000 };
+    this.commandLists.set(key, entry);
+    void result.catch(() => {
+      if (this.commandLists.get(key) === entry) this.commandLists.delete(key);
+    });
+    return result;
   }
 
   getSession(id: string): SessionView {
@@ -151,6 +177,33 @@ export class AgentClient {
   retrySession(id: string) {
     const entry = this.sessions.get(id);
     if (entry) void this.attach(entry);
+  }
+
+  async waitUntilSubscribed(id: string) {
+    let release: (() => void) | undefined;
+    let unlisten: (() => void) | undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        function failed(message: string) {
+          reject(new AgentConnectionError(message));
+        }
+        const check = () => {
+          const view = this.getSession(id);
+          if (view.phase === "ready") resolve();
+          else if (view.phase === "error" || view.phase === "missing") failed(view.error ?? "Unable to open the session.");
+          else if (!this.connection) failed("Lost connection while opening the session.");
+        };
+        unlisten = this.listen(check);
+        release = this.follow(id, check);
+        check();
+      });
+      return () => release?.();
+    } catch (error) {
+      release?.();
+      throw error;
+    } finally {
+      unlisten?.();
+    }
   }
 
   async older(id: string) {
@@ -274,6 +327,7 @@ export class AgentClient {
     this.connection?.close();
     this.connection = undefined;
     this.providerList = undefined;
+    this.commandLists.clear();
     for (const entry of this.sessions.values()) {
       entry.attaching = undefined;
       entry.remote = false;

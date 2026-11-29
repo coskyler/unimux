@@ -1,14 +1,18 @@
-import type { PendingRequest, SessionEvent, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
+import type { PendingRequest, SessionEvent, SessionSnapshot, SessionSummary, ToolUpdate, TurnErrorCode } from "@unimux/agent-protocol";
 
 export type HistoryPage = Pick<SessionSnapshot, "timeline" | "historyBefore">;
 
 export interface TranscriptRow {
   id: string;
-  kind: "user" | "assistant" | "tool" | "outcome" | "notice";
+  kind: "user" | "assistant" | "tool" | "failure" | "notice";
   sequence: number;
   updated: number;
   text: string;
+  turnId?: string;
+  errorCode?: TurnErrorCode;
   detail?: string;
+  streaming?: boolean;
+  tool?: Pick<ToolUpdate, "name" | "status"> & { turnId: string };
 }
 
 export interface SessionState {
@@ -38,27 +42,36 @@ function transcript(rows: readonly TranscriptRow[], event: SessionEvent): readon
   const base = { sequence, updated: sequence };
   switch (type) {
     case "message.user":
-      return upsert(rows, { ...base, id: `user:${event.turnId}`, kind: "user", text: event.text });
+      return upsert(rows, { ...base, id: `user:${event.turnId}`, kind: "user", text: event.text, turnId: event.turnId });
     case "message.delta": {
       const id = `assistant:${event.turnId}:${event.itemId}`;
       const partial = rows.find((row) => row.id === id);
-      return upsert(rows, { ...base, id, kind: "assistant", text: (partial?.text ?? "") + event.delta });
+      return upsert(rows, {
+        ...base, id, kind: "assistant", turnId: event.turnId, text: (partial?.text ?? "") + event.delta, streaming: true,
+      });
     }
     case "message.assistant":
       return upsert(rows, {
         ...base, id: `assistant:${event.turnId}:${event.itemId}`,
-        kind: "assistant", sequence: event.startSequence, text: event.text,
+        kind: "assistant", turnId: event.turnId, sequence: event.startSequence, text: event.text,
       });
     case "tool.updated":
       return upsert(rows, {
         ...base, id: `tool:${event.turnId}:${event.itemId}`, kind: "tool",
-        text: `${event.name} · ${event.status}`, detail: event.detail,
+        text: event.name, detail: event.detail, turnId: event.turnId,
+        tool: { name: event.name, status: event.status, turnId: event.turnId },
       });
     case "session.status":
-      if (event.outcome === "failed" || event.outcome === "interrupted") {
+      if (event.outcome === "failed" && event.turnId) {
         return upsert(rows, {
-          ...base, id: `outcome:${event.turnId}`, kind: "outcome",
-          text: event.outcome === "failed" ? "Turn failed" : "Turn stopped", detail: event.error,
+          ...base, id: `outcome:${event.turnId}`, kind: "failure", turnId: event.turnId,
+          text: event.error ?? "", errorCode: event.errorCode ??
+            (isClaudeSignInMessage(event.error) ? "authentication_required" : undefined),
+        });
+      }
+      if (event.outcome === "interrupted") {
+        return upsert(rows, {
+          ...base, id: `outcome:${event.turnId}`, kind: "notice", text: "Turn stopped", detail: event.error,
         });
       }
       return rows;
@@ -72,12 +85,16 @@ function transcript(rows: readonly TranscriptRow[], event: SessionEvent): readon
   }
 }
 
+export function isClaudeSignInMessage(text?: string) {
+  return /^not logged in\s*[·.]?\s*please run \/login\.?$/i.test(text?.trim() ?? "");
+}
+
 export function fromSnapshot(snapshot: SessionSnapshot): SessionState {
   let rows = snapshot.timeline.reduce<readonly TranscriptRow[]>(transcript, []);
   for (const message of snapshot.partialMessages) {
     rows = upsert(rows, {
-      id: `assistant:${message.turnId}:${message.itemId}`, kind: "assistant",
-      sequence: message.startSequence, updated: snapshot.sequence, text: message.text,
+      id: `assistant:${message.turnId}:${message.itemId}`, kind: "assistant", turnId: message.turnId,
+      sequence: message.startSequence, updated: snapshot.sequence, text: message.text, streaming: true,
     });
   }
   if (snapshot.outputTruncated && snapshot.session.turnId) {
