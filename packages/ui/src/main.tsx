@@ -3,6 +3,7 @@ import "dockview-react/dist/styles/dockview.css";
 import { AgentClient } from "./agentClient/client";
 import { AgentClientContext } from "./agentClient/context";
 import { getAgentTransport } from "./agentClient/transport";
+import { Providers } from "./providers/Providers";
 import { App } from "./App";
 import { getDesktopHost, type DesktopWorkspace } from "./workspaceHost";
 import "./design/tokens.css";
@@ -20,7 +21,7 @@ if (!root) throw new Error("Missing app root");
 const client = createRoot(root);
 const agentClient = new AgentClient(getAgentTransport());
 function render(desktop?: DesktopWorkspace) {
-  client.render(<AgentClientContext value={agentClient}><App desktop={desktop} /></AgentClientContext>);
+  client.render(<AgentClientContext value={agentClient}><Providers><App desktop={desktop} /></Providers></AgentClientContext>);
 }
 const desktop = getDesktopHost();
 if (desktop) {

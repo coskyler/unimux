@@ -34,16 +34,22 @@ sessions started through unimux and can resume saved conversations.
   adapter interface. Claude uses the Agent SDK and Codex uses App Server
   over stdio. Adapters manage process and native conversation lifecycles
   and translate provider events into shared types.
+- Provider adapters discover models, supported settings, and account quotas without creating a conversation.
+  Adapters can implement `readUsage` for direct quota reads and report partial live windows through
+  `ProviderConfig.onUsage`. The daemon owns polling, merging, and subscriptions across windows.
+  Provider selection and last-used model/effort are app preferences. The daemon owns each conversation’s
+  provider and settings. A turn captures its settings at admission so changes in any pane apply to the next turn.
 - [Agent protocol](packages/agent-protocol/src/index.ts) defines the shared WebSocket
   schemas and event types. The [README](README.md#websocket-api) describes the
   client contract. The daemon binds to loopback and publishes discovery
   information locally. The first request is an authenticated `hello`.
   Clients resubscribe from a fresh snapshot after reconnecting, track events
   by sequence, and reset their live cursor when the daemon instance changes.
-  A send retry uses the same client message ID and prompt text.
+  Agent tabs persist the pending prompt and its ID before creating a session or sending.
+  Retries reuse the original session ID and message receipt.
 - The Tauri [agent client](packages/ui/src-tauri/src/agent_client.rs) authenticates
   locally and forwards frames to one shared client per webview. Agent tabs
-  persist their setup or session ID through the Window API. Tab lifetimes
+  persist their own unsent draft alongside setup or session ID through the Window API. Tab lifetimes
   control subscriptions, and the agent daemon owns session lifetimes.
 
 ## Repository conventions
@@ -85,7 +91,9 @@ sessions started through unimux and can resume saved conversations.
   record, and the window host renders its registered React component. Keep
   window kinds out of workspace and tab code. App features open registered
   types through `useOpenWindow`. Window components save small JSON values
-  through the host. The workspace catalog writes layout and window records together.
+  through the host. Use `runTask` for async work that writes tab state during a workspace change.
+  Its checkpoint flushes state before an external side effect. Native saves write the active
+  workspace board. Structural operations commit the whole catalog atomically.
 - Each workspace can be displayed in at most one native window. Move an entire Dockview group
   through the desktop host so both workspace updates commit together.
 - Closing or transferring the last tab deletes its workspace. Deletion and
@@ -93,6 +101,9 @@ sessions started through unimux and can resume saved conversations.
   Search below the current row first, then above it starting with the closest
   row. Start at the top when the source window has no workspace. Skip open
   workspaces and show the create workspace page when none are available.
+
+- Text fields support native text selection. Window components opt readable content into selection with
+  `data-selectable` and own any pane-specific Select All behavior. Keep shell text and controls unselectable.
 
 ### Color tokens
 

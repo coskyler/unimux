@@ -19,6 +19,7 @@ export interface SessionState {
   session: SessionSummary;
   sequence: number;
   rows: readonly TranscriptRow[];
+  partials: ReadonlyMap<string, string>;
   historyBefore: number | null;
   pending: readonly PendingRequest[];
   settlementPending: boolean;
@@ -43,13 +44,6 @@ function transcript(rows: readonly TranscriptRow[], event: SessionEvent): readon
   switch (type) {
     case "message.user":
       return upsert(rows, { ...base, id: `user:${event.turnId}`, kind: "user", text: event.text, turnId: event.turnId });
-    case "message.delta": {
-      const id = `assistant:${event.turnId}:${event.itemId}`;
-      const partial = rows.find((row) => row.id === id);
-      return upsert(rows, {
-        ...base, id, kind: "assistant", turnId: event.turnId, text: (partial?.text ?? "") + event.delta, streaming: true,
-      });
-    }
     case "message.assistant":
       return upsert(rows, {
         ...base, id: `assistant:${event.turnId}:${event.itemId}`,
@@ -65,8 +59,7 @@ function transcript(rows: readonly TranscriptRow[], event: SessionEvent): readon
       if (event.outcome === "failed" && event.turnId) {
         return upsert(rows, {
           ...base, id: `outcome:${event.turnId}`, kind: "failure", turnId: event.turnId,
-          text: event.error ?? "", errorCode: event.errorCode ??
-            (isClaudeSignInMessage(event.error) ? "authentication_required" : undefined),
+          text: event.error ?? "", errorCode: event.errorCode,
         });
       }
       if (event.outcome === "interrupted") {
@@ -85,16 +78,15 @@ function transcript(rows: readonly TranscriptRow[], event: SessionEvent): readon
   }
 }
 
-export function isClaudeSignInMessage(text?: string) {
-  return /^not logged in\s*[·.]?\s*please run \/login\.?$/i.test(text?.trim() ?? "");
-}
-
 export function fromSnapshot(snapshot: SessionSnapshot): SessionState {
   let rows = snapshot.timeline.reduce<readonly TranscriptRow[]>(transcript, []);
+  const partials = new Map<string, string>();
   for (const message of snapshot.partialMessages) {
+    const id = `assistant:${message.turnId}:${message.itemId}`;
+    partials.set(id, message.text);
     rows = upsert(rows, {
-      id: `assistant:${message.turnId}:${message.itemId}`, kind: "assistant", turnId: message.turnId,
-      sequence: message.startSequence, updated: snapshot.sequence, text: message.text, streaming: true,
+      id, kind: "assistant", turnId: message.turnId,
+      sequence: message.startSequence, updated: snapshot.sequence, text: "", streaming: true,
     });
   }
   if (snapshot.outputTruncated && snapshot.session.turnId) {
@@ -107,7 +99,7 @@ export function fromSnapshot(snapshot: SessionSnapshot): SessionState {
     }
   }
   return {
-    session: snapshot.session, sequence: snapshot.sequence, rows, historyBefore: snapshot.historyBefore,
+    session: snapshot.session, sequence: snapshot.sequence, rows, partials, historyBefore: snapshot.historyBefore,
     pending: snapshot.pendingRequests, settlementPending: snapshot.settlementPending === true,
   };
 }
@@ -118,13 +110,24 @@ export function withHistory(state: SessionState, page: HistoryPage): SessionStat
 
 export function withEvent(state: SessionState, event: SessionEvent): SessionState {
   const next = { ...state, sequence: event.sequence, rows: transcript(state.rows, event) };
-  if (event.type === "session.status") {
+  if (event.type === "message.delta" || event.type === "message.assistant") {
+    const id = `assistant:${event.turnId}:${event.itemId}`;
+    const partials = new Map(state.partials);
+    if (event.type === "message.delta") {
+      if (!partials.has(id)) next.rows = upsert(state.rows, { id, kind: "assistant", text: "", turnId: event.turnId,
+        sequence: event.sequence, updated: event.sequence, streaming: true });
+      partials.set(id, (partials.get(id) ?? "") + event.delta);
+    } else partials.delete(id);
+    next.partials = partials;
+  } else if (event.type === "session.status") {
     const turnId = event.status === "running" || event.status === "waiting" ? event.turnId : null;
     next.session = { ...state.session, status: event.status, turnId, updatedAt: event.at };
     if (turnId !== state.session.turnId) {
       next.pending = [];
       next.settlementPending = false;
     }
+  } else if (event.type === "session.settings") {
+    next.session = { ...state.session, ...event.settings, updatedAt: event.at };
   } else if (event.type === "request.opened") {
     next.pending = [...state.pending, event.request];
   } else if (event.type === "request.closed") {

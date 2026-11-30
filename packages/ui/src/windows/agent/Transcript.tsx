@@ -1,10 +1,9 @@
 import { ArrowDown, ChevronDown, Terminal } from "lucide-react";
-import { lazy, memo, Suspense, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, lazy, memo, Suspense, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { errorText } from "../../agentClient/client";
-import { isClaudeSignInMessage, type SessionState, type TranscriptRow } from "../../agentClient/session";
+import type { SessionState, TranscriptRow } from "../../agentClient/session";
 import { Button } from "../../design/Button";
 import { TurnFailure } from "./TurnFailure";
-import type { ReactNode } from "react";
 
 const AssistantMarkdown = lazy(() => import("./AssistantMarkdown"));
 const EMPTY_ROWS: readonly TranscriptRow[] = [];
@@ -14,10 +13,7 @@ type Anchor = { id: string; offset: number };
 
 function collectEntries(rows: readonly TranscriptRow[]) {
   const entries: (TranscriptRow | Activity)[] = [];
-  const signInFailures = new Set(rows.filter((row) => row.kind === "failure" &&
-    row.errorCode === "authentication_required").map((row) => row.turnId));
   for (const row of rows) {
-    if (row.kind === "assistant" && signInFailures.has(row.turnId) && isClaudeSignInMessage(row.text)) continue;
     if (!row.tool) {
       entries.push(row);
       continue;
@@ -52,9 +48,14 @@ function restoreAnchor(element: HTMLElement, anchor: Anchor | undefined) {
   if (Math.abs(offset - anchor.offset) > 1) element.scrollTop += offset - anchor.offset;
 }
 
-const Message = memo(function Message({ row }: { row: TranscriptRow }) {
-  const deferredText = useDeferredValue(row.text);
-  const body = row.streaming ? deferredText : row.text;
+const LiveText = createContext<ReadonlyMap<string, string> | undefined>(undefined);
+
+function StreamingMessage({ row }: { row: TranscriptRow }) {
+  const text = useContext(LiveText)?.get(row.id) ?? "";
+  return <Message row={row} text={useDeferredValue(text)} />;
+}
+
+const Message = memo(function Message({ row, text: body = row.text }: { row: TranscriptRow; text?: string }) {
   return (
     <article className={`agent-message agent-message--${row.kind}`} data-chat-row={row.id}
       aria-label={row.kind === "user" ? "You" : row.kind === "assistant" ? "Assistant" : undefined}>
@@ -72,13 +73,14 @@ const Message = memo(function Message({ row }: { row: TranscriptRow }) {
   );
 });
 
-export function Transcript({ data, live, status, onOlder, onError, signIn }: {
+export function Transcript({ messages, data, live, status, onOlder, onError, activeSignInFailure }: {
+  messages: RefObject<HTMLDivElement | null>;
   data?: SessionState;
   live: boolean;
   status?: string;
   onOlder(): Promise<void>;
   onError(message: string | undefined): void;
-  signIn?(turnId: string): ReactNode;
+  activeSignInFailure?: string;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -112,7 +114,7 @@ export function Transcript({ data, live, status, onOlder, onError, signIn }: {
       setDetached(!following.current);
     }
     if (following.current) list.scrollTop = list.scrollHeight;
-  }, [entries, expanded, historyBefore]);
+  }, [entries, expanded, historyBefore, data?.partials]);
 
   useLayoutEffect(() => {
     const list = viewport.current;
@@ -143,7 +145,7 @@ export function Transcript({ data, live, status, onOlder, onError, signIn }: {
     if (viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
   }
 
-  function toggleActivity(id: string, row: HTMLElement | null) {
+  const toggleActivity = useCallback((id: string, row: HTMLElement | null) => {
     if (viewport.current) {
       disclosure.current = { position: captureAnchor(viewport.current, row ?? undefined) };
       following.current = false;
@@ -153,7 +155,7 @@ export function Transcript({ data, live, status, onOlder, onError, signIn }: {
       if (!next.delete(id)) next.add(id);
       return next;
     });
-  }
+  }, []);
 
   async function older() {
     const list = viewport.current;
@@ -173,45 +175,49 @@ export function Transcript({ data, live, status, onOlder, onError, signIn }: {
     }
   }
 
+  const messagesView = useMemo(() => entries.map((entry) => {
+    if (!("tools" in entry) && entry.kind === "failure") {
+      return <div key={entry.id} data-chat-row={entry.id}>
+        {entry.errorCode === "authentication_required" && entry.turnId
+          ? entry.turnId !== activeSignInFailure && <p className="agent-muted">Provider sign-in was required.</p>
+          : <TurnFailure row={entry} />}
+      </div>;
+    }
+    if (!("tools" in entry)) return entry.streaming ? <StreamingMessage key={entry.id} row={entry} /> : <Message key={entry.id} row={entry} />;
+    const active = entry.tools.findLast((tool) => tool.tool?.status === "running");
+    const open = expanded.has(entry.id);
+    const count = entry.tools.length;
+    return (
+      <section key={entry.id} className="agent-activity" data-chat-row={entry.id}>
+        <Button variant="ghost" aria-expanded={open}
+          onClick={(event) => toggleActivity(entry.id, event.currentTarget.parentElement)}>
+          <Terminal size={14} aria-hidden="true" />
+          <span>{active ? `Running ${active.text}` : `${count} tool ${count === 1 ? "call" : "calls"}`}</span>
+          <ChevronDown size={12} className="agent-activity-chevron" aria-hidden="true" />
+        </Button>
+        {open && (
+          <ul>{entry.tools.map((tool) => (
+            <li key={tool.id}>
+              <div><span>{tool.text}</span><span className="agent-muted">{tool.tool?.status}</span></div>
+              {tool.detail && <pre>{tool.detail}</pre>}
+            </li>
+          ))}</ul>
+        )}
+      </section>
+    );
+  }), [entries, expanded, activeSignInFailure, toggleActivity]);
+
   return (
     <div className="agent-transcript-region">
       <div className="agent-transcript" role="region" aria-label="Conversation" tabIndex={rows.length ? 0 : -1}
         ref={viewport} onScroll={(event) => trackReading(event.currentTarget)}>
         <div className="agent-lane agent-transcript-content" ref={content}>
           {historyBefore !== null && (
-            <Button disabled={!live || loading} onClick={() => void older()}>{loading ? "Loading…" : "Load earlier messages"}</Button>
+            <Button disabled={!live || loading} onClick={() => void older()}>{loading ? "Loadingâ€¦" : "Load earlier messages"}</Button>
           )}
-          {entries.map((entry) => {
-            if (!("tools" in entry) && entry.kind === "failure") {
-              return <div key={entry.id} data-chat-row={entry.id}>
-                {entry.errorCode === "authentication_required" && entry.turnId
-                  ? signIn?.(entry.turnId) ?? <p className="agent-muted">Claude Code sign-in was required.</p>
-                  : <TurnFailure row={entry} />}
-              </div>;
-            }
-            if (!("tools" in entry)) return <Message key={entry.id} row={entry} />;
-            const active = entry.tools.findLast((tool) => tool.tool?.status === "running");
-            const open = expanded.has(entry.id);
-            const count = entry.tools.length;
-            return (
-              <section key={entry.id} className="agent-activity" data-chat-row={entry.id}>
-                <Button variant="ghost" aria-expanded={open}
-                  onClick={(event) => toggleActivity(entry.id, event.currentTarget.parentElement)}>
-                  <Terminal size={14} aria-hidden="true" />
-                  <span>{active ? `Running ${active.text}` : `${count} tool ${count === 1 ? "call" : "calls"}`}</span>
-                  <ChevronDown size={12} className="agent-activity-chevron" aria-hidden="true" />
-                </Button>
-                {open && (
-                  <ul>{entry.tools.map((tool) => (
-                    <li key={tool.id}>
-                      <div><span>{tool.text}</span><span className="agent-muted">{tool.tool?.status}</span></div>
-                      {tool.detail && <pre>{tool.detail}</pre>}
-                    </li>
-                  ))}</ul>
-                )}
-              </section>
-            );
-          })}
+          {entries.length > 0 && <div className="agent-transcript-messages" ref={messages} data-selectable tabIndex={-1}>
+            <LiveText value={data?.partials}>{messagesView}</LiveText>
+          </div>}
           {status && <p className="agent-run-state" role="status"><span aria-hidden="true" />{status}</p>}
         </div>
       </div>

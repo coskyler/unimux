@@ -1,5 +1,5 @@
 import type {
-  MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
+  ProviderDetails, QuotaWindow, MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
 } from "@unimux/agent-protocol";
 import { rpcError } from "@unimux/agent-protocol/constants";
 import { fromSnapshot, withEvent, withHistory, type HistoryPage, type SessionState } from "./session";
@@ -7,6 +7,9 @@ import type { AgentConnection, AgentTransport } from "./transport";
 
 interface Results {
   "providers.list": ProviderStatus[];
+  "provider.details": ProviderDetails;
+  "provider.usage.watch": null;
+  "session.configure": SessionSummary;
   "provider.auth": ProviderAuthState;
   "provider.commands": ProviderCommand[];
   "sessions.list": SessionSummary[];
@@ -64,7 +67,14 @@ export class AgentClient {
   private demand = 0;
   private attempts = 0;
   private reconnect?: ReturnType<typeof setTimeout>;
+  private authListeners = new Set<(id: string, state: ProviderAuthState) => void>();
+  onAuth(listener: (id: string, state: ProviderAuthState) => void) {
+    this.authListeners.add(listener);
+    return () => { this.authListeners.delete(listener); };
+  }
+
   private providerList?: Promise<ProviderStatus[]>;
+  private quotaWatches = new Map<string, { listeners: Set<(windows: QuotaWindow[]) => void>; windows?: QuotaWindow[] }>();
   private commandLists = new Map<string, { expires: number; result: Promise<ProviderCommand[]> }>();
 
   constructor(private readonly transport?: AgentTransport) {
@@ -137,6 +147,33 @@ export class AgentClient {
       });
     }
     return this.providerList;
+  }
+
+  watchUsage(provider: string, listener: (windows: QuotaWindow[]) => void) {
+    let watch = this.quotaWatches.get(provider);
+    if (!watch) {
+      watch = { listeners: new Set() };
+      this.quotaWatches.set(provider, watch);
+      void this.request("provider.usage.watch", { provider, enabled: true }).catch(() => {
+        if (this.quotaWatches.get(provider) === watch) this.usageChanged(provider, []);
+      });
+    }
+    const current = watch;
+    current.listeners.add(listener);
+    if (current.windows) listener(current.windows);
+    return () => {
+      current.listeners.delete(listener);
+      if (current.listeners.size || this.quotaWatches.get(provider) !== current) return;
+      this.quotaWatches.delete(provider);
+      void this.request("provider.usage.watch", { provider, enabled: false }).catch(() => {});
+    };
+  }
+
+  private usageChanged(provider: string, windows: QuotaWindow[]) {
+    const watch = this.quotaWatches.get(provider);
+    if (!watch) return;
+    watch.windows = windows;
+    for (const listener of watch.listeners) listener(windows);
   }
 
   commands(scope: MethodParameters<"provider.commands">) {
@@ -297,6 +334,12 @@ export class AgentClient {
       }
     } else if ("method" in packet && packet.method === "session.event" && "params" in packet) {
       this.event(packet.params as SessionEvent);
+    } else if ("method" in packet && packet.method === "provider.auth.changed" && "params" in packet) {
+      const { provider, state } = packet.params as { provider: string; state: ProviderAuthState };
+      for (const listener of this.authListeners) listener(provider, state);
+    } else if ("method" in packet && packet.method === "provider.usage.changed" && "params" in packet) {
+      const { provider, windows } = packet.params as { provider: string; windows: QuotaWindow[] };
+      this.usageChanged(provider, windows);
     }
   }
 
@@ -328,6 +371,7 @@ export class AgentClient {
     this.connection = undefined;
     this.providerList = undefined;
     this.commandLists.clear();
+    this.quotaWatches.clear();
     for (const entry of this.sessions.values()) {
       entry.attaching = undefined;
       entry.remote = false;
