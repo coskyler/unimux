@@ -1,6 +1,5 @@
 import { createElement, type ComponentType, type ReactNode } from "react";
 
-const MAX_STATE_BYTES = 64 * 1024;
 const textEncoder = new TextEncoder();
 
 export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue };
@@ -13,6 +12,7 @@ export interface WindowRecord {
 
 interface WindowView {
   windowId: string;
+  runTask(work: (checkpoint: () => Promise<void>) => Promise<void>): Promise<void>;
   isVisible: boolean;
   isActive: boolean;
 }
@@ -21,13 +21,14 @@ type StateUpdate<State> = (previous: State) => State;
 
 export interface WindowProps<State> extends WindowView {
   savedState: State;
-  setSavedState(update: StateUpdate<State>): void;
+  setSavedState(update: StateUpdate<State>): boolean;
 }
 
 interface WindowDefinition<State extends JsonValue> {
   kind: string;
   version: number;
   title: string;
+  maxStateKiB?: number;
   Component: ComponentType<WindowProps<State>>;
   readState(value: JsonValue): State | undefined;
   getTitle?(state: State): string;
@@ -35,7 +36,7 @@ interface WindowDefinition<State extends JsonValue> {
 
 interface ResolvedWindow {
   title: string;
-  render(view: WindowView, save: (update: StateUpdate<JsonValue>) => void): ReactNode;
+  render(view: WindowView, save: (update: StateUpdate<JsonValue>) => boolean): ReactNode;
 }
 
 interface WindowKind {
@@ -44,14 +45,14 @@ interface WindowKind {
 }
 
 export function defineWindow<State extends JsonValue>(definition: WindowDefinition<State>) {
-  const { kind, version, title, Component, readState, getTitle } = definition;
+  const { kind, version, title, Component, readState, getTitle, maxStateKiB = 64 } = definition;
 
   function validate(state: State) {
     if (!isJsonValue(state) || readState(state) === undefined) {
       throw new WindowStateError("Unable to save this tab. Its state is invalid.");
     }
-    if (textEncoder.encode(JSON.stringify(state)).byteLength > MAX_STATE_BYTES) {
-      throw new WindowStateError("Unable to save this tab. Its state exceeds 64 KiB.");
+    if (textEncoder.encode(JSON.stringify(state)).byteLength > maxStateKiB * 1024) {
+      throw new WindowStateError(`Unable to save this tab. Its state exceeds ${maxStateKiB} KiB.`);
     }
     return state;
   }
@@ -74,7 +75,8 @@ export function defineWindow<State extends JsonValue>(definition: WindowDefiniti
             savedState: state,
             setSavedState: (update) => save((value) => {
               const previous = readState(value);
-              return previous === undefined ? value : validate(update(previous));
+              if (previous === undefined) throw new WindowStateError("The saved tab state is invalid.");
+              return validate(update(previous));
             }),
           });
         },

@@ -203,13 +203,20 @@ fn check_active(catalog: &Catalog, label: &str, id: &str, revision: u64) -> Resu
     }
 }
 
+impl WorkspaceUpdate {
+    fn validate(&self, catalog: &Catalog, label: &str) -> Result<()> {
+        check_active(catalog, label, &self.id, self.revision)?;
+        if self.board.panel_ids()?.is_empty() {
+            return Err("A workspace must contain at least one tab".into());
+        }
+        Ok(())
+    }
+}
+
 fn apply_patch(catalog: &mut Catalog, label: &str, patch: SavePatch) -> Result<u64> {
     let active_id = catalog.window(label)?.active_id.clone();
     if let Some(update) = patch.workspace {
-        check_active(catalog, label, &update.id, update.revision)?;
-        if update.board.panel_ids()?.is_empty() {
-            return Err("A workspace must contain at least one tab".into());
-        }
+        update.validate(catalog, label)?;
         let entry = catalog.workspace_mut(&update.id)?;
         entry.board = update.board;
         entry.revision += 1;
@@ -232,10 +239,24 @@ pub async fn desktop_save(
     desktop: State<'_, Desktop>,
     patch: SavePatch,
 ) -> Result<u64> {
-    desktop
-        .state()?
-        .store
-        .commit(|catalog| apply_patch(catalog, window.label(), patch))
+    let mut state = desktop.state()?;
+    let store = &mut state.store;
+    let label = window.label();
+    if patch.sidebar_visible == store.catalog.window(label)?.sidebar_visible {
+        if let Some(update) = patch.workspace {
+            update.validate(&store.catalog, label)?;
+            return store.save_board(&update.id, update.board);
+        }
+        return Ok(store
+            .catalog
+            .window(label)?
+            .active_id
+            .as_deref()
+            .map(|id| store.catalog.workspace(id).map(|w| w.revision))
+            .transpose()?
+            .unwrap_or_default());
+    }
+    store.commit(|catalog| apply_patch(catalog, label, patch))
 }
 
 #[tauri::command]
@@ -711,7 +732,11 @@ pub async fn desktop_quit_ready(
         return Ok(());
     }
     state.quitting = None;
-    state.store.commit(|_| Ok(()))?;
+    if let Err(error) = state.store.commit(|_| Ok(())) {
+        drop(state);
+        let _ = window.app_handle().emit(QUIT_CANCELLED, &error);
+        return Err(error);
+    }
     state.exiting = true;
     drop(state);
     window.app_handle().exit(0);

@@ -9,15 +9,7 @@ export interface WindowPlacement {
 
 export type OpenWindow = (record: WindowRecord, placement?: WindowPlacement) => string | undefined;
 
-interface InitialWindow {
-  record: WindowRecord;
-  relativeTo?: number;
-  direction?: WindowDirection;
-  active?: boolean;
-}
-
 export interface WindowConfiguration {
   registry: WindowRegistry;
-  newWindow(titles: readonly (string | undefined)[]): WindowRecord;
-  initialWindows(workspaceId: string): readonly InitialWindow[];
+  newWindow(): WindowRecord;
 }

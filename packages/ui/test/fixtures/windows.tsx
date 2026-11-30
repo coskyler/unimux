@@ -10,7 +10,7 @@ import "../../src/design/popup.css";
 import "../../src/dockview.css";
 import { useOpenWindow } from "../../src/windows/openWindow";
 import { createWindowRegistry, defineWindow, isObject } from "../../src/windows/registry";
-import { fixturePane, layoutWindows } from "./layoutWindows";
+import { fixturePane, layoutWindows, seedPreview } from "./layoutWindows";
 
 type DraftState = { readonly title: string; readonly text: string; readonly edits: number };
 
@@ -62,6 +62,7 @@ function DraftActions() {
   </>;
 }
 
+seedPreview();
 createRoot(document.getElementById("root")!).render(
   <App windows={{ ...layoutWindows, registry: createWindowRegistry(fixturePane, draft) }} headerActions={<DraftActions />} />,
 );

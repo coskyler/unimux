@@ -4,7 +4,7 @@ import { Component, createContext, useCallback, useContext, useLayoutEffect, use
 import { IconButton } from "../design/Button";
 import type { WorkspaceStore } from "../workspaces";
 import type { WindowPlacement } from "./configuration";
-import { WindowStateError, type WindowRegistry } from "./registry";
+import type { WindowRegistry } from "./registry";
 
 interface WorkspaceWindows {
   workspaceId: string;
@@ -59,11 +59,13 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
   if (!window) return <UnavailableWindow />;
   return (
     <WindowBoundary>
-      {window.render({ windowId: api.id, isVisible, isActive }, (update) => {
+      {window.render({ windowId: api.id, isVisible, isActive, runTask: work => store.runTask(workspaceId, work) }, (update) => {
         try {
           store.updateWindow(workspaceId, api.id, update);
+          return true;
         } catch (error) {
-          setSaveError(error instanceof WindowStateError ? error.message : "Unable to save this tab's state.");
+          setSaveError(error instanceof Error ? error.message : "Unable to save this tab's state.");
+          return false;
         }
       })}
       {saveError && (

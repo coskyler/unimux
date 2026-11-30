@@ -94,6 +94,8 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
   let staged = desktop?.view.staged ?? false;
   let switching = false;
   let stagedGroup = desktop?.view.stagedGroup;
+  const tasks = new Set<Promise<void>>();
+  let departing = false;
   let inFlight: Promise<boolean> | undefined;
   let saveError = !desktop && lastSaved === undefined ? SAVE_FAILED : undefined;
 
@@ -111,7 +113,8 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
     clearTimeout(timer);
     timer = undefined;
     if (desktop) return flushDesktop(desktop);
-    if (!dirty || !writer) return !saveError;
+    if (!writer) return false;
+    if (!dirty) return !saveError;
     try {
       const current = localStorage.getItem(STORAGE_KEY);
       if (lastSaved === undefined || current !== lastSaved) {
@@ -148,7 +151,7 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
       setSaveError(SAVE_FAILED);
       return false;
     }).finally(() => { inFlight = undefined; });
-    return inFlight;
+    return inFlight.then(saved => saved && dirty ? flushDesktop(connection) : saved);
   }
 
   function startSaving() {
@@ -258,10 +261,24 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
       notify();
     },
     applyDesktopView,
+    async runTask(workspaceId: string, work: (checkpoint: () => Promise<void>) => Promise<void>) {
+      if (departing || switching || workspaceId !== catalog.shell.activeId) throw new Error("Workspace is changing");
+      const task = work(async () => {
+        if (!await flush()) throw new Error("Could not save tab state");
+      });
+      tasks.add(task);
+      try { await task; } finally { tasks.delete(task); }
+    },
+    async settle() {
+      while (tasks.size) await Promise.allSettled([...tasks]);
+      return flush();
+    },
     async switchDesktop(action: () => Promise<DesktopView | null>, beforeSwitch: () => void) {
-      if (!await flush()) return false;
-      switching = true;
+      departing = true;
       try {
+        await Promise.allSettled([...tasks]);
+        if (!await flush()) return false;
+        switching = true;
         const view = await action();
         if (!view) return null;
         beforeSwitch();
@@ -269,6 +286,7 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
         return view;
       } finally {
         switching = false;
+        departing = false;
         if (dirty) scheduleSave();
       }
     },
@@ -279,8 +297,9 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
     getWindow,
     setWindow,
     updateWindow(workspaceId: string, windowId: string, update: (state: WindowRecord["state"]) => WindowRecord["state"]) {
+      if (switching) throw new Error("Workspace is changing");
       const record = getWindow(workspaceId, windowId);
-      if (!record) return;
+      if (!record) throw new Error("Tab no longer belongs to this workspace");
       const state = update(record.state);
       if (state !== record.state) setWindow(workspaceId, windowId, { ...record, state });
     },

@@ -10,8 +10,7 @@ import type { WorkspaceCommands } from "./workspaceDock";
 import type { DesktopView, DesktopWorkspace, MovePane } from "./workspaceHost";
 import { createLayoutId, createWorkspaceStore } from "./workspaces";
 import type { Workspace } from "./workspaces";
-
-const isMac = /Mac/.test(navigator.platform);
+import { isMac, limitSelectAll } from "./keyboard";
 
 interface TauriWindowApi {
   window: {
@@ -35,6 +34,7 @@ export function App({ windows = appWindows, headerActions, desktop }: {
   const [editingId, setEditingId] = useState<string>();
   const [boardReady, setBoardReady] = useState(() => !store.getShell().activeId);
   const [moving, setMoving] = useState(false);
+  const [exiting, setExiting] = useState(false);
   const [actionError, setActionError] = useState<string>();
   const activeAction = useRef<Promise<void> | undefined>(undefined);
   const pendingRename = useRef(Promise.resolve());
@@ -42,6 +42,12 @@ export function App({ windows = appWindows, headerActions, desktop }: {
   const activeBoard = useRef<WorkspaceCommands | undefined>(undefined);
   const active = workspaces.find(({ id }) => id === activeId);
   const appTitle = active?.name ?? "unimux";
+
+  useEffect(() => {
+    // Window components handle their own shortcuts before this document-wide fallback.
+    window.addEventListener("keydown", limitSelectAll);
+    return () => window.removeEventListener("keydown", limitSelectAll);
+  }, []);
 
   useEffect(() => {
     if (!nativeWindow) return;
@@ -198,10 +204,11 @@ export function App({ windows = appWindows, headerActions, desktop }: {
     }
 
     async function saveForExit() {
+      setExiting(true);
       await activeAction.current;
       await pendingRename.current;
       activeBoard.current?.capture();
-      return store.flush();
+      return store.settle();
     }
 
     const subscriptions = [
@@ -215,12 +222,12 @@ export function App({ windows = appWindows, headerActions, desktop }: {
         closing = true;
         void saveForExit().then((saved) => {
           if (saved) return host.closeWindow();
-        }).catch(report).finally(() => { closing = false; });
+        }).catch(report).finally(() => { closing = false; setExiting(false); });
       }),
       host.listen("desktop-quit-requested", (requestId) => {
-        void saveForExit().then((saved) => host.quitReady(requestId, saved)).catch(report);
+        void saveForExit().then((saved) => host.quitReady(requestId, saved)).catch(error => { setExiting(false); report(error); });
       }),
-      host.listen("desktop-quit-cancelled", report),
+      host.listen("desktop-quit-cancelled", reason => { setExiting(false); report(reason); }),
     ];
     void Promise.all(subscriptions.map((subscription) => subscription.then((unlisten) => {
       if (disposed) unlisten();
@@ -241,7 +248,7 @@ export function App({ windows = appWindows, headerActions, desktop }: {
   useEffect(() => {
     if (!host) return;
     function desktopShortcuts(event: KeyboardEvent) {
-      if (!host || event.defaultPrevented || event.repeat || event.altKey ||
+      if (exiting || !host || event.defaultPrevented || event.repeat || event.altKey ||
         (isMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return;
       const key = event.key.toLowerCase();
       if (event.shiftKey && key === "n") {
@@ -254,7 +261,7 @@ export function App({ windows = appWindows, headerActions, desktop }: {
     }
     window.addEventListener("keydown", desktopShortcuts);
     return () => window.removeEventListener("keydown", desktopShortcuts);
-  }, [host, runAction]);
+  }, [exiting, host, runAction]);
 
   function createWorkspace() {
     if (activeAction.current) return;
@@ -291,7 +298,7 @@ export function App({ windows = appWindows, headerActions, desktop }: {
   const toggleLabel = sidebarVisible ? "Hide sidebar" : "Show sidebar";
   return (
     <OpenWindowContext value={openWindow}>
-      <div className="app" data-sidebar={sidebarVisible ? "visible" : "hidden"} data-native-chrome={nativeChrome} inert={moving}>
+      <div className="app" data-sidebar={sidebarVisible ? "visible" : "hidden"} data-native-chrome={nativeChrome} inert={moving || exiting}>
         <header className="app-chrome" data-tauri-drag-region="">
           <h1 title={appTitle} data-tauri-drag-region="">{appTitle}</h1>
           <IconButton

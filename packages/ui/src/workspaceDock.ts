@@ -1,4 +1,4 @@
-import type { DockviewApi, IDockviewPanel } from "dockview-react";
+import type { DockviewApi } from "dockview-react";
 import type { WindowConfiguration, WindowPlacement } from "./windows/configuration";
 import type { WindowRecord } from "./windows/registry";
 import type { MovePane } from "./workspaceHost";
@@ -52,17 +52,7 @@ export function createWorkspaceDock(
   } else if (Object.keys(records).length) {
     restoreStack();
   }
-  if (!api.panels.length) {
-    const panels: IDockviewPanel[] = [];
-    let active: IDockviewPanel | undefined;
-    for (const { record, relativeTo, direction, active: selected } of windows.initialWindows(workspaceId)) {
-      const groupId = relativeTo === undefined ? undefined : panels[relativeTo]?.group.id;
-      const panel = add(record, { groupId, direction });
-      if (selected) active = panel;
-      panels.push(panel);
-    }
-    active?.api.setActive();
-  }
+  if (!api.panels.length) add(windows.newWindow());
 
   function restoreStack() {
     for (const [id, record] of Object.entries(records)) {
@@ -95,7 +85,7 @@ export function createWorkspaceDock(
     open,
     requestLastTabClose,
     openDefault(placement?: WindowPlacement) {
-      open(windows.newWindow(api.panels.map((panel) => panel.title)), placement);
+      open(windows.newWindow(), placement);
     },
     async detach(groupId: string, move: MovePane) {
       const group = api.getGroup(groupId);
@@ -106,7 +96,7 @@ export function createWorkspaceDock(
       transferring = true;
       let removed = false;
       try {
-        if (!await store.flush()) throw new Error("Save the workspace before moving the pane.");
+        if (!await store.settle()) throw new Error("Save the workspace before moving the pane.");
         const revision = store.getRevision(workspaceId);
         if (revision === undefined) throw new Error("The workspace has no saved desktop state.");
         if (pane.group.views.length < api.panels.length) {

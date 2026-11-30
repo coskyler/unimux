@@ -246,7 +246,7 @@ test("tabs switch independently and a workspace restores its layout", async ({ p
   await expect(view(page, "Scratchpad")).toBeVisible();
   await page.getByRole("button", { name: "Experiments", exact: true }).click();
   await expect(page.locator(panels)).toHaveCount(1);
-  await tab(page, "New tab").click({ button: "right" });
+  await tab(page, "Tab 1").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Split down", exact: true }).click();
   await expect(page.locator(panels)).toHaveCount(2);
   await page.getByRole("button", { name: "unimux", exact: true }).click();
@@ -341,7 +341,7 @@ test("the tab context menu supports keyboard selection and returns focus on Esca
   await expect(menu).toBeHidden();
   await expect(page.locator(panels)).toHaveCount(4);
   const sourcePane = await pane(page, "Scratchpad").boundingBox();
-  const newPane = await pane(page, "Tab 5").boundingBox();
+  const newPane = await pane(page, "Tab 1").boundingBox();
   if (!sourcePane || !newPane) throw new Error("Missing split pane");
   expect(newPane.x).toBe(sourcePane.x);
   expect(newPane.y).toBeGreaterThan(sourcePane.y);
@@ -450,7 +450,7 @@ test("creates and renames a workspace and deletes it when its last tab closes", 
   await name.fill("UI Design");
   await name.press("Enter");
   await expect(page.getByRole("button", { name: "UI Design", exact: true })).toHaveAttribute("aria-current", "page");
-  await page.getByRole("button", { name: "Close New tab", exact: true }).click();
+  await page.getByRole("button", { name: "Close Tab 1", exact: true }).click();
   await expect(page.getByRole("button", { name: "UI Design", exact: true })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Scratch", exact: true })).toBeVisible();
   await page.reload();
@@ -463,9 +463,9 @@ test("closing the final workspace with the keyboard leaves an empty catalog", as
     await page.getByRole("button", { name: `Close ${title}`, exact: true }).click();
   }
   await expect(page.getByRole("heading", { name: "Experiments", exact: true })).toBeVisible();
-  await tab(page, "New tab").press("Delete");
+  await tab(page, "Tab 1").press("Delete");
   await expect(page.getByRole("heading", { name: "Scratch", exact: true })).toBeVisible();
-  await tab(page, "New tab").press("Backspace");
+  await page.getByRole("tab").press("Backspace");
   const workspaces = page.getByRole("navigation", { name: "Workspaces" }).locator(".workspace-link");
   await expect(workspaces).toHaveCount(0);
   await page.reload();

@@ -54,7 +54,7 @@ async function desktop(page: Page, failMove = false, workspaceId = "unimux") {
   }, { fail: failMove, id: workspaceId });
   await page.goto("/test/fixtures/layout.html");
   await expect(page.getByRole("button", { name: "New window", exact: true })).toBeVisible();
-  await expect(page.getByRole("tab", { name: workspaceId === "unimux" ? "Layout" : "New tab", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: workspaceId === "unimux" ? "Layout" : "Tab 1", exact: true })).toBeVisible();
 }
 
 async function movePane(page: Page, tab = "Layout") {
@@ -99,7 +99,7 @@ test("a failed workspace deletion restores its last tab", async ({ page }) => {
 
 test("moving the only pane deletes the source and shows the create page", async ({ page }) => {
   await desktop(page, false, "scratch");
-  await movePane(page, "New tab");
+  await movePane(page, "Tab 1");
   await expect(page.getByRole("heading", { name: "Create a workspace", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "scratch", exact: true })).toHaveCount(0);
 });
@@ -197,10 +197,10 @@ test("desktop windows share open folders and highlight only their own workspace"
   await name.press("Enter");
   await expect(link(page, "Main")).toBeVisible();
 
-  await page.getByRole("tab", { name: "New tab", exact: true }).press("Delete");
+  await page.getByRole("tab", { name: "Tab 1", exact: true }).press("Delete");
   await expect(link(page, "Main")).toHaveAttribute("aria-current", "page");
   await expect(link(second, "Scratch")).toHaveCount(0);
-  await second.getByRole("tab", { name: "New tab", exact: true }).press("Delete");
+  await second.getByRole("tab", { name: "Tab 1", exact: true }).press("Delete");
   await expect(second.getByRole("heading", { name: "Create a workspace", exact: true })).toBeVisible();
   await expect(link(page, "Experiments")).toHaveCount(0);
   await link(second, "Main").click();
@@ -247,12 +247,12 @@ for (const command of ["desktop_delete_workspace", "desktop_detach_pane"]) {
     }, command);
 
     await page.goto("/test/fixtures/layout.html");
-    const pane = page.locator('[data-content="New tab"]');
+    const pane = page.locator('.pane-content');
     await expect(pane).toBeVisible();
     if (command === "desktop_delete_workspace") {
-      await page.getByRole("button", { name: "Close New tab", exact: true }).click();
+      await page.getByRole("button", { name: "Close Tab 1", exact: true }).click();
     } else {
-      await movePane(page, "New tab");
+      await movePane(page, "Tab 1");
     }
     await page.waitForFunction(() => !!(window as Window & { releaseWorkspaceChange?: () => void }).releaseWorkspaceChange);
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
