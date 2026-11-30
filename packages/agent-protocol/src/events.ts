@@ -7,11 +7,41 @@ export interface TurnResult {
   errorCode?: TurnErrorCode;
 }
 
-export interface SessionSummary {
+export type ChatSettings = {
+  model?: string;
+  effort?: string;
+  permissions?: string;
+  speed?: string;
+  agentMode?: string;
+};
+
+export type SettingChoice = { id: string; name: string };
+
+export interface ProviderModel {
+  id: string;
+  name: string;
+  efforts: string[];
+  defaultEffort?: string;
+  speeds: SettingChoice[];
+  permissions: SettingChoice[];
+  isDefault?: boolean;
+}
+
+export interface QuotaWindow {
+  label: "Session" | "Weekly";
+  used: number;
+  resetsAt?: string;
+}
+
+export interface ProviderDetails {
+  models: ProviderModel[];
+  modes: (SettingChoice & { permissionLabel?: string })[];
+}
+
+export interface SessionSummary extends ChatSettings {
   id: string;
   provider: string;
   cwd: string;
-  model?: string;
   status: SessionStatus;
   turnId: string | null;
   createdAt: string;
@@ -52,6 +82,7 @@ export type ProviderUpdate =
 
 export type SessionEventBody =
   | ({ type: "session.status"; status: SessionStatus; turnId: string | null } & Partial<TurnResult>)
+  | { type: "session.settings"; settings: ChatSettings }
   | { type: "message.user"; turnId: string; text: string }
   | ({ type: "message.assistant" } & AssistantMessage)
   | { type: "turn.outputTruncated"; turnId: string; limitChars: number }
@@ -91,7 +122,7 @@ export interface ProviderStatus {
 
 export type ProviderAuthState =
   | { status: "signed_in" | "signed_out" | "unknown" }
-  | { status: "signing_in"; browserUrl?: string; acceptsCode?: true }
+  | { status: "signing_in"; browserUrl?: string; openBrowser?: true; acceptsCode?: true }
   | { status: "failed"; message: string };
 
 export type ProviderAuthAction =

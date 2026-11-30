@@ -1,13 +1,14 @@
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
-import type { SessionEvent } from "@unimux/agent-protocol";
+import type { QuotaWindow, SessionEvent } from "@unimux/agent-protocol";
 import type { Discovery } from "../src/transport/auth.js";
 
 export async function connect(discovery: Discovery) {
   const socket = new WebSocket(discovery.url);
   await once(socket, "open");
   const events: SessionEvent[] = [];
+  const quotas = new Map<string, QuotaWindow[]>();
   const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   let id = 0;
 
@@ -15,6 +16,8 @@ export async function connect(discovery: Discovery) {
     const value = JSON.parse(data.toString());
     if (value.method === "session.event") {
       events.push(value.params as SessionEvent);
+    } else if (value.method === "provider.usage.changed") {
+      quotas.set(value.params.provider, value.params.windows);
     } else {
       const handler = pending.get(value.id);
       pending.delete(value.id);
@@ -55,5 +58,5 @@ export async function connect(discovery: Discovery) {
   }
 
   await rpc("hello", { token: discovery.token, version: discovery.version });
-  return { socket, rpc, events, event, close: () => socket.terminate() };
+  return { socket, rpc, events, event, quotas, close: () => socket.terminate() };
 }

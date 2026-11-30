@@ -1,9 +1,12 @@
-import { rpcError, type ProviderAuthAction, type ProviderStatus } from "@unimux/agent-protocol";
+import { rpcError, type ProviderAuthAction, type ProviderAuthState, type ProviderDetails, type ProviderStatus } from "@unimux/agent-protocol";
 import { errorMessage, RpcError } from "../errors.js";
 import type { Provider } from "./types.js";
+import { ProviderUsage } from "./usage.js";
 
 export class ProviderRegistry {
   private readonly providers = new Map<string, Provider>();
+
+  private readonly quotas = new Map<string, ProviderUsage>();
 
   constructor(providers: readonly Provider[]) {
     for (const provider of providers) {
@@ -18,6 +21,16 @@ export class ProviderRegistry {
     return provider;
   }
 
+  usage(id: string) {
+    let usage = this.quotas.get(id);
+    if (!usage) {
+      const provider = this.get(id);
+      usage = new ProviderUsage(provider.readUsage?.bind(provider));
+      this.quotas.set(id, usage);
+    }
+    return usage;
+  }
+
   list(): Promise<ProviderStatus[]> {
     return Promise.all([...this.providers.values()].map(async (provider) => {
       try {
@@ -28,13 +41,75 @@ export class ProviderRegistry {
     }));
   }
 
-  auth(id: string, input: ProviderAuthAction) {
+  private readonly detailsCache = new Map<string, { expires: number; result: Promise<ProviderDetails> }>();
+
+  details(id: string) {
+    const provider = this.get(id);
+    const cached = this.detailsCache.get(id);
+    if (cached && cached.expires > Date.now()) return cached.result;
+    const result = provider.details?.() ?? Promise.resolve({ models: [], modes: [] });
+    const entry = { expires: Date.now() + 45_000, result };
+    this.detailsCache.set(id, entry);
+    void result.catch(() => { if (this.detailsCache.get(id) === entry) this.detailsCache.delete(id); });
+    return result;
+  }
+
+  private readonly authReads = new Map<string, Promise<ProviderAuthState>>();
+  private readonly authStates = new Map<string, { state: ProviderAuthState; at: number }>();
+  private readonly listeners = new Set<(id: string, state: ProviderAuthState) => void>();
+
+  onAuth(listener: (id: string, state: ProviderAuthState) => void) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  expireAuth(id: string) {
+    this.authReads.delete(id);
+    const entry = this.authStates.get(id);
+    if (entry) entry.at = 0;
+  }
+
+  async auth(id: string, input: ProviderAuthAction) {
     const provider = this.get(id);
     if (!provider.auth) throw new RpcError(rpcError.unavailable, "Sign-in is unavailable for this provider");
-    return provider.auth(input);
+    if (input.action === "status") {
+      const reading = this.authReads.get(id);
+      if (reading) return passiveAuth(await reading);
+      const cached = this.authStates.get(id);
+      if (cached && Date.now() - cached.at < 30_000 &&
+          (cached.state.status === "signed_in" || cached.state.status === "signed_out")) return cached.state;
+    } else this.expireAuth(id);
+
+    const read = provider.auth(input);
+    this.authReads.set(id, read);
+    try {
+      const result = await read;
+      if (this.authReads.get(id) === read) {
+        const state = passiveAuth(result);
+        const previous = this.authStates.get(id)?.state.status;
+        this.authStates.set(id, { state, at: Date.now() });
+        if (previous !== state.status) {
+          if (previous) {
+            this.detailsCache.delete(id);
+            this.usage(id).invalidate();
+          }
+          for (const listener of this.listeners) listener(id, state);
+        }
+      }
+      return result;
+    } finally {
+      if (this.authReads.get(id) === read) this.authReads.delete(id);
+    }
   }
 
   async shutdown(): Promise<void> {
     await Promise.allSettled([...this.providers.values()].map((provider) => provider.shutdown?.()));
   }
+}
+
+// Opening the browser is a one-shot action for the client that started sign-in.
+function passiveAuth(state: ProviderAuthState): ProviderAuthState {
+  if (state.status !== "signing_in") return state;
+  const { openBrowser: _, ...status } = state;
+  return status;
 }

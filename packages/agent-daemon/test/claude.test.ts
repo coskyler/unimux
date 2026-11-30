@@ -27,10 +27,12 @@ function claudeFixture(observed: Options[]) {
         ];
       },
       async *[Symbol.asyncIterator]() {
-        yield { type: "system", subtype: "init", session_id: nativeId, claude_code_version: "2.1.400" } as SDKMessage;
         for await (const input of prompt) {
+          yield { type: "system", subtype: "init", session_id: nativeId, claude_code_version: "2.1.400" } as SDKMessage;
           const text = input.message.content;
           if (text === "exit") return;
+          yield { type: "rate_limit_event", rate_limit_info: { rateLimitType: "five_hour", status: "allowed", utilization: 0.32 },
+            session_id: nativeId, uuid: input.uuid } as SDKMessage;
           yield started(input);
           let reply = typeof text === "string" ? text : "";
           if (text === "hold") {
@@ -97,6 +99,42 @@ function started(input: SDKUserMessage): SDKMessage {
 function stream(event: unknown): SDKMessage {
   return { type: "stream_event", parent_tool_use_id: null, session_id: "claude-fixture", event } as SDKMessage;
 }
+
+test("Claude validates per-model controls and restores the selected permissions after Plan", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-controls-"));
+  const flags: unknown[] = [];
+  const modes: string[] = [];
+  const fixture = claudeFixture([]);
+  const provider = claudeProvider({ loadQuery: async () => input => ({
+    ...fixture(input),
+    async supportedModels() { return [
+      { value: "large", displayName: "Large", description: "", supportsFastMode: true, supportsAutoMode: true },
+      { value: "small", displayName: "Small", description: "" },
+    ]; },
+    async applyFlagSettings(value) { flags.push(value); },
+    async setPermissionMode(mode) { modes.push(mode); },
+  }) });
+  const daemon = await startDaemon({ dataDir, port: 0 }, [provider]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir,
+    model: "large", permissions: "auto", speed: "fast", agentMode: "plan" });
+  await client.rpc("session.subscribe", { sessionId });
+  const configure = (settings: object) => client.rpc("session.configure", { sessionId, settings });
+  await assert.rejects(configure({ model: "small" }), /Unsupported speed/);
+  await assert.rejects(configure({ model: "small", speed: "normal" }), /Unsupported permissions/);
+  async function turn(clientMessageId: string) {
+    const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "hello", clientMessageId });
+    await client.event(e => e.type === "session.status" && e.turnId === turnId && e.outcome === "completed");
+  }
+  await turn("plan");
+  await configure({ agentMode: "agent" });
+  await turn("agent");
+  await configure({ model: "small", speed: "normal", permissions: "dontAsk" });
+  await turn("small");
+  assert.deepEqual(modes, ["plan", "auto", "dontAsk"]);
+  assert.deepEqual(flags, [{ model: "large", fastMode: true }, { model: "small", fastMode: false }]);
+});
 
 test("Claude keeps autonomous results and permissions away from the foreground prompt", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-correlation-"));
@@ -178,9 +216,9 @@ test("Claude keeps autonomous results and permissions away from the foreground p
 test("Claude streams through the WebSocket, answers SDK callbacks and resumes after exit", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-"));
   const options: Options[] = [];
-  const daemon = await startDaemon({ dataDir, port: 0 }, [claudeProvider({
+  const daemon = await startDaemon({ dataDir, port: 0 }, [{ ...claudeProvider({
     executable: process.execPath, loadQuery: async () => claudeFixture(options),
-  })]);
+  }), readUsage: async () => [] }]);
   t.after(async () => {
     await daemon.close();
     await rm(dataDir, { recursive: true, force: true });
@@ -193,8 +231,10 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
   const settled = (turnId: string) => client.event((event) =>
     event.type === "session.status" && event.turnId === turnId && event.outcome !== undefined);
 
+  await client.rpc("provider.usage.watch", { provider: "claude", enabled: true });
   const first = await send("Hello");
   await settled(first.turnId);
+  assert.deepEqual(client.quotas.get("claude"), [{ label: "Session", used: 32 }]);
   const response = client.events.find((event) => event.type === "message.assistant" && event.turnId === first.turnId);
   assert.equal(response?.type === "message.assistant" && response.text, "Hello");
   assert.equal(options[0]?.cwd, cwd);

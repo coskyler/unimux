@@ -3,14 +3,33 @@ import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  MAX_OUTPUT_BUFFER_BYTES, rpcError, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
-  type ProviderCommand, type ProviderUpdate, type SessionEvent, type SessionEventBody, type SessionListCursor,
+  MAX_OUTPUT_BUFFER_BYTES, rpcError, type ChatSettings, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
+  type ProviderCommand, type ProviderDetails, type ProviderUpdate, type SessionEvent, type SessionEventBody, type SessionListCursor,
   type SessionSnapshot, type SessionSummary, type ToolUpdate, type TurnOutcome, type TurnResult,
 } from "@unimux/agent-protocol";
 import { errorMessage, RpcError } from "../errors.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { ProviderSession } from "../providers/types.js";
 import { isDatabaseBusy, type SessionStore, type StoredSession } from "./store.js";
+
+function validateControls(details: ProviderDetails, patch: ChatSettings, current: ChatSettings = {}) {
+  const settings = { ...current, ...patch };
+  const model = settings.model ? details.models.find(row => row.id === settings.model) :
+    details.models.find(row => row.isDefault) ?? details.models[0];
+  function check(label: string, value: string | undefined, choices?: { id: string }[]) {
+    if (value !== undefined && !choices?.some(choice => choice.id === value)) {
+      throw new RpcError(rpcError.invalidParams, `Unsupported ${label}: ${value}`);
+    }
+  }
+  if (patch.model && !model) throw new RpcError(rpcError.invalidParams, `Unsupported model: ${patch.model}`);
+  const effort = patch.model ? settings.effort : patch.effort;
+  if (effort && effort !== "default" && !model?.efforts.includes(effort)) {
+    throw new RpcError(rpcError.invalidParams, `Unsupported effort: ${effort}`);
+  }
+  check("speed", patch.model ? settings.speed : patch.speed, model?.speeds);
+  check("permissions", patch.model ? settings.permissions : patch.permissions, model?.permissions);
+  check("mode", patch.agentMode, details.modes);
+}
 
 const MAX_TURN_TEXT_CHARS = 128 * 1024;
 const MAX_PENDING_REQUESTS = 16;
@@ -39,6 +58,7 @@ interface PartialMessage {
 
 interface ActiveTurn {
   id: string;
+  settings: ChatSettings;
   cancelled: boolean;
   controller: AbortController;
   partial: Map<string, PartialMessage>;
@@ -113,16 +133,47 @@ export class SessionManager {
     return result;
   }
 
-  async create(config: { provider: string; cwd: string; model?: string }): Promise<SessionSummary> {
-    this.registry.get(config.provider);
-    const cwd = await existingDirectory(config.cwd);
+  async create({ sessionId, provider, cwd: directory, ...settings }: ChatSettings & {
+    sessionId?: string; provider: string; cwd: string;
+  }): Promise<SessionSummary> {
+    this.registry.get(provider);
+    const cwd = await existingDirectory(directory);
+    const existing = () => {
+      const summary = sessionId && (this.sessions.get(sessionId)?.summary ?? this.store.get(sessionId)?.summary);
+      if (!summary) return;
+      if (summary.provider !== provider || summary.cwd !== cwd) {
+        throw new RpcError(rpcError.conflict, "Session ID belongs to another provider or directory");
+      }
+      return summary;
+    };
+    let previous = existing();
+    if (previous) return previous;
+    if (Object.keys(settings).length) {
+      validateControls(await this.registry.details(provider), settings);
+      previous = existing();
+      if (previous) return previous;
+    }
     if (this.stopping) throw new RpcError(rpcError.unavailable, "Daemon is stopping");
     const now = new Date().toISOString();
     const session: SessionSummary = {
-      ...config, cwd, id: randomUUID(), status: "idle", turnId: null, createdAt: now, updatedAt: now,
+      ...settings, provider, cwd, id: sessionId ?? randomUUID(), status: "idle", turnId: null, createdAt: now, updatedAt: now,
     };
     this.store.create(session);
     return session;
+  }
+
+  async configure(id: string, settings: ChatSettings) {
+    const provider = this.get(id).summary.provider;
+    const details = await this.registry.details(provider);
+    const session = this.get(id);
+    validateControls(details, settings, session.summary);
+    if (this.stopping) throw new RpcError(rpcError.unavailable, "Daemon is stopping");
+    const event = this.event(session, { type: "session.settings", settings });
+    const summary = { ...session.summary, ...settings, updatedAt: event.at };
+    this.store.record(summary, [event], event.sequence);
+    session.summary = summary;
+    this.publish(session, event);
+    return summary;
   }
 
   snapshot(id: string): SessionSnapshot {
@@ -199,7 +250,7 @@ export class SessionManager {
     if (session.active) throw new RpcError(rpcError.conflict, "Session must be idle to accept a prompt");
 
     const turn: ActiveTurn = {
-      id: randomUUID(), cancelled: false, controller: new AbortController(),
+      settings: session.summary, id: randomUUID(), cancelled: false, controller: new AbortController(),
       partial: new Map(), runningTools: new Map(), textLength: 0, pending: new Map(),
       forcedResult: Promise.withResolvers(),
     };
@@ -282,6 +333,10 @@ export class SessionManager {
     const cutoff = performance.now() - timeoutMs;
     for (const session of this.sessions.values()) {
       const { runtime, idleSince } = session;
+      if (!runtime && !session.active && !session.opening && !session.closing && !session.releasing && !session.runtimeRetirementFailed) {
+        this.sessions.delete(session.summary.id);
+        continue;
+      }
       if (!runtime || idleSince === undefined || idleSince > cutoff || session.probingIdle ||
         !this.ownsIdleRuntime(session, runtime, idleSince)) continue;
       void this.checkIdleRuntime(session, runtime, idleSince);
@@ -291,7 +346,7 @@ export class SessionManager {
   private ownsIdleRuntime(session: ManagedSession, runtime: ProviderSession, idleSince: number): boolean {
     return !this.stopping && session.runtime === runtime && session.idleSince === idleSince &&
       session.summary.status === "idle" && !session.active && !session.closing && !session.opening &&
-      !session.releasing && !session.runtimeRetirementFailed && !!session.nativeId;
+      !session.releasing && !session.runtimeRetirementFailed;
   }
 
   private async checkIdleRuntime(session: ManagedSession, runtime: ProviderSession, idleSince: number): Promise<void> {
@@ -383,7 +438,8 @@ export class SessionManager {
         const provider = this.registry.get(session.summary.provider);
         session.opening = provider.open({
           cwd: session.summary.cwd,
-          model: session.summary.model,
+          onUsage: this.registry.usage(provider.id).observer(),
+          model: turn.settings.model,
           nativeSessionId: session.nativeId,
         });
         try {
@@ -399,6 +455,7 @@ export class SessionManager {
         if (!runtime) throw new Error("Provider runtime is unavailable");
         turn.runtime = runtime;
         const context: Parameters<ProviderSession["run"]>[1] = {
+          settings: turn.settings,
           signal: turn.controller.signal,
           ...(mode && "literal" in mode ? mode : {}),
           saveSessionId: (nativeId) => {
@@ -416,6 +473,7 @@ export class SessionManager {
           : runtime.run(text, context);
         result = await Promise.race([run, turn.forcedResult.promise]);
         if (result.errorCode === "authentication_required" && !turn.cancelled) {
+          this.registry.expireAuth(session.summary.provider);
           // Reopen with fresh credentials when the provider confirms release is safe.
           const releasable = await Promise.resolve().then(() => runtime.canReleaseIdle?.()).catch(() => false);
           if (releasable && !turn.cancelled) await this.releaseRuntime(session, runtime).catch(() => {});

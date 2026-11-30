@@ -2,13 +2,15 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { ProviderCommand, Question, TurnResult } from "@unimux/agent-protocol";
 import { errorMessage } from "../../errors.js";
-import type { Provider, ProviderSession, ProviderTurn } from "../types.js";
+import type { Provider, ProviderConfig, ProviderSession, ProviderTurn } from "../types.js";
 import type { InitializeParams } from "./generated/InitializeParams.js";
 import type { AgentMessageDeltaNotification } from "./generated/v2/AgentMessageDeltaNotification.js";
 import type { ThreadResumeParams } from "./generated/v2/ThreadResumeParams.js";
 import type { ThreadStartParams } from "./generated/v2/ThreadStartParams.js";
 import type { TurnInterruptParams } from "./generated/v2/TurnInterruptParams.js";
 import type { TurnStartParams } from "./generated/v2/TurnStartParams.js";
+import { codexUsageEvent, readCodexUsage } from "./usage.js";
+import { codexAccount } from "./account.js";
 import { CodexRpc } from "./rpc.js";
 
 const execFileAsync = promisify(execFile);
@@ -56,6 +58,8 @@ export function codexProvider(
   return {
     id: "codex",
     name: "Codex",
+    readUsage: readCodexUsage,
+    ...codexAccount(command, args, initialize),
     async probe() {
       try {
         const { stdout } = await execFileAsync(command, ["--version"], { timeout: 5000, windowsHide: true });
@@ -85,7 +89,9 @@ export function codexProvider(
         if (typeof threadId !== "string" || (nativeSessionId && threadId !== nativeSessionId)) {
           throw new Error("Codex App Server did not return the requested thread");
         }
-        return new CodexSession(rpc, threadId, cwd, !!nativeSessionId);
+        return new CodexSession(rpc, threadId, cwd, !!nativeSessionId, config.onUsage,
+          record(result)?.model as string | undefined, record(result)?.approvalPolicy as TurnStartParams["approvalPolicy"],
+          record(result)?.approvalsReviewer as TurnStartParams["approvalsReviewer"]);
       } catch (error) {
         await rpc.close();
         throw error;
@@ -94,7 +100,7 @@ export function codexProvider(
   };
 }
 
-async function initialize(rpc: CodexRpc): Promise<void> {
+async function initialize(rpc: CodexRpc) {
   const init: InitializeParams = {
     clientInfo: { name: "unimux", title: "unimux", version: "0.1.0" },
     capabilities: {
@@ -104,8 +110,9 @@ async function initialize(rpc: CodexRpc): Promise<void> {
       optOutNotificationMethods: ["turn/diff/updated"],
     },
   };
-  await rpc.request("initialize", init);
+  const userAgent = record(await rpc.request("initialize", init))?.userAgent;
   rpc.notify("initialized");
+  return typeof userAgent === "string" ? userAgent : "";
 }
 
 async function listSkills(rpc: CodexRpc, cwd: string): Promise<(ProviderCommand & { path: string })[]> {
@@ -137,6 +144,10 @@ class CodexSession implements ProviderSession {
     private readonly threadId: string,
     private readonly cwd: string,
     private hasConversation: boolean,
+    private readonly onUsage: ProviderConfig["onUsage"],
+    private readonly initialModel?: string,
+    private readonly initialApproval?: TurnStartParams["approvalPolicy"],
+    private readonly initialReviewer?: TurnStartParams["approvalsReviewer"],
   ) {
     rpc.onClose((error) => {
       this.active?.compaction?.reject(error);
@@ -220,7 +231,21 @@ class CodexSession implements ProviderSession {
     };
     this.active = active;
     let timer: NodeJS.Timeout | undefined;
-    const start = input ? this.rpc.request("turn/start", { threadId: this.threadId, input }).then((value) =>
+    const settings = context.settings;
+    const model = settings?.model ?? this.initialModel;
+    const effort = settings?.effort === "default" ? undefined : settings?.effort;
+    const start = input ? this.rpc.request("turn/start", {
+      threadId: this.threadId, input, model, effort,
+      serviceTier: settings?.speed === "normal" ? "default" : settings?.speed,
+      approvalPolicy: settings?.permissions === "autoReview" ? "on-request" :
+        settings?.permissions === "askUntrusted" ? "untrusted" : this.initialApproval,
+      approvalsReviewer: settings?.permissions === "autoReview" ? "auto_review" :
+        settings?.permissions === "askUntrusted" ? "user" : this.initialReviewer ?? "user",
+      collaborationMode: settings?.agentMode && model ? {
+        mode: settings.agentMode === "plan" ? "plan" : "default",
+        settings: { model, reasoning_effort: effort ?? null, developer_instructions: null },
+      } : undefined,
+    }).then((value) =>
       record(record(value)?.turn)?.id) : (() => {
         const compaction = active.compaction = Promise.withResolvers<string>();
         timer = setTimeout(() => compaction.reject(new Error("Codex did not identify its compaction turn")), 15000);
@@ -309,6 +334,10 @@ class CodexSession implements ProviderSession {
   }
 
   private notify(method: string, payload: unknown, frameChars: number): void {
+    if (method === "account/rateLimits/updated") {
+      this.onUsage?.(codexUsageEvent(payload));
+      return;
+    }
     if (method === "thread/status/changed" || method === "thread/started" || method === "thread/closed" ||
         method.startsWith("turn/") || method.startsWith("item/") || method.startsWith("thread/goal/")) {
       this.activityRevision++;
@@ -377,7 +406,7 @@ class CodexSession implements ProviderSession {
   private item(active: ActiveTurn, item: Record<string, unknown> | undefined, complete: boolean): void {
     if (!item || typeof item.id !== "string") return;
     const itemId = item.id;
-    if (item.type === "agentMessage" && complete) {
+    if ((item.type === "agentMessage" || item.type === "plan") && complete) {
       if (!active.messages.has(itemId) && typeof item.text === "string") this.delta(active, { itemId, delta: item.text });
       active.context.update({ type: "message.completed", itemId });
       active.messages.delete(itemId);

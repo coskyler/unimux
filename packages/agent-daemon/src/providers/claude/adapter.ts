@@ -1,13 +1,15 @@
 import { execFile } from "node:child_process";
+import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { EventEmitter, on } from "node:events";
 import { promisify } from "node:util";
 import type {
-  CanUseTool, Options, Query, SDKMessage, SDKUserMessage,
+  EffortLevel, CanUseTool, Options, Query, SDKMessage, SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { ProviderCommand, Question, TurnResult } from "@unimux/agent-protocol";
+import type { ChatSettings, ProviderDetails, ProviderCommand, Question, TurnResult } from "@unimux/agent-protocol";
 import { errorMessage } from "../../errors.js";
 import type { Provider, ProviderConfig, ProviderSession, ProviderTurn } from "../types.js";
+import { claudeUsageEvent, readClaudeUsage } from "./usage.js";
 import { claudeAuth } from "./auth.js";
 import { claudeExecutable } from "./executable.js";
 import { ClaudeRuntimeSafety } from "./runtime-safety.js";
@@ -20,13 +22,14 @@ const CHAT_BUILTINS = new Set(["compact", "context", "usage"]);
 type ClaudeQuery = Pick<Query, typeof Symbol.asyncIterator | "interrupt" | "close"> & {
   cancelAsyncMessage?(uuid: string): Promise<boolean>;
   supportedCommands?: Query["supportedCommands"];
-};
+} & Partial<Pick<Query, "applyFlagSettings" | "setPermissionMode" | "supportedModels">>;
 type QueryFactory = (options: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => ClaudeQuery;
 
 interface ActiveTurn {
   context: ProviderTurn;
   done: PromiseWithResolvers<TurnResult>;
   prompt: SDKUserMessage & { uuid: string; message: { role: "user"; content: string } };
+  prepared?: true;
   submitted: boolean;
   acknowledged?: boolean;
   correlationTimer?: NodeJS.Timeout;
@@ -47,6 +50,37 @@ export function claudeProvider(options: {
     id: "claude",
     name: "Claude Code",
     ...claudeAuth(executable),
+    readUsage: readClaudeUsage,
+    async details(): Promise<ProviderDetails> {
+      const launch = await load();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12_000);
+      const query = launch({ prompt: emptyInput(), options: { cwd: homedir(), persistSession: false,
+        pathToClaudeCodeExecutable: executable(), abortController: controller, tools: [] } });
+      try {
+        const models = await query.supportedModels!();
+        const defaultId = models.find(model => model.value === "default")?.resolvedModel;
+        const namedModels = models.filter(model => model.value && model.value !== "default");
+        const preferred = namedModels.find(model => (model.resolvedModel || model.value) === defaultId) ?? namedModels[0];
+        return {
+          modes: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan", permissionLabel: "Plan permissions" }],
+          models: namedModels.map(model => ({
+            id: model.value, name: model.displayName, isDefault: model === preferred,
+            efforts: model.supportedEffortLevels ?? [],
+            speeds: [{ id: "normal", name: "Normal" }, ...(model.supportsFastMode ? [{ id: "fast", name: "Fast" }] : [])],
+            permissions: [
+              { id: "default", name: "Default permissions" }, { id: "acceptEdits", name: "Accept edits" },
+              { id: "dontAsk", name: "Deny unapproved tools" },
+              ...(model.supportsAutoMode ? [{ id: "auto", name: "Auto-review" }] : []),
+            ],
+          })),
+        };
+      } finally {
+        clearTimeout(timer);
+        controller.abort();
+        query.close();
+      }
+    },
     async commands(cwd) {
       return discoverClaudeCommands(await load(), executable(), cwd);
     },
@@ -72,6 +106,7 @@ class ClaudeSession implements ProviderSession {
   private owner?: ActiveTurn;
   private mainTurnInFlight = false;
   private query?: ClaudeQuery;
+  private applied: ChatSettings = {};
   private pump?: Promise<void>;
   private hasConversation: boolean;
 
@@ -88,7 +123,7 @@ class ClaudeSession implements ProviderSession {
   }
 
   canReleaseIdle(): boolean {
-    return !this.active && !this.mainTurnInFlight && this.runtimeSafety.canRelease();
+    return !this.active && !this.mainTurnInFlight && (!this.query || this.runtimeSafety.canRelease());
   }
 
   commands() {
@@ -129,6 +164,9 @@ class ClaudeSession implements ProviderSession {
     this.active = active;
     try {
       if (!this.query) this.start();
+      if (context.settings) await this.configure(context.settings);
+      if (context.signal.aborted) return { outcome: "interrupted" };
+      active.prepared = true;
       this.submit(active);
       return await active.done.promise;
     } finally {
@@ -136,6 +174,23 @@ class ClaudeSession implements ProviderSession {
       if (this.owner === active) this.owner = undefined;
       this.active = undefined;
     }
+  }
+
+  private async configure(settings: ChatSettings) {
+    const { model, effort, speed, permissions, agentMode } = settings;
+    const flags: Parameters<Query["applyFlagSettings"]>[0] = {};
+    if (model && model !== this.applied.model) flags.model = model === "default" ? null : model;
+    if (effort !== this.applied.effort) flags.effortLevel = !effort || effort === "default" ? null : effort as EffortLevel;
+    if (speed !== this.applied.speed) flags.fastMode = speed === "fast";
+    if (Object.keys(flags).length) await this.query!.applyFlagSettings!(flags);
+    if (permissions !== this.applied.permissions || agentMode !== this.applied.agentMode) {
+      const mode = agentMode === "plan" ? "plan" : permissions ?? "default";
+      if (mode !== "plan" && mode !== "default" && mode !== "acceptEdits" && mode !== "auto" && mode !== "dontAsk") {
+        throw new Error("Unsupported Claude permission mode");
+      }
+      await this.query!.setPermissionMode!(mode);
+    }
+    this.applied = { model, effort, speed, permissions, agentMode };
   }
 
   async interrupt(): Promise<void> {
@@ -216,7 +271,7 @@ class ClaudeSession implements ProviderSession {
   }
 
   private submit(active: ActiveTurn): void {
-    if (this.mainTurnInFlight || active.submitted || active.context.signal.aborted) return;
+    if (!active.prepared || this.mainTurnInFlight || active.submitted || active.context.signal.aborted) return;
     active.submitted = true;
     this.runtimeSafety.submitted(active.prompt.message.content);
     this.prompts.emit("prompt", active.prompt);
@@ -224,6 +279,10 @@ class ClaudeSession implements ProviderSession {
 
   private route(message: SDKMessage): void {
     const active = this.active;
+    if (message.type === "rate_limit_event") {
+      this.config.onUsage?.(claudeUsageEvent(message.rate_limit_info));
+      return;
+    }
     const lifecycle = commandLifecycle(message);
     if (lifecycle) {
       if (active?.prompt.uuid !== lifecycle.command_uuid) return;

@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SessionEvent, SessionListCursor, SessionSummary, ToolUpdate } from "@unimux/agent-protocol";
 
+const SESSION_ROWS = "SELECT sessions.*, options FROM sessions LEFT JOIN session_options ON session_id = id";
 const BUSY_TIMEOUT_MS = 1000;
 
 export function isDatabaseBusy(error: unknown): boolean {
@@ -14,6 +15,7 @@ interface SessionRow {
   id: string;
   provider: string;
   cwd: string;
+  options: string | null;
   model: string | null;
   status: SessionSummary["status"];
   turn_id: string | null;
@@ -35,6 +37,7 @@ function readSession(row: SessionRow): StoredSession {
       id: row.id,
       provider: row.provider,
       cwd: row.cwd,
+      ...JSON.parse(row.options ?? "{}"),
       model: row.model ?? undefined,
       status: row.status,
       turnId: row.turn_id,
@@ -77,6 +80,7 @@ export class SessionStore {
           COMMIT;
         `);
       }
+      this.db.exec("CREATE TABLE IF NOT EXISTS session_options (session_id TEXT PRIMARY KEY REFERENCES sessions(id), options TEXT NOT NULL)");
       this.db.exec("CREATE INDEX IF NOT EXISTS sessions_created ON sessions (created_at DESC, id DESC)");
     } catch (error) {
       this.db.close();
@@ -85,27 +89,40 @@ export class SessionStore {
   }
 
   create(session: SessionSummary): void {
-    this.db.prepare(`
-      INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)
-    `).run(session.id, session.provider, session.cwd, session.model ?? null,
-      session.status, session.turnId, session.createdAt, session.updatedAt);
+    this.db.exec("BEGIN");
+    try {
+      this.db.prepare(`
+        INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)
+      `).run(session.id, session.provider, session.cwd, session.model ?? null,
+        session.status, session.turnId, session.createdAt, session.updatedAt);
+      this.saveOptions(session);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private saveOptions({ id, effort, agentMode, speed, permissions }: SessionSummary) {
+    this.db.prepare("INSERT OR REPLACE INTO session_options VALUES (?, ?)").run(id,
+      JSON.stringify({ effort, agentMode, speed, permissions }));
   }
 
   get(id: string): StoredSession | undefined {
-    const row = this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as unknown as SessionRow | undefined;
+    const row = this.db.prepare(`${SESSION_ROWS} WHERE id = ?`).get(id) as unknown as SessionRow | undefined;
     return row && readSession(row);
   }
 
   *list(before?: SessionListCursor): Iterable<SessionSummary> {
     const order = "ORDER BY created_at DESC, id DESC";
     const rows = (before
-      ? this.db.prepare(`SELECT * FROM sessions WHERE (created_at, id) < (?, ?) ${order}`).iterate(before.createdAt, before.id)
-      : this.db.prepare(`SELECT * FROM sessions ${order}`).iterate()) as Iterable<unknown>;
+      ? this.db.prepare(`${SESSION_ROWS} WHERE (created_at, id) < (?, ?) ${order}`).iterate(before.createdAt, before.id)
+      : this.db.prepare(`${SESSION_ROWS} ${order}`).iterate()) as Iterable<unknown>;
     for (const row of rows) yield readSession(row as SessionRow).summary;
   }
 
   unfinished(): StoredSession[] {
-    const rows = this.db.prepare("SELECT * FROM sessions WHERE turn_id IS NOT NULL").all() as unknown as SessionRow[];
+    const rows = this.db.prepare(`${SESSION_ROWS} WHERE turn_id IS NOT NULL`).all() as unknown as SessionRow[];
     return rows.map(readSession);
   }
 
@@ -152,6 +169,10 @@ export class SessionStore {
         this.db.prepare(`
           UPDATE sessions SET status = ?, turn_id = ?, sequence = ?, updated_at = ? WHERE id = ?
         `).run(summary.status, summary.turnId, sequence, summary.updatedAt, summary.id);
+        if (events.some((event) => event.type === "session.settings")) {
+          this.db.prepare("UPDATE sessions SET model = ? WHERE id = ?").run(summary.model ?? null, summary.id);
+          this.saveOptions(summary);
+        }
         if (receipt) {
           this.db.prepare("INSERT INTO receipts VALUES (?, ?, ?, ?)").run(
             summary.id, receipt.clientMessageId, receipt.turnId, receipt.promptHash,

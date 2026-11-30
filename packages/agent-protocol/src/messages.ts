@@ -2,6 +2,10 @@ import { z } from "zod";
 import { MAX_PROMPT_CHARS } from "./constants.js";
 
 const id = z.string().min(1).max(128);
+const settings = z.object({
+  model: id.optional(), effort: id.optional(), speed: id.optional(),
+  permissions: id.optional(), agentMode: id.optional(),
+}).strict();
 const session = z.object({ sessionId: id }).strict();
 const cwd = z.string().min(1).max(32768);
 const empty = z.object({}).strict().default({});
@@ -21,6 +25,9 @@ export const requestEnvelope = z.object({
 export const methods = {
   hello: z.object({ version: z.number().int(), token: z.string().max(128) }).strict(),
   "providers.list": empty,
+  "provider.usage.watch": z.object({ provider: id, enabled: z.boolean() }).strict(),
+  "provider.details": z.object({ provider: id }).strict(),
+  "session.configure": session.extend({ settings }),
   "provider.auth": z.union([
     z.object({ provider: id, action: z.enum(["status", "start", "cancel"]) }).strict(),
     z.object({ provider: id, action: z.literal("code"), code: z.string().min(1).max(2048).regex(/^[!-~]+$/) }).strict(),
@@ -33,7 +40,7 @@ export const methods = {
     before: z.object({ createdAt: z.iso.datetime(), id }).strict().optional(),
     limit: z.number().int().min(1).max(200).optional(),
   }).strict().default({}),
-  "session.create": z.object({ provider: id, cwd, model: id.optional() }).strict(),
+  "session.create": settings.extend({ sessionId: id.optional(), provider: id, cwd }),
   "session.subscribe": session,
   "session.unsubscribe": session,
   "session.history": session.extend({

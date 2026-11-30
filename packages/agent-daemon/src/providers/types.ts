@@ -1,14 +1,16 @@
 import type {
-  Interaction, InteractionResponse, ProviderAuthAction, ProviderAuthState, ProviderCommand, ProviderStatus, ProviderUpdate, TurnResult,
+  ChatSettings, QuotaWindow, ProviderDetails, Interaction, InteractionResponse, ProviderAuthAction, ProviderAuthState, ProviderCommand, ProviderStatus, ProviderUpdate, TurnResult,
 } from "@unimux/agent-protocol";
 
 export interface ProviderConfig {
   cwd: string;
   model?: string;
   nativeSessionId?: string;
+  onUsage?(windows: QuotaWindow[]): void;
 }
 
 export interface ProviderTurn {
+  settings?: ChatSettings;
   signal: AbortSignal;
   literal?: true;
   saveSessionId(id: string): void;
@@ -30,6 +32,8 @@ export interface ProviderSession {
 export interface Provider {
   id: string;
   name: string;
+  readUsage?(): Promise<QuotaWindow[] | undefined>;
+  details?(): Promise<ProviderDetails>;
   probe(): Promise<Omit<ProviderStatus, "id" | "name">>;
   auth?(input: ProviderAuthAction): Promise<ProviderAuthState>;
   commands?(cwd: string): Promise<ProviderCommand[]>;

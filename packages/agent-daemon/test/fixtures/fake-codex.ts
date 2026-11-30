@@ -37,9 +37,19 @@ lines.on("line", (line) => {
   if (method === "initialize") {
     const capabilities = params?.capabilities as { optOutNotificationMethods?: string[] } | undefined;
     sendDiffs = !capabilities?.optOutNotificationMethods?.includes("turn/diff/updated");
-    reply(id, { userAgent: "fixture" });
+    reply(id, { userAgent: process.argv[2] ?? "unimux/0.156.0 (fixture)" });
+  }
+  if (method === "collaborationMode/list") {
+    if (process.argv.includes("--no-modes")) send({ id, error: { code: -32601, message: "Method not found" } });
+    else reply(id, { data: [{ mode: "default" }, { mode: "plan" }] });
   }
   if (method === "thread/start") reply(id, { thread: { id: threadId } });
+  if (method === "model/list") reply(id, { data: [{ model: "fixture", displayName: "Fixture", isDefault: true,
+    supportedReasoningEfforts: [{ reasoningEffort: "high" }], serviceTiers: [{ id: "priority", name: "Fast" },
+      ...(process.argv.includes("--flex") ? [{ id: "flex", name: "Catalog Flex" }] : [])] }], nextCursor: null });
+  if (method === "account/read") reply(id, { account: null, requiresOpenaiAuth: true });
+  if (method === "account/login/start") reply(id, { loginId: "fixture-login", authUrl: "https://auth.openai.com/oauth/authorize" });
+  if (method === "account/login/cancel") reply(id, {});
   if (method === "skills/list") {
     reply(id, { data: [{ cwd: process.cwd(), skills: [
       { name: "fixture-skill", path: "fixture/SKILL.md", description: "Fixture skill", enabled: true },
@@ -82,6 +92,8 @@ lines.on("line", (line) => {
   }
   if (method === "turn/start") {
     turnId = `fixture-turn-${++turn}`;
+    send({ method: "account/rateLimits/updated", params: { rateLimits: { limitId: "codex",
+      primary: { usedPercent: 42, windowDurationMins: 300 } } } });
     const input = params?.input as { type?: string; text?: string; name?: string; path?: string }[];
     const text = input[0]?.text;
     if (text === "early unrelated") {
@@ -98,6 +110,10 @@ lines.on("line", (line) => {
     interruptCommands = text === "interrupt commands" || text === "interrupt cleanup failure";
     terminalCleanupFails = text === "interrupt cleanup failure";
     switch (text) {
+      case "inspect settings":
+        finish(JSON.stringify({ model: params?.model, mode: params?.collaborationMode, approval: params?.approvalPolicy,
+          speed: params?.serviceTier, effort: params?.effort, reviewer: params?.approvalsReviewer }));
+        break;
       case "$fixture-skill inspect": {
         const skill = input[1];
         finish(skill?.type === "skill" && skill.name === "fixture-skill" && skill.path === "fixture/SKILL.md"

@@ -103,6 +103,7 @@ test("the official Claude executable releases an idle process and resumes throug
     },
   }], { idleTimeoutMs: 250 });
   const client = await connect(daemon.discovery);
+  await client.rpc("provider.details", { provider: "claude" });
   const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   async function checkTurn(clientMessageId: string, text: string) {
@@ -116,12 +117,16 @@ test("the official Claude executable releases an idle process and resumes throug
   }
 
   await checkTurn("first", "Reply to the first fixture prompt.");
+  await client.rpc("session.configure", { sessionId, settings: { model: "sonnet", effort: "high",
+    agentMode: "plan", speed: "normal", permissions: "acceptEdits" } });
   await checkTurn("second", "Reply to the second fixture prompt.");
   assert.equal(closedRuntimes, 0);
   for (let attempt = 0; attempt < 100 && closedRuntimes === 0; attempt++) await delay(10);
   assert.equal(closedRuntimes, 1, "the idle Claude runtime should be released");
   const idle = await client.rpc<{ session: SessionSummary }>("session.subscribe", { sessionId });
   assert.equal(idle.session.status, "idle");
+  assert.equal(idle.session.agentMode, "plan");
+  await client.rpc("session.configure", { sessionId, settings: { model: "haiku", agentMode: "agent" } });
   await checkTurn("third", "Reply to the third fixture prompt.");
   assert.ok(streamedPrompts.some((body) =>
     body.includes("first fixture prompt") && body.includes("second fixture prompt") && body.includes("third fixture prompt")));

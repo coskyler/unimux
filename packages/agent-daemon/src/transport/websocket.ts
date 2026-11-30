@@ -55,6 +55,10 @@ export async function openWebSocket(options: {
 
   wss.on("connection", (socket) => {
     let authenticated = false;
+    const stopAuth = registry.onAuth((provider, state) => {
+      if (authenticated) send(socket, { jsonrpc: "2.0", method: "provider.auth.changed", params: { provider, state } });
+    });
+    const quotaWatches = new Map<string, () => void>();
     const subscribed = new Set<string>();
     const authTimer = setTimeout(() => socket.close(1008, "Authentication required"), AUTH_TIMEOUT_MS);
     const removeSubscription = (sessionId: string) => {
@@ -65,6 +69,18 @@ export async function openWebSocket(options: {
     };
     const handlers: Record<Exclude<keyof typeof methods, "hello">, Handler> = {
       "providers.list": route(methods["providers.list"], () => registry.list()),
+      "provider.usage.watch": route(methods["provider.usage.watch"], ({ provider, enabled }) => {
+        const usage = registry.usage(provider);
+        if (!enabled) {
+          quotaWatches.get(provider)?.();
+          quotaWatches.delete(provider);
+        } else if (!quotaWatches.has(provider)) {
+          quotaWatches.set(provider, usage.watch(windows =>
+            send(socket, { jsonrpc: "2.0", method: "provider.usage.changed", params: { provider, windows } })));
+        }
+      }),
+      "provider.details": route(methods["provider.details"], ({ provider }) => registry.details(provider)),
+      "session.configure": route(methods["session.configure"], ({ sessionId, settings }) => manager.configure(sessionId, settings)),
       "provider.auth": route(methods["provider.auth"], ({ provider, ...input }) => registry.auth(provider, input)),
       "provider.commands": route(methods["provider.commands"], (scope) => manager.commands(scope)),
       "sessions.list": route(methods["sessions.list"], (params) => manager.list(params)),
@@ -95,6 +111,8 @@ export async function openWebSocket(options: {
     socket.on("error", () => socket.terminate());
     socket.on("close", () => {
       clearTimeout(authTimer);
+      stopAuth();
+      for (const stop of quotaWatches.values()) stop();
       for (const sessionId of subscribed) removeSubscription(sessionId);
     });
     socket.on("message", (data, isBinary) => {

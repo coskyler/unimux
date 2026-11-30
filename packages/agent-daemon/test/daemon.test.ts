@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
 import type { SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
 import { startDaemon } from "../src/daemon.js";
+import { ProviderRegistry } from "../src/providers/registry.js";
 import type { Provider } from "../src/providers/types.js";
 import { connect } from "./client.js";
 
@@ -44,6 +45,37 @@ function fakeProvider(opens: (string | undefined)[]): Provider {
     },
   };
 }
+
+test("windows share account probes and only the initiating client opens the browser", async () => {
+  const provider = fakeProvider([]);
+  let checks = 0;
+  const finish = Promise.withResolvers<void>();
+  provider.auth = async input => {
+    if (input.action === "start") {
+      await finish.promise;
+      return { status: "signing_in", openBrowser: true };
+    }
+    checks++;
+    return { status: "signed_out" };
+  };
+  const registry = new ProviderRegistry([provider]);
+  const changes: string[] = [];
+  registry.onAuth((_, state) => changes.push(state.status));
+  const status = () => registry.auth(provider.id, { action: "status" });
+  await Promise.all([status(), status()]);
+  await status();
+  assert.equal(checks, 1);
+  const start = registry.auth(provider.id, { action: "start" });
+  const watching = status();
+  finish.resolve();
+  assert.deepEqual(await start, { status: "signing_in", openBrowser: true });
+  assert.deepEqual(await watching, { status: "signing_in" });
+  await status();
+  registry.expireAuth(provider.id);
+  await status();
+  assert.equal(checks, 3);
+  assert.deepEqual(changes, ["signed_out", "signing_in", "signed_out"]);
+});
 
 test("pages a large session catalog without disconnecting the client", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-catalog-"));
@@ -365,4 +397,40 @@ test("idle release rechecks active work and a prompt during shutdown resumes wit
   finishRelease.resolve();
   await settled(next.turnId);
   assert.deepEqual(opens, [undefined, "saved-idle-thread"]);
+});
+
+test("concurrent creates recover one session, including after metadata eviction", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-create-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [fakeProvider([])], { idleTimeoutMs: 10 });
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const peer = await connect(daemon.discovery);
+  const params = { sessionId: "draft-id", provider: "fake", cwd: dataDir, effort: "default" };
+  const first = await Promise.all([client.rpc("session.create", params), peer.rpc("session.create", params)]);
+  assert.deepEqual(first[0], first[1]);
+  await peer.rpc("session.subscribe", { sessionId: params.sessionId });
+  await delay(35);
+  assert.deepEqual(await client.rpc("session.create", params), first[0]);
+  assert.deepEqual(await client.rpc("sessions.list"), [first[0]]);
+  await assert.rejects(peer.rpc("session.create", { ...params, cwd: tmpdir() }), /another provider or directory/);
+});
+
+test("an idle runtime without a native conversation is released after a rejected command", { timeout: 5000 }, async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-unused-"));
+  const retired = Promise.withResolvers<void>();
+  const provider = fakeProvider([]);
+  provider.open = async () => ({
+    closed: false, canReleaseIdle: () => true,
+    async run() { throw new Error("Unexpected turn"); },
+    async interrupt() {}, async close() { retired.resolve(); },
+  });
+  const daemon = await startDaemon({ dataDir, port: 0 }, [provider], { idleTimeoutMs: 10 });
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "fake", cwd: dataDir });
+  await client.rpc("session.command", { sessionId, clientMessageId: "first", commandId: "missing", args: "" });
+  await retired.promise;
+  const snapshot = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.equal(snapshot.session.status, "idle");
+  assert.ok(snapshot.timeline.some(event => event.type === "session.status" && event.outcome === "failed"));
 });

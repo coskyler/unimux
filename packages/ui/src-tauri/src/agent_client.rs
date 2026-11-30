@@ -282,11 +282,11 @@ pub async fn agent_open_sign_in_page(url: String) -> Result<(), &'static str> {
 fn sign_in_url(raw: &str) -> Option<Url> {
     let url = Url::parse(raw).ok()?;
     let valid = url.scheme() == "https"
-        && matches!(
-            url.host_str(),
-            Some("claude.ai" | "claude.com" | "console.anthropic.com" | "platform.claude.com")
-        )
-        && matches!(url.path(), "/oauth/authorize" | "/cai/oauth/authorize")
+        && (matches!(url.host_str(), Some("auth.openai.com")) && url.path() == "/oauth/authorize"
+            || matches!(
+                url.host_str(),
+                Some("claude.ai" | "claude.com" | "console.anthropic.com" | "platform.claude.com")
+            ) && matches!(url.path(), "/oauth/authorize" | "/cai/oauth/authorize"))
         && url.port().is_none()
         && url.username().is_empty()
         && url.password().is_none();
@@ -302,6 +302,7 @@ mod tests {
         for url in [
             "https://claude.com/cai/oauth/authorize?state=a&redirect_uri=http%3A%2F%2Flocalhost",
             "https://platform.claude.com/oauth/authorize",
+            "https://auth.openai.com/oauth/authorize?state=test",
         ] {
             assert!(sign_in_url(url).is_some());
         }
@@ -311,6 +312,8 @@ mod tests {
             "https://user@claude.com/cai/oauth/authorize",
             "https://claude.com:444/cai/oauth/authorize",
             "https://claude.com/other",
+            "https://auth.openai.com.invalid/oauth/authorize",
+            "https://auth.openai.com/other",
             "file:///cai/oauth/authorize",
         ] {
             assert!(sign_in_url(url).is_none());

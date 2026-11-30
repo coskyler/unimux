@@ -4,12 +4,72 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import type { ProviderCommand, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
+import type { ProviderAuthState, ProviderDetails, ProviderCommand, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
 import { startDaemon } from "../src/daemon.js";
 import { codexProvider } from "../src/providers/codex/adapter.js";
 import { connect } from "./client.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-codex.js", import.meta.url));
+
+test("Codex discovers models signed out and applies shared conversation settings to the next turn", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-provider-options-"));
+  const start = () => startDaemon({ dataDir, port: 0 }, [{ ...codexProvider(process.execPath, [fixture]),
+    readUsage: async () => [{ label: "Weekly", used: 23 }] }]);
+  let daemon = await start();
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const peer = await connect(daemon.discovery);
+  const auth = (action: string) => client.rpc<ProviderAuthState>("provider.auth", { provider: "codex", action });
+  assert.equal((await auth("status")).status, "signed_out");
+  const details = await client.rpc<ProviderDetails>("provider.details", { provider: "codex" });
+  assert.deepEqual(details.models.map(m => m.id), ["fixture"]);
+  assert.deepEqual(details.models[0]?.speeds.map(t => t.id), ["normal", "priority", "flex"]);
+  assert.deepEqual(details.modes.map(m => m.id), ["agent", "plan"]);
+  await assert.rejects(client.rpc("session.create", { provider: "codex", cwd: dataDir, model: "unknown" }), /Unsupported model/);
+  await assert.rejects(client.rpc("session.create", { provider: "codex", cwd: dataDir, effort: "unknown" }), /Unsupported effort/);
+  await assert.rejects(client.rpc("session.create", { provider: "codex", cwd: dataDir, speed: "fast" }), /Unsupported speed/);
+  assert.equal((await auth("start")).status, "signing_in");
+  assert.equal((await auth("cancel")).status, "signed_out");
+  assert.deepEqual(await client.rpc("sessions.list"), []);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  await peer.rpc("session.subscribe", { sessionId });
+  const settings = { model: "fixture", effort: "high", speed: "flex", permissions: "autoReview", agentMode: "plan" };
+  await assert.rejects(client.rpc("session.configure", { sessionId, settings: { model: "unknown" } }), /Unsupported model/);
+  await assert.rejects(client.rpc("session.configure", { sessionId, settings: { effort: "unknown" } }), /Unsupported effort/);
+  await assert.rejects(client.rpc("session.configure", { sessionId, settings: { permissions: "acceptEdits" } }), /Unsupported permissions/);
+  await assert.rejects(client.rpc("session.configure", { sessionId, settings: { agentMode: "unknown" } }), /Unsupported mode/);
+  await client.rpc("session.configure", { sessionId, settings });
+  await assert.rejects(client.rpc("session.configure", { sessionId, settings: { provider: "claude" } }));
+  const changed = await peer.event(event => event.type === "session.settings");
+  assert.deepEqual(changed.settings, settings);
+  await peer.rpc("provider.usage.watch", { provider: "codex", enabled: true });
+  await client.rpc("session.send", { sessionId, text: "inspect settings", clientMessageId: "one" });
+  await client.rpc("session.configure", { sessionId, settings: { agentMode: "agent" } });
+  const message = await peer.event(event => event.type === "message.assistant");
+  assert.deepEqual(peer.quotas.get("codex"), [{ label: "Session", used: 42 }, { label: "Weekly", used: 23 }]);
+  assert.equal(client.quotas.size, 0);
+  assert.deepEqual(JSON.parse(message.text), { model: "fixture", effort: "high", speed: "flex", approval: "on-request", reviewer: "auto_review",
+    mode: { mode: "plan", settings: { model: "fixture", reasoning_effort: "high", developer_instructions: null } } });
+  await daemon.close();
+  daemon = await start();
+  const reopened = await connect(daemon.discovery);
+  const { session } = await reopened.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.equal(session.agentMode, "agent");
+  assert.equal(session.effort, "high");
+  assert.equal(session.provider, "codex");
+});
+
+test("Codex discovery respects older servers, unknown versions and explicitly advertised tiers", async () => {
+  for (const [version, advertised, expected] of [
+    ["unimux/0.155.9", false, []], ["unknown", false, []],
+    ["unimux/0.155.9", true, ["Catalog Flex"]], ["unimux/1.0.0", true, ["Catalog Flex"]],
+  ] as const) {
+    const args = [fixture, version, "--no-modes", ...(advertised ? ["--flex"] : [])];
+    const catalog = await codexProvider(process.execPath, args).details!();
+    assert.deepEqual(catalog.modes, []);
+    assert.deepEqual(catalog.models[0]?.speeds.filter(t => t.id === "flex").map(t => t.name), expected);
+  }
+});
 
 test("Codex lists enabled project skills and dispatches skills and compaction through App Server", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-commands-"));
