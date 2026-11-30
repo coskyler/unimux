@@ -8,6 +8,7 @@ import type { WindowRegistry } from "./registry";
 
 interface WorkspaceWindows {
   workspaceId: string;
+  windowFocused: boolean;
   store: WorkspaceStore;
   registry: WindowRegistry;
   openDefault(placement?: WindowPlacement): void;
@@ -29,7 +30,7 @@ export function useWindow(windowId: string | undefined) {
 }
 
 export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
-  const { store, workspaceId } = useWorkspaceWindows();
+  const { store, workspaceId, windowFocused } = useWorkspaceWindows();
   const window = useWindow(api.id);
   const staged = useSyncExternalStore(store.subscribe, store.isStaged);
   const [saveError, setSaveError] = useState<string>();
@@ -48,7 +49,8 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
       activeGroup.dispose();
     };
   }, [api, containerApi]);
-  const isActive = useSyncExternalStore(subscribeToActivation, () => api.isActive && api.isGroupActive);
+  const selected = useSyncExternalStore(subscribeToActivation, () => api.isActive && api.isGroupActive);
+  const isActive = windowFocused && selected;
   const title = window?.title;
 
   useLayoutEffect(() => {

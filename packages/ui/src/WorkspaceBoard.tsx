@@ -13,6 +13,7 @@ import {
   type CSSProperties, type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { IconButton } from "./design/Button";
+import { clearTextSelection } from "./selection";
 import { PopupActions } from "./design/PopupActions";
 import { PopupRow } from "./design/PopupRow";
 import type { WindowConfiguration, WindowPlacement } from "./windows/configuration";
@@ -43,9 +44,10 @@ const directions = {
 } as const;
 
 export function WorkspaceBoard({
-  workspaceId, store, windows, onReady, onCloseLastTab, moving, detachPane, runAction,
+  workspaceId, windowFocused, store, windows, onReady, onCloseLastTab, moving, detachPane, runAction,
 }: {
   workspaceId: string;
+  windowFocused: boolean;
   store: WorkspaceStore;
   windows: WindowConfiguration;
   onReady(commands: WorkspaceCommands): void;
@@ -57,6 +59,19 @@ export function WorkspaceBoard({
   const boardRef = useRef<HTMLElement>(null);
   const [dock, setDock] = useState<ReturnType<typeof createWorkspaceDock>>();
   const api = dock?.api;
+  useLayoutEffect(() => {
+    if (!api) return;
+    let previous = api.activePanel?.view.content.element;
+    const change = api.onDidActivePanelChange(({ panel }) => {
+      const next = panel?.view.content.element;
+      if (previous && previous !== next) clearTextSelection(previous);
+      previous = next;
+    });
+    return () => {
+      change.dispose();
+      if (previous) clearTextSelection(previous);
+    };
+  }, [api]);
   const handleReady = useCallback(({ api }: DockviewReadyEvent) => {
     const workspaceDock = createWorkspaceDock(api, workspaceId, store, windows, onCloseLastTab);
     setDock(workspaceDock);
@@ -69,11 +84,12 @@ export function WorkspaceBoard({
     : undefined, [dock, detachPane, runAction]);
   const windowContext = useMemo(() => ({
     workspaceId,
+    windowFocused,
     store,
     registry: windows.registry,
     openDefault,
     close: (windowId: string) => dock?.close(windowId),
-  }), [dock, openDefault, store, windows.registry, workspaceId]);
+  }), [dock, openDefault, store, windows.registry, workspaceId, windowFocused]);
   const getTabContextMenuItems = useCallback((params: GetTabContextMenuItemsParams) => tabMenu(params, openDefault, movePane), [openDefault, movePane]);
 
   useLayoutEffect(() => {
@@ -117,21 +133,19 @@ export function WorkspaceBoard({
         (event.target.isContentEditable || event.target.matches("input, textarea, select"))) return;
       const pane = api.activeGroup;
       if (!pane) return;
+      let next;
       if (event.code in directions) {
-        const direction = directions[event.code as keyof typeof directions];
-        event.preventDefault();
-        event.stopPropagation();
-        const neighbor = api.adjacentGroupInDirection(pane, direction);
-        neighbor?.activePanel?.api.setActive();
-        neighbor?.focus();
+        next = api.adjacentGroupInDirection(pane, directions[event.code as keyof typeof directions])?.activePanel;
       } else if (event.code === "BracketLeft" || event.code === "BracketRight") {
         if (!pane.panels.length) return;
-        event.preventDefault();
-        event.stopPropagation();
         const index = pane.panels.findIndex((panel) => panel.id === pane.activePanel?.id);
         const offset = event.code === "BracketLeft" ? -1 : 1;
-        pane.panels[(index + offset + pane.panels.length) % pane.panels.length]?.api.setActive();
-      }
+        next = pane.panels[(index + offset + pane.panels.length) % pane.panels.length];
+      } else return;
+      event.preventDefault();
+      event.stopPropagation();
+      next?.api.setActive();
+      next?.view.tab.element.closest<HTMLElement>('[role="tab"]')?.focus({ preventScroll: true });
     }
     // Modified arrow keys are app shortcuts. Dockview retains plain arrow
     // handling for keyboard focus within individual tab bars.

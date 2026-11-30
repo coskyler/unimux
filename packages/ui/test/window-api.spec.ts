@@ -10,6 +10,46 @@ function openDraft(page: Page) {
   return page.getByRole("button", { name: "Open draft", exact: true }).click();
 }
 
+for (const source of ["browser", "native"] as const) {
+  test(`${source} window focus controls pane activation without changing its tab or draft`, async ({ page }) => {
+    if (source === "native") {
+      await page.addInitScript(() => {
+        Object.assign(window, { __TAURI__: { window: { getCurrentWindow: () => ({
+          setTitle: async () => {},
+          isFocused: async () => true,
+          onFocusChanged: async (callback: (event: { payload: boolean }) => void) => {
+            const listener = (e: Event) => callback({ payload: (e as CustomEvent<boolean>).detail });
+            window.addEventListener("fixture-focus", listener);
+            return () => window.removeEventListener("fixture-focus", listener);
+          },
+        }) } } });
+      });
+    }
+    await page.goto("/test/fixtures/windows.html");
+    await openDraft(page);
+    const pane = page.locator("[data-window-id]");
+    const field = pane.getByRole("textbox");
+    const tab = page.getByRole("tab", { name: "Draft 1", exact: true });
+    await field.fill("keep my draft");
+    await field.evaluate(el => (el as HTMLInputElement).select());
+    const notify = (focus: boolean) => page.evaluate(({ source, focus }) => {
+      window.dispatchEvent(source === "native" ? new CustomEvent("fixture-focus", { detail: focus }) :
+        new Event(focus ? "focus" : "blur"));
+    }, { source, focus });
+    await expect(pane).toHaveAttribute("data-active", "true");
+    const marker = await tab.evaluate(el => getComputedStyle(el).boxShadow);
+    await notify(false);
+    await expect(pane).toHaveAttribute("data-active", "false");
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect(tab).not.toHaveCSS("box-shadow", marker);
+    expect(await field.evaluate(el => (el as HTMLInputElement).selectionStart === (el as HTMLInputElement).selectionEnd)).toBe(true);
+    await notify(true);
+    await expect(pane).toHaveAttribute("data-active", "true");
+    await expect(tab).toHaveCSS("box-shadow", marker);
+    await expect(field).toHaveValue("keep my draft");
+  });
+}
+
 function savedDraft(page: Page, id: string) {
   return page.evaluate(({ key, id }) => JSON.parse(localStorage.getItem(key) ?? "null")?.boards.unimux.windows[id], { key: storageKey, id });
 }

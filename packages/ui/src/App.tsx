@@ -11,10 +11,12 @@ import type { DesktopView, DesktopWorkspace, MovePane } from "./workspaceHost";
 import { createLayoutId, createWorkspaceStore } from "./workspaces";
 import type { Workspace } from "./workspaces";
 import { isMac, limitSelectAll } from "./keyboard";
+import { clearSelectionOnPress } from "./selection";
+import { type NativeWindowFocus, useWindowFocus } from "./windowFocus";
 
 interface TauriWindowApi {
   window: {
-    getCurrentWindow(): { setTitle(title: string): Promise<void> };
+    getCurrentWindow(): NativeWindowFocus & { setTitle(title: string): Promise<void> };
   };
 }
 
@@ -29,6 +31,7 @@ export function App({ windows = appWindows, headerActions, desktop }: {
 }) {
   const [store] = useState(() => createWorkspaceStore(desktop));
   const host = desktop?.host;
+  const focused = useWindowFocus(nativeWindow);
   const { workspaces, activeId, sidebarVisible } = useSyncExternalStore(store.subscribe, store.getShell);
   const saveError = useSyncExternalStore(store.subscribe, store.getSaveError);
   const [editingId, setEditingId] = useState<string>();
@@ -46,7 +49,11 @@ export function App({ windows = appWindows, headerActions, desktop }: {
   useEffect(() => {
     // Window components handle their own shortcuts before this document-wide fallback.
     window.addEventListener("keydown", limitSelectAll);
-    return () => window.removeEventListener("keydown", limitSelectAll);
+    document.addEventListener("pointerdown", clearSelectionOnPress, true);
+    return () => {
+      window.removeEventListener("keydown", limitSelectAll);
+      document.removeEventListener("pointerdown", clearSelectionOnPress, true);
+    };
   }, []);
 
   useEffect(() => {
@@ -298,7 +305,7 @@ export function App({ windows = appWindows, headerActions, desktop }: {
   const toggleLabel = sidebarVisible ? "Hide sidebar" : "Show sidebar";
   return (
     <OpenWindowContext value={openWindow}>
-      <div className="app" data-sidebar={sidebarVisible ? "visible" : "hidden"} data-native-chrome={nativeChrome} inert={moving || exiting}>
+      <div className="app" data-window-focused={focused} data-sidebar={sidebarVisible ? "visible" : "hidden"} data-native-chrome={nativeChrome} inert={moving || exiting}>
         <header className="app-chrome" data-tauri-drag-region="">
           <h1 title={appTitle} data-tauri-drag-region="">{appTitle}</h1>
           <IconButton
@@ -328,6 +335,7 @@ export function App({ windows = appWindows, headerActions, desktop }: {
         {active ? (
           <WorkspaceBoard
             key={active.id}
+            windowFocused={focused}
             workspaceId={active.id}
             store={store}
             windows={windows}

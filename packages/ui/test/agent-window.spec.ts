@@ -659,6 +659,29 @@ test("text selection stays in the active conversation or the field being edited"
   await expect(reply).toBeVisible();
   await reply.dblclick({ position: { x: 6, y: 6 } });
   await expect.poll(selected).toBe("Second");
+  await reply.click({ button: "right", position: { x: 6, y: 6 } });
+  await expect.poll(selected).toBe("Second");
+  const textBounds = await reply.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const { left, right, top, height } = range.getBoundingClientRect();
+    return { left, right, y: top + height / 2 };
+  });
+  await page.keyboard.down("Shift");
+  await page.mouse.click(textBounds.right - 1, textBounds.y);
+  await page.keyboard.up("Shift");
+  await expect.poll(selected).toBe("Second message");
+  await page.mouse.move(textBounds.left + 1, textBounds.y);
+  await page.mouse.down();
+  await page.mouse.move(textBounds.right - 1, textBounds.y, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(selected).toBe("Second message");
+  // The shell must clear the old range even if the control consumes its mouse event.
+  const sidebarToggle = page.getByRole("button", { name: "Hide sidebar" });
+  await sidebarToggle.evaluate(el => el.addEventListener("mousedown", e => e.preventDefault(), { once: true }));
+  await sidebarToggle.click();
+  await expect.poll(selected).toBe("");
+  await page.getByRole("button", { name: "Show sidebar" }).click();
   const conversation = page.getByRole("region", { name: "Conversation" });
   await conversation.press(shortcut);
   await expect.poll(selected).toMatch(/^First message\s+Second message$/);
@@ -679,6 +702,12 @@ test("text selection stays in the active conversation or the field being edited"
   await page.keyboard.press(shortcut);
   expect(await selected()).toBe("");
   await tabs.first().click();
+  await page.keyboard.press(shortcut);
+  await expect.poll(selected).toMatch(/^First message\s+Second message$/);
+
+  await page.keyboard.press("Alt+ArrowRight");
+  await expect.poll(selected).toBe("");
+  await page.keyboard.press("Alt+ArrowLeft");
   await page.keyboard.press(shortcut);
   await expect.poll(selected).toMatch(/^First message\s+Second message$/);
 

@@ -67,7 +67,7 @@
   box-shadow: inset 0 1px var(--text-muted);
 }
 
-.unimux-dock-theme .dv-active-group .dv-tabs-container > .dv-tab.dv-active-tab {
+[data-window-focused="true"] .unimux-dock-theme .dv-active-group .dv-tabs-container > .dv-tab.dv-active-tab {
   box-shadow: inset 0 1px var(--accent);
 }
 

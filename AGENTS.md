@@ -104,6 +104,8 @@ sessions started through unimux and can resume saved conversations.
 
 - Text fields support native text selection. Window components opt readable content into selection with
   `data-selectable` and own any pane-specific Select All behavior. Keep shell text and controls unselectable.
+  The shell clears selection on a plain primary press, on leaving a pane, and on window blur.
+  Window components receive `isActive` only for the selected tab of the focused OS window.
 
 ### Color tokens
 
