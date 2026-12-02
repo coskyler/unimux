@@ -515,13 +515,16 @@
 .agent-context-meter .usage-progress { width: 24px; }
 @container (max-width: 340px) { .agent-context-meter .usage-progress { width: 14px; } }
 .agent-mcp-message { padding: 6px 8px; color: var(--text-muted); font-size: var(--font-size-compact); }
-.popup-surface.agent-mcp-popup { min-width: 220px; }
+.popup-surface.agent-mcp-popup {
+  width: min(240px, calc(100dvw - 8px));
+  min-width: 0;
+  height: min(300px, 60dvh);
+}
 .agent-mcp-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 8px; }
 .agent-mcp-popup .agent-mcp-row + .agent-mcp-row { border-top: 1px solid var(--border); }
 .agent-mcp-row .button { flex: none; min-height: 24px; }
 .agent-mcp-name { display: grid; min-width: 0; overflow-wrap: anywhere; gap: 2px; }
 .agent-mcp-name small { color: var(--text-muted); font-size: var(--font-size-compact); }
-.agent-mcp-indicator { width: 5px; height: 5px; border-radius: var(--radius-round); background: var(--accent); }
 .agent-retry-card { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--text-muted); }
 .agent-retry-card > .button { flex: none; }
 .agent-question-markdown > span + span { display: block; margin-top: 4px; }
