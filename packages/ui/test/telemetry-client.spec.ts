@@ -4,8 +4,7 @@ import { AgentClient } from "../src/agentClient/client";
 import type { AgentTransport } from "../src/agentClient/transport";
 
 const snapshot = (revision: number): SessionTelemetry => ({
-  revision, runtimeId: "runtime", context: { status: "ready", value: { used: revision * 1000, max: 100000 } },
-  mcp: { status: "ready", value: [{ id: "docs", name: "Docs", status: "connected" }] },
+  revision, context: { status: "ready", value: { used: revision * 1000, max: 100000 } },
 });
 
 function fixture() {
@@ -95,9 +94,6 @@ test("reconnecting retains stale observations and accepts a new daemon's lower r
     const stale = daemon.client.getTelemetry("session")!;
     expect(stale.context.value?.used).toBe(20000);
     expect(stale.context.status).toBe("stale");
-    expect(stale.mcp.value?.[0]?.name).toBe("Docs");
-    expect(stale.mcp.status).toBe("unavailable");
-    expect(stale.runtimeId).toBeUndefined();
     daemon.setSnapshot(snapshot(0));
     daemon.client.retry();
     await expect.poll(() => daemon.client.getTelemetry("session")?.revision).toBe(0);

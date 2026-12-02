@@ -9,7 +9,7 @@ import { useWindowApi } from "../api";
 import { defineWindow, isObject, type WindowProps, type WindowRecord } from "../registry";
 import { Button } from "../../design/Button";
 import { ChatComposer } from "./ChatComposer";
-import { useSessionTelemetry } from "./TelemetryControls";
+import { useSessionTelemetry } from "./ContextMeter";
 import { readQuestionDraft } from "./questionDraft";
 import { PendingQuestions } from "./QuestionForm";
 import { BackgroundWorkPanel } from "./BackgroundWork";

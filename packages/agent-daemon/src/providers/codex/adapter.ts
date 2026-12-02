@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { JSONRPCErrorException } from "json-rpc-2.0";
-import { contextWindow, type ContextWindow, type McpServer, IMAGE_ATTACHMENT_MIME_TYPES } from "@unimux/agent-protocol";
+import { contextWindow, type ContextWindow, IMAGE_ATTACHMENT_MIME_TYPES } from "@unimux/agent-protocol";
 import { SteeringRejected, type ResolvedAttachment, type SteeringInput } from "../types.js";
 import { codexApprovalChoices, codexApprovalDescription, codexApprovalItem, type ApprovalItem } from "./approval.js";
 import { codexElicitation } from "./elicitation.js";
@@ -19,6 +19,7 @@ import type { TurnStartParams } from "./generated/v2/TurnStartParams.js";
 import { codexUsageEvent, readCodexUsage } from "./usage.js";
 import { codexAccount } from "./account.js";
 import { codexPages } from "./pages.js";
+import { CodexConnections } from "./connections.js";
 import { CodexRpc } from "./rpc.js";
 import { CodexBackgroundWork } from "./background.js";
 import { codexPermissionBaseline, CodexPermissions } from "./permissions.js";
@@ -75,6 +76,16 @@ export function codexProvider(
         await rpc.close();
       }
     },
+    async inspectDraft(cwd) {
+      const rpc = new CodexRpc(command, cwd, args);
+      const source = new CodexConnections(rpc, cwd);
+      rpc.onNotification((method, params) => source.notify(method, params));
+      rpc.onClose(() => source.dispose());
+      try {
+        await initialize(rpc);
+        return { source, valid: () => !rpc.closed, release: () => rpc.close() };
+      } catch (error) { await rpc.close(); throw error; }
+    },
     open(config) {
       return CodexSession.open(new CodexRpc(command, config.cwd, args), config);
     },
@@ -130,10 +141,7 @@ class CodexSession implements ProviderSession {
   private activityRevision = 0;
   private context?: ContextWindow;
   private contextModel?: string;
-  private mcpStarting = new Map<string, string>();
-  private mcpLogins = new Map<string, { name: string; expires: number }>();
-  private mcpCompleted = new Set<string>();
-  private mcpScopes = new Map<string, {name: string; environmentId?: string}>();
+  private readonly inventory: CodexConnections;
   private currentPolicy?: string;
 
   static async open(rpc: CodexRpc, config: ProviderConfig): Promise<CodexSession> {
@@ -190,8 +198,10 @@ class CodexSession implements ProviderSession {
     private readonly initialModel?: string,
     private readonly telemetry: Pick<ProviderConfig, "onContext" | "onTelemetryChanged"> = {},
   ) {
+    this.inventory = new CodexConnections(rpc, cwd, threadId);
     this.background = new CodexBackgroundWork(rpc, threadId, () => [threadId, ...this.childThreads], onBackgroundWork);
     rpc.onClose((error) => {
+      this.inventory.dispose();
       this.telemetry.onTelemetryChanged?.("metadata");
       this.background.close();
       this.cancelRequests();
@@ -227,11 +237,11 @@ class CodexSession implements ProviderSession {
   }
 
   async canReleaseIdle(): Promise<boolean> {
-    if (this.active || this.closed || this.pendingRequests.size || this.hasMcpLogin()) return false;
+    if (this.active || this.closed || this.pendingRequests.size || this.inventory.authenticating) return false;
     const revision = this.activityRevision;
     // Paseo inspects all loaded threads, since subagents own their own terminals.
     // Treat unsupported, incomplete, or malformed inventories as a veto.
-    const stillIdle = () => !this.active && !this.closed && !this.pendingRequests.size && !this.hasMcpLogin() && this.activityRevision === revision;
+    const stillIdle = () => !this.active && !this.closed && !this.pendingRequests.size && !this.inventory.authenticating && this.activityRevision === revision;
     const ids = new Set([this.threadId]);
     for await (const page of codexPages(this.rpc,"thread/loaded/list",{})) {
       if (!stillIdle() || !page.every((id): id is string=>typeof id==="string")) return false;
@@ -434,54 +444,7 @@ class CodexSession implements ProviderSession {
 
   permissionSummary() { return this.currentPolicy ?? this.permissionPolicy.summary; }
 
-  async readMcp(): Promise<McpServer[]> {
-    const rows: unknown[] = [];
-    for await (const page of codexPages(this.rpc,"mcpServerStatus/list",{threadId:this.threadId,detail:"toolsAndAuthOnly"},32)) {
-      for (const row of page) rows.push(row);
-    }
-    const scopes = new Map<string, {name: string; environmentId?: string}>();
-    const servers = rows.flatMap(value => {
-      const entry = record(value);
-      const name = nonempty(entry?.name);
-      if (!name) return [];
-      const environmentId = nonempty(entry?.environmentId);
-      const id = JSON.stringify([name, environmentId ?? null]);
-      if (scopes.has(id)) return [];
-      scopes.set(id, {name, environmentId});
-      const runtime = entry?.runtimeStatus;
-      const status: McpServer["status"] = runtime === "connected" ? "connected" :
-        runtime === "disabled" ? "disabled" : runtime === "authenticationRequired" || entry?.authStatus === "notLoggedIn" ? "needs-auth" :
-        runtime === "failed" || runtime === "cancelled" ? "failed" : runtime === "starting" || runtime === "notStarted" ? "pending" :
-        "unknown";
-      return [{ id, name, status, ...(status === "needs-auth" && { actions: ["signIn" as const] }) }];
-    });
-    this.mcpScopes = scopes;
-    return servers.map(server => this.hasMcpLogin(server.name) ? { ...server, status: "pending", actions: undefined } : server);
-  }
-
-  async mcpAction(serverId: string, action: "reconnect" | "signIn") {
-    const entry = (await this.readMcp()).find(item => item.id === serverId);
-    const scope = this.mcpScopes.get(serverId);
-    if (action !== "signIn" || !entry?.actions?.includes(action) || !scope || this.hasMcpLogin(entry.name) || (!scope.environmentId && [...this.mcpScopes.values()].filter(s => s.name === entry.name).length > 1)) throw new Error("This MCP action is unavailable");
-    this.mcpStarting.set(serverId, entry.name);
-    try {
-      const result = record(await this.rpc.request("mcpServer/oauth/login", { ...scope, threadId: this.threadId }));
-      const url = nonempty(result?.authorizationUrl);
-      if (!url) return {};
-      const parsed = new URL(url);
-      if (parsed.protocol !== "https:" || parsed.username || parsed.password) throw new Error("Invalid MCP authorization URL");
-      const loginId = nonempty(result?.loginId) ?? entry.name;
-      if (!this.mcpCompleted.delete(loginId)) this.mcpLogins.set(loginId, {name: entry.name, expires: Date.now() + 10 * 60_000});
-      this.telemetry.onTelemetryChanged?.("mcp");
-      return { authorizationUrl: url };
-    } finally { this.mcpStarting.delete(serverId); }
-  }
-
-  private hasMcpLogin(name?: string) {
-    const now = Date.now();
-    for (const [id, attempt] of this.mcpLogins) if (attempt.expires <= now) this.mcpLogins.delete(id);
-    return [...this.mcpStarting.values()].some(server => !name || server === name) || [...this.mcpLogins.values()].some(attempt => !name || attempt.name === name);
-  }
+  async connections() { return this.inventory; }
 
   close(): Promise<void> {
     this.background.close();
@@ -510,15 +473,7 @@ class CodexSession implements ProviderSession {
       }
     }
     const threadId = nonempty(params.threadId);
-    if (method === "mcpServer/oauthLogin/completed" && threadId === this.threadId) {
-      const name = nonempty(params.name);
-      const id = nonempty(params.loginId) ?? name;
-      if (id && !this.mcpLogins.delete(id)) this.mcpCompleted.add(id);
-      this.telemetry.onTelemetryChanged?.("mcp");
-      this.activityRevision++;
-      return;
-    }
-    if (method === "mcpServer/startupStatus/updated" || method === "mcpServer/status/updated") this.telemetry.onTelemetryChanged?.("mcp");
+    this.inventory.notify(method, params);
     if (!threadId) return;
     if (method === "thread/settings/updated" && threadId === this.threadId) {
       const settings = record(params.threadSettings);

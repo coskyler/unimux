@@ -117,11 +117,7 @@ export function codexAccount(command: string, args: readonly string[], initializ
         for (const model of models) model.isDefault = model.id === config.model;
       }
       const configuredPolicy = [config.sandbox_mode, config.approval_policy].filter((v): v is string => typeof v === "string");
-      const configuredMcp = config.mcp_servers && typeof config.mcp_servers === "object"
-        ? Object.entries(config.mcp_servers).map(([name, value]) => ({
-          name, enabled: !(value && typeof value === "object" && "enabled" in value && value.enabled === false),
-        })) : undefined;
-      return { models, configuredMcp, ...(configuredPolicy.length && { permissionSummary: configuredPolicy.join(" · ") }) };
+      return { models, ...(configuredPolicy.length && { permissionSummary: configuredPolicy.join(" · ") }) };
     }, cwd);
   }
   return { auth, details, shutdown };

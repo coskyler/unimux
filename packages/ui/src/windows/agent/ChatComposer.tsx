@@ -4,7 +4,8 @@ import { ArrowUp, Folder, Paperclip, Play, Square, X } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
 import { useAgentClient } from "../../agentClient/context";
 import { Button, IconButton } from "../../design/Button";
-import { TelemetryControls, type useSessionTelemetry } from "./TelemetryControls";
+import { Connections } from "./Connections";
+import { ContextMeter, type useSessionTelemetry } from "./ContextMeter";
 import { ComposerOptions } from "./ComposerOptions";
 import { above } from "../../design/ChoicePicker";
 import type { PopupAnchor } from "../../design/PopupMenu";
@@ -183,8 +184,11 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
               disabled={!chat.canAttach}
               onClick={() => void chat.chooseAttachments()}><Paperclip size={16} /></IconButton>}
             <ComposerOptions chat={chat} telemetry={telemetry} visible={visible} focus={() => input.current?.focus({ preventScroll: true })}>
-            {(chat.model || chat.settings.model) && <TelemetryControls key={JSON.stringify([chat.provider, chat.cwd])} sessionId={chat.id} state={telemetry}
-              visible={visible} configuredMcp={chat.selectedProvider?.details?.configuredMcp} onError={chat.setError}/>}
+            {(chat.model || chat.settings.model) && <>
+              <ContextMeter sessionId={chat.id} state={telemetry}/>
+              <Connections key={JSON.stringify([chat.provider, chat.cwd, chat.id])} provider={chat.provider}
+                cwd={chat.cwd} sessionId={chat.id} ready={chat.ready} visible={visible}/>
+            </>}
             </ComposerOptions>
             {!closed && <>
               {chat.canSteer && canSubmit && !slash && <Button variant="secondary" onClick={() => submit("steer")} title="Send guidance to the active turn">Steer</Button>}

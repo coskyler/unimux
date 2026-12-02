@@ -1,5 +1,5 @@
 import type {
-  Attachment, BackgroundWork, ChatSettings, ContextWindow, McpServer, QuotaWindow, ProviderDetails, Interaction, InteractionResponse, ProviderAuthAction, ProviderAuthState, ProviderCommand, ProviderStatus, ProviderUpdate, TurnResult, ProviderCapabilities, SteeringDelivery,
+  Attachment, BackgroundWork, ChatSettings, ContextWindow, ConnectionGroup, ConnectionAction, QuotaWindow, ProviderDetails, Interaction, InteractionResponse, ProviderAuthAction, ProviderAuthState, ProviderCommand, ProviderStatus, ProviderUpdate, TurnResult, ProviderCapabilities, SteeringDelivery,
 } from "@unimux/agent-protocol";
 
 export interface ResolvedAttachment extends Attachment { path: string }
@@ -20,7 +20,7 @@ export interface ProviderConfig {
   onBackgroundWork?(work: BackgroundWork): void;
   onUsage?(windows: QuotaWindow[]): void;
   onContext?(context: ContextWindow): void;
-  onTelemetryChanged?(field: "context" | "mcp" | "metadata"): void;
+  onTelemetryChanged?(field: "context" | "metadata"): void;
   request?(interaction: Interaction, signal?: AbortSignal): Promise<InteractionResponse>;
 }
 
@@ -35,6 +35,17 @@ export interface ProviderTurn {
   request(interaction: Interaction, signal?: AbortSignal): Promise<InteractionResponse>;
 }
 
+export interface ConnectionSource {
+  read(refresh: boolean): Promise<ConnectionGroup[]>;
+  act(id: string, action: ConnectionAction, valid: () => boolean): Promise<{ authorizationUrl?: string }>;
+  subscribe?(listener: () => void): () => void;
+  readonly authenticating?: boolean;
+}
+export interface ConnectionLease {
+  source: ConnectionSource;
+  valid(): boolean;
+  release(): Promise<void>;
+}
 export interface ProviderSession {
   readonly closed: boolean;
   /** Return true only when release cannot abandon native work. Unknown means keep the runtime. */
@@ -44,9 +55,8 @@ export interface ProviderSession {
   commands?(): Promise<ProviderCommand[] | undefined>;
   runCommand?(id: string, args: string, turn: ProviderTurn): Promise<TurnResult>;
   readContext?(): Promise<ContextWindow | undefined>;
-  readMcp?(): Promise<McpServer[] | undefined>;
+  connections?(): Promise<ConnectionSource>;
   permissionSummary?(): string | undefined;
-  mcpAction?(server: string, action: "reconnect" | "signIn"): Promise<{ authorizationUrl?: string }>;
   stopBackgroundWork?(workId: string): Promise<void>;
   configureLive?(settings: ChatSettings): Promise<void>;
   interrupt(): Promise<void>;
@@ -63,5 +73,6 @@ export interface Provider {
   auth?(input: ProviderAuthAction): Promise<ProviderAuthState>;
   commands?(cwd: string): Promise<ProviderCommand[]>;
   shutdown?(): Promise<void>;
+  inspectDraft?(cwd: string): Promise<ConnectionLease>;
   open(config: ProviderConfig): Promise<ProviderSession>;
 }

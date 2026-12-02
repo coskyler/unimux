@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { mcpInteraction, mcpResponse } from "../elicitation.js";
 import { claudeTool, claudeToolOutput } from "./activity.js";
 import { readFile } from "node:fs/promises";
-import { contextWindow, type ContextWindow, type McpServer, IMAGE_ATTACHMENT_MIME_TYPES } from "@unimux/agent-protocol";
+import { contextWindow, type ContextWindow, IMAGE_ATTACHMENT_MIME_TYPES } from "@unimux/agent-protocol";
 import { SteeringRejected, type ResolvedAttachment, type SteeringInput } from "../types.js";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -19,6 +19,7 @@ import { claudeAuth } from "./auth.js";
 import { claudeExecutable } from "./executable.js";
 import { claudeCatalog } from "./catalog.js";
 import { claudeFullAccessAvailable, claudePermissionMode } from "./permissions.js";
+import { ClaudeConnections } from "./connections.js";
 import { ClaudeBackgroundWork } from "./background.js";
 import { ClaudeRuntimeSafety } from "./runtime-safety.js";
 
@@ -101,6 +102,21 @@ export function claudeProvider(options: {
         return { available: false, detail: errorMessage(error) };
       }
     },
+    async inspectDraft(cwd) {
+      const launch = await load();
+      const ended = Promise.withResolvers<void>();
+      async function* input(): AsyncGenerator<SDKUserMessage> { await ended.promise; }
+      const query = launch({ prompt: input(), options: { cwd, persistSession: false, tools: [],
+        settings: { disableAllHooks: true }, pathToClaudeCodeExecutable: executable() } });
+      const source = new ClaudeConnections(query);
+      let closed = false;
+      const done = (async () => { for await (const _ of query) {} })().catch(() => {}).finally(() => { closed = true; source.dispose(); });
+      return { source, valid: () => !closed, async release() {
+        ended.resolve();
+        const timer = setTimeout(() => query.close(), 3000);
+        try { await done; } finally { clearTimeout(timer); query.close(); }
+      } };
+    },
     async open(config) {
       return new ClaudeSession(config, executable(), await load(), () => readSettings(config.cwd));
     },
@@ -115,6 +131,7 @@ class ClaudeSession implements ProviderSession {
   private active?: ActiveTurn;
   private owner?: ActiveTurn;
   private mainTurnInFlight = false;
+  private receivedRuntimeActivity = false;
   private query?: ClaudeQuery;
   private applied: ChatSettings = {};
   private permissionMode?: string;
@@ -139,7 +156,7 @@ class ClaudeSession implements ProviderSession {
   }
 
   canReleaseIdle(): boolean {
-    return !this.active && !this.mainTurnInFlight && (!this.query || this.runtimeSafety.canRelease());
+    return !this.inventory?.authenticating && !this.active && !this.mainTurnInFlight && (!this.query || !this.receivedRuntimeActivity || this.runtimeSafety.canRelease());
   }
 
   stopBackgroundWork(id: string) { return this.background.stop(id); }
@@ -181,7 +198,7 @@ class ClaudeSession implements ProviderSession {
     };
     this.active = active;
     try {
-      if (!this.query) await this.start(context.signal);
+      if (!this.query) await this.prepare();
       if (context.signal.aborted) return { outcome: "interrupted" };
       if (context.settings) {
         try { await this.configure(context.settings); }
@@ -259,25 +276,15 @@ class ClaudeSession implements ProviderSession {
     return value ? { ...value, model, nativeSessionId } : undefined;
   }
 
-  async readMcp(): Promise<McpServer[] | undefined> {
-    const query = this.query;
-    if (!query) return;
-    if (!query.mcpServerStatus) throw new Error("MCP status is unsupported by this Claude runtime");
-    const rows = await query.mcpServerStatus();
-    return rows.map(row => ({
-      id: row.name, name: row.name, status: row.status,
-      ...(row.status === "failed" && !!query.reconnectMcpServer && { actions: ["reconnect" as const] }),
-    }));
+  private inventory?: ClaudeConnections;
+  private preparing?: Promise<void>;
+  private prepare() {
+    return this.preparing ??= this.start(this.lifetime.signal).finally(() => { this.preparing = undefined; });
   }
-
-  async mcpAction(server: string, action: "reconnect" | "signIn") {
-    const query = this.query;
-    const rows = await query?.mcpServerStatus?.();
-    if (action !== "reconnect" || !query?.reconnectMcpServer ||
-        !rows?.some(row => row.name === server && (row.status === "needs-auth" || row.status === "failed"))) throw new Error("This MCP action is unavailable");
-    await query.reconnectMcpServer(server);
-    this.config.onTelemetryChanged?.("mcp");
-    return {};
+  async connections() {
+    if (!this.query) await this.prepare();
+    if (!this.query) throw new Error("Claude runtime is unavailable");
+    return this.inventory ??= new ClaudeConnections(this.query);
   }
 
   async interrupt(): Promise<void> {
@@ -350,7 +357,6 @@ class ClaudeSession implements ProviderSession {
         },
       });
       this.config.onTelemetryChanged?.("context");
-      this.config.onTelemetryChanged?.("mcp");
       this.pump = this.consume(this.query).finally(() => { void prompts.return?.(); });
     } catch (error) {
       void prompts.return?.();
@@ -362,6 +368,7 @@ class ClaudeSession implements ProviderSession {
     let failure = "Claude Code ended before returning a result";
     try {
       for await (const message of query) {
+        this.receivedRuntimeActivity = true;
         this.runtimeSafety.observe(message);
         this.background.observe(message, toolId => {
           const active = this.active;
@@ -374,6 +381,7 @@ class ClaudeSession implements ProviderSession {
       failure = errorMessage(error);
     } finally {
       const stopped = this.closed;
+      this.inventory?.dispose();
       this.background.close();
       this.lifetime.abort();
       query.close();
@@ -422,6 +430,7 @@ class ClaudeSession implements ProviderSession {
       this.config.onTelemetryChanged?.("metadata");
     }
     if (message.type === "system" && message.subtype === "init") {
+      this.inventory?.changed();
       // Claude emits a main-stream init/result pair for autonomous work too.
       this.mainTurnInFlight = true;
       this.nativeSessionId = message.session_id;

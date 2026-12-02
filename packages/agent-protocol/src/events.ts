@@ -33,7 +33,6 @@ export interface ProviderDetails {
   models: ProviderModel[];
   /** Native configuration, sanitized for display only. */
   permissionSummary?: string;
-  configuredMcp?: { name: string; enabled: boolean }[];
 }
 
 export interface SessionSummary extends ChatSettings {

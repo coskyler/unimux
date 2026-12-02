@@ -1,5 +1,5 @@
 import type {
-  Attachment, SessionTelemetry, ProviderDetails, QuotaWindow, MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
+  Attachment, ConnectionGroup, SessionTelemetry, ProviderDetails, QuotaWindow, MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
 } from "@unimux/agent-protocol";
 import { MessageFrames } from "@unimux/agent-protocol";
 import { rpcError } from "@unimux/agent-protocol/constants";
@@ -12,7 +12,10 @@ interface Results {
   "provider.usage.watch": null;
   "session.telemetry.watch": SessionTelemetry | null;
   "session.background.stop": null;
-  "session.mcp.action": { authorizationUrl?: string };
+  "connections.open": {handle: string};
+  "connections.read": ConnectionGroup[];
+  "connections.close": null;
+  "connections.action": { authorizationUrl?: string };
   "session.configure": SessionSummary;
   "provider.auth": ProviderAuthState;
   "provider.commands": ProviderCommand[];
@@ -82,6 +85,12 @@ export class AgentClient {
   private demand = 0;
   private attempts = 0;
   private reconnect?: ReturnType<typeof setTimeout>;
+  private connectionChanges = new Map<string, Listener>();
+  onConnectionsChanged(handle: string, listener: Listener) {
+    this.connectionChanges.set(handle, listener);
+    return () => { this.connectionChanges.delete(handle); };
+  }
+
   private authListeners = new Set<(id: string, state: ProviderAuthState) => void>();
   onAuth(listener: (id: string, state: ProviderAuthState) => void) {
     this.authListeners.add(listener);
@@ -342,10 +351,10 @@ export class AgentClient {
       void connection.send(JSON.stringify({ jsonrpc: "2.0", id, method, params })).then(() => {
         // Transmission time is not provider/daemon response time. Disk-backed
         // media acquisition can run as long as needed; disconnect still fails it.
-        if (!this.pending.has(id) || method === "attachment.stage" || method === "session.media.resolve") return;
+        if (!this.pending.has(id) || method === "connections.open" || method === "attachment.stage" || method === "session.media.resolve") return;
         timeout = setTimeout(() => {
           this.pending.get(id)?.fail(new AgentConnectionError("The agent daemon did not reply."));
-        }, 15_000);
+        }, method === "connections.read" ? 35_000 : 15_000);
       }, (error: unknown) => {
         this.pending.get(id)?.fail(new AgentConnectionError(errorText(error)));
       });
@@ -411,6 +420,9 @@ export class AgentClient {
       }
     } else if ("method" in packet && packet.method === "session.event" && "params" in packet) {
       this.event(packet.params as SessionEvent);
+    } else if ("method" in packet && packet.method === "connections.changed" && "params" in packet) {
+      const { handle } = packet.params as { handle: string };
+      this.connectionChanges.get(handle)?.();
     } else if ("method" in packet && packet.method === "session.telemetry.changed" && "params" in packet) {
       const { sessionId, state } = packet.params as { sessionId: string; state: SessionTelemetry };
       this.telemetryChanged(sessionId, state);
@@ -457,9 +469,8 @@ export class AgentClient {
       entry.attempt = undefined;
       entry.remote = false;
       if (entry.state) {
-        entry.state = { ...entry.state, revision: -1, runtimeId: undefined,
-          context: { ...entry.state.context, status: entry.state.context.value ? "stale" : "unavailable" },
-          mcp: { ...entry.state.mcp, status: "unavailable" } };
+        entry.state = { ...entry.state, revision: -1,
+          context: { ...entry.state.context, status: entry.state.context.value ? "stale" : "unavailable" } };
       }
       for (const listener of entry.listeners) listener();
     }

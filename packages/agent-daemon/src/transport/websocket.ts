@@ -6,6 +6,7 @@ import {
 import { errorMessage, RpcError } from "../errors.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { SessionManager } from "../sessions/manager.js";
+import { ClientInspections, ConnectionInspections } from "../sessions/connections.js";
 import { MediaAccess } from "./media.js";
 import type { AttachmentUpload } from "../sessions/attachments.js";
 import { tokenMatches } from "./auth.js";
@@ -38,6 +39,7 @@ export async function openWebSocket(options: {
   manager: SessionManager;
 }): Promise<{ url: string; close(): Promise<void> }> {
   const { manager, registry } = options;
+  const inspections = new ConnectionInspections(manager);
   const media = new MediaAccess(manager);
   const server = createServer((request, response) => { void media.serve(request, response); });
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES, perMessageDeflate: false });
@@ -59,6 +61,7 @@ export async function openWebSocket(options: {
     const stopAuth = registry.onAuth((provider, state) => {
       if (authenticated) send(socket, { jsonrpc: "2.0", method: "provider.auth.changed", params: { provider, state } });
     });
+    const connections = new ClientInspections(inspections, handle => send(socket, { jsonrpc: "2.0", method: "connections.changed", params: { handle } }));
     const quotaWatches = new Map<string, () => void>();
     const telemetryWatches = new Map<string, () => void>();
     const subscribed = new Set<string>();
@@ -100,7 +103,10 @@ export async function openWebSocket(options: {
         telemetryWatches.set(sessionId, stop);
         return state;
       }),
-      "session.mcp.action": route(methods["session.mcp.action"], p => manager.mcpAction(p.sessionId,p.runtimeId,p.server,p.action)),
+      "connections.open": route(methods["connections.open"], scope => connections.open(scope)),
+      "connections.read": route(methods["connections.read"], p => connections.get(p.handle).read(p.refresh)),
+      "connections.action": route(methods["connections.action"], p => connections.get(p.handle).act(p.connectionId, p.action)),
+      "connections.close": route(methods["connections.close"], p => { connections.close(p.handle); return null; }),
       "session.configure": route(methods["session.configure"], ({ sessionId, settings }) => manager.configure(sessionId, settings)),
       "provider.auth": route(methods["provider.auth"], ({ provider, ...input }) => registry.auth(provider, input)),
       "provider.commands": route(methods["provider.commands"], (scope) => manager.commands(scope)),
@@ -168,6 +174,7 @@ export async function openWebSocket(options: {
 
     socket.on("error", () => socket.terminate());
     socket.on("close", () => {
+      connections.dispose();
       void abortUpload().catch(() => {});
       clearTimeout(authTimer);
       stopAuth();
@@ -238,6 +245,7 @@ export async function openWebSocket(options: {
       for (const socket of wss.clients) socket.terminate();
       wss.close();
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      await inspections.shutdown();
     },
   };
 }

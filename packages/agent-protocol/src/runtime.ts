@@ -2,12 +2,6 @@ import type { ChatSettings } from "./settings.js";
 
 /** Current session state, not cumulative usage or a replayed conversation item. */
 export type ContextWindow = { used: number; max: number; model?: string; nativeSessionId?: string };
-export type McpServer = {
-  id: string;
-  name: string;
-  status: "connected" | "failed" | "needs-auth" | "pending" | "disabled" | "unknown";
-  actions?: ("reconnect" | "signIn")[];
-};
 export interface Observation<T> {
   status: "unknown" | "loading" | "ready" | "stale" | "unavailable" | "unsupported";
   value?: T;
@@ -16,9 +10,7 @@ export interface Observation<T> {
 }
 export interface SessionTelemetry {
   revision: number;
-  runtimeId?: string;
   context: Observation<ContextWindow>;
-  mcp: Observation<McpServer[]>;
   activeSettings?: ChatSettings;
   /** Native runtime policy only; never a second source of permission authority. */
   permissionSummary?: string;

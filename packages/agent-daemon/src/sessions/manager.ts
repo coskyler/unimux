@@ -10,7 +10,7 @@ import {
 import { errorMessage, RpcError } from "../errors.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import { conversationAttachment, type AttachmentStore } from "./attachments.js";
-import { SteeringRejected, type ProviderSession, type ResolvedAttachment } from "../providers/types.js";
+import { SteeringRejected, type ConnectionLease, type ProviderSession, type ResolvedAttachment } from "../providers/types.js";
 import { Telemetry } from "./telemetry.js";
 import { acquireMarkdownMedia } from "./markdown-media.js";
 import { isDatabaseBusy, type SessionStore, type StoredSession } from "./store.js";
@@ -75,7 +75,7 @@ interface ManagedSession extends StoredSession {
   runtimeLifetime?: AbortController;
   drainWhenIdle?: boolean;
   telemetry?: Telemetry;
-  mcpActions?: number;
+  inspectors?: number;
   backgroundStops?: Set<string>;
   liveSettingsTail?: Promise<void>;
 }
@@ -210,17 +210,32 @@ export class SessionManager {
     this.telemetry(session).metadata(settings, session.runtime?.permissionSummary?.());
   }
 
-  async mcpAction(id: string, runtimeId: string, server: string, action: "reconnect" | "signIn") {
-    const session = this.get(id);
-    const runtime = session.runtime;
-    if (!runtime?.mcpAction || runtime.closed || session.releasing || session.closing ||
-        this.telemetry(session).snapshot.runtimeId !== runtimeId) throw new RpcError(rpcError.unavailable, "MCP connection is unavailable in this session");
-    session.mcpActions = (session.mcpActions ?? 0) + 1;
-    try { return await runtime.mcpAction(server, action); }
-    finally {
-      session.mcpActions--;
-      if (session.runtime === runtime && !session.releasing) this.telemetry(session).invalidate("mcp");
+  async inspect(scope: { sessionId: string } | { provider: string; cwd: string }): Promise<ConnectionLease> {
+    if (!("sessionId" in scope)) return this.inspectDraft(scope.provider, await existingDirectory(scope.cwd));
+    const session = this.get(scope.sessionId);
+    if (session.summary.status === "closed" || session.closing) throw new Error("Conversation is closed");
+    if (!session.nativeId && !session.runtime && !session.opening && !session.active) {
+      const lease = await this.inspectDraft(session.summary.provider, session.summary.cwd);
+      return { ...lease, valid: () => {
+        const current = this.get(scope.sessionId);
+        return lease.valid() && !current.nativeId && !current.runtime && !current.opening &&
+          !current.active && !current.closing && current.summary.status !== "closed";
+      } };
     }
+    session.inspectors = (session.inspectors ?? 0) + 1;
+    const release = async () => { session.inspectors = (session.inspectors ?? 1) - 1; };
+    try {
+      const runtime = await this.acquireRuntime(session, session.active?.settings.model ?? session.summary.model);
+      if (!runtime.connections) throw new Error("This provider cannot inspect connections");
+      const source = await runtime.connections();
+      return { source, release, valid: () => session.runtime === runtime && !runtime.closed && !session.releasing && !session.closing };
+    } catch (error) { await release(); throw error; }
+  }
+
+  private async inspectDraft(id: string, cwd: string) {
+    const provider = this.registry.get(id);
+    if (!provider.inspectDraft) throw new Error("This provider cannot inspect draft connections");
+    return provider.inspectDraft(cwd);
   }
 
   async stopBackgroundWork(id: string, workId: string): Promise<void> {
@@ -637,7 +652,7 @@ export class SessionManager {
     const cutoff = performance.now() - timeoutMs;
     for (const session of this.sessions.values()) {
       const { runtime, idleSince } = session;
-      if (!runtime && !session.active && !session.opening && !session.closing && !session.releasing && !session.runtimeRetirementFailed && !session.telemetry?.watched) {
+      if (!runtime && !session.active && !session.opening && !session.closing && !session.releasing && !session.runtimeRetirementFailed && !session.inspectors && !session.telemetry?.watched) {
         this.sessions.delete(session.summary.id);
         continue;
       }
@@ -650,7 +665,7 @@ export class SessionManager {
   private ownsIdleRuntime(session: ManagedSession, runtime: ProviderSession, idleSince: number): boolean {
     return !this.stopping && session.runtime === runtime && session.idleSince === idleSince &&
       session.summary.status === "idle" && !session.active && !session.closing && !session.opening &&
-      !session.releasing && !session.runtimeRetirementFailed && !session.pending?.size && !session.mcpActions && !session.backgroundStops?.size;
+      !session.releasing && !session.runtimeRetirementFailed && !session.pending?.size && !session.inspectors && !session.backgroundStops?.size;
   }
 
   private async checkIdleRuntime(session: ManagedSession, runtime: ProviderSession, idleSince: number): Promise<void> {
@@ -738,47 +753,53 @@ export class SessionManager {
     return turn.retirement;
   }
 
+  private async acquireRuntime(session: ManagedSession, model?: string): Promise<ProviderSession> {
+    if (session.releasing) await session.releasing;
+    if (session.liveSettingsTail) await session.liveSettingsTail;
+    if (session.runtime?.closed) await this.releaseRuntime(session, session.runtime);
+    if (this.stopping || session.closing) throw new Error("Conversation is closing");
+    if (session.runtime) return session.runtime;
+    if (session.opening) return session.opening;
+    const provider = this.registry.get(session.summary.provider);
+    const lifetime = session.runtimeLifetime = new AbortController();
+    const opening = provider.open({
+      cwd: session.summary.cwd,
+      onUsage: this.registry.usage(provider.id).observer(),
+      onContext: context => {
+        if (session.runtimeLifetime === lifetime && !lifetime.signal.aborted) this.telemetry(session).context({
+          ...context, nativeSessionId: context.nativeSessionId ?? session.nativeId,
+        });
+      },
+      onTelemetryChanged: field => {
+        if (session.runtimeLifetime !== lifetime || lifetime.signal.aborted) return;
+        this.syncTelemetry(session);
+        if (field !== "metadata") this.telemetry(session).invalidate();
+      },
+      onBackgroundWork: work => {
+        if (session.runtimeLifetime === lifetime && !lifetime.signal.aborted) this.recordBackgroundWork(session, work);
+      },
+      model,
+      nativeSessionId: session.nativeId,
+      request: (interaction, signal) => this.request(session, undefined, interaction, signal, lifetime.signal),
+    });
+    session.opening = opening.then(runtime => {
+      session.runtime = runtime;
+      if (!session.active) session.idleSince = performance.now();
+      this.telemetry(session).attach(runtime);
+      this.syncTelemetry(session);
+      return runtime;
+    }, error => {
+      lifetime.abort();
+      this.retireBackgroundWork(session);
+      throw error;
+    }).finally(() => { session.opening = undefined; });
+    return session.opening;
+  }
+
   private async run(session: ManagedSession, turn: ActiveTurn, text: string, mode?: SendMode, attachments?: ResolvedAttachment[]): Promise<void> {
     let result: TurnResult;
     try {
-      if (session.releasing) await session.releasing;
-      if (session.liveSettingsTail) await session.liveSettingsTail;
-      if (session.runtime?.closed) await this.releaseRuntime(session, session.runtime);
-      if (!turn.cancelled && !session.runtime) {
-        const provider = this.registry.get(session.summary.provider);
-        const lifetime = session.runtimeLifetime = new AbortController();
-        session.opening = provider.open({
-          cwd: session.summary.cwd,
-          onUsage: this.registry.usage(provider.id).observer(),
-          onContext: context => {
-            if (session.runtimeLifetime === lifetime && !lifetime.signal.aborted) this.telemetry(session).context({
-              ...context, nativeSessionId: context.nativeSessionId ?? session.nativeId,
-            });
-          },
-          onTelemetryChanged: field => {
-            if (session.runtimeLifetime !== lifetime || lifetime.signal.aborted) return;
-            this.syncTelemetry(session);
-            if (field !== "metadata") this.telemetry(session).invalidate(field);
-          },
-          onBackgroundWork: work => {
-            if (session.runtimeLifetime === lifetime && !lifetime.signal.aborted) this.recordBackgroundWork(session, work);
-          },
-          model: turn.settings.model,
-          nativeSessionId: session.nativeId,
-          request: (interaction, signal) => this.request(session, undefined, interaction, signal, lifetime.signal),
-        });
-        try {
-          session.runtime = await session.opening;
-          this.telemetry(session).attach(session.runtime);
-          this.syncTelemetry(session);
-        } catch (error) {
-          lifetime.abort();
-          this.retireBackgroundWork(session);
-          throw error;
-        } finally {
-          session.opening = undefined;
-        }
-      }
+      if (!turn.cancelled) await this.acquireRuntime(session, turn.settings.model);
       if (turn.cancelled) {
         result = { outcome: "interrupted" };
       } else {
@@ -808,7 +829,7 @@ export class SessionManager {
             Promise.resolve<TurnResult>({ outcome: "failed", error: "This provider does not support that command." })
           : runtime.run(text, context);
         result = await Promise.race([run, turn.forcedResult.promise]);
-        this.telemetry(session).refresh("context", true);
+        this.telemetry(session).refresh(true);
         if (result.errorCode === "authentication_required" && !turn.cancelled) {
           this.registry.expireAuth(session.summary.provider);
           // Reopen with fresh credentials when the provider confirms release is safe.

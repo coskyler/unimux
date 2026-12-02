@@ -30,7 +30,10 @@ export const methods = {
   "provider.details": z.object({ provider: id, cwd: z.string().min(1).max(32768).optional() }).strict(),
   "session.telemetry.watch": session.extend({ enabled: z.boolean() }),
   "session.background.stop": session.extend({ workId: id }),
-  "session.mcp.action": session.extend({ runtimeId: id, server: z.string().min(1), action: z.enum(["reconnect", "signIn"]) }),
+  "connections.open": z.union([session, z.object({ provider: id, cwd }).strict()]),
+  "connections.read": z.object({ handle: id, refresh: z.boolean().optional() }).strict(),
+  "connections.action": z.object({ handle: id, connectionId: id, action: z.enum(["reconnect", "signIn"]) }).strict(),
+  "connections.close": z.object({ handle: id }).strict(),
   "session.configure": session.extend({ settings }),
   "provider.auth": z.union([
     z.object({ provider: id, action: z.enum(["status", "start", "cancel"]) }).strict(),

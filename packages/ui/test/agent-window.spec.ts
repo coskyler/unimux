@@ -88,7 +88,7 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
   let connections = 0;
   let activeConnection = "";
   let telemetryWatched = false;
-  let telemetry: SessionTelemetry = options.telemetry ?? { revision: 0, runtimeId: "fixture-runtime", context: { status: "unknown" }, mcp: { status: "unknown" } };
+  let telemetry: SessionTelemetry = options.telemetry ?? { revision: 0, context: { status: "unknown" } };
   let session: SessionSummary | undefined;
   let sequence = 0;
   let timeline: SessionEvent[] = [];
@@ -209,7 +209,13 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
         telemetryWatched = !!params.enabled;
         return respond(params.enabled ? telemetry : null);
       case "session.background.stop": return respond(null);
-      case "session.mcp.action": return respond({authorizationUrl:"https://example.test/sign-in"});
+      case "connections.open": return respond({handle: "test-inspector"});
+      case "connections.close": return respond(null);
+      case "connections.read": return respond([
+        {kind: "app", discovery: "ready", rows: [{id:"app",name:"Notion",source:"Codex Apps",status:"available"}]},
+        {kind: "mcp", discovery: "ready", rows: [{id:"direct",name:"Notion",source:"Direct MCP",status:"needs-auth",actions:["signIn"]}]}
+      ]);
+      case "connections.action": return respond({authorizationUrl:"https://example.test/sign-in"});
       case "provider.auth":
         if (params.action === "start") auth = { status: "signing_in" };
         if (params.action === "cancel") auth = { status: "signed_out" };
@@ -2369,17 +2375,17 @@ test("asynchronous question drafts and answer attachments survive reload, rich p
   expect(daemon.calls.find(c=>c.method==="session.respond")?.params.response).toMatchObject({answers:{choice:["simple"],detail:["Keep it compact"]},attachments:[{name:"diagram.png"}]});
 });
 
-for (const provider of ["Claude", "Codex"]) test(`${provider} telemetry controls stay visible through setup, refresh, failure, empty results and reconnect`, async ({ page }) => {
+for (const provider of ["Claude", "Codex"]) test(`${provider} Connections loads on demand during setup and chat, and context survives reconnect`, async ({ page }) => {
   const daemon = await agentDaemon(page, { parity: true });
   await page.goto("/");
   await selectProvider(page, provider);
   const meter = page.getByRole("progressbar", { name: "Context window utilization" });
-  const mcp = page.getByRole("button", { name: /^MCP servers/ });
-  const popup = page.getByRole("dialog", { name: "MCP servers" });
+  const mcp = page.getByRole("button", { name: /^Connections$/ });
+  const popup = page.getByRole("dialog", { name: "Connections" });
   await expect(meter).toBeVisible();
   await expect(meter).toHaveAttribute("aria-valuetext", "Not yet reported");
   await mcp.click();
-  await expect(popup).toContainText("Available after the first message.");
+  await expect(popup).toContainText("Direct MCP · Sign-in required");
   expect(daemon.calls.some(call => call.method === "session.create")).toBe(false);
   await page.keyboard.press("Escape");
   await expect(popup).toHaveCount(0);
@@ -2388,24 +2394,13 @@ for (const provider of ["Claude", "Codex"]) test(`${provider} telemetry controls
   await sendButton(page).click();
   await expect.poll(() => daemon.calls.filter(call => call.method === "session.telemetry.watch" && call.params.enabled).length).toBe(1);
   const context = { used: 43000, max: 100000, model: provider === "Claude" ? "sonnet" : "codex-test" };
-  const servers = [{ id: "docs", name: "Documentation", status: "needs-auth" as const, actions: ["signIn" as const] }];
-  await daemon.telemetry({ context: { status: "ready", value: context }, mcp: { status: "ready", value: servers } });
+  await daemon.telemetry({ context: { status: "ready", value: context } });
   await expect(meter).toHaveAttribute("value", "43");
   await mcp.click();
-  await expect(popup).toContainText("Sign-in required");
-  const action = popup.getByRole("button", { name: "Sign in" });
-  await expect(action).toBeEnabled();
-  await daemon.telemetry({ mcp: { status: "stale", value: servers } });
-  await expect(popup).toBeVisible();
-  await expect(popup).toContainText("Documentation");
-  await expect(action).toBeDisabled();
-  await daemon.telemetry({ context: { status: "stale", value: context }, mcp: { status: "stale", value: servers, error: "MCP read failed" } });
-  await expect(popup).toContainText("MCP read failed");
-  await expect(meter).toHaveAttribute("value", "43");
-  await expect(mcp).toBeVisible();
-  await daemon.telemetry({ mcp: { status: "ready", value: [] } });
-  await expect(popup).toContainText("No MCP servers reported.");
-  await expect(popup).not.toContainText("Documentation");
+  await expect(popup).toContainText("Codex Apps · Available");
+  await expect(popup).toContainText("Direct MCP · Sign-in required");
+  await expect(popup.getByRole("button", {name: "Sign in"})).toBeEnabled();
+  expect(daemon.calls.filter(call => call.method === "connections.read")).toHaveLength(2);
   await daemon.disconnect();
   await expect(popup).toBeVisible();
   await expect(meter).toBeVisible();
@@ -2418,9 +2413,7 @@ for (const provider of ["Claude", "Codex"]) test(`${provider} telemetry controls
 });
 
 test("provider options, context meter, model quotas, MCP and rate-limit recovery render from shared capability state",async({page})=>{
-  const daemon=await agentDaemon(page,{parity:true,advanced:true,telemetry:{revision:1,runtimeId:"fixture-runtime",context:{status:"ready",value:{used:43200,max:100000}},
-    mcp:{status:"ready",value:[{id:"docs",name:"Documentation",status:"connected"},{id:"calendar",name:"Calendar",status:"needs-auth",actions:["signIn"]},
-      {id:"files",name:"Files",status:"failed",actions:["reconnect"]}]}}});
+  const daemon=await agentDaemon(page,{parity:true,advanced:true,telemetry:{revision:1,context:{status:"ready",value:{used:43200,max:100000}}}});
   await page.goto("/");
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) {
     await page.getByRole("button",{name:/^Model:/}).click();
@@ -2453,9 +2446,9 @@ test("provider options, context meter, model quotas, MCP and rate-limit recovery
   await expect(page.getByRole("progressbar",{name:"Claude Code Opus Weekly usage"})).toBeVisible();
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/quotas.png`});
   await page.keyboard.press("Escape");
-  const mcp=page.getByRole("button",{name:/MCP servers/});
+  const mcp=page.getByRole("button",{name:/Connections/});
   await mcp.click();
-  const popup=page.getByRole("dialog",{name:"MCP servers"});
+  const popup=page.getByRole("dialog",{name:"Connections"});
   await expect(popup).toContainText("Sign-in required");
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/mcp.png`});
   await popup.getByRole("button",{name:"Sign in"}).click();

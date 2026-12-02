@@ -64,9 +64,11 @@ lines.on("line", (line) => {
   }
   if (method === "config/read") reply(id, { config: process.argv.includes("--configured") ? { model: "fixture", model_reasoning_effort: "high", service_tier: "priority" } : {} });
   if (method === "thread/settings/update") reply(id, {});
+  if (method === "app/installed") reply(id, { apps: [{ id: "notion-app", runtimeName: "Notion", enabled: true, callable: true }] });
+  if (method === "app/read") reply(id, { apps: [{ id: "notion-app", name: "Notion" }] });
   if (method === "mcpServerStatus/list") reply(id, { data: process.argv.includes("--runtime-status") ? [
     {name:"docs", runtimeStatus:"connected"},
-    {name:"calendar", environmentId:"local", runtimeStatus:"authenticationRequired", authStatus:"notLoggedIn"},
+    {name:"Notion", environmentId:"local", runtimeStatus:"authenticationRequired", authStatus:"notLoggedIn"},
     {name:"notes", runtimeStatus:"starting"},
     {name:"disabled", runtimeStatus:"disabled", authStatus:"notLoggedIn"},
   ] : [], nextCursor:null });

@@ -354,17 +354,20 @@ test("native configured defaults, runtime context, MCP identity and structured r
   const failure = await client.event(e=>e.type==="session.status" && e.outcome==="failed");
   assert.equal(failure.type === "session.status" && failure.errorCode,"rate_limit");
   await client.rpc("session.telemetry.watch", { sessionId, enabled: true });
-  await t.waitFor(() => assert.equal(client.telemetry.get(sessionId)?.mcp.status, "ready"));
+  const { handle } = await client.rpc<{handle: string}>("connections.open", { sessionId });
+  const groups = await client.rpc<import("@unimux/agent-protocol").ConnectionGroup[]>("connections.read", {handle});
+  const servers = groups.find(g => g.kind === "mcp")!.rows;
+  assert.equal(groups.find(g => g.kind === "app")?.rows.find(s => s.name === "Notion")?.status, "available");
   const state = client.telemetry.get(sessionId)!;
   assert.equal(state.context.value?.used, 6500);
   assert.equal(state.context.value?.max, 100000);
-  const calendar = state.mcp.value?.find(s => s.name === "calendar");
-  assert.equal(calendar?.status, "needs-auth");
-  assert.deepEqual(calendar?.actions, ["signIn"]);
-  assert.equal(state.mcp.value?.find(s => s.name === "notes")?.status, "pending");
-  assert.equal(state.mcp.value?.find(s => s.name === "disabled")?.actions, undefined);
-  await assert.rejects(client.rpc("session.mcp.action", { sessionId, runtimeId: state.runtimeId, server: "unknown", action: "signIn" }));
-  const action = await client.rpc("session.mcp.action", { sessionId, runtimeId: state.runtimeId, server: calendar!.id, action: "signIn" });
+  const notion = servers.find(s => s.name === "Notion");
+  assert.equal(notion?.status, "needs-auth");
+  assert.deepEqual(notion?.actions, ["signIn"]);
+  assert.equal(servers.find(s => s.name === "notes")?.status, "pending");
+  assert.equal(servers.find(s => s.name === "disabled")?.actions, undefined);
+  await assert.rejects(client.rpc("connections.action", { handle, connectionId: "unknown", action: "signIn" }));
+  const action = await client.rpc("connections.action", { handle, connectionId: notion!.id, action: "signIn" });
   assert.deepEqual(action,{authorizationUrl:"https://example.test/sign-in"});
 });
 
