@@ -222,7 +222,7 @@ test("attachment preflight does not retain a stale managed session across idle e
   const { id } = await manager.create({ provider: provider.id, cwd: dataDir });
   const path = join(dataDir, "image.png");
   await writeFile(path, png);
-  const file = await attachments.stage(path);
+  const file = await attachments.draft(await attachments.stage(path));
   const preflight = manager.send(id, "image", "first attachment", undefined, [file]);
   const rejected = assert.rejects(preflight, /must be idle/);
   await entered.promise;
@@ -404,6 +404,36 @@ test("Codex MCP consent fields and persistence metadata express one explicit aut
 });
 
 
+for (const asynchronous of [false, true]) test(`Codex ${asynchronous ? "asynchronous" : "synchronous"} forms preserve all 40 questions and answers`, async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-many-questions-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: "ask", text: asynchronous ? "async questions 40" : "questions 40" });
+  const opened = await client.event(e => e.type === "request.opened");
+  assert.ok(opened.type === "request.opened" && opened.request.kind === "question");
+  assert.equal(opened.request.questions.length, 40);
+  assert.equal(opened.request.questions[39]?.prompt, "Question 40?");
+  if (asynchronous) await client.event(e => e.type === "session.status" && e.turnId === turnId && e.outcome === "completed");
+  const answers = Object.fromEntries(opened.request.questions.map(q => [q.id, [asynchronous ? "0" : "Yes"]]));
+  await client.rpc("session.respond", { sessionId, requestId: opened.request.id, response: { answers } });
+  await client.event(e => e.type === "request.closed" && e.requestId === opened.request.id);
+  await client.event(e => e.type === "session.status" && e.outcome === "completed" && (asynchronous ? e.turnId !== turnId : e.turnId === turnId));
+  const snapshot = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.equal(snapshot.pendingRequests.length, 0);
+  const history = snapshot.timeline.find(e => e.type === "request.opened" && e.request.id === opened.request.id);
+  assert.ok(history?.type === "request.opened");
+  assert.deepEqual(history.resolution?.response, { answers });
+  if (asynchronous) {
+    assert.ok(snapshot.timeline.some(e => e.type === "message.user" && e.text.includes("Question 40?\nYes")));
+  } else {
+    const expected = Object.fromEntries(Object.entries(answers).map(([id, values]) => [id, { answers: values }]));
+    assert.ok(snapshot.timeline.some(e => e.type === "message.assistant" && e.text === JSON.stringify(expected)));
+  }
+});
+
 test("native asynchronous questions reclassify provisional text, survive restart, and admit one explicit answer", async t => {
   const dataDir = await mkdtemp(join(tmpdir(),"unimux-async-question-"));
   const start = ()=>startDaemon({dataDir,port:0},[codexProvider(process.execPath,[fixture])]);
@@ -435,6 +465,71 @@ test("native asynchronous questions reclassify provisional text, survive restart
   assert.ok(after.timeline.some(e=>e.type === "request.opened" && e.resolution?.status === "answered"));
 });
 
+test("async Codex answers steer the still-active turn rather than starting a second turn", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-async-steer-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: "ask", text: "async question hold" });
+  const opened = await client.event(e => e.type === "request.opened");
+  assert.equal(opened.type, "request.opened");
+  await client.rpc("session.respond", { sessionId, requestId: opened.request.id, response: { answers: { "0": ["0"] } } });
+  await client.event(e => e.type === "session.status" && e.turnId === turnId && e.outcome === "completed");
+  const after = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  const answers = after.timeline.filter(e => e.type === "message.user" && e.text.includes("Which color?\nBlue"));
+  assert.equal(answers.length, 1);
+  assert.ok(answers[0]?.type === "message.user" && answers[0].turnId === turnId && answers[0].steering?.status === "applied");
+  assert.equal(after.queued?.length, 0);
+  assert.equal(after.pendingRequests.length, 0);
+  assert.ok(after.timeline.some(e => e.type === "request.opened" && e.resolution?.status === "answered"));
+});
+
+test("async answers queue when the active provider cannot steer, then drain normally", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-async-queue-"));
+  const store = new SessionStore(join(dataDir, "sessions.sqlite"));
+  const opened = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const prompts: string[] = [];
+  const provider: Provider = {
+    id: "fixture", name: "Fixture",
+    async probe() { return { available: true }; },
+    async open() { return {
+      closed: false,
+      async run(text, context) {
+        prompts.push(text);
+        if (text === "ask") {
+          context.update({ type: "question.asked", itemId: "question", questions: [{ id: "color", prompt: "Which color?" }] });
+          opened.resolve();
+          await finish.promise;
+        }
+        return { outcome: "completed" };
+      },
+      async interrupt() { finish.resolve(); }, async close() { finish.resolve(); },
+    }; },
+  };
+  const manager = new SessionManager(new ProviderRegistry([provider]), store);
+  t.after(async () => { finish.resolve(); await manager.shutdown(); store.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const { id } = await manager.create({ provider: provider.id, cwd: dataDir });
+  await manager.send(id, "ask", "ask");
+  await opened.promise;
+  const request = manager.snapshot(id).pendingRequests[0]!;
+  await manager.respond(id, request.id, { answers: { color: ["Blue"] } });
+  const pending = manager.snapshot(id);
+  assert.equal(pending.queued?.length, 1);
+  assert.equal(pending.pendingRequests.length, 0);
+  assert.deepEqual(prompts, ["ask"]);
+  const completed = Promise.withResolvers<void>();
+  const queuedTurn = pending.queued![0]!.turnId;
+  const unlisten = manager.listen(e => { if (e.type === "session.status" && e.turnId === queuedTurn && e.outcome === "completed") completed.resolve(); });
+  finish.resolve();
+  await completed.promise;
+  unlisten();
+  assert.deepEqual(prompts, ["ask", "Answers to your questions:\n\nWhich color?\nBlue"]);
+  assert.equal(manager.snapshot(id).queued?.length, 0);
+});
+
 test("native image and file change output are durable and image reads require a conversation reference",async t=>{
   const dataDir = await mkdtemp(join(tmpdir(),"unimux-output-"));
   const start=()=>startDaemon({dataDir,port:0},[codexProvider(process.execPath,[fixture])]);
@@ -449,11 +544,95 @@ test("native image and file change output are durable and image reads require a 
   daemon=await start();
   client=await connect(daemon.discovery);
   const snapshot=await client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
-  const image=snapshot.timeline.find(e=>e.type === "tool.updated" && e.category === "image");
+  const image=snapshot.timeline.find(e=>e.type === "tool.updated" && e.category === "media");
   assert.ok(image?.type === "tool.updated" && image.attachments?.length);
   const file=image.attachments[0]!;
-  assert.deepEqual(Buffer.from((await client.rpc<{data:string}>("attachment.read",{sessionId,attachmentId:file.id,offset:0})).data,"base64"),png);
+  const {url}=await client.rpc<{url:string}>("attachment.url",{sessionId,file});
+  assert.deepEqual(Buffer.from(await (await fetch(url)).arrayBuffer()),png);
   const {id:other}=await client.rpc<SessionSummary>("session.create",{provider:"codex",cwd:dataDir});
-  await assert.rejects(client.rpc("attachment.read",{sessionId:other,attachmentId:file.id,offset:0}),/not in this conversation/);
+  await assert.rejects(client.rpc("attachment.url",{sessionId:other,file}),/unavailable/);
   assert.ok(snapshot.timeline.some(e=>e.type === "tool.updated" && e.fileChanges?.[0]?.diff === "-old\n+new"));
+});
+
+test("queue withdrawal is idempotent across restart and promotion admits exactly once to the foreground", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-queue-action-"));
+  const start = () => startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
+  let daemon = await start();
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  let client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const first = await client.rpc<{turnId:string}>("session.send", {sessionId, clientMessageId:"first",text:"hold for steer"});
+  await client.event(e => e.type === "message.delta" && e.turnId === first.turnId);
+  for (const name of ["withdraw","promote"]) await client.rpc("session.send", {sessionId, clientMessageId:name,text:name,delivery:"queue"});
+  const withdrawal = {sessionId,clientMessageId:"withdraw",withdrawalId:"draft-owner"};
+  await client.rpc("session.queue.withdraw", withdrawal);
+  await client.rpc("session.queue.withdraw", withdrawal);
+  await assert.rejects(client.rpc("session.queue.withdraw", {...withdrawal,withdrawalId:"another-window"}), /no longer queued/);
+  await assert.rejects(client.rpc("session.queue.steer",{sessionId,clientMessageId:"promote",expectedTurnId:"old-turn"}), /cannot be steered/);
+  const promoted = await client.rpc<{turnId:string}>("session.queue.steer",{sessionId,clientMessageId:"promote",expectedTurnId:first.turnId});
+  assert.equal(promoted.turnId, first.turnId);
+  await client.event(e=>e.type==="session.status" && e.outcome==="completed" && e.turnId===first.turnId);
+  const snapshot = await client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
+  assert.deepEqual(snapshot.queued,[]);
+  assert.deepEqual(snapshot.timeline.filter(e=>e.type==="message.user").map(e=>e.text),["hold for steer","promote"]);
+  await assert.rejects(client.rpc("session.queue.steer",{sessionId,clientMessageId:"promote",expectedTurnId:first.turnId}), /not available/);
+  await daemon.close();
+  daemon = await start();
+  client = await connect(daemon.discovery);
+  await client.rpc("session.queue.withdraw",withdrawal);
+  assert.deepEqual((await client.rpc<SessionSnapshot>("session.subscribe",{sessionId})).queued,[]);
+});
+
+test("bounded attachment uploads cannot overwrite a concurrent upload, accept supported bytes, and abort cleanly", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-upload-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const bytes = Buffer.concat([png, Buffer.alloc(128*1024)]);
+  const part = {uploadId:"one",name:"clipboard.png",mimeType:"image/png",size:bytes.length,offset:0,data:bytes.subarray(0,128*1024).toString("base64")};
+  assert.equal(await client.rpc("attachment.upload",part),null);
+  await assert.rejects(client.rpc("attachment.upload",{...part,uploadId:"two"}),/Another attachment/);
+  await assert.rejects(client.rpc("attachment.upload",{...part,offset:1}),/out of sequence/);
+  const attachment = await client.rpc<Attachment>("attachment.upload",{...part,offset:128*1024,data:bytes.subarray(128*1024).toString("base64")});
+  assert.equal(attachment.size,bytes.length);
+  assert.equal(attachment.name,"clipboard.png");
+  await client.rpc("attachment.upload",part);
+  await client.rpc("attachment.upload.abort",{uploadId:"one"});
+  await assert.rejects(client.rpc("attachment.upload",{...part,offset:128*1024,data:bytes.subarray(128*1024).toString("base64")}),/out of sequence/);
+  await assert.rejects(client.rpc("attachment.upload",{...part,uploadId:"invalid",size:4,data:Buffer.from("text").toString("base64")}),/Unsupported attachment/);
+});
+
+test("cancelling an asynchronous question during attachment preflight cannot send a stale answer", async t => {
+  const dataDir=await mkdtemp(join(tmpdir(),"unimux-async-attachment-race-"));
+  const entered=Promise.withResolvers<void>(), release=Promise.withResolvers<void>();
+  class DeferredAttachments extends AttachmentStore {
+    override async resolve(files:readonly Attachment[]) {
+      entered.resolve(); await release.promise; return super.resolve(files);
+    }
+  }
+  const attachments=new DeferredAttachments(join(dataDir,"attachments"));
+  const attachment=await attachments.draft(await attachments.media({data:png.toString("base64"),mimeType:"image/png"},"answer.png"));
+  const provider:Provider={
+    id:"fixture",name:"Fixture",capabilities:{steer:true,attachmentMimeTypes:["image/png"]},
+    probe:async()=>({available:true}),open:async()=>({
+      closed:false,interrupt:async()=>{},close:async()=>{},
+      run:async(_text,turn)=>{turn.update({type:"question.asked",itemId:"question",questions:[{id:"answer",prompt:"Which?"}]});return {outcome:"completed"};}
+    })
+  };
+  const store = new SessionStore(join(dataDir,"sessions.sqlite"));
+  const manager = new SessionManager(new ProviderRegistry([provider]),store,{},attachments);
+  t.after(async()=>{release.resolve();await manager.shutdown();store.close();await rm(dataDir,{recursive:true,force:true});});
+  const {id}=await manager.create({provider:"fixture",cwd:dataDir});
+  const finished=Promise.withResolvers<void>();
+  const stop=manager.listen(event=>{ if(event.type==="session.status" && event.outcome==="completed") finished.resolve(); });
+  await manager.send(id,"ask","ask");
+  await finished.promise; stop();
+  const request=manager.snapshot(id).pendingRequests[0]!;
+  const answer=manager.respond(id,request.id,{answers:{answer:["yes"]},attachments:[attachment]});
+  await entered.promise;
+  await manager.respond(id,request.id,{cancel:true});
+  release.resolve();
+  await assert.rejects(answer,/no longer pending/);
+  assert.equal(manager.snapshot(id).timeline.filter(item=>item.type==="message.user").length,1);
 });

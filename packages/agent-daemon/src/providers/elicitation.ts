@@ -37,13 +37,13 @@ function choices(schema: Record<string, unknown>): Pick<FormField, "options" | "
     labels = rows.map(row => string(row.title) ?? row.const as string);
   }
   if (!options) return {};
-  if (!options.length || options.some(option => option.length > 4096) || new Set(options).size !== options.length) return;
+  if (!options.length || new Set(options).size !== options.length) return;
   return { options, ...(labels && { optionLabels: Object.fromEntries(options.map((value, index) => [value, labels[index]!])) }) };
 }
 
 function fieldFrom(id: string, raw: unknown, required: boolean): FormField | undefined {
   const schema = object(raw);
-  if (!schema || !id || id.length > 128 || ["__proto__", "constructor", "prototype"].includes(id)) return;
+  if (!schema || !id || ["__proto__", "constructor", "prototype"].includes(id)) return;
   const type = schema.type === "array" ? "strings" : schema.type;
   if (type !== "string" && type !== "integer" && type !== "number" && type !== "boolean" && type !== "strings") return;
   const field: FormField = { id, type, label: string(schema.title) ?? id, description: string(schema.description), required };
@@ -99,7 +99,7 @@ export function mcpInteraction(params: Record<string, unknown> | undefined): Int
       (schema.type !== "object" && (standard || schema.type !== undefined)) ||
       (schema.additionalProperties !== undefined && typeof schema.additionalProperties !== "boolean")) return;
   const properties = object(schema.properties ?? (standard ? undefined : {}));
-  if (!properties || Object.keys(properties).length > 32 || (schema.required !== undefined && !Array.isArray(schema.required))) return;
+  if (!properties || (schema.required !== undefined && !Array.isArray(schema.required))) return;
   const required = Array.isArray(schema.required) ? schema.required : [];
   if (required.some(id => typeof id !== "string" || !Object.hasOwn(properties, id))) return;
   const fields: FormField[] = [];

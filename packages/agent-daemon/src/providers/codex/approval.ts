@@ -1,6 +1,5 @@
 import type { ApprovalChoice, ApprovalFileChange, ApprovalRequest } from "@unimux/agent-protocol";
 
-export const MAX_APPROVAL_DETAIL_BYTES = 56 * 1024;
 export type ApprovalItem =
   | { kind: "fileChange"; changes: ApprovalFileChange[] }
   | { kind: "commandExecution"; command?: string; cwd?: string };
@@ -38,12 +37,10 @@ export function codexApprovalItem(item: Record<string, unknown>): ApprovalItem |
       changes.push({ path: change.path, operation, diff: change.diff,
         ...(typeof kind?.move_path === "string" && { movePath: kind.move_path }) });
     }
-    if (Buffer.byteLength(JSON.stringify(changes)) <= MAX_APPROVAL_DETAIL_BYTES) return { kind: "fileChange", changes };
+    return { kind: "fileChange", changes };
   } else if (item.type === "commandExecution") {
     const command = nonempty(item.command), cwd = nonempty(item.cwd);
-    if (Buffer.byteLength(command ?? "") + Buffer.byteLength(cwd ?? "") <= MAX_APPROVAL_DETAIL_BYTES) {
-      return { kind: "commandExecution", command, cwd };
-    }
+    return { kind: "commandExecution", command, cwd };
   }
 }
 

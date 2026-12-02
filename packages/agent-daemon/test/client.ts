@@ -1,21 +1,27 @@
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
-import type { QuotaWindow, SessionEvent } from "@unimux/agent-protocol";
+import { messageFrames, MessageFrames } from "@unimux/agent-protocol";
+import type { QuotaWindow, SessionEvent, SessionTelemetry } from "@unimux/agent-protocol";
 import type { Discovery } from "../src/transport/auth.js";
 
 export async function connect(discovery: Discovery) {
   const socket = new WebSocket(discovery.url);
   await once(socket, "open");
   const events: SessionEvent[] = [];
+  const telemetry = new Map<string, SessionTelemetry>();
   const quotas = new Map<string, QuotaWindow[]>();
   const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   let id = 0;
 
+  const frames = new MessageFrames();
   socket.on("message", (data) => {
-    const value = JSON.parse(data.toString());
+    const value = frames.accept(data.toString()) as any;
+    if (value === undefined) return;
     if (value.method === "session.event") {
       events.push(value.params as SessionEvent);
+    } else if (value.method === "session.telemetry.changed") {
+      telemetry.set(value.params.sessionId, value.params.state);
     } else if (value.method === "provider.usage.changed") {
       quotas.set(value.params.provider, value.params.windows);
     } else {
@@ -41,7 +47,7 @@ export async function connect(discovery: Discovery) {
         resolve: (value) => { clearTimeout(timer); resolve(value as T); },
         reject: (error) => { clearTimeout(timer); reject(error); },
       });
-      socket.send(JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params }));
+      for (const frame of messageFrames(JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params }))) socket.send(frame);
     });
   }
 
@@ -58,5 +64,5 @@ export async function connect(discovery: Discovery) {
   }
 
   await rpc("hello", { token: discovery.token, version: discovery.version });
-  return { socket, rpc, events, event, quotas, close: () => socket.terminate() };
+  return { socket, rpc, events, event, quotas, telemetry, close: () => socket.terminate() };
 }

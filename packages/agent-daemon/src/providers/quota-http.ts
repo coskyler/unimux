@@ -27,9 +27,9 @@ export async function quotaJson(url: string, headers: Record<string, string>) {
   return fields(await response.json());
 }
 
-export function quotaWindow(label: QuotaWindow["label"], used: unknown, reset: unknown): QuotaWindow[] {
+export function quotaWindow(label: QuotaWindow["label"], used: unknown, reset: unknown, bucket?: QuotaWindow["bucket"]): QuotaWindow[] {
   if (typeof used !== "number" || !Number.isFinite(used) || used < 0) return [];
   const date = typeof reset === "number" ? new Date(reset * 1000) : typeof reset === "string" ? new Date(reset) : undefined;
-  return [{ label, used: Math.min(100, used),
+  return [{ label, ...(bucket && { bucket }), used: Math.min(100, used),
     ...(date && Number.isFinite(date.getTime()) && { resetsAt: date.toISOString() }) }];
 }

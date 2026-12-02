@@ -4,10 +4,10 @@ import type { InteractionResolution, SessionEvent } from "./events.js";
 /** One durable record per conversation item. The anchor never changes;
  * revision orders updates independently of history pagination. */
 export type ConversationItem = (
-  | Extract<SessionEvent, { type: "message.user" | "tool.updated" | "activity.updated" | "session.status" | "turn.outputTruncated" }>
+  | Extract<SessionEvent, { type: "message.user" | "tool.updated" | "activity.updated" | "session.status" | "turn.outputTruncated" | "background.updated" }>
   | (Extract<SessionEvent, { type: "message.assistant" }> & { streaming?: true })
   | (Extract<SessionEvent, { type: "request.opened" }> & { resolution?: InteractionResolution })
-) & { id: string; revision: number };
+) & { id: string; revision: number; deferred?: true };
 
 /** Extract provider activity facts without the item or transport envelope. */
 export function conversationActivity(item: ConversationItem | undefined): ActivityUpdate | undefined {
@@ -20,10 +20,12 @@ function requestItemId(id: string) { return id.startsWith("async:") ? "assistant
 
 export function conversationItemId(event: SessionEvent): string | undefined {
   switch (event.type) {
+    case "conversation.item": return event.item.id;
     case "message.user": case "message.delivery": return `user:${event.clientMessageId ?? event.turnId}`;
     case "message.delta": case "message.assistant": return `assistant:${event.turnId}:${event.itemId}`;
     case "tool.updated": case "activity.updated": case "activity.delta": return `activity:${event.turnId}:${event.itemId}`;
     case "session.status": return event.outcome && event.turnId ? `outcome:${event.turnId}` : undefined;
+    case "background.updated": return `background:${event.work.id}`;
     case "turn.outputTruncated": return `truncated:${event.turnId}`;
     case "request.opened": return requestItemId(event.request.id);
     case "request.closed": return requestItemId(event.requestId);
@@ -36,6 +38,9 @@ export function applyConversationEvent(previous: ConversationItem | undefined, e
   const revision = event.sequence;
   const stamp = { id, revision, sequence: previous?.sequence ?? event.sequence, at: previous?.at ?? event.at };
   switch (event.type) {
+    case "conversation.item": return event.item;
+    case "background.updated":
+      return { ...event, turnId: previous?.type === "background.updated" ? previous.turnId ?? event.turnId : event.turnId, ...stamp };
     case "message.user": case "turn.outputTruncated": case "session.status":
       return { ...event, ...stamp };
     case "request.opened":

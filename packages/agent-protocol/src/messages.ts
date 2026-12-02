@@ -1,28 +1,25 @@
 import { z } from "zod";
-import { MAX_PROMPT_CHARS, MAX_ATTACHMENT_COUNT, MAX_ATTACHMENT_BYTES } from "./constants.js";
 
-const id = z.string().min(1).max(128);
-const settings = z.object({
-  model: id.optional(), effort: id.optional(), speed: id.optional(),
-  permissions: id.optional(), agentMode: id.optional(),
-}).strict();
+const id = z.string().min(1);
+export const optionSelectionsSchema = z.record(id, z.union([id, z.boolean()]));
+const settings = z.object({ model: id.optional(), options: optionSelectionsSchema.optional() }).strict();
 const session = z.object({ sessionId: id }).strict();
 const cwd = z.string().min(1).max(32768);
 const empty = z.object({}).strict().default({});
-export const attachmentSchema = z.object({ id, name: z.string().min(1).max(255), mimeType: z.string().max(100), size: z.number().int().positive().max(MAX_ATTACHMENT_BYTES) }).strict();
-const attachments = z.array(attachmentSchema).max(MAX_ATTACHMENT_COUNT).optional();
+export const attachmentSchema = z.object({ id, name: z.string().min(1), mimeType: z.string().max(100), size: z.number().int().positive(), draftKey: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
+const attachments = z.array(attachmentSchema).optional();
 const delivery = z.enum(["queue", "steer"]).optional();
 const response = z.union([
   z.object({ choice: id }).strict(),
-  z.object({ answers: z.record(id, z.array(z.string().max(4096)).max(32)) }).strict(),
-  z.object({ form: z.record(id, z.union([z.string().max(4096), z.number().finite(), z.boolean(), z.array(z.string().max(4096)).max(32)])), scope: z.enum(["session", "always"]).optional() }).strict(),
+  z.object({ answers: z.record(id, z.array(z.string())), attachments }).strict(),
+  z.object({ form: z.record(id, z.union([z.string(), z.number().finite(), z.boolean(), z.array(z.string())])), scope: z.enum(["session", "always"]).optional() }).strict(),
   z.object({ cancel: z.literal(true) }).strict(),
 ]);
 
 export const requestEnvelope = z.object({
   jsonrpc: z.literal("2.0"),
   id: z.union([z.string().max(128), z.number().int()]),
-  method: z.string().min(1).max(128),
+  method: z.string().min(1),
   params: z.unknown().optional(),
 }).strict();
 
@@ -30,7 +27,10 @@ export const methods = {
   hello: z.object({ version: z.number().int(), token: z.string().max(128) }).strict(),
   "providers.list": empty,
   "provider.usage.watch": z.object({ provider: id, enabled: z.boolean() }).strict(),
-  "provider.details": z.object({ provider: id }).strict(),
+  "provider.details": z.object({ provider: id, cwd: z.string().min(1).max(32768).optional() }).strict(),
+  "session.telemetry.watch": session.extend({ enabled: z.boolean() }),
+  "session.background.stop": session.extend({ workId: id }),
+  "session.mcp.action": session.extend({ runtimeId: id, server: z.string().min(1), action: z.enum(["reconnect", "signIn"]) }),
   "session.configure": session.extend({ settings }),
   "provider.auth": z.union([
     z.object({ provider: id, action: z.enum(["status", "start", "cancel"]) }).strict(),
@@ -51,17 +51,27 @@ export const methods = {
     before: z.number().int().positive().optional(),
     limit: z.number().int().min(1).max(200).default(100),
   }),
-  "attachment.read": session.extend({attachmentId: id,offset:z.number().int().min(0).max(MAX_ATTACHMENT_BYTES)}),
+  "session.media.resolve": session.extend({ itemId: id }),
+  "session.item.read": session.extend({ itemId: id, revision: z.number().int().nonnegative(), offset: z.number().int().nonnegative() }),
+  "attachment.url": z.object({ sessionId: id.optional(), file: attachmentSchema }).strict(),
   "attachment.stage": z.object({ path: cwd }).strict(),
+  "attachment.upload.abort": z.object({ uploadId: id }).strict(),
+  "attachment.upload": z.object({
+    uploadId: id, name: z.string().min(1), mimeType: z.string().max(100),
+    size: z.number().int().positive(),
+    offset: z.number().int().min(0), data: z.string().min(1).max(174764).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  }).strict(),
   "session.send": session.extend({
-    clientMessageId: id, text: z.string().max(MAX_PROMPT_CHARS), literal: z.literal(true).optional(), attachments, delivery, expectedTurnId: id.optional(),
+    clientMessageId: id, text: z.string(), literal: z.literal(true).optional(), attachments, delivery, expectedTurnId: id.optional(),
   }).refine(value => value.text.length > 0 || !!value.attachments?.length, "Provide a message or attachment")
     .refine(value => (value.delivery === "steer") === (value.expectedTurnId !== undefined), "Steering requires the expected foreground turn ID"),
   "session.command": session.extend({
-    clientMessageId: id, commandId: id, args: z.string().max(MAX_PROMPT_CHARS), attachments, delivery: z.literal("queue").optional(),
+    clientMessageId: id, commandId: id, args: z.string(), attachments, delivery: z.literal("queue").optional(),
   }),
   "session.queue.remove": session.extend({ clientMessageId: id }),
   "session.queue.start": session,
+  "session.queue.withdraw": session.extend({ clientMessageId: id, withdrawalId: id }),
+  "session.queue.steer": session.extend({ clientMessageId: id, expectedTurnId: id }),
   "session.interrupt": session.extend({ turnId: id }),
   "session.respond": session.extend({ requestId: id, response }),
   "session.close": session,

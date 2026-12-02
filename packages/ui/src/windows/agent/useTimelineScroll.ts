@@ -4,6 +4,23 @@ import type { Timeline } from "./timelineModel";
 
 const FOLLOW_DISTANCE = 32;
 type Anchor = { id:string; offset:number };
+type PrepareLayoutChange = (element:HTMLElement) => (()=>void)|undefined;
+
+/** Complete a deliberate layout change after its own React commit, even when
+ * the timeline data and the overall content height have not changed. */
+export function usePreservedLayoutChange(prepare:PrepareLayoutChange) {
+  const pending=useRef<()=>void>(undefined);
+  const finish=useCallback(()=>{
+    const complete=pending.current;
+    pending.current=undefined;
+    complete?.();
+  },[]);
+  useLayoutEffect(finish);
+  useLayoutEffect(()=>finish,[finish]);
+  return useCallback((element:HTMLElement)=>{
+    pending.current=prepare(element);
+  },[prepare]);
+}
 
 function nearEnd(element:HTMLElement) {
   return element.scrollHeight - element.scrollTop - element.clientHeight <= FOLLOW_DISTANCE;
@@ -25,7 +42,9 @@ function restore(element:HTMLElement,anchor:Anchor|undefined,hiddenHosts:Readonl
   const host = hiddenHosts.get(anchor.id);
   const row = findRow(element,anchor.id) ?? (host && findRow(element,host));
   if (!row) return;
-  const offset = row.getBoundingClientRect().top - element.getBoundingClientRect().top;
+  const viewport = element.getBoundingClientRect();
+  const bounds = row.getBoundingClientRect();
+  const offset = bounds.top - viewport.top;
   if (Math.abs(offset-anchor.offset)>1) element.scrollTop+=offset-anchor.offset;
 }
 
@@ -35,36 +54,53 @@ export function useTimelineScroll(timeline:Timeline,historyBefore:number|null,on
   const following = useRef(true);
   const reading = useRef<Anchor>(undefined);
   const pageAnchor = useRef<{before:number;position?:Anchor}>(undefined);
-  const disclosure = useRef<Anchor>(undefined);
+  const layoutChange = useRef<Anchor>(undefined);
   const hosts = useRef(timeline.hiddenHosts);
   const reviewed = useRef<string>(undefined);
   const [detached,setDetached] = useState(false);
   const [loading,setLoading] = useState(false);
 
+  const rebase=useCallback((list:HTMLElement)=>{
+    following.current=nearEnd(list);
+    if (!following.current || pageAnchor.current) reading.current=capture(list);
+    if (pageAnchor.current) pageAnchor.current.position=reading.current;
+    setDetached(!following.current);
+  },[]);
+
+  const prepareLayoutChange=useCallback<PrepareLayoutChange>((element)=>{
+    const list=viewport.current, row=element.closest<HTMLElement>("[data-chat-row]");
+    if (!list || !row || !list.contains(row)) return;
+    const anchor=capture(list,row);
+    if (!anchor) return;
+    layoutChange.current=anchor;
+    following.current=false;
+    return ()=>{
+      if (layoutChange.current!==anchor) return;
+      layoutChange.current=undefined;
+      restore(list,anchor,hosts.current);
+      rebase(list);
+    };
+  },[rebase]);
+
   useLayoutEffect(()=>{
     const list = viewport.current;
     hosts.current = timeline.hiddenHosts;
     if (!list) return;
-    if (pageAnchor.current && pageAnchor.current.before !== historyBefore) {
-      restore(list,pageAnchor.current.position,hosts.current);
-      pageAnchor.current=undefined;
-      reading.current=capture(list);
-      following.current=nearEnd(list);
-      setDetached(!following.current);
-    } else if (disclosure.current) {
-      restore(list,disclosure.current,hosts.current);
-      disclosure.current=undefined;
-      reading.current=capture(list);
-      following.current=nearEnd(list);
-      setDetached(!following.current);
+    const loadedPage=pageAnchor.current && pageAnchor.current.before !== historyBefore ? pageAnchor.current : undefined;
+    if (loadedPage) pageAnchor.current=undefined;
+    if (layoutChange.current) return;
+    if (loadedPage) {
+      restore(list,loadedPage.position,hosts.current);
+      rebase(list);
     } else if (following.current) list.scrollTop=list.scrollHeight;
     else restore(list,reading.current,hosts.current);
-  },[timeline,historyBefore]);
+  },[timeline,historyBefore,rebase]);
 
   useLayoutEffect(()=>{
     const list=viewport.current, body=content.current;
     if (!list || !body) return;
     const observer=new ResizeObserver(()=>{
+      if (layoutChange.current) return;
       if (following.current) list.scrollTop=list.scrollHeight;
       else {
         restore(list,reading.current,hosts.current);
@@ -76,10 +112,7 @@ export function useTimelineScroll(timeline:Timeline,historyBefore:number|null,on
   },[]);
 
   function track(list:HTMLDivElement) {
-    following.current=nearEnd(list);
-    setDetached(!following.current);
-    if (!following.current || pageAnchor.current) reading.current=capture(list);
-    if (pageAnchor.current) pageAnchor.current.position=reading.current;
+    if (!layoutChange.current) rebase(list);
   }
 
   function jumpToEnd() {
@@ -87,12 +120,6 @@ export function useTimelineScroll(timeline:Timeline,historyBefore:number|null,on
     setDetached(false);
     if (viewport.current) viewport.current.scrollTop=viewport.current.scrollHeight;
   }
-
-  const beforeToggle=useCallback((element:HTMLElement)=>{
-    if (!viewport.current) return;
-    disclosure.current=capture(viewport.current,element);
-    following.current=false;
-  },[]);
 
   function reviewRequest() {
     const list=viewport.current;
@@ -119,5 +146,5 @@ export function useTimelineScroll(timeline:Timeline,historyBefore:number|null,on
     finally { setLoading(false); }
   }
 
-  return {viewport,content,detached,loading,track,jumpToEnd,beforeToggle,reviewRequest,older};
+  return {viewport,content,detached,loading,track,jumpToEnd,prepareLayoutChange,reviewRequest,older};
 }

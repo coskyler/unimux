@@ -3,47 +3,35 @@ import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  conversationActivity, mergeConversationItems, MAX_OUTPUT_BUFFER_BYTES, normalizeWebCitations, rpcError, mergeActivity, appendActivityDelta, boundActivityDelta, type Attachment, type Delivery, type QueuedMessage, validForm, type ChatSettings, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
+  type BackgroundWork, mergeSettings, selectModel, validOption, conversationActivity, mergeConversationItems, normalizeWebCitations, rpcError, mergeActivity, type Attachment, type Delivery, type QueuedMessage, validForm, type ChatSettings, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
   type ProviderCommand, type ProviderDetails, type ProviderUpdate, type SessionEvent, type SessionEventBody, type SessionListCursor,
-  type SessionSnapshot, type SessionSummary, type SteeringDelivery, type ActivityUpdate, type ActiveTurnView, type TurnOutcome, type TurnResult, type InteractionResolution,
+  type SessionTelemetry, type SessionSnapshot, type SessionSummary, type SteeringDelivery, type ActivityUpdate, type ActiveTurnView, type TurnOutcome, type TurnResult, type InteractionResolution,
 } from "@unimux/agent-protocol";
 import { errorMessage, RpcError } from "../errors.js";
 import type { ProviderRegistry } from "../providers/registry.js";
-import type { AttachmentStore } from "./attachments.js";
+import { conversationAttachment, type AttachmentStore } from "./attachments.js";
 import { SteeringRejected, type ProviderSession, type ResolvedAttachment } from "../providers/types.js";
+import { Telemetry } from "./telemetry.js";
+import { acquireMarkdownMedia } from "./markdown-media.js";
 import { isDatabaseBusy, type SessionStore, type StoredSession } from "./store.js";
 
-function validateControls(details: ProviderDetails, patch: ChatSettings, current: ChatSettings = {}) {
-  const settings = { ...current, ...patch };
-  const model = settings.model ? details.models.find(row => row.id === settings.model) :
-    details.models.find(row => row.isDefault) ?? details.models[0];
-  function check(label: string, value: string | undefined, choices?: { id: string }[]) {
-    if (value !== undefined && !choices?.some(choice => choice.id === value)) {
-      throw new RpcError(rpcError.invalidParams, `Unsupported ${label}: ${value}`);
-    }
+function validateControls(details: ProviderDetails, patch: ChatSettings, current: ChatSettings = {}): ChatSettings {
+  const settings = mergeSettings(current, patch);
+  const model = selectModel(details.models, settings.model);
+  if (settings.model && !model) throw new RpcError(rpcError.invalidParams, `Unsupported model: ${settings.model}`);
+  // The provider's advertised options are the authority, including policy constraints.
+  for (const [id, value] of Object.entries(settings.options ?? {})) {
+    const option = model?.options.find(option => option.id === id);
+    if (!option || !validOption(option, value)) throw new RpcError(rpcError.invalidParams, `Unsupported ${id}: ${value}`);
   }
-  if (patch.model && !model) throw new RpcError(rpcError.invalidParams, `Unsupported model: ${patch.model}`);
-  const effort = patch.model ? settings.effort : patch.effort;
-  if (effort && effort !== "default" && !model?.efforts.includes(effort)) {
-    throw new RpcError(rpcError.invalidParams, `Unsupported effort: ${effort}`);
-  }
-  check("speed", patch.model ? settings.speed : patch.speed, model?.speeds);
-  check("permissions", patch.model ? settings.permissions : patch.permissions, model?.permissions);
-  check("mode", patch.agentMode, details.modes);
+  return settings;
 }
 
-const MAX_TURN_TEXT_CHARS = 128 * 1024;
-const MAX_PENDING_REQUESTS = 32;
-const MAX_QUEUE = 16;
-const MAX_QUEUE_BYTES = 512 * 1024;
-const MAX_PENDING_BYTES = 768 * 1024;
-const MAX_INTERACTION_BYTES = 64 * 1024;
 const DEFAULT_INTERRUPT_TIMEOUT_MS = 5000;
 const RUNTIME_CLOSE_TIMEOUT_MS = 4000;
 const DEFAULT_IDLE_TIMEOUT_MS = 5 * 60_000;
 const MAX_IDLE_SWEEP_INTERVAL_MS = 60_000;
 const SETTLEMENT_RETRY_MS = 5000;
-const SESSION_LIST_BYTE_BUDGET = MAX_OUTPUT_BUFFER_BYTES - 1024; // Reserve space for the RPC envelope and request ID.
 
 type Command = { id: string; args: string };
 type SendMode = { command: Command } | { literal: true };
@@ -57,17 +45,15 @@ export interface SessionTiming {
 interface ActiveTurn {
   id: string;
   settings: ChatSettings;
+  effectiveSettings?: ChatSettings;
   cancelled: boolean;
   controller: AbortController;
   startedAt: string;
   phase: ActiveTurnView["phase"];
-  textLength: number;
   steering: Map<string, { steering:SteeringDelivery; dispatched?: true }>;
   steerTail: Promise<void>;
-  outputTruncated?: true;
   done?: Promise<void>;
-  images?: Set<Promise<void>>;
-  imageCount?: number;
+  mediaTail?: Promise<void>;
   runtime?: ProviderSession;
   interruptTimer?: NodeJS.Timeout;
   forcedResult: PromiseWithResolvers<TurnResult>;
@@ -88,12 +74,18 @@ interface ManagedSession extends StoredSession {
   pending?: Map<string, { request: PendingRequest; resolve(response: InteractionResponse): void }>;
   runtimeLifetime?: AbortController;
   drainWhenIdle?: boolean;
+  telemetry?: Telemetry;
+  mcpActions?: number;
+  backgroundStops?: Set<string>;
+  liveSettingsTail?: Promise<void>;
 }
 
 export class SessionManager {
   private readonly sessions = new Map<string, ManagedSession>();
+  private readonly mediaResolutions = new Map<string, Promise<void>>();
   private readonly listeners = new Set<(event: SessionEvent) => void>();
   private stopping = false;
+  private telemetryRevision = 0;
   private readonly idleTimer: NodeJS.Timeout;
 
   constructor(
@@ -103,6 +95,7 @@ export class SessionManager {
     private readonly attachments?: AttachmentStore,
   ) {
     store.recoverSteering();
+    store.recoverBackgroundWork();
     store.recoverInteractions();
     for (const session of store.unfinished()) {
       const turnId = session.summary.turnId;
@@ -124,16 +117,8 @@ export class SessionManager {
 
   list({ before, limit }: { before?: SessionListCursor; limit?: number }): SessionSummary[] {
     const result: SessionSummary[] = [];
-    let bytes = 2; // The result's array brackets.
     for (const stored of this.store.list(before)) {
       const summary = this.sessions.get(stored.id)?.summary ?? stored;
-      bytes += Buffer.byteLength(JSON.stringify(summary)) + (result.length ? 1 : 0);
-      if (bytes > SESSION_LIST_BYTE_BUDGET) {
-        if (limit === undefined && before === undefined) {
-          throw new RpcError(rpcError.invalidParams, "Session list exceeds one response. Use limit and before to page it.");
-        }
-        break;
-      }
       result.push(summary);
       if (result.length === limit) break;
     }
@@ -156,14 +141,14 @@ export class SessionManager {
     let previous = existing();
     if (previous) return previous;
     if (Object.keys(settings).length) {
-      validateControls(await this.registry.details(provider), settings);
+      settings = validateControls(await this.registry.details(provider, cwd), settings);
       previous = existing();
       if (previous) return previous;
     }
     if (this.stopping) throw new RpcError(rpcError.unavailable, "Daemon is stopping");
     const now = new Date().toISOString();
     const session: SessionSummary = {
-      ...settings, provider, cwd, id: sessionId ?? randomUUID(), status: "idle", turnId: null, createdAt: now, updatedAt: now,
+      options: {}, ...settings, provider, cwd, id: sessionId ?? randomUUID(), status: "idle", turnId: null, createdAt: now, updatedAt: now,
     };
     this.store.create(session);
     return session;
@@ -171,16 +156,106 @@ export class SessionManager {
 
   async configure(id: string, settings: ChatSettings) {
     const provider = this.get(id).summary.provider;
-    const details = await this.registry.details(provider);
+    const details = await this.registry.details(provider, this.get(id).summary.cwd);
     const session = this.get(id);
-    validateControls(details, settings, session.summary);
+    settings = validateControls(details, settings, session.summary);
     if (this.stopping) throw new RpcError(rpcError.unavailable, "Daemon is stopping");
+    const previous = session.summary;
     const event = this.event(session, { type: "session.settings", settings });
     const summary = { ...session.summary, ...settings, updatedAt: event.at };
     this.store.record(summary, [event], event.sequence);
     session.summary = summary;
     this.publish(session, event);
+    const active = session.active;
+    const runtime = active?.runtime;
+    const model = selectModel(details.models, settings.model);
+    if (active && runtime?.configureLive && active.phase === "running" && !active.cancelled && !active.settlement &&
+        previous.model === settings.model && active.settings.model === settings.model) {
+      const changes = Object.fromEntries((model?.options ?? []).filter(option => option.live &&
+        settings.options?.[option.id] !== previous.options?.[option.id] && settings.options?.[option.id] !== undefined)
+        .map(option => [option.id, settings.options![option.id]!]));
+      if (Object.keys(changes).length) {
+        session.liveSettingsTail = (session.liveSettingsTail ?? Promise.resolve()).then(async () => {
+          if (session.active !== active || session.runtime !== runtime || active.cancelled || active.settlement) return;
+          await runtime.configureLive!({ model: settings.model, options: changes });
+          if (session.active === active) {
+            active.effectiveSettings = mergeSettings(active.effectiveSettings ?? active.settings, { options: changes });
+            this.syncTelemetry(session);
+                  }
+        }).catch(error => console.warn("Live provider configuration deferred to next turn:", errorMessage(error)));
+        await session.liveSettingsTail;
+      }
+    }
     return summary;
+  }
+
+  watchTelemetry(id: string, listener: (state: SessionTelemetry) => void) {
+    const session = this.get(id);
+    const telemetry = this.telemetry(session);
+    this.syncTelemetry(session);
+    const stop = telemetry.watch(listener);
+    return { state: telemetry.snapshot, stop };
+  }
+
+  private telemetry(session: ManagedSession) {
+    return session.telemetry ??= new Telemetry(this.store.context(session.summary.id), context => {
+      try { this.store.saveContext(session.summary.id, context); }
+      catch (error) { console.error("Unable to save context observation:", errorMessage(error)); }
+    }, () => ++this.telemetryRevision);
+  }
+
+  private syncTelemetry(session: ManagedSession) {
+    const settings = session.active?.effectiveSettings ?? session.active?.settings;
+    if (session.runtime?.closed) this.telemetry(session).detach();
+    this.telemetry(session).metadata(settings, session.runtime?.permissionSummary?.());
+  }
+
+  async mcpAction(id: string, runtimeId: string, server: string, action: "reconnect" | "signIn") {
+    const session = this.get(id);
+    const runtime = session.runtime;
+    if (!runtime?.mcpAction || runtime.closed || session.releasing || session.closing ||
+        this.telemetry(session).snapshot.runtimeId !== runtimeId) throw new RpcError(rpcError.unavailable, "MCP connection is unavailable in this session");
+    session.mcpActions = (session.mcpActions ?? 0) + 1;
+    try { return await runtime.mcpAction(server, action); }
+    finally {
+      session.mcpActions--;
+      if (session.runtime === runtime && !session.releasing) this.telemetry(session).invalidate("mcp");
+    }
+  }
+
+  async stopBackgroundWork(id: string, workId: string): Promise<void> {
+    const session = this.get(id);
+    const runtime = session.runtime;
+    const item = this.store.item(id, `background:${workId}`);
+    if (item?.type !== "background.updated" || item.work.status !== "running" || !item.work.canStop ||
+        !runtime?.stopBackgroundWork || runtime.closed || session.releasing || session.closing || session.runtimeRetirementFailed) {
+      throw new RpcError(rpcError.unavailable, "Background work is no longer available to stop");
+    }
+    const stops = session.backgroundStops ??= new Set();
+    if (stops.has(workId)) throw new RpcError(rpcError.conflict, "Background work is already stopping");
+    stops.add(workId);
+    try { await runtime.stopBackgroundWork(workId); }
+    finally { stops.delete(workId); }
+  }
+
+  private recordBackgroundWork(session: ManagedSession, work: BackgroundWork): void {
+    const previous = this.store.item(session.summary.id, `background:${work.id}`);
+    const turnId = previous?.type === "background.updated" ? previous.turnId ?? work.originTurnId ?? null : work.originTurnId ?? null;
+    const event = this.event(session, { type: "background.updated", turnId, work });
+    try { this.store.record(session.summary, [event], event.sequence); }
+    catch (error) {
+      if (!isDatabaseBusy(error)) throw error;
+      this.store.stage(event);
+    }
+    this.publish(session, event);
+  }
+
+  private retireBackgroundWork(session: ManagedSession): void {
+    for (const item of this.store.activeItems(session.summary.id)) {
+      if (item.type !== "background.updated") continue;
+      const { canStop: _, ...work } = item.work;
+      this.recordBackgroundWork(session, { ...work, status: "unconfirmed", endedAt: new Date().toISOString() });
+    }
   }
 
   snapshot(id: string): SessionSnapshot {
@@ -191,11 +266,10 @@ export class SessionManager {
       session: session.summary,
       sequence: session.sequence,
       ...page,
-      timeline: mergeConversationItems(page.timeline, this.store.activeItems(id)),
+      timeline: mergeConversationItems(page.timeline, this.store.activeItems(id,true)),
       pendingRequests: this.store.pendingRequests(id),
       ...(active && { activeTurn: { id: active.id, startedAt: active.startedAt, phase: active.phase } }),
       queued: this.store.queued(id),
-      ...(active?.outputTruncated ? { outputTruncated: true } : {}),
       ...(active?.settlementPending ? { settlementPending: true } : {}),
     };
   }
@@ -203,6 +277,13 @@ export class SessionManager {
   history(id: string, before?: number, limit?: number) {
     this.get(id);
     return this.store.history(id, before, limit);
+  }
+
+  readItem(sessionId: string, itemId: string, revision: number, offset: number) {
+    this.get(sessionId);
+    const result = this.store.readPayload(sessionId,itemId,revision,offset);
+    if (!result) throw new RpcError(rpcError.conflict, "Conversation content changed or is unavailable");
+    return result;
   }
 
   async commands(scope: { sessionId: string } | { provider: string; cwd: string }): Promise<ProviderCommand[]> {
@@ -218,16 +299,39 @@ export class SessionManager {
     return await provider.commands?.(cwd) ?? [];
   }
 
-  readAttachment(sessionId:string,attachmentId:string,offset:number) {
-    this.get(sessionId);
-    const attachment = this.store.attachment(sessionId,attachmentId);
-    if (!attachment || !this.attachments) throw new RpcError(rpcError.notFound,"Attachment is not in this conversation");
-    return this.attachments.read(attachment,offset);
+  async authorizeAttachment(file: Attachment, sessionId?: string) {
+    if (!this.attachments) throw new RpcError(rpcError.unavailable, "Attachments unavailable");
+    const attachment = sessionId ? this.store.attachment(sessionId, file.id) :
+      await this.attachments.canPreviewDraft(file) ? file : undefined;
+    if (!attachment || attachment.mimeType !== file.mimeType || attachment.size !== file.size)
+      throw new RpcError(rpcError.notFound, "Attachment is unavailable");
+    await this.attachments.resolve([attachment]);
+    return conversationAttachment(attachment);
   }
 
-  stageAttachment(path: string) {
-    if (!this.attachments) throw new RpcError(rpcError.unavailable, "Attachments are unavailable");
-    return this.attachments.stage(path);
+  openAttachment(file: Attachment) {
+    if (!this.attachments) throw new RpcError(rpcError.unavailable, "Attachments unavailable");
+    return this.attachments.open(file);
+  }
+
+  async beginAttachment(name: string, mimeType: string, size: number) {
+    const store = this.attachments;
+    if (!store) throw new RpcError(rpcError.unavailable, "Attachments unavailable");
+    const upload = await store.begin(name,mimeType,size);
+    return {
+      get active() { return upload.active; },
+      abort: upload.abort,
+      append: async (bytes:Buffer,offset:number) => {
+        const file = await upload.append(bytes,offset);
+        return file ? store.draft(file) : null;
+      },
+    };
+  }
+
+  async stageAttachment(path: string) {
+    const store = this.attachments;
+    if (!store) throw new RpcError(rpcError.unavailable, "Attachments are unavailable");
+    return store.draft(await store.stage(path));
   }
 
   send(id: string, clientMessageId: string, text: string, literal?: true, attachments?: Attachment[], delivery?: Delivery, expectedTurnId?: string) {
@@ -235,7 +339,7 @@ export class SessionManager {
   }
 
   command(id: string, clientMessageId: string, commandId: string, args: string, delivery?: "queue", attachments?: Attachment[]) {
-    if (!/^[a-z\d][a-z\d_:-]{0,79}$/i.test(commandId)) {
+    if (!/^[a-z\d][a-z\d_:-]*$/i.test(commandId)) {
       throw new RpcError(rpcError.invalidParams, "Invalid provider command ID");
     }
     const text = args ? `/${commandId} ${args}` : `/${commandId}`;
@@ -251,14 +355,15 @@ export class SessionManager {
     return this.attachments.resolve(attachments);
   }
 
-  private async admit(id: string, clientMessageId: string, text: string, mode?: SendMode, attachments?: Attachment[], delivery?: Delivery, expectedTurnId?: string): Promise<{ turnId: string }> {
+  private async admit(id: string, clientMessageId: string, text: string, mode?: SendMode, attachments?: Attachment[], delivery?: Delivery | "auto", expectedTurnId?: string, answer?: { requestId: string; resolution: InteractionResolution }): Promise<{ turnId: string }> {
     // The provider is immutable; do not retain an evictable ManagedSession across I/O.
     const provider = this.get(id).summary.provider;
     const digest = createHash("sha256").update(text);
-    if (attachments?.length) digest.update(JSON.stringify(attachments));
+    if (attachments?.length) digest.update(JSON.stringify(attachments.map(conversationAttachment)));
     const hash = digest.digest("hex");
     const inputHash = mode ? `${"command" in mode ? "command" : "literal"}:${hash}` : hash;
-    // Ordinary prompts keep their existing receipt identity; a steer also binds its target generation.
+    // An automatic answer keeps the same receipt across retries even if the active turn changes.
+    // Explicit steering binds its receipt to the requested turn.
     const promptHash = delivery === "steer" ? `steer:${expectedTurnId}:${inputHash}` : delivery ? `${delivery}:${inputHash}` : inputHash;
     const receipt = () => {
       const previous = this.store.receipt(id, clientMessageId);
@@ -269,11 +374,23 @@ export class SessionManager {
     };
     const already = receipt();
     if (already) return already;
+    // New inputs must be staged user attachments or belong to this conversation.
+    // Queued inputs retain their draft capability for return-to-composer.
+    if (attachments?.length) for (const file of attachments) {
+      if (!this.attachments || !await this.attachments.canPreviewDraft(file)) {
+        const known = this.store.attachment(id,file.id);
+        if (!known || known.size !== file.size || known.mimeType !== file.mimeType)
+          throw new RpcError(rpcError.notFound,"Attachment is unavailable");
+      }
+    }
     const resolved = attachments?.length ? await this.resolveAttachments(provider, attachments) : [];
     // Admission from here to the first native send is synchronous. Reacquire the authoritative session.
     const session = this.get(id);
     const repeated = receipt();
     if (repeated) return repeated;
+    if (answer && !this.store.pendingRequests(id).some(request => request.id === answer.requestId && request.responseMode === "message")) {
+      throw new RpcError(rpcError.conflict, "Question is no longer pending");
+    }
     if (this.stopping) throw new RpcError(rpcError.unavailable, "Daemon is stopping");
     if (session.runtimeRetirementFailed) {
       throw new RpcError(rpcError.unavailable, "Provider shutdown is unconfirmed. Close the session before retrying");
@@ -286,74 +403,87 @@ export class SessionManager {
       try { this.commitSettlement(session, previous, previous.settlement); }
       catch { throw new RpcError(rpcError.unavailable, "Previous turn is waiting for durable storage"); }
     }
+    const closedRequest = answer && this.event(session, { type: "request.closed", ...answer });
     const active = session.active;
+    const runtime = active?.runtime;
+    const steer = runtime?.steer?.bind(runtime);
+    const steerable = active && runtime && steer && !active.cancelled && !active.settlement && active.phase === "running" && session.summary.status === "running" && !(mode && "command" in mode);
+    if (delivery === "auto") {
+      // Resolve automatic delivery only after preflight and prior-turn settlement.
+      // No provider-specific policy or second admission attempt is needed.
+      delivery = steerable && active.phase === "running" && session.summary.status === "running" &&
+        this.registry.get(provider).capabilities?.steer ? "steer" : "queue";
+      expectedTurnId = active?.id;
+    }
     if (delivery === "steer") {
       if (!active || active.id !== expectedTurnId) throw new RpcError(rpcError.conflict, "The intended turn is no longer active; send a new message");
-      const runtime = active.runtime;
-      const steer = runtime?.steer?.bind(runtime);
-      if (!runtime || !steer || active.cancelled || active.settlement || (mode && "command" in mode)) {
+      if (!steerable) {
         throw new RpcError(rpcError.conflict, "This turn cannot be steered right now; queue a follow-up instead");
       }
-      const steering: SteeringDelivery = { status: "pending" };
-      const message = this.event(session, { type: "message.user", turnId: active.id, clientMessageId, text, attachments, steering });
-      this.store.record(session.summary, [message], message.sequence, { receipt: { clientMessageId, turnId: active.id, promptHash } });
-      active.steering.set(clientMessageId, { steering });
-      this.publish(session, message);
-      const report = (delivery: SteeringDelivery) => this.reportSteering(session, active, clientMessageId, delivery);
-      // Serialize native handoff, not model execution. A later text-only steer must
-      // not overtake an earlier steer whose attachment conversion is asynchronous.
-      active.steerTail = active.steerTail.then(async () => {
-        if (session.active !== active || active.settlement) return;
-        if (active.cancelled || active.runtime !== runtime || session.runtime !== runtime) {
-          report({ status: "rejected", detail: "The intended turn stopped before the message was submitted." });
-          return;
-        }
-        const pending = active.steering.get(clientMessageId);
-        if (!pending) return;
-        pending.dispatched = true;
-        try {
-          await steer(text, { clientMessageId, attachments: resolved, report, ...(mode && "literal" in mode ? mode : {}) });
-        } catch (error) {
-          report({ status: error instanceof SteeringRejected ? "rejected" : "uncertain", detail: errorMessage(error) });
-        }
-      }).catch(error => console.error("Unable to record steering outcome:", errorMessage(error)));
-      return { turnId: active.id };
+      return this.admitSteering(session, active, { clientMessageId, text, attachments, turnId: active.id, ...(mode && "literal" in mode ? mode : {}) }, resolved, promptHash, closedRequest);
     }
     const item: QueuedMessage = { clientMessageId, turnId: randomUUID(), text, ...(mode ?? {}), ...(attachments?.length ? { attachments } : {}) };
     if (active || session.pending?.size || this.store.queued(id).length) {
       if (delivery !== "queue") throw new RpcError(rpcError.conflict, "Session must be idle to accept a prompt");
       const queued = this.store.queued(id);
-      if (queued.length >= MAX_QUEUE || Buffer.byteLength(JSON.stringify([...queued, item])) > MAX_QUEUE_BYTES) throw new RpcError(rpcError.conflict, "Follow-up queue is full");
-      const event = this.event(session, { type: "queue.changed", queued: [...queued, item] });
-      this.store.record(session.summary, [], event.sequence, { enqueue: item, receipt: { clientMessageId, turnId: item.turnId, promptHash } });
-      this.publish(session, event);
+      const event = this.event(session, { type: "queue.changed", queued: [...queued, item] }, closedRequest ? closedRequest.sequence + 1 : undefined);
+      this.store.record(session.summary, closedRequest ? [closedRequest] : [], event.sequence, { enqueue: item, receipt: { clientMessageId, turnId: item.turnId, promptHash } });
+      this.publish(session, ...(closedRequest ? [closedRequest] : []), event);
       if (session.active || session.pending?.size) session.drainWhenIdle = true;
       return { turnId: item.turnId };
     }
-    this.startTurn(session, item, resolved, promptHash);
+    this.startTurn(session, item, resolved, promptHash, closedRequest);
     return { turnId: item.turnId };
   }
 
-  private startTurn(session: ManagedSession, item: QueuedMessage, attachments: ResolvedAttachment[], promptHash?: string) {
+  private admitSteering(session: ManagedSession, active: ActiveTurn, item: QueuedMessage, resolved: ResolvedAttachment[], promptHash?: string, closedRequest?: SessionEvent) {
+    const { clientMessageId, text, attachments, literal } = item;
+    const runtime = active.runtime!;
+    const steer = runtime.steer!.bind(runtime);
+    const steering: SteeringDelivery = { status: "pending" };
+    const message = this.event(session, { type: "message.user", turnId: active.id, clientMessageId, text, attachments:attachments?.map(conversationAttachment), steering }, closedRequest ? closedRequest.sequence + 1 : undefined);
+    const queue = promptHash === undefined ? this.event(session, { type: "queue.changed", queued: this.store.queued(session.summary.id).filter(entry => entry.clientMessageId !== clientMessageId) }, message.sequence + 1) : undefined;
+    this.store.record(session.summary, [...(closedRequest ? [closedRequest] : []), message], queue?.sequence ?? message.sequence, promptHash === undefined ?
+      { dequeue: clientMessageId, promoteTurnId: active.id } : { receipt: { clientMessageId, turnId: active.id, promptHash } });
+    active.steering.set(clientMessageId, { steering });
+    this.publish(session, ...(closedRequest ? [closedRequest] : []), message, ...(queue ? [queue] : []));
+    const report = (delivery: SteeringDelivery) => this.reportSteering(session, active, clientMessageId, delivery);
+    // Serialize native handoff, not model execution.
+    active.steerTail = active.steerTail.then(async () => {
+      if (session.active !== active || active.settlement) return;
+      if (active.cancelled || active.runtime !== runtime || session.runtime !== runtime) {
+        report({ status: "rejected", detail: "The intended turn stopped before the message was submitted." });
+        return;
+      }
+      const pending = active.steering.get(clientMessageId);
+      if (!pending) return;
+      pending.dispatched = true;
+      try { await steer(text, { clientMessageId, attachments: resolved, report, ...(literal && { literal }) }); }
+      catch (error) { report({ status: error instanceof SteeringRejected ? "rejected" : "uncertain", detail: errorMessage(error) }); }
+    }).catch(error => console.error("Unable to record steering outcome:", errorMessage(error)));
+    return { turnId: active.id };
+  }
+
+  private startTurn(session: ManagedSession, item: QueuedMessage, attachments: ResolvedAttachment[], promptHash?: string, closedRequest?: SessionEvent) {
     const { clientMessageId, turnId, text } = item;
     const startedAt = new Date().toISOString();
     const turn: ActiveTurn = {
       startedAt, phase: "starting",
       settings: session.summary, id: turnId, cancelled: false, controller: new AbortController(),
-      textLength: 0, steering: new Map(), steerTail: Promise.resolve(),
+      steering: new Map(), steerTail: Promise.resolve(),
       forcedResult: Promise.withResolvers(),
     };
-    const status = this.event(session, { type: "session.status", status: "running", turnId, startedAt });
-    const user = this.event(session, { type: "message.user", turnId, clientMessageId, text, attachments: item.attachments }, status.sequence + 1);
+    const status = this.event(session, { type: "session.status", status: "running", turnId, startedAt }, closedRequest ? closedRequest.sequence + 1 : undefined);
+    const user = this.event(session, { type: "message.user", turnId, clientMessageId, text, attachments: item.attachments?.map(conversationAttachment) }, status.sequence + 1);
     const queue = promptHash === undefined ? this.event(session, { type: "queue.changed", queued: this.store.queued(session.summary.id).filter(entry => entry.clientMessageId !== clientMessageId) }, user.sequence + 1) : undefined;
     const summary = { ...session.summary, status: "running" as const, turnId, updatedAt: user.at };
-    this.store.record(summary, [status, user], queue?.sequence ?? user.sequence, promptHash === undefined ?
+    this.store.record(summary, [...(closedRequest ? [closedRequest] : []), status, user], queue?.sequence ?? user.sequence, promptHash === undefined ?
       { dequeue: clientMessageId } : { receipt: { clientMessageId, turnId, promptHash } });
     session.summary = summary;
     session.idleSince = undefined;
     session.active = turn;
     session.drainWhenIdle = false;
-    this.publish(session, status, user, ...(queue ? [queue] : []));
+    this.publish(session, ...(closedRequest ? [closedRequest] : []), status, user, ...(queue ? [queue] : []));
     const mode = item.command ? { command: item.command } : item.literal ? { literal: item.literal } : undefined;
     turn.done = this.run(session, turn, text, mode, attachments).catch((error: unknown) => {
       console.error("Unable to settle turn:", errorMessage(error));
@@ -367,6 +497,31 @@ export class SessionManager {
     const event = this.event(session, { type: "queue.changed", queued: queued.filter(item => item.clientMessageId !== clientMessageId) });
     this.store.record(session.summary, [], event.sequence, { dequeue: clientMessageId });
     this.publish(session, event);
+  }
+
+  withdrawQueued(id: string, clientMessageId: string, withdrawalId: string) {
+    const session = this.get(id);
+    if (this.store.withdrawal(id, clientMessageId) === withdrawalId) return;
+    const queued = this.store.queued(id);
+    if (!queued.some(item => item.clientMessageId === clientMessageId)) throw new RpcError(rpcError.conflict, "This message is no longer queued");
+    const event = this.event(session, { type: "queue.changed", queued: queued.filter(item => item.clientMessageId !== clientMessageId) });
+    this.store.record(session.summary, [], event.sequence, { dequeue: clientMessageId, withdrawalId });
+    this.publish(session, event);
+  }
+
+  async steerQueued(id: string, clientMessageId: string, expectedTurnId: string) {
+    const before = this.get(id);
+    const queued = this.store.queued(id).find(item => item.clientMessageId === clientMessageId);
+    if (!queued || queued.command) throw new RpcError(rpcError.conflict, "This message is not available for steering");
+    const resolved = await this.resolveAttachments(before.summary.provider, queued.attachments);
+    const session = this.get(id);
+    const active = session.active;
+    if (!this.store.queued(id).some(item => item.clientMessageId === clientMessageId) || !active || active.id !== expectedTurnId ||
+        !active.runtime?.steer || !this.registry.get(session.summary.provider).capabilities?.steer || active.phase !== "running" ||
+        session.summary.status !== "running" || active.cancelled || active.settlement || this.stopping) {
+      throw new RpcError(rpcError.conflict, "The queued message cannot be steered right now");
+    }
+    return this.admitSteering(session, active, queued, resolved);
   }
 
   async startQueued(id: string) {
@@ -390,7 +545,6 @@ export class SessionManager {
     const previous = record.steering.status;
     if (previous === "applied" || previous === "rejected" || previous === steering.status || steering.status === "pending" ||
         (previous === "uncertain" && steering.status !== "applied" && steering.status !== "rejected")) return;
-    steering = { ...steering, ...(steering.detail && { detail: steering.detail.slice(0, 4000) }) };
     const event = this.event(session, { type: "message.delivery", turnId: turn.id, clientMessageId, steering });
     this.store.record(session.summary, [event], event.sequence);
     record.steering = steering;
@@ -437,13 +591,15 @@ export class SessionManager {
         throw new RpcError(rpcError.invalidParams, "Answer each question with a supported value");
       }
     }
+    if ("answers" in response && response.attachments?.length && request.responseMode !== "message") {
+      throw new RpcError(rpcError.invalidParams, "This native question does not support attachments");
+    }
     if (pending) { pending.resolve(response); return; }
     if (request.kind !== "question") throw new RpcError(rpcError.invalidParams,"Unsupported message interaction");
     if ("answers" in response) {
       const text = "Answers to your questions:\n\n" + request.questions.map(question => question.prompt + "\n" +
         response.answers[question.id]!.map(answer => question.options?.find(option => option.id === answer)?.label ?? answer).join(", ")).join("\n\n");
-      if (text.length > 64 * 1024) throw new RpcError(rpcError.invalidParams,"Answers exceed the message size limit");
-      await this.send(id, `answer:${createHash("sha256").update(request.id).digest("hex")}`, text, true, undefined, "queue");
+      await this.admit(id, `answer:${createHash("sha256").update(request.id).digest("hex")}`, text, { literal: true }, response.attachments, "auto", undefined, {requestId, resolution:interactionResolution(request,response)});
     }
     const current = this.get(id);
     if (!this.store.pendingRequests(id).some(request => request.id === requestId)) return;
@@ -481,7 +637,7 @@ export class SessionManager {
     const cutoff = performance.now() - timeoutMs;
     for (const session of this.sessions.values()) {
       const { runtime, idleSince } = session;
-      if (!runtime && !session.active && !session.opening && !session.closing && !session.releasing && !session.runtimeRetirementFailed) {
+      if (!runtime && !session.active && !session.opening && !session.closing && !session.releasing && !session.runtimeRetirementFailed && !session.telemetry?.watched) {
         this.sessions.delete(session.summary.id);
         continue;
       }
@@ -494,7 +650,7 @@ export class SessionManager {
   private ownsIdleRuntime(session: ManagedSession, runtime: ProviderSession, idleSince: number): boolean {
     return !this.stopping && session.runtime === runtime && session.idleSince === idleSince &&
       session.summary.status === "idle" && !session.active && !session.closing && !session.opening &&
-      !session.releasing && !session.runtimeRetirementFailed && !session.pending?.size;
+      !session.releasing && !session.runtimeRetirementFailed && !session.pending?.size && !session.mcpActions && !session.backgroundStops?.size;
   }
 
   private async checkIdleRuntime(session: ManagedSession, runtime: ProviderSession, idleSince: number): Promise<void> {
@@ -514,13 +670,16 @@ export class SessionManager {
   }
 
   private releaseRuntime(session: ManagedSession, runtime: ProviderSession): Promise<void> {
+    session.telemetry?.detach();
     session.runtimeLifetime?.abort();
     return session.releasing ??= closeWithDeadline(runtime).then(
       () => {
         session.runtime = undefined;
+        this.retireBackgroundWork(session);
         session.runtimeRetirementFailed = false;
       },
       (error: unknown) => {
+        this.retireBackgroundWork(session);
         session.runtimeRetirementFailed = true;
         throw error;
       },
@@ -583,6 +742,7 @@ export class SessionManager {
     let result: TurnResult;
     try {
       if (session.releasing) await session.releasing;
+      if (session.liveSettingsTail) await session.liveSettingsTail;
       if (session.runtime?.closed) await this.releaseRuntime(session, session.runtime);
       if (!turn.cancelled && !session.runtime) {
         const provider = this.registry.get(session.summary.provider);
@@ -590,14 +750,30 @@ export class SessionManager {
         session.opening = provider.open({
           cwd: session.summary.cwd,
           onUsage: this.registry.usage(provider.id).observer(),
+          onContext: context => {
+            if (session.runtimeLifetime === lifetime && !lifetime.signal.aborted) this.telemetry(session).context({
+              ...context, nativeSessionId: context.nativeSessionId ?? session.nativeId,
+            });
+          },
+          onTelemetryChanged: field => {
+            if (session.runtimeLifetime !== lifetime || lifetime.signal.aborted) return;
+            this.syncTelemetry(session);
+            if (field !== "metadata") this.telemetry(session).invalidate(field);
+          },
+          onBackgroundWork: work => {
+            if (session.runtimeLifetime === lifetime && !lifetime.signal.aborted) this.recordBackgroundWork(session, work);
+          },
           model: turn.settings.model,
           nativeSessionId: session.nativeId,
           request: (interaction, signal) => this.request(session, undefined, interaction, signal, lifetime.signal),
         });
         try {
           session.runtime = await session.opening;
+          this.telemetry(session).attach(session.runtime);
+          this.syncTelemetry(session);
         } catch (error) {
           lifetime.abort();
+          this.retireBackgroundWork(session);
           throw error;
         } finally {
           session.opening = undefined;
@@ -610,13 +786,16 @@ export class SessionManager {
         if (!runtime) throw new Error("Provider runtime is unavailable");
         turn.runtime = runtime;
         this.turnPhase(session, turn, "running");
+        this.syncTelemetry(session);
         const context: Parameters<ProviderSession["run"]>[1] = {
           settings: turn.settings,
+          turnId: turn.id,
           signal: turn.controller.signal,
           attachments,
           ...(mode && "literal" in mode ? mode : {}),
           saveSessionId: (nativeId) => {
             if (session.active !== turn || session.nativeId === nativeId) return;
+            if (session.nativeId && session.nativeId !== nativeId) this.telemetry(session).resetContext();
             this.store.setNativeId(session.summary.id, nativeId);
             session.nativeId = nativeId;
           },
@@ -629,6 +808,7 @@ export class SessionManager {
             Promise.resolve<TurnResult>({ outcome: "failed", error: "This provider does not support that command." })
           : runtime.run(text, context);
         result = await Promise.race([run, turn.forcedResult.promise]);
+        this.telemetry(session).refresh("context", true);
         if (result.errorCode === "authentication_required" && !turn.cancelled) {
           this.registry.expireAuth(session.summary.provider);
           // Reopen with fresh credentials when the provider confirms release is safe.
@@ -651,7 +831,13 @@ export class SessionManager {
   private async finish(session: ManagedSession, turn: ActiveTurn, result: TurnResult): Promise<void> {
     clearTimeout(turn.interruptTimer);
     const terminal = turn.cancelled && !turn.retirement ? { outcome: "interrupted" as const } : result;
-    if (!turn.cancelled && turn.images?.size) await Promise.allSettled(turn.images);
+    // Local persistence of already-emitted output is independent of whether
+    // the provider succeeded or was stopped. Drain before terminal settlement.
+    while (turn.mediaTail) {
+      const pending = turn.mediaTail;
+      await pending;
+      if (turn.mediaTail === pending) break;
+    }
     turn.settlement = terminal;
     turn.controller.abort();
     const deadline = performance.now() + (this.timing.settlementRetryMs ?? SETTLEMENT_RETRY_MS);
@@ -695,6 +881,7 @@ export class SessionManager {
     this.store.record(summary, [...messages, ...tools, ...deliveryEvents, status], status.sequence, { failIfBusy: true });
     session.summary = summary;
     session.active = undefined;
+    this.syncTelemetry(session);
     session.idleSince = performance.now();
     this.publish(session, ...messages, ...tools, ...deliveryEvents, status);
     session.drainWhenIdle = terminal.outcome === "completed";
@@ -717,25 +904,18 @@ export class SessionManager {
 
   private update(session: ManagedSession, turn: ActiveTurn, update: ProviderUpdate): void {
     if (session.active !== turn || turn.settlement) return;
-    if (update.type === "image.output") {
-      if ((turn.imageCount ?? 0) >= 8) return;
-      turn.imageCount = (turn.imageCount ?? 0) + 1;
-      const base = {type:"tool.updated" as const,category:"image" as const,itemId:update.itemId,name:update.name ?? "Image"};
+    if (update.type === "media.output") {
+      const base = {type:"tool.updated" as const,category:"media" as const,itemId:update.itemId,name:update.name ?? "Media"};
       this.update(session,turn,{...base,status:"running"});
-      const pending = turn.images ??= new Set();
-      const task = Promise.resolve().then(async () => {
-        if (!this.attachments) throw new Error("Image storage unavailable");
-        const attachment = await this.attachments.image(update.source,update.name);
+      turn.mediaTail = (turn.mediaTail ?? Promise.resolve()).then(async () => {
+        if (!this.attachments) throw new Error("Media storage unavailable");
+        const attachment = await this.attachments.media(update.source,update.name);
         this.update(session,turn,{...base,status:"completed",attachments:[attachment]});
-      }).catch(() => this.update(session,turn,{...base,status:"failed",detail:"Image could not be saved"})).catch(error=>console.error("Image settlement failed:",errorMessage(error))).finally(()=>pending.delete(task));
-      pending.add(task);
+      }).catch(() => this.update(session,turn,{...base,status:"failed",detail:"Media could not be saved"})).catch(error=>console.error("Media settlement failed:",errorMessage(error)));
       return;
     }
     if (update.type === "question.asked") {
-      if (this.store.pendingRequests(session.summary.id).length >= MAX_PENDING_REQUESTS ||
-          Buffer.byteLength(JSON.stringify(update.questions)) > MAX_INTERACTION_BYTES) return;
       const request: PendingRequest = { kind: "question", questions: update.questions, responseMode: "message", turnId: turn.id, id: `async:${turn.id}:${update.itemId}` };
-      if (request.id.length > 128) return;
       const previous = this.store.item(session.summary.id,`assistant:${turn.id}:${update.itemId}`);
       if (previous?.type === "request.opened") return;
       const event = this.event(session, { type: "request.opened", request });
@@ -755,10 +935,7 @@ export class SessionManager {
     const previous = conversationActivity(item);
     if (update.type === "activity.delta") {
       if (!previous || previous.status !== "running" || !update.delta) return;
-      const bounded = boundActivityDelta(previous, update);
-      const next = appendActivityDelta(previous, bounded);
-      if (next[update.channel] === previous[update.channel] && next.truncated === previous.truncated) return;
-      const event = this.event(session, { ...bounded, turnId: turn.id });
+      const event = this.event(session, { ...update, turnId: turn.id });
       this.store.stage(event);
       this.publish(session, event);
       return;
@@ -775,26 +952,10 @@ export class SessionManager {
   private appendText(
     session: ManagedSession, turn: ActiveTurn, update: Extract<ProviderUpdate, { type: "message.delta" }>,
   ): void {
-    if (turn.outputTruncated) return;
-    let delta = update.delta.slice(0, MAX_TURN_TEXT_CHARS - turn.textLength);
-    const truncated = delta.length < update.delta.length;
-    // If the limit falls inside a surrogate pair, keep only complete characters.
-    if (truncated && /[\uD800-\uDBFF]$/.test(delta)) delta = delta.slice(0, -1);
-    if (delta) {
-      turn.textLength += delta.length;
-      const event = this.event(session, { ...update, delta, turnId: turn.id });
-      this.store.stage(event);
-      this.publish(session, event);
-    }
-    if (truncated) this.markOutputTruncated(session,turn);
-  }
-
-  private markOutputTruncated(session: ManagedSession, turn: ActiveTurn) {
-    if (turn.outputTruncated) return;
-    const event = this.event(session,{type:"turn.outputTruncated",turnId:turn.id,limitChars:MAX_TURN_TEXT_CHARS});
-    this.store.record(session.summary,[event],event.sequence);
-    turn.outputTruncated=true;
-    this.publish(session,event);
+    if (!update.delta) return;
+    const event = this.event(session, { ...update, turnId: turn.id });
+    this.store.stage(event);
+    this.publish(session, event);
   }
 
   private completeMessage(session: ManagedSession, turn: ActiveTurn, update: Extract<ProviderUpdate,{type:"message.completed"}>): void {
@@ -805,20 +966,42 @@ export class SessionManager {
     const partial = item?.type === "message.assistant" && item.streaming ? item : undefined;
     if (item && !partial || !partial && !attachments?.length) return;
     let text = partial?.text ?? "";
-    if (update.text !== undefined && !turn.outputTruncated) {
-      const remaining = MAX_TURN_TEXT_CHARS - turn.textLength + text.length;
-      const next = update.text.slice(0,remaining);
-      const truncated = next.length < update.text.length;
-      const bounded = truncated && /[\uD800-\uDBFF]$/.test(next) ? next.slice(0,-1) : next;
-      turn.textLength += bounded.length - text.length;
-      text = bounded;
-      if (truncated) this.markOutputTruncated(session,turn);
-    }
+    if (update.text !== undefined) text = update.text;
     const citations = update.citations && normalizeWebCitations(update.citations);
     const event = this.assistantEvent(session, {turnId:turn.id,itemId,text,startSequence:partial?.startSequence ?? session.sequence+1,startedAt:partial?.startedAt ?? new Date().toISOString(),
       phase:phase ?? partial?.phase,delivery:delivery ?? partial?.delivery,...(citations?.length && {citations}),...(attachments?.length && {attachments})});
     this.store.record(session.summary,[event],event.sequence);
     this.publish(session, event);
+    if (this.attachments && (text.includes("![") || /\.(?:mp4|m4v|mov|webm)\b/i.test(text))) {
+      turn.mediaTail = (turn.mediaTail ?? Promise.resolve()).then(()=>this.resolveMessageMedia(session.summary.id,id)).catch(error =>
+        console.warn("Unable to resolve Markdown media:",errorMessage(error)));
+    }
+  }
+
+  resolveMessageMedia(sessionId: string, itemId: string): Promise<void> {
+    const key = JSON.stringify([sessionId,itemId]);
+    const existing = this.mediaResolutions.get(key);
+    if (existing) return existing;
+    const store = this.attachments;
+    if (!store) return Promise.resolve();
+    const item = this.store.item(sessionId,itemId);
+    const cwd = this.get(sessionId).summary.cwd;
+    if (item?.type !== "message.assistant" || item.streaming || item.media !== undefined) return Promise.resolve();
+    const task = (async () => {
+      const media = await acquireMarkdownMedia(item.text,cwd,store);
+      if (this.stopping) return;
+      const current = this.store.item(sessionId,itemId);
+      if (current?.type !== "message.assistant" || current.revision !== item.revision) return;
+      const session = this.get(sessionId);
+      const { id: _id, revision: _revision, sequence: _sequence, at: _at, sessionId: _session, type: _type, ...message } = current;
+      const files = [...(current.attachments ?? []), ...media.flatMap(ref => ref.attachment ? [ref.attachment] : [])];
+      const unique = [...new Map(files.map(file => [file.id,file])).values()];
+      const event = this.assistantEvent(session,{...message,media,...(unique.length&&{attachments:unique})});
+      this.store.record(session.summary,[event],event.sequence);
+      this.publish(session,event);
+    })().finally(()=>this.mediaResolutions.delete(key));
+    this.mediaResolutions.set(key,task);
+    return task;
   }
 
   private assistantEvent(session: ManagedSession, message: AssistantMessage, sequence?: number) {
@@ -830,9 +1013,7 @@ export class SessionManager {
   ): Promise<InteractionResponse> {
     const lifecycle = turn?.controller.signal;
     if ((turn && (session.active !== turn || turn.settlement)) || lifecycle?.aborted || signal?.aborted || runtimeSignal?.aborted ||
-      session.closing || this.stopping || (session.pending?.size ?? 0) >= MAX_PENDING_REQUESTS ||
-      Buffer.byteLength(JSON.stringify(interaction)) > MAX_INTERACTION_BYTES ||
-      Buffer.byteLength(JSON.stringify([...(session.pending?.values() ?? [])].map(entry => entry.request))) + Buffer.byteLength(JSON.stringify(interaction)) > MAX_PENDING_BYTES) return Promise.resolve({ cancel: true });
+      session.closing || this.stopping) return Promise.resolve({ cancel: true });
     const pending = session.pending ??= new Map();
     const request = { ...interaction, id: randomUUID(), turnId: turn?.id ?? null };
     return new Promise((resolve) => {
@@ -898,7 +1079,8 @@ export class SessionManager {
   private publish(session: ManagedSession, ...events: SessionEvent[]): void {
     session.sequence = events.at(-1)?.sequence ?? session.sequence;
     for (const event of events) {
-      for (const listener of this.listeners) listener(event);
+      const wire = this.store.wireEvent(event);
+      for (const listener of this.listeners) listener(wire);
     }
   }
 }
@@ -937,5 +1119,5 @@ function validAnswers(request: Extract<PendingRequest, { kind: "question" }>, an
 function interactionResolution(request: PendingRequest,response: InteractionResponse): InteractionResolution {
   if ("cancel" in response) return {status:"cancelled"};
   if (request.kind === "form" || request.kind === "question" && request.questions.some(question => question.secret)) return {status:"answered",redacted:true};
-  return {status:"answered",response};
+  return {status:"answered",response:"answers" in response && response.attachments ? {...response,attachments:response.attachments.map(conversationAttachment)} : response};
 }

@@ -1,11 +1,13 @@
 import { createServer, type Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import {
-  MAX_FRAME_BYTES, MAX_OUTPUT_BUFFER_BYTES, PROTOCOL_VERSION, methods, requestEnvelope, rpcError, type SessionEvent,
+  MAX_FRAME_BYTES, MAX_OUTPUT_BUFFER_BYTES, PROTOCOL_VERSION, messageFrames, MessageFrames, methods, requestEnvelope, rpcError, type SessionEvent,
 } from "@unimux/agent-protocol";
 import { errorMessage, RpcError } from "../errors.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { SessionManager } from "../sessions/manager.js";
+import { MediaAccess } from "./media.js";
+import type { AttachmentUpload } from "../sessions/attachments.js";
 import { tokenMatches } from "./auth.js";
 
 const MAX_CLIENTS = 64;
@@ -36,10 +38,8 @@ export async function openWebSocket(options: {
   manager: SessionManager;
 }): Promise<{ url: string; close(): Promise<void> }> {
   const { manager, registry } = options;
-  const server = createServer((_, response) => {
-    response.writeHead(404);
-    response.end();
-  });
+  const media = new MediaAccess(manager);
+  const server = createServer((request, response) => { void media.serve(request, response); });
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES, perMessageDeflate: false });
   const subscribers = new Map<string, Set<WebSocket>>();
   const unlisten = manager.listen((event) => broadcast(subscribers, event));
@@ -55,10 +55,12 @@ export async function openWebSocket(options: {
 
   wss.on("connection", (socket) => {
     let authenticated = false;
+    const frames = new MessageFrames();
     const stopAuth = registry.onAuth((provider, state) => {
       if (authenticated) send(socket, { jsonrpc: "2.0", method: "provider.auth.changed", params: { provider, state } });
     });
     const quotaWatches = new Map<string, () => void>();
+    const telemetryWatches = new Map<string, () => void>();
     const subscribed = new Set<string>();
     const authTimer = setTimeout(() => socket.close(1008, "Authentication required"), AUTH_TIMEOUT_MS);
     const removeSubscription = (sessionId: string) => {
@@ -66,6 +68,13 @@ export async function openWebSocket(options: {
       const clients = subscribers.get(sessionId);
       clients?.delete(socket);
       if (clients?.size === 0) subscribers.delete(sessionId);
+    };
+    // One disk-backed writer per connection; no user-defined temp paths.
+    let upload: { id: string; name: string; mimeType: string; size: number; writer: Promise<AttachmentUpload> } | undefined;
+    const abortUpload = async () => {
+      const current = upload;
+      upload = undefined;
+      if (current) await (await current.writer).abort();
     };
     const handlers: Record<Exclude<keyof typeof methods, "hello">, Handler> = {
       "providers.list": route(methods["providers.list"], () => registry.list()),
@@ -79,7 +88,19 @@ export async function openWebSocket(options: {
             send(socket, { jsonrpc: "2.0", method: "provider.usage.changed", params: { provider, windows } })));
         }
       }),
-      "provider.details": route(methods["provider.details"], ({ provider }) => registry.details(provider)),
+      "provider.details": route(methods["provider.details"], ({ provider, cwd }) => registry.details(provider, cwd)),
+      "session.background.stop": route(methods["session.background.stop"], ({sessionId,workId}) => manager.stopBackgroundWork(sessionId,workId)),
+      "session.telemetry.watch": route(methods["session.telemetry.watch"], ({ sessionId, enabled }) => {
+        telemetryWatches.get(sessionId)?.();
+        telemetryWatches.delete(sessionId);
+        if (!enabled) return null;
+        const { state, stop } = manager.watchTelemetry(sessionId, state => send(socket, {
+          jsonrpc: "2.0", method: "session.telemetry.changed", params: { sessionId, state },
+        }));
+        telemetryWatches.set(sessionId, stop);
+        return state;
+      }),
+      "session.mcp.action": route(methods["session.mcp.action"], p => manager.mcpAction(p.sessionId,p.runtimeId,p.server,p.action)),
       "session.configure": route(methods["session.configure"], ({ sessionId, settings }) => manager.configure(sessionId, settings)),
       "provider.auth": route(methods["provider.auth"], ({ provider, ...input }) => registry.auth(provider, input)),
       "provider.commands": route(methods["provider.commands"], (scope) => manager.commands(scope)),
@@ -96,13 +117,46 @@ export async function openWebSocket(options: {
       "session.unsubscribe": route(methods["session.unsubscribe"], ({ sessionId }) => removeSubscription(sessionId)),
       "session.history": route(methods["session.history"], ({ sessionId, before, limit }) =>
         manager.history(sessionId, before, limit)),
-      "attachment.read": route(methods["attachment.read"], ({sessionId,attachmentId,offset})=>manager.readAttachment(sessionId,attachmentId,offset)),
       "attachment.stage": route(methods["attachment.stage"], ({ path }) => manager.stageAttachment(path)),
+      "attachment.url": route(methods["attachment.url"], async ({ sessionId, file }) => {
+        const attachment = await manager.authorizeAttachment(file, sessionId);
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Media server unavailable");
+        return { url: media.url(`http://127.0.0.1:${address.port}`, attachment) };
+      }),
+      "session.media.resolve": route(methods["session.media.resolve"], ({sessionId,itemId}) => manager.resolveMessageMedia(sessionId,itemId)),
+      "session.item.read": route(methods["session.item.read"], ({sessionId,itemId,revision,offset}) => manager.readItem(sessionId,itemId,revision,offset)),
+      "attachment.upload.abort": route(methods["attachment.upload.abort"], async ({ uploadId }) => { if (upload?.id === uploadId) await abortUpload(); }),
+      "attachment.upload": route(methods["attachment.upload"], async ({ uploadId, name, mimeType, size, offset, data }) => {
+        const bytes = Buffer.from(data, "base64");
+        if (!bytes.length || bytes.length > 128 * 1024 || bytes.toString("base64") !== data) throw new RpcError(rpcError.invalidParams, "Invalid attachment chunk");
+        if (offset === 0) {
+          if (upload) throw new RpcError(rpcError.conflict, "Another attachment is being uploaded");
+          upload = { id: uploadId, name, mimeType, size, writer: manager.beginAttachment(name, mimeType, size) };
+        }
+        const current = upload;
+        if (!current || current.id !== uploadId || current.name !== name || current.mimeType !== mimeType || current.size !== size)
+          throw new RpcError(rpcError.conflict, "Attachment upload is out of sequence");
+        let writer: AttachmentUpload | undefined;
+        try {
+          writer = await current.writer;
+          const result = await writer.append(bytes, offset);
+          if (result && upload === current) upload = undefined;
+          return result;
+        } catch (error) {
+          // A conflicting chunk must not cancel a legitimate writer. A failed
+          // writer, however, no longer owns the upload slot.
+          if (upload === current && !writer?.active) upload = undefined;
+          throw error;
+        }
+      }),
       "session.send": route(methods["session.send"], ({ sessionId, clientMessageId, text, literal, attachments, delivery, expectedTurnId }) =>
         manager.send(sessionId, clientMessageId, text, literal, attachments, delivery, expectedTurnId)),
       "session.command": route(methods["session.command"], ({ sessionId, clientMessageId, commandId, args, delivery, attachments }) =>
         manager.command(sessionId, clientMessageId, commandId, args, delivery, attachments)),
       "session.queue.remove": route(methods["session.queue.remove"], ({ sessionId, clientMessageId }) => manager.removeQueued(sessionId, clientMessageId)),
+      "session.queue.withdraw": route(methods["session.queue.withdraw"], p => manager.withdrawQueued(p.sessionId, p.clientMessageId, p.withdrawalId)),
+      "session.queue.steer": route(methods["session.queue.steer"], p => manager.steerQueued(p.sessionId, p.clientMessageId, p.expectedTurnId)),
       "session.queue.start": route(methods["session.queue.start"], ({ sessionId }) => manager.startQueued(sessionId)),
       "session.interrupt": route(methods["session.interrupt"], ({ sessionId, turnId }) =>
         manager.interrupt(sessionId, turnId)),
@@ -114,9 +168,11 @@ export async function openWebSocket(options: {
 
     socket.on("error", () => socket.terminate());
     socket.on("close", () => {
+      void abortUpload().catch(() => {});
       clearTimeout(authTimer);
       stopAuth();
       for (const stop of quotaWatches.values()) stop();
+      for (const stop of telemetryWatches.values()) stop();
       for (const sessionId of subscribed) removeSubscription(sessionId);
     });
     socket.on("message", (data, isBinary) => {
@@ -125,9 +181,11 @@ export async function openWebSocket(options: {
         if (isBinary) throw new RpcError(rpcError.invalidRequest, "Expected a JSON text frame");
         let parsed: unknown;
         try {
-          parsed = JSON.parse(data.toString());
+          parsed = frames.accept(data.toString(), authenticated);
+          if (parsed === undefined) return;
         } catch {
-          throw new RpcError(rpcError.parse, "Invalid JSON");
+          frames.reset();
+          throw new RpcError(rpcError.parse, "Invalid JSON transfer");
         }
         const request = requestEnvelope.safeParse(parsed);
         if (!request.success) throw new RpcError(rpcError.invalidRequest, "Invalid JSON-RPC request");
@@ -216,11 +274,32 @@ function send(socket: WebSocket, payload: unknown): void {
   sendFrame(socket, JSON.stringify(payload));
 }
 
+const outbound = new WeakMap<WebSocket, { queue: string[]; bytes: number; sending: boolean }>();
+
 function sendFrame(socket: WebSocket, payload: string): void {
   if (socket.readyState !== WebSocket.OPEN) return;
-  if (socket.bufferedAmount + Buffer.byteLength(payload) > MAX_OUTPUT_BUFFER_BYTES) {
+  const state = outbound.get(socket) ?? { queue: [], bytes: 0, sending: false };
+  outbound.set(socket, state);
+  // Backpressure is per consumer, not a size limit on an individual message.
+  // A slow consumer reconnects against canonical persisted history.
+  if (state.queue.length && state.bytes > MAX_OUTPUT_BUFFER_BYTES) {
     socket.terminate();
     return;
   }
-  socket.send(payload, (error) => { if (error) socket.terminate(); });
+  state.queue.push(payload);
+  state.bytes += Buffer.byteLength(payload);
+  if (state.sending) return;
+  state.sending = true;
+  void (async () => {
+    try {
+      while (state.queue.length && socket.readyState === WebSocket.OPEN) {
+        const next = state.queue.shift()!;
+        state.bytes -= Buffer.byteLength(next);
+        for (const frame of messageFrames(next)) {
+          await new Promise<void>((resolve, reject) => socket.send(frame, error => error ? reject(error) : resolve()));
+        }
+      }
+    } catch { socket.terminate(); }
+    finally { state.sending = false; state.queue.length = 0; state.bytes = 0; }
+  })();
 }

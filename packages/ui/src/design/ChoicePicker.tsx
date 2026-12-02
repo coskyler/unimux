@@ -1,11 +1,11 @@
-import { ArrowLeft, Check } from "lucide-react";
+import { ArrowLeft, Check, TriangleAlert } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "./Button";
 import { Input } from "./Input";
 import { PopupSurface, type PopupAnchor } from "./PopupMenu";
 import { PopupRow } from "./PopupRow";
 
-export type Choice = { id: string; name: string; group?: string };
+export type Choice = { id: string; name: string; group?: string; description?: string; caution?: true };
 export function above(element: HTMLElement): PopupAnchor {
   const rect = element.getBoundingClientRect();
   return { element, x: rect.left, y: rect.top - 4, placement: "above" };
@@ -42,8 +42,11 @@ export function ChoicePicker({ title, anchor, choices, selected, multiple, searc
         {shown.map((choice, i) => <div key={choice.id}>
           {choice.group && choice.group !== shown[i-1]?.group && <div className="choice-group">{choice.group}</div>}
           <Button variant="ghost" role={multiple ? "menuitemcheckbox" : "menuitemradio"} aria-checked={selected.includes(choice.id)}
-            className="popup-action" onClick={() => onPick(choice.id)}>
-            <PopupRow label={choice.name} trailing={selected.includes(choice.id) && <Check size={13} aria-hidden="true" />} />
+            className="popup-action" title={choice.description} onClick={() => onPick(choice.id)}>
+            <PopupRow label={choice.name} trailing={<>
+              {choice.caution && <TriangleAlert size={13} aria-hidden="true" />}
+              {selected.includes(choice.id) && <Check size={13} aria-hidden="true" />}
+            </>} />
           </Button>
         </div>)}
       </div>

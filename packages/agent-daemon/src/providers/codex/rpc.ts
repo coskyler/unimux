@@ -3,7 +3,6 @@ import type { Readable, Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { JSONRPCClient, JSONRPCServer, JSONRPCServerAndClient, type JSONRPCParams } from "json-rpc-2.0";
 
-const MAX_LINE_CHARS = 8 * 1024 * 1024;
 const DEADLINE_MS = 15_000;
 
 export type NativeRequest = (params: unknown, id: string | number | null) => unknown;
@@ -110,15 +109,10 @@ export class CodexRpc {
     this.buffer += this.decoder.write(chunk);
     let newline = this.buffer.indexOf("\n");
     while (newline !== -1 && !this.failure) {
-      if (newline > MAX_LINE_CHARS) break;
       const line = this.buffer.slice(0, newline);
       this.buffer = this.buffer.slice(newline + 1);
       this.onLine(line);
       newline = this.buffer.indexOf("\n");
-    }
-    if (this.buffer.length > MAX_LINE_CHARS) {
-      this.buffer = "";
-      this.fail(new Error("Codex App Server exceeded the JSON line limit"));
     }
   }
 

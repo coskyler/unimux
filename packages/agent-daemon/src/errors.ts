@@ -6,5 +6,5 @@ export class RpcError extends Error {
 }
 
 export function errorMessage(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).slice(0, 4000);
+  return (error instanceof Error ? error.message : String(error));
 }

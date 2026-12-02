@@ -1,6 +1,7 @@
 import type { IDockviewPanelProps } from "dockview-react";
 import { X } from "lucide-react";
 import { Component, createContext, useCallback, useContext, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { WindowFileIntake } from "./fileIntake";
 import { IconButton } from "../design/Button";
 import type { WorkspaceStore } from "../workspaces";
 import type { WindowPlacement } from "./configuration";
@@ -70,6 +71,7 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
   return (
     <div className="window-host">
       <WindowBoundary>
+        <WindowFileIntake visible={isVisible} active={isActive}>
         {window.render({ windowId: api.id, isVisible, isActive, runTask: work => store.runTask(workspaceId, work) }, (update) => {
           try {
             store.updateWindow(workspaceId, api.id, update);
@@ -79,6 +81,7 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
             return false;
           }
         })}
+        </WindowFileIntake>
         {saveError && (
           <div className="window-save-error">
             <p role="alert">{saveError}</p>

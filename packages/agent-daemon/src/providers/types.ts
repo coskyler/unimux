@@ -1,5 +1,5 @@
 import type {
-  Attachment, ChatSettings, QuotaWindow, ProviderDetails, Interaction, InteractionResponse, ProviderAuthAction, ProviderAuthState, ProviderCommand, ProviderStatus, ProviderUpdate, TurnResult, ProviderCapabilities, SteeringDelivery,
+  Attachment, BackgroundWork, ChatSettings, ContextWindow, McpServer, QuotaWindow, ProviderDetails, Interaction, InteractionResponse, ProviderAuthAction, ProviderAuthState, ProviderCommand, ProviderStatus, ProviderUpdate, TurnResult, ProviderCapabilities, SteeringDelivery,
 } from "@unimux/agent-protocol";
 
 export interface ResolvedAttachment extends Attachment { path: string }
@@ -17,11 +17,15 @@ export interface ProviderConfig {
   cwd: string;
   model?: string;
   nativeSessionId?: string;
+  onBackgroundWork?(work: BackgroundWork): void;
   onUsage?(windows: QuotaWindow[]): void;
+  onContext?(context: ContextWindow): void;
+  onTelemetryChanged?(field: "context" | "mcp" | "metadata"): void;
   request?(interaction: Interaction, signal?: AbortSignal): Promise<InteractionResponse>;
 }
 
 export interface ProviderTurn {
+  turnId?: string;
   settings?: ChatSettings;
   signal: AbortSignal;
   literal?: true;
@@ -39,6 +43,12 @@ export interface ProviderSession {
   steer?(text: string, input: SteeringInput): Promise<void>;
   commands?(): Promise<ProviderCommand[] | undefined>;
   runCommand?(id: string, args: string, turn: ProviderTurn): Promise<TurnResult>;
+  readContext?(): Promise<ContextWindow | undefined>;
+  readMcp?(): Promise<McpServer[] | undefined>;
+  permissionSummary?(): string | undefined;
+  mcpAction?(server: string, action: "reconnect" | "signIn"): Promise<{ authorizationUrl?: string }>;
+  stopBackgroundWork?(workId: string): Promise<void>;
+  configureLive?(settings: ChatSettings): Promise<void>;
   interrupt(): Promise<void>;
   close(): Promise<void>;
 }
@@ -48,7 +58,7 @@ export interface Provider {
   name: string;
   capabilities?: ProviderCapabilities;
   readUsage?(): Promise<QuotaWindow[] | undefined>;
-  details?(): Promise<ProviderDetails>;
+  details?(cwd?: string): Promise<ProviderDetails>;
   probe(): Promise<Omit<ProviderStatus, "id" | "name">>;
   auth?(input: ProviderAuthAction): Promise<ProviderAuthState>;
   commands?(cwd: string): Promise<ProviderCommand[]>;

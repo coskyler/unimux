@@ -6,3 +6,8 @@ export * from "./links.js";
 export * from "./activity.js";
 export * from "./approval.js";
 export * from "./conversation.js";
+export * from "./settings.js";
+export * from "./runtime.js";
+
+export * from "./background.js";
+export * from "./frames.js";

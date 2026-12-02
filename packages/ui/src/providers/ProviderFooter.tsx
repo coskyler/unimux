@@ -1,10 +1,10 @@
-import { ListChecks } from "lucide-react";
+import { ChevronDown, ListChecks } from "lucide-react";
 import { useCallback, useContext, useEffect, useState } from "react";
 import type { QuotaWindow } from "@unimux/agent-protocol";
 import { useAgentClient } from "../agentClient/context";
 import { Button, IconButton } from "../design/Button";
 import { above, ChoicePicker } from "../design/ChoicePicker";
-import type { PopupAnchor } from "../design/PopupMenu";
+import { PopupSurface, type PopupAnchor } from "../design/PopupMenu";
 import { AccountsContext } from "./Providers";
 import { ProviderIcon } from "./icons";
 import { toggleProvider } from "./preferences";
@@ -48,10 +48,29 @@ function UsageMeter({ provider, name }: { provider: string; name: string }) {
     document.addEventListener("visibilitychange", syncVisibility);
     return () => { document.removeEventListener("visibilitychange", syncVisibility); stop?.(); };
   }, [client, provider]);
+  const [anchor, setAnchor] = useState<PopupAnchor>();
+  const close = useCallback(() => setAnchor(undefined), []);
+  const general = windows?.filter(window => !window.bucket) ?? [];
+  const scoped = windows?.filter(window => window.bucket) ?? [];
+  useEffect(() => { if (!scoped.length) close(); }, [scoped.length, close]);
   if (!windows?.length) return <small>{windows ? "Usage unavailable" : "Loading…"}</small>;
-  return windows.map(window => <div key={window.label} className="provider-quota"
-    tabIndex={0} title={window.resetsAt ? `Resets ${new Date(window.resetsAt).toLocaleString()}` : undefined}>
-    <progress aria-label={`${name} ${window.label} usage`} max={100} value={window.used} />
-    <span>{Math.round(window.used)}%</span><span>{window.label === "Weekly" ? "wk" : "sess"}</span>
-  </div>);
+  const groups = Map.groupBy(scoped, window => window.bucket!.id);
+  return <>
+    {general.map(window => <QuotaRow key={window.label} name={name} window={window}/>)}
+    {!!scoped.length && <Button variant="ghost" className="provider-model-limits" aria-label={`${name} model limits`} aria-expanded={!!anchor}
+      onClick={event => setAnchor(anchor ? undefined : above(event.currentTarget))}>Model limits <ChevronDown size={12} aria-hidden="true"/></Button>}
+    {anchor && <PopupSurface anchor={anchor} label={`${name} model limits`} onClose={close} className="provider-quota-popup">
+      <div className="choice-group">Model limits</div>
+      {[...groups].map(([id, rows]) => <section key={id}>
+        <span>{rows[0]!.bucket!.name}</span>{rows.map(window => <QuotaRow key={window.label} name={`${name} ${window.bucket!.name}`} window={window} expanded/>)}
+      </section>)}
+    </PopupSurface>}
+  </>;
+}
+
+function QuotaRow({ name, window, expanded }: { name: string; window: QuotaWindow; expanded?: boolean }) {
+  return <div className="provider-quota" tabIndex={0} title={window.resetsAt ? `Resets ${new Date(window.resetsAt).toLocaleString()}` : undefined}>
+    <progress className="usage-progress" aria-label={`${name} ${window.label} usage`} max={100} value={window.used} />
+    <span>{Math.round(window.used)}%</span><span>{expanded ? window.label : window.label === "Weekly" ? "wk" : "sess"}</span>
+  </div>;
 }

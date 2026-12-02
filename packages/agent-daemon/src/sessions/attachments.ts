@@ -1,17 +1,18 @@
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, extname, isAbsolute, join } from "node:path";
-import { rpcError, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_TOTAL_BYTES, type Attachment } from "@unimux/agent-protocol";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { constants } from "node:fs";
+import { mkdir, open, rename, rm, realpath, lstat, readFile, writeFile, type FileHandle } from "node:fs/promises";
+import { basename, extname, isAbsolute, join, relative, sep } from "node:path";
+import { rpcError, type Attachment } from "@unimux/agent-protocol";
 import { RpcError } from "../errors.js";
-
 import type { ResolvedAttachment } from "../providers/types.js";
 
 const EXTENSIONS: Record<string, string> = {
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
   ".gif": "image/gif", ".webp": "image/webp", ".pdf": "application/pdf",
+  ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
 };
 const SUFFIXES = Object.fromEntries(Object.entries(EXTENSIONS).map(([ext, mime]) => [mime, ext]));
-
+const CHUNK_BYTES = 128 * 1024;
 
 function mimeOf(data: Buffer): string | undefined {
   if (data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "image/png";
@@ -19,89 +20,180 @@ function mimeOf(data: Buffer): string | undefined {
   if (["GIF87a", "GIF89a"].includes(data.toString("ascii", 0, 6))) return "image/gif";
   if (data.toString("ascii", 0, 4) === "RIFF" && data.toString("ascii", 8, 12) === "WEBP") return "image/webp";
   if (data.toString("ascii", 0, 5) === "%PDF-") return "application/pdf";
+  if (data.toString("ascii", 4, 8) === "ftyp") return data.toString("ascii", 8, 12) === "qt  " ? "video/quicktime" : "video/mp4";
+  if (data.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) && data.includes(Buffer.from("webm"))) return "video/webm";
 }
 
-/** Immutable content-addressed files, shared by drafts, queued messages and provider adapters. */
+export function attachmentMime(path: string) { return EXTENSIONS[extname(path).toLowerCase()]; }
+
+export interface AttachmentUpload {
+  readonly active: boolean;
+  append(bytes: Buffer, offset: number): Promise<Attachment | null>;
+  abort(): Promise<void>;
+}
+
+/** Immutable content-addressed files. All ingress paths share one streaming writer. */
+export function conversationAttachment({draftKey: _, ...file}: Attachment): Attachment { return file; }
+
 export class AttachmentStore {
+  private draftSecret?: Promise<Buffer>;
   constructor(private readonly directory: string) {}
 
-  async stage(source: string): Promise<Attachment> {
+  async stage(source: string, authorizedRoot?: string): Promise<Attachment> {
     if (!isAbsolute(source)) throw new RpcError(rpcError.invalidParams, "Choose a local attachment");
-    if (!(await stat(source)).isFile()) throw new RpcError(rpcError.invalidParams, "Choose a regular file");
-    const file = await open(source, "r");
-    let data: Buffer;
+    const expected = attachmentMime(source);
+    if (!expected) throw new RpcError(rpcError.invalidParams, "Unsupported attachment format");
+    const scoped = authorizedRoot !== undefined;
+    const identity = scoped ? await lstat(source) : undefined;
+    const file = await open(source, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (scoped ? constants.O_NOFOLLOW ?? 0 : 0));
     try {
-      const info = await file.stat();
-      if (!info.isFile() || info.size <= 0 || info.size > MAX_ATTACHMENT_BYTES) {
-        throw new RpcError(rpcError.invalidParams, "Attachments must be files no larger than 20 MiB");
+      const before = await file.stat();
+      if (scoped) {
+        const canonical = await realpath(source);
+        const rel = relative(authorizedRoot!, canonical);
+        if (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel) || !identity?.isFile() || before.dev !== identity.dev || before.ino !== identity.ino)
+          throw new RpcError(rpcError.invalidParams, "Attachment is outside the conversation folder");
       }
-      const buffer = Buffer.alloc(info.size + 1);
-      let offset = 0;
-      while (offset < buffer.length) {
-        const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset);
-        if (!bytesRead) break;
-        offset += bytesRead;
-      }
-      if (offset !== info.size) throw new RpcError(rpcError.invalidParams, "Attachment changed while being read; select it again");
-      data = buffer.subarray(0, offset);
+      if (!before.isFile() || before.size <= 0) throw new RpcError(rpcError.invalidParams, "Choose a regular nonempty file");
+      const upload = await this.begin(basename(source), expected, before.size, async () => {
+        const after = await file.stat();
+        if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs)
+          throw new RpcError(rpcError.invalidParams, "Attachment changed while being read; select it again");
+      });
+      try {
+        let offset = 0;
+        while (offset < before.size) {
+          const bytes = Buffer.allocUnsafe(Math.min(CHUNK_BYTES, before.size - offset));
+          const { bytesRead } = await file.read(bytes, 0, bytes.length, offset);
+          if (!bytesRead) throw new RpcError(rpcError.invalidParams, "Attachment changed while being read; select it again");
+          const result = await upload.append(bytes.subarray(0, bytesRead), offset);
+          offset += bytesRead;
+          if (result) return result;
+        }
+        throw new Error("Incomplete attachment");
+      } finally { await upload.abort(); }
     } finally { await file.close(); }
-    const mimeType = mimeOf(data);
-    if (!mimeType || EXTENSIONS[extname(source).toLowerCase()] !== mimeType || data.length > MAX_ATTACHMENT_BYTES) {
-      throw new RpcError(rpcError.invalidParams, "Unsupported attachment format");
-    }
-    return this.save(data,mimeType,basename(source));
   }
 
-  async image(source: {path:string}|{data:string;mimeType:string}, name?:string): Promise<Attachment> {
+  private secret() {
+    return this.draftSecret ??= (async () => {
+      await mkdir(this.directory,{recursive:true,mode:0o700});
+      const path = join(this.directory,".draft-key");
+      try { return await readFile(path); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        const key = randomBytes(32);
+        try { await writeFile(path,key,{mode:0o600,flag:"wx"}); return key; }
+        catch (failure) {
+          if ((failure as NodeJS.ErrnoException).code !== "EEXIST") throw failure;
+          return readFile(path);
+        }
+      }
+    })();
+  }
+
+  private async draftSignature(file: Attachment) {
+    return createHmac("sha256",await this.secret()).update(JSON.stringify([file.id,file.mimeType,file.size])).digest("hex");
+  }
+
+  async draft(file: Attachment): Promise<Attachment> { return {...file,draftKey:await this.draftSignature(file)}; }
+
+  async canPreviewDraft(file: Attachment) {
+    return !!file.draftKey && /^[a-f0-9]{64}$/.test(file.draftKey) &&
+      timingSafeEqual(Buffer.from(file.draftKey,"hex"),Buffer.from(await this.draftSignature(file),"hex"));
+  }
+
+  async media(source: {path:string}|{data:string;mimeType:string}, name?:string): Promise<Attachment> {
     if ("path" in source) {
-      if (!EXTENSIONS[extname(source.path).toLowerCase()]?.startsWith("image/")) throw new RpcError(rpcError.invalidParams,"Unsupported image format");
+      if (!/^(image|video)\//.test(attachmentMime(source.path) ?? "")) throw new RpcError(rpcError.invalidParams, "Unsupported media format");
       return this.stage(source.path);
     }
-    if (source.data.length > Math.ceil(MAX_ATTACHMENT_BYTES/3)*4) throw new RpcError(rpcError.invalidParams,"Image too large");
-    const data = Buffer.from(source.data,"base64");
-    const mime = mimeOf(data);
-    if (!mime?.startsWith("image/") || mime !== source.mimeType || !data.length || data.length > MAX_ATTACHMENT_BYTES) throw new RpcError(rpcError.invalidParams,"Invalid image content");
-    return this.save(data,mime,name ?? "Image"+SUFFIXES[mime]);
+    if (!/^(image|video)\//.test(source.mimeType) || !Object.hasOwn(SUFFIXES, source.mimeType)) throw new RpcError(rpcError.invalidParams,"Unsupported media format");
+    // Decode aligned groups rather than allocating the full decoded image/video.
+    const length = source.data.length;
+    if (!length || length % 4 !== 0) throw new RpcError(rpcError.invalidParams, "Invalid media content");
+    const size = length / 4 * 3 - (source.data.endsWith("==") ? 2 : source.data.endsWith("=") ? 1 : 0);
+    const writer = await this.begin(name ?? "Media"+SUFFIXES[source.mimeType], source.mimeType, size);
+    try {
+      let offset = 0;
+      for (let start = 0; start < length; start += CHUNK_BYTES) {
+        const encoded = source.data.slice(start, start + CHUNK_BYTES);
+        const bytes = Buffer.from(encoded, "base64");
+        if (bytes.toString("base64") !== encoded) throw new RpcError(rpcError.invalidParams, "Invalid media content");
+        const result = await writer.append(bytes, offset);
+        offset += bytes.length;
+        if (result) return result;
+      }
+      throw new Error("Incomplete media");
+    } finally { await writer.abort(); }
   }
 
-  private async save(data:Buffer,mimeType:string,name:string): Promise<Attachment> {
-    const id = createHash("sha256").update(data).digest("hex");
+  async begin(name: string, mimeType: string, size: number, beforePublish?: () => Promise<void>): Promise<AttachmentUpload> {
+    if (!Object.hasOwn(SUFFIXES, mimeType) || !Number.isSafeInteger(size) || size <= 0)
+      throw new RpcError(rpcError.invalidParams, "Unsupported attachment format");
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    const path = join(this.directory, id + SUFFIXES[mimeType]);
-    const existing = await stat(path).catch(() => undefined);
-    if (existing?.isFile() && existing.size === data.length) return { id, name: name.slice(0, 255), mimeType, size: data.length };
     const temporary = join(this.directory, randomUUID() + ".tmp");
-    try {
-      await writeFile(temporary, data, { mode: 0o600, flag: "wx" });
-      await rename(temporary, path);
-    } finally { await rm(temporary, { force: true }); }
-    return { id, name: name.slice(0, 255), mimeType, size: data.length };
+    const file = await open(temporary, "wx+", 0o600);
+    const hash = createHash("sha256");
+    let position = 0, busy = false, aborted = false, closed = false;
+    let writing: Promise<Attachment | null> | undefined;
+    const close = async () => { if (!closed) { closed = true; await file.close(); } };
+    const cleanup = async () => { await close(); await rm(temporary, { force: true }); };
+    const append = async (bytes: Buffer, offset: number): Promise<Attachment | null> => {
+      if (aborted || closed || busy || !bytes.length || offset !== position || position + bytes.length > size)
+        throw new RpcError(rpcError.conflict, "Attachment upload is out of sequence");
+      busy = true;
+      writing = (async () => {
+        let written = 0;
+        while (written < bytes.length) {
+          const result = await file.write(bytes, written, bytes.length - written, position + written);
+          if (!result.bytesWritten) throw new Error("Attachment write failed");
+          written += result.bytesWritten;
+        }
+        hash.update(bytes);
+        position += bytes.length;
+        if (position < size) return null;
+        const head = Buffer.alloc(Math.min(size, 4096));
+        const { bytesRead } = await file.read(head, 0, head.length, 0);
+        if (mimeOf(head.subarray(0, bytesRead)) !== mimeType) throw new RpcError(rpcError.invalidParams,"Unsupported attachment format");
+        await beforePublish?.();
+        if (aborted) throw new RpcError(rpcError.conflict, "Attachment upload cancelled");
+        const id = hash.digest("hex");
+        await close();
+        const path = join(this.directory, id + SUFFIXES[mimeType]);
+        const existing = await lstat(path).catch(() => undefined);
+        if (existing?.isFile() && existing.size === size) await rm(temporary, { force: true });
+        else await rename(temporary, path);
+        return { id, name: basename(name.replaceAll("\\", "/")) || "Attachment"+SUFFIXES[mimeType], mimeType, size };
+      })();
+      try { return await writing; }
+      catch (error) { aborted = true; await cleanup(); throw error; }
+      finally { busy = false; }
+    };
+    return { get active() { return !aborted && !closed; }, append, abort: async () => { aborted = true; await writing?.catch(() => {}); await cleanup(); } };
   }
 
-  async read(attachment: Attachment, offset:number): Promise<{data:string}> {
+  async open(attachment: Attachment): Promise<FileHandle> {
     const [resolved] = await this.resolve([attachment]);
-    if (!resolved || offset >= resolved.size) throw new RpcError(rpcError.invalidParams,"Invalid attachment offset");
-    const file = await open(resolved.path,"r");
-    try {
-      const data = Buffer.alloc(Math.min(128*1024,resolved.size-offset));
-      const {bytesRead} = await file.read(data,0,data.length,offset);
-      if (!bytesRead) throw new RpcError(rpcError.notFound,"Attachment content is unavailable");
-      return {data:data.subarray(0,bytesRead).toString("base64")};
-    } finally { await file.close(); }
+    const file = await open(resolved!.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const info = await file.stat().catch(() => undefined);
+    if (!info?.isFile() || info.size !== attachment.size) {
+      await file.close();
+      throw new RpcError(rpcError.notFound,"Attachment content is unavailable");
+    }
+    return file;
   }
 
   async resolve(attachments: readonly Attachment[] = []): Promise<ResolvedAttachment[]> {
-    if (attachments.reduce((sum, file) => sum + file.size, 0) > MAX_ATTACHMENT_TOTAL_BYTES) throw new RpcError(rpcError.invalidParams, "Total attachment size exceeds 40 MiB");
-    return Promise.all(attachments.map(async attachment => {
-      if (!/^[a-f0-9]{64}$/.test(attachment.id) || !Object.hasOwn(SUFFIXES, attachment.mimeType)) {
-        throw new RpcError(rpcError.invalidParams, "Invalid attachment reference");
-      }
+    // Sequential descriptor checks keep the working set bounded independently of count.
+    const resolved: ResolvedAttachment[] = [];
+    for (const attachment of attachments) {
+      if (!/^[a-f0-9]{64}$/.test(attachment.id) || !Object.hasOwn(SUFFIXES, attachment.mimeType)) throw new RpcError(rpcError.invalidParams, "Invalid attachment reference");
       const path = join(this.directory, attachment.id + SUFFIXES[attachment.mimeType]);
-      const info = await stat(path).catch(() => undefined);
-      if (!info?.isFile() || info.size !== attachment.size || info.size > MAX_ATTACHMENT_BYTES) {
-        throw new RpcError(rpcError.notFound, "Attachment content is unavailable");
-      }
-      return { ...attachment, path };
-    }));
+      const info = await lstat(path).catch(() => undefined);
+      if (!info?.isFile() || info.size !== attachment.size) throw new RpcError(rpcError.notFound, "Attachment content is unavailable");
+      resolved.push({ ...attachment, path });
+    }
+    return resolved;
   }
 }

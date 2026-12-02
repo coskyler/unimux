@@ -2,14 +2,14 @@ import { execFile } from "node:child_process";
 import { mcpInteraction, mcpResponse } from "../elicitation.js";
 import { claudeTool, claudeToolOutput } from "./activity.js";
 import { readFile } from "node:fs/promises";
-import { IMAGE_ATTACHMENT_MIME_TYPES } from "@unimux/agent-protocol";
+import { contextWindow, type ContextWindow, type McpServer, IMAGE_ATTACHMENT_MIME_TYPES } from "@unimux/agent-protocol";
 import { SteeringRejected, type ResolvedAttachment, type SteeringInput } from "../types.js";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { EventEmitter, on } from "node:events";
 import { promisify } from "node:util";
 import type {
-  EffortLevel, CanUseTool, Options, Query, SDKMessage, SDKUserMessage,
+  EffortLevel, CanUseTool, Options, Query, ResolvedSettings, SDKMessage, SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ApprovalChoice, ApprovalDetail, ChatSettings, ProviderDetails, ProviderCommand, Question, TurnResult, WebCitation, ToolUpdate } from "@unimux/agent-protocol";
 import { errorMessage } from "../../errors.js";
@@ -17,6 +17,9 @@ import type { Provider, ProviderConfig, ProviderSession, ProviderTurn } from "..
 import { claudeUsageEvent, readClaudeUsage } from "./usage.js";
 import { claudeAuth } from "./auth.js";
 import { claudeExecutable } from "./executable.js";
+import { claudeCatalog } from "./catalog.js";
+import { claudeFullAccessAvailable, claudePermissionMode } from "./permissions.js";
+import { ClaudeBackgroundWork } from "./background.js";
 import { ClaudeRuntimeSafety } from "./runtime-safety.js";
 
 const execFileAsync = promisify(execFile);
@@ -29,7 +32,7 @@ const CORRELATION_GRACE_MS = 5000;
 type ClaudeQuery = Pick<Query, typeof Symbol.asyncIterator | "interrupt" | "close"> & {
   cancelAsyncMessage?(uuid: string): Promise<boolean>;
   supportedCommands?: Query["supportedCommands"];
-} & Partial<Pick<Query, "applyFlagSettings" | "setPermissionMode" | "supportedModels">>;
+} & Partial<Pick<Query, "applyFlagSettings" | "setPermissionMode" | "supportedModels" | "getContextUsage" | "mcpServerStatus" | "reconnectMcpServer" | "stopTask">>;
 type QueryFactory = (options: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => ClaudeQuery;
 
 interface ActiveTurn {
@@ -56,39 +59,31 @@ interface ActiveTurn {
 export function claudeProvider(options: {
   executable?: string;
   loadQuery?: () => Promise<QueryFactory>;
+  resolveSettings?: (cwd: string) => Promise<ResolvedSettings | undefined>;
 } = {}): Provider {
   const load = options.loadQuery ?? (async () => (await import("@anthropic-ai/claude-agent-sdk")).query);
   const executable = () => claudeExecutable(options.executable);
+  const readSettings = options.resolveSettings ?? (async (cwd: string) => options.loadQuery ? undefined :
+    import("@anthropic-ai/claude-agent-sdk").then(sdk => sdk.resolveSettings({ cwd })).catch(() => undefined));
   return {
     id: "claude",
     name: "Claude Code",
     capabilities: { steer: true, attachmentMimeTypes: [...IMAGE_ATTACHMENT_MIME_TYPES, "application/pdf"] },
     ...claudeAuth(executable),
     readUsage: readClaudeUsage,
-    async details(): Promise<ProviderDetails> {
+    async details(cwd = homedir()): Promise<ProviderDetails> {
       const launch = await load();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 12_000);
-      const query = launch({ prompt: emptyInput(), options: { cwd: homedir(), persistSession: false,
+      const query = launch({ prompt: emptyInput(), options: { cwd, persistSession: false,
         pathToClaudeCodeExecutable: executable(), abortController: controller, tools: [] } });
       try {
-        const models = await query.supportedModels!();
-        const defaultId = models.find(model => model.value === "default")?.resolvedModel;
-        const namedModels = models.filter(model => model.value && model.value !== "default");
-        const preferred = namedModels.find(model => (model.resolvedModel || model.value) === defaultId) ?? namedModels[0];
-        return {
-          modes: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan", permissionLabel: "Plan permissions" }],
-          models: namedModels.map(model => ({
-            id: model.value, name: model.displayName, isDefault: model === preferred,
-            efforts: model.supportedEffortLevels ?? [],
-            speeds: [{ id: "normal", name: "Normal" }, ...(model.supportsFastMode ? [{ id: "fast", name: "Fast" }] : [])],
-            permissions: [
-              { id: "default", name: "Default permissions" }, { id: "acceptEdits", name: "Accept edits" },
-              { id: "dontAsk", name: "Deny unapproved tools" },
-              ...(model.supportsAutoMode ? [{ id: "auto", name: "Auto-review" }] : []),
-            ],
-          })),
-        };
+        const [models, version, resolved] = await Promise.all([
+          query.supportedModels!(),
+          execFileAsync(executable(), ["--version"], { timeout: 3000, windowsHide: true }).then(({ stdout }) => stdout.match(/(\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number), () => undefined),
+          readSettings(cwd),
+        ]);
+        return claudeCatalog(models, resolved, version);
       } finally {
         clearTimeout(timer);
         controller.abort();
@@ -107,7 +102,7 @@ export function claudeProvider(options: {
       }
     },
     async open(config) {
-      return new ClaudeSession(config, executable(), await load());
+      return new ClaudeSession(config, executable(), await load(), () => readSettings(config.cwd));
     },
   };
 }
@@ -116,20 +111,27 @@ class ClaudeSession implements ProviderSession {
   private readonly prompts = new EventEmitter();
   private readonly lifetime = new AbortController();
   private readonly runtimeSafety = new ClaudeRuntimeSafety();
+  private readonly background: ClaudeBackgroundWork;
   private active?: ActiveTurn;
   private owner?: ActiveTurn;
   private mainTurnInFlight = false;
   private query?: ClaudeQuery;
   private applied: ChatSettings = {};
+  private permissionMode?: string;
+  private fullAccessAvailable = false;
   private pump?: Promise<void>;
   private hasConversation: boolean;
+  private nativeSessionId?: string;
 
   constructor(
     private readonly config: ProviderConfig,
     private readonly executable: string,
     private readonly launch: QueryFactory,
+    private readonly readSettings: () => Promise<ResolvedSettings | undefined>,
   ) {
     this.hasConversation = !!config.nativeSessionId;
+    this.nativeSessionId = config.nativeSessionId;
+    this.background = new ClaudeBackgroundWork(config.onBackgroundWork, () => this.query?.stopTask?.bind(this.query));
   }
 
   get closed(): boolean {
@@ -139,6 +141,8 @@ class ClaudeSession implements ProviderSession {
   canReleaseIdle(): boolean {
     return !this.active && !this.mainTurnInFlight && (!this.query || this.runtimeSafety.canRelease());
   }
+
+  stopBackgroundWork(id: string) { return this.background.stop(id); }
 
   commands() {
     return this.query ? claudeCommands(this.query, this.lifetime.signal) : Promise.resolve(undefined);
@@ -177,8 +181,12 @@ class ClaudeSession implements ProviderSession {
     };
     this.active = active;
     try {
-      if (!this.query) this.start();
-      if (context.settings) await this.configure(context.settings);
+      if (!this.query) await this.start(context.signal);
+      if (context.signal.aborted) return { outcome: "interrupted" };
+      if (context.settings) {
+        try { await this.configure(context.settings); }
+        catch (error) { return { outcome: "failed", error: errorMessage(error) }; }
+      }
       if (context.signal.aborted) return { outcome: "interrupted" };
       active.prepared = true;
       this.submit(active);
@@ -203,20 +211,73 @@ class ClaudeSession implements ProviderSession {
   }
 
   private async configure(settings: ChatSettings) {
-    const { model, effort, speed, permissions, agentMode } = settings;
+    const { model, options = {} } = settings;
+    const { effort, speed, permissions, agentMode, ultracode } = options;
     const flags: Parameters<Query["applyFlagSettings"]>[0] = {};
     if (model && model !== this.applied.model) flags.model = model === "default" ? null : model;
-    if (effort !== this.applied.effort) flags.effortLevel = !effort || effort === "default" ? null : effort as EffortLevel;
-    if (speed !== this.applied.speed) flags.fastMode = speed === "fast";
+    if (effort !== this.applied.options?.effort) flags.effortLevel = !effort || effort === "default" ? null : effort as EffortLevel;
+    if (speed !== this.applied.options?.speed) flags.fastMode = speed === "fast";
+    if (typeof ultracode === "boolean" && (ultracode !== this.applied.options?.ultracode || flags.effortLevel !== undefined)) flags.ultracode = ultracode;
+    else if (ultracode === undefined && this.applied.options?.ultracode === true) flags.ultracode = false;
     if (Object.keys(flags).length) await this.query!.applyFlagSettings!(flags);
-    if (permissions !== this.applied.permissions || agentMode !== this.applied.agentMode) {
-      const mode = agentMode === "plan" ? "plan" : permissions ?? "default";
-      if (mode !== "plan" && mode !== "default" && mode !== "acceptEdits" && mode !== "auto" && mode !== "dontAsk") {
-        throw new Error("Unsupported Claude permission mode");
-      }
-      await this.query!.setPermissionMode!(mode);
+    const mode = claudePermissionMode(options);
+    if (mode === "bypassPermissions" && (!this.fullAccessAvailable || !claudeFullAccessAvailable(await this.readSettings()))) {
+      throw new Error("Claude does not currently allow Full access.");
     }
-    this.applied = { model, effort, speed, permissions, agentMode };
+    if (permissions !== this.applied.options?.permissions || agentMode !== this.applied.options?.agentMode ||
+        this.permissionMode !== undefined && this.permissionMode !== mode) {
+      const response = await this.query!.setPermissionMode!(mode);
+      this.permissionMode = response?.mode ?? mode;
+      if (this.permissionMode !== mode) throw new Error("Claude refused to apply the selected permission mode.");
+    }
+    this.applied = { model, options: { ...options } };
+  }
+
+  async configureLive(settings: ChatSettings) {
+    const query = this.query;
+    if (!query?.applyFlagSettings || !this.active?.prepared || this.owner !== this.active || this.active.context.signal.aborted) throw new Error("Native turn is not ready for live settings");
+    const options = settings.options ?? {};
+    const flags: Parameters<Query["applyFlagSettings"]>[0] = {};
+    if (typeof options.effort === "string") flags.effortLevel = options.effort === "default" ? null : options.effort as EffortLevel;
+    if (typeof options.speed === "string") flags.fastMode = options.speed === "fast";
+    const ultracode = options.ultracode ?? this.applied.options?.ultracode;
+    if (typeof ultracode === "boolean" && (options.ultracode !== undefined || flags.effortLevel !== undefined)) flags.ultracode = ultracode;
+    if (Object.keys(flags).length) await query.applyFlagSettings(flags);
+    this.applied = { ...this.applied, options: { ...this.applied.options, ...options } };
+  }
+
+  permissionSummary() { return this.permissionMode; }
+
+  async readContext(): Promise<ContextWindow | undefined> {
+    const query = this.query;
+    if (!query) return;
+    if (!query.getContextUsage) throw new Error("Context usage is unsupported by this Claude runtime");
+    const model = this.applied.model ?? this.config.model;
+    const nativeSessionId = this.nativeSessionId;
+    const usage = await query.getContextUsage({ detail: "summary" });
+    const value = contextWindow(usage?.totalTokens, usage?.rawMaxTokens ?? usage?.maxTokens);
+    return value ? { ...value, model, nativeSessionId } : undefined;
+  }
+
+  async readMcp(): Promise<McpServer[] | undefined> {
+    const query = this.query;
+    if (!query) return;
+    if (!query.mcpServerStatus) throw new Error("MCP status is unsupported by this Claude runtime");
+    const rows = await query.mcpServerStatus();
+    return rows.map(row => ({
+      id: row.name, name: row.name, status: row.status,
+      ...(row.status === "failed" && !!query.reconnectMcpServer && { actions: ["reconnect" as const] }),
+    }));
+  }
+
+  async mcpAction(server: string, action: "reconnect" | "signIn") {
+    const query = this.query;
+    const rows = await query?.mcpServerStatus?.();
+    if (action !== "reconnect" || !query?.reconnectMcpServer ||
+        !rows?.some(row => row.name === server && (row.status === "needs-auth" || row.status === "failed"))) throw new Error("This MCP action is unavailable");
+    await query.reconnectMcpServer(server);
+    this.config.onTelemetryChanged?.("mcp");
+    return {};
   }
 
   async interrupt(): Promise<void> {
@@ -248,7 +309,10 @@ class ClaudeSession implements ProviderSession {
     await this.pump;
   }
 
-  private start(): void {
+  private async start(signal: AbortSignal): Promise<void> {
+    this.fullAccessAvailable = claudeFullAccessAvailable(await this.readSettings());
+    if (signal.aborted) return;
+    if (this.closed) throw new Error("Claude session is closed");
     const prompts = on(this.prompts, "prompt", { signal: this.lifetime.signal });
 
     // The SDK owns provider framing, as in Paseo's Claude query launcher.
@@ -269,6 +333,9 @@ class ClaudeSession implements ProviderSession {
           includePartialMessages: true,
           systemPrompt: { type: "preset", preset: "claude_code" },
           canUseTool: this.permission,
+          // Keep the native ability to switch modes on this streaming query.
+          // The actual mode is changed only by an explicitly selected setting.
+          ...(this.fullAccessAvailable && { allowDangerouslySkipPermissions: true }),
           onElicitation: async (input, options) => {
             const interaction = mcpInteraction({ ...input, mode: input.mode ?? "form" });
             const request = this.config.request;
@@ -282,6 +349,8 @@ class ClaudeSession implements ProviderSession {
           },
         },
       });
+      this.config.onTelemetryChanged?.("context");
+      this.config.onTelemetryChanged?.("mcp");
       this.pump = this.consume(this.query).finally(() => { void prompts.return?.(); });
     } catch (error) {
       void prompts.return?.();
@@ -294,14 +363,21 @@ class ClaudeSession implements ProviderSession {
     try {
       for await (const message of query) {
         this.runtimeSafety.observe(message);
+        this.background.observe(message, toolId => {
+          const active = this.active;
+          const tool = active && this.owner === active ? active.tools.get(toolId) : undefined;
+          return tool ? { turnId: active?.context.turnId, command: tool.category === "command" ? tool.target : undefined } : undefined;
+        });
         this.route(message);
       }
     } catch (error) {
       failure = errorMessage(error);
     } finally {
       const stopped = this.closed;
+      this.background.close();
       this.lifetime.abort();
       query.close();
+      this.config.onTelemetryChanged?.("metadata");
       const diagnostic = this.active?.diagnostic;
       this.active?.done.resolve(stopped ? { outcome: "interrupted" } : failedTurn(failure, diagnostic));
     }
@@ -341,9 +417,14 @@ class ClaudeSession implements ProviderSession {
       return;
     }
 
+    if (message.type === "system" && (message.subtype === "init" || message.subtype === "status") && message.permissionMode) {
+      this.permissionMode = message.permissionMode;
+      this.config.onTelemetryChanged?.("metadata");
+    }
     if (message.type === "system" && message.subtype === "init") {
       // Claude emits a main-stream init/result pair for autonomous work too.
       this.mainTurnInFlight = true;
+      this.nativeSessionId = message.session_id;
       active?.context.saveSessionId(message.session_id);
     }
     const promptIds = replyTo(message);
@@ -491,7 +572,7 @@ class ClaudeSession implements ProviderSession {
         active.context.update({ ...tool, status: block.is_error ? "failed" : "completed", output: claudeToolOutput(block.content) });
         if (Array.isArray(block.content)) for (const [index,content] of block.content.entries()) {
           if (content.type === "image" && content.source.type === "base64")
-            active.context.update({type:"image.output",itemId:block.tool_use_id+":image:"+index,source:{data:content.source.data,mimeType:content.source.media_type}});
+            active.context.update({type:"media.output",itemId:block.tool_use_id+":image:"+index,source:{data:content.source.data,mimeType:content.source.media_type}});
         }
       }
     } else if (message.type === "system" && message.subtype === "status" && message.status === "compacting") {
@@ -589,7 +670,7 @@ function claudeApprovalDetail(name: string, input: Record<string, unknown>): App
 }
 
 function failedTurn(error?: string, diagnostic?: ActiveTurn["diagnostic"]): TurnResult {
-  const message = (error?.trim() || diagnostic?.text.trim() || "Claude Code did not complete the turn.").slice(0, 4000);
+  const message = (error?.trim() || diagnostic?.text.trim() || "Claude Code did not complete the turn.");
   const errorCode = diagnostic?.code === "authentication_failed" ||
     /^not logged in\s*[·.]?\s*please run \/login\.?$/i.test(message) ? "authentication_required" :
     diagnostic?.code === "rate_limit" ? "rate_limit" : undefined;
@@ -637,8 +718,8 @@ async function claudeCommands(query: ClaudeQuery, signal: AbortSignal): Promise<
         if (!/^[a-z\d][a-z\d_:-]{0,79}$/i.test(entry.name)) continue;
         if (commands.has(entry.name) && !entry.builtin) continue;
         commands.set(entry.name, {
-          id: entry.name, name: entry.name, description: entry.description.slice(0, 400),
-          ...(entry.argumentHint ? { argumentHint: entry.argumentHint.slice(0, 160) } : {}),
+          id: entry.name, name: entry.name, description: entry.description,
+          ...(entry.argumentHint ? { argumentHint: entry.argumentHint } : {}),
           ...(entry.name === "compact" ? { requiresSession: true } : {}),
         });
       }
@@ -667,7 +748,7 @@ function replyTo(message: SDKMessage): readonly string[] | undefined {
 }
 
 function questionsFrom(input: unknown): Question[] {
-  if (!Array.isArray(input) || input.length > 16) return [];
+  if (!Array.isArray(input)) return [];
   return input.flatMap((question: unknown, index) => {
     if (!question || typeof question !== "object" || !("question" in question) ||
       typeof question.question !== "string") return [];
@@ -675,14 +756,14 @@ function questionsFrom(input: unknown): Question[] {
       ? question.options.flatMap((option: unknown) => {
         if (!option || typeof option !== "object" || !("label" in option) || typeof option.label !== "string") return [];
         const description = "description" in option && typeof option.description === "string"
-          ? option.description.slice(0, 1000) : undefined;
-        return [{ id: option.label, label: option.label, description }];
-      }).slice(0, 32)
+          ? option.description : undefined;
+        return [{ id: option.label, label: option.label, description, ...("preview" in option && typeof option.preview === "string" && { preview: option.preview }) }];
+      })
       : [];
     return [{
       id: String(index),
-      prompt: question.question.slice(0, 4000),
-      header: "header" in question && typeof question.header === "string" ? question.header.slice(0, 1000) : undefined,
+      prompt: question.question,
+      header: "header" in question && typeof question.header === "string" ? question.header : undefined,
       options,
       multiple: "multiSelect" in question && question.multiSelect === true,
       allowOther: true,

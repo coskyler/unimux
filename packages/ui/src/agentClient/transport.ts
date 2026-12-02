@@ -1,3 +1,4 @@
+import { messageFrames } from "@unimux/agent-protocol";
 import { PROTOCOL_VERSION } from "@unimux/agent-protocol/constants";
 
 export interface AgentConnection {
@@ -45,7 +46,9 @@ export function getAgentTransport(): AgentTransport | undefined {
       let outbound = Promise.resolve();
       return {
         send(frame) {
-          const next = outbound.then(() => core.invoke<void>("agent_send", { connectionId, frame }));
+          const next = outbound.then(async () => {
+            for (const part of messageFrames(frame)) await core.invoke<void>("agent_send", { connectionId, frame: part });
+          });
           outbound = next.catch(() => {});
           return next;
         },

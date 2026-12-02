@@ -1,9 +1,10 @@
+import { AttachmentStrip } from "./AttachmentPreview";
 import type { Delivery, SessionSummary } from "@unimux/agent-protocol";
-import { MAX_PROMPT_CHARS, MAX_ATTACHMENT_COUNT } from "@unimux/agent-protocol/constants";
 import { ArrowUp, Folder, Paperclip, Play, Square, X } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
 import { useAgentClient } from "../../agentClient/context";
 import { Button, IconButton } from "../../design/Button";
+import { TelemetryControls, type useSessionTelemetry } from "./TelemetryControls";
 import { ComposerOptions } from "./ComposerOptions";
 import { above } from "../../design/ChoicePicker";
 import type { PopupAnchor } from "../../design/PopupMenu";
@@ -18,8 +19,9 @@ function fitInput(field: HTMLTextAreaElement) {
   field.style.height = `${field.scrollHeight}px`;
 }
 
-export function ChatComposer({ chat, input, visible, onRecent, onSignIn, children }: {
+export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSignIn, children }: {
   chat: Chat;
+  telemetry: ReturnType<typeof useSessionTelemetry>;
   input: RefObject<HTMLTextAreaElement | null>;
   visible: boolean;
   onRecent(session: SessionSummary): boolean;
@@ -128,7 +130,7 @@ export function ChatComposer({ chat, input, visible, onRecent, onSignIn, childre
     <div className="agent-dock">
       <div className="agent-lane">
         {children}
-        {(chat.notice || chat.error || chat.unconfirmed || commandError) && (
+        {(chat.notice || chat.error || chat.unconfirmed || chat.withdrawal || commandError) && (
           <div className="agent-feedback scroll-y">
             {chat.notice && <span role="status">{chat.notice}</span>}
             {chat.error && <span role="alert">{chat.error}</span>}
@@ -141,22 +143,19 @@ export function ChatComposer({ chat, input, visible, onRecent, onSignIn, childre
             {chat.id && chat.session?.phase === "error" && chat.ready &&
               <Button onClick={() => client.retrySession(chat.id!)}>Retry loading</Button>}
             {chat.session?.phase === "missing" && <Button onClick={chat.resetMissing}>New chat</Button>}
+            {chat.withdrawal && !chat.operation && <Button disabled={!chat.ready} onClick={() => void chat.restoreQueued()}>Retry return to composer</Button>}
             {chat.unconfirmed && !chat.operation && <Button disabled={!chat.ready} onClick={chat.retrySend}>Retry send</Button>}
           </div>
         )}
+        {chat.rateLimitFailure && chat.canRetryPrompt && <div className="agent-failure agent-retry-card"><span>Choose another available model or retry when your limit resets.</span><Button onClick={chat.retryPrompt}>Retry</Button></div>}
         <form className="agent-composer" onSubmit={(event) => { event.preventDefault(); submit(); }}>
           {showSlash && <SlashAutocomplete id={slashId} options={options} active={active} provider={provider}
             empty={noOptions} onSelect={pick} />}
-          {!!chat.attachments.length && <div className="agent-attachments">
-            {chat.attachments.map(file => <span className="agent-attachment" key={file.id}>
-              <span title={file.name}>{file.name}</span>
-              <IconButton aria-label={`Remove ${file.name}`} disabled={!!chat.unconfirmed} onClick={() => chat.removeAttachment(file.id)}><X size={12} /></IconButton>
-            </span>)}
-          </div>}
+          <AttachmentStrip files={chat.attachments} disabled={!!chat.unconfirmed} online={chat.ready} onRemove={chat.removeAttachment}/>
           <textarea className="scroll-y scroll-isolated" ref={input} aria-label="Message" placeholder="Message…" rows={1} value={chat.draft}
             aria-autocomplete="list" aria-controls={showSlash ? slashId : undefined}
             aria-activedescendant={showSlash && active !== undefined ? `${slashId}-${active}` : undefined}
-            maxLength={MAX_PROMPT_CHARS} onChange={(event) => edit(event.currentTarget.value)}
+            disabled={!!chat.withdrawal} onChange={(event) => edit(event.currentTarget.value)}
             onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); setSelected(undefined); }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
@@ -181,9 +180,12 @@ export function ChatComposer({ chat, input, visible, onRecent, onSignIn, childre
             }} />
           <div className="agent-composer-tools">
             {!!chat.mimeTypes.length && <IconButton aria-label="Attach files" title="Attach images or supported documents"
-              disabled={chat.attaching || !!chat.operation || !!chat.unconfirmed || chat.attachments.length >= MAX_ATTACHMENT_COUNT}
+              disabled={!chat.canAttach}
               onClick={() => void chat.chooseAttachments()}><Paperclip size={16} /></IconButton>}
-            <ComposerOptions chat={chat} visible={visible} focus={() => input.current?.focus({ preventScroll: true })} />
+            <ComposerOptions chat={chat} telemetry={telemetry} visible={visible} focus={() => input.current?.focus({ preventScroll: true })}>
+            {(chat.model || chat.settings.model) && <TelemetryControls key={JSON.stringify([chat.provider, chat.cwd])} sessionId={chat.id} state={telemetry}
+              visible={visible} configuredMcp={chat.selectedProvider?.details?.configuredMcp} onError={chat.setError}/>}
+            </ComposerOptions>
             {!closed && <>
               {chat.canSteer && canSubmit && !slash && <Button variant="secondary" onClick={() => submit("steer")} title="Send guidance to the active turn">Steer</Button>}
               {chat.busy && chat.data?.session.turnId && <IconButton variant="secondary" className="agent-turn-button" title="Stop" aria-label="Stop"

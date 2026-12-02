@@ -1,87 +1,80 @@
-import { Gauge, ShieldCheck, Waypoints } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
-import type { ChatSettings } from "@unimux/agent-protocol";
+import { Gauge, ShieldAlert, ShieldCheck, Waypoints, Settings2 } from "lucide-react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { modelOptions, type ChatSettings, type ProviderOption, type OptionSelections, type SessionTelemetry } from "@unimux/agent-protocol";
 import { Button } from "../../design/Button";
-import { above, ChoicePicker, type Choice } from "../../design/ChoicePicker";
+import { above, ChoicePicker } from "../../design/ChoicePicker";
 import type { PopupAnchor } from "../../design/PopupMenu";
 import { ProviderIcon } from "../../providers/icons";
-import { useAccounts } from "../../providers/Providers";
-import { selectedChoice, type useAgentChat } from "./useAgentChat";
+import { type useAgentChat } from "./useAgentChat";
 
-const controls = { Permissions: ShieldCheck, Speed: Gauge, Mode: Waypoints };
-type Control = keyof typeof controls;
-type Panel = { anchor: PopupAnchor } & (
-  | { field: "Model"; candidate?: string }
-  | { field: Control }
-);
-const effortLabel = (id: string) => id === "xhigh" ? "Extra high" : id.charAt(0).toUpperCase() + id.slice(1);
+type Panel = { anchor: PopupAnchor } & ({ field: "model"; candidate?: string } | { field: "option"; id: string });
+const icons = { permissions: ShieldCheck, speed: Gauge, mode: Waypoints, reasoning: Settings2 };
 const modelKey = (provider: string, id: string) => JSON.stringify([provider, id]);
-
-export function ComposerOptions({ chat, visible, focus }: { chat: ReturnType<typeof useAgentChat>; visible: boolean; focus(): void }) {
+function optionLabel(option: ProviderOption, selections: OptionSelections) {
+  const selected = selections[option.id] ?? option.defaultValue;
+  return option.type === "toggle" ? `${option.name}: ${selected ? "On" : "Off"}` : option.choices.find(choice => choice.id === selected)?.name ?? (typeof selected === "string" ? selected + " (unavailable)" : option.name);
+}
+function choices(option: ProviderOption) {
+  return option.type === "toggle" ? [{id:"true",name:"On"},{id:"false",name:"Off"}] : option.choices;
+}
+export function ComposerOptions({ chat, telemetry, visible, focus, children }: { chat: ReturnType<typeof useAgentChat>; telemetry?: SessionTelemetry; children?: ReactNode; visible: boolean; focus(): void }) {
   const [open, setOpen] = useState<Panel>();
   const close = useCallback(() => setOpen(undefined), []);
   useEffect(() => { if (!visible) close(); }, [visible, close]);
-  const accounts = useAccounts();
-  const { settings, models, selectedProvider } = chat;
-  const selectedModel = modelKey(chat.provider ?? "", settings.model ?? "");
-  const choices = models.map(m => ({ id: modelKey(m.provider, m.id), name: m.name, group: m.group }));
-  const currentName = choices.find(m => m.id === selectedModel)?.name ?? settings.model;
-  const effort = settings.effort ?? "default";
-  const modelLabel = currentName ? `${currentName} ${effortLabel(effort)}` : "Model";
-  const candidate = open?.field === "Model" && open.candidate
-    ? models.find(m => modelKey(m.provider, m.id) === open.candidate) : undefined;
-  const recommended = candidate?.efforts.includes(effort) ? effort : candidate?.defaultEffort ?? "default";
-  const efforts = candidate ? [...candidate.efforts] : [];
-  if (!efforts.includes(recommended)) efforts.unshift(recommended);
-
-  const permissionLabel = selectedProvider?.details?.modes.find(mode => mode.id === settings.agentMode)?.permissionLabel;
-  const options: Record<Control, { key: keyof ChatSettings; choices: Choice[] }> = {
-    Permissions: { key: "permissions", choices: chat.model?.permissions ?? [] },
-    Speed: { key: "speed", choices: chat.model?.speeds ?? [] },
-    Mode: { key: "agentMode", choices: selectedProvider?.details?.modes ?? [] },
-  };
-
-  function toggle(field: Control | "Model", element: HTMLElement) {
-    setOpen(open?.field === field ? undefined : { field, anchor: above(element) });
-  }
+  const { settings, models } = chat;
+  const options = settings.options ?? {};
+  const selectedModel = modelKey(chat.provider ?? "", chat.model?.id ?? settings.model ?? "");
+  const modelChoices = models.map(m => ({ id: modelKey(m.provider, m.id), name: m.name, group: m.group, description: m.description }));
+  const reasoning = chat.model?.options.find(o => o.role === "reasoning");
+  const currentName = modelChoices.find(m => m.id === selectedModel)?.name ?? settings.model;
+  const modelLabel = currentName ? `${currentName}${reasoning ? " " + optionLabel(reasoning, options) : ""}` : "Model";
+  const candidate = open?.field === "model" && open.candidate ? models.find(m => modelKey(m.provider, m.id) === open.candidate) : undefined;
+  const candidateReasoning = candidate?.options.find(o => o.role === "reasoning" && (o.type === "toggle" || o.choices.length));
+  const candidateOptions = modelOptions(candidate, candidate?.provider === chat.provider ? options : {});
+  const activeOption = open?.field === "option" ? chat.model?.options.find(o => o.id === open.id) : undefined;
+  const disabled = !chat.ready || !!chat.operation || chat.attaching || !!chat.unconfirmed;
   function apply(patch: ChatSettings, provider = chat.provider) {
     void chat.configure(patch, provider);
     close();
     focus();
   }
-  const activeOption = open && open.field !== "Model" ? options[open.field] : undefined;
-  const disabled = !chat.ready || !!chat.operation || chat.attaching || !!chat.unconfirmed;
+  function pickModel(id: string) {
+    const next = models.find(m => modelKey(m.provider, m.id) === id);
+    if (!next || open?.field !== "model") return;
+    if (next.options.some(o => o.role === "reasoning" && (o.type === "toggle" || o.choices.length))) setOpen({ ...open, candidate: id });
+    else apply({ model: next.id, options: modelOptions(next, next.provider === chat.provider ? options : {}) }, next.provider);
+  }
   return <div className="agent-context">
     <Button variant="ghost" className="agent-control" title={modelLabel} aria-label={`Model: ${modelLabel}`}
-      aria-haspopup="dialog" aria-expanded={open?.field === "Model"} disabled={disabled}
-      onClick={e => toggle("Model", e.currentTarget)}>
+      aria-haspopup="dialog" aria-expanded={open?.field === "model"} disabled={disabled}
+      onClick={e => setOpen(open?.field === "model" ? undefined : {field:"model",anchor:above(e.currentTarget)})}>
       <ProviderIcon provider={chat.provider} size={14} /><span className="agent-control-label">{modelLabel}</span>
     </Button>
-    {(Object.keys(controls) as Control[]).map(field => {
-      const Icon = controls[field];
-      const option = options[field];
-      const override = field === "Permissions" ? permissionLabel : undefined;
-      const value = override ?? option.choices.find(c => c.id === settings[option.key])?.name ?? settings[option.key] ?? field;
-      const label = `${field}: ${value}`;
-      return <Button key={field} variant="ghost" className="agent-control" title={label} aria-label={label}
-        aria-haspopup="dialog" aria-expanded={open?.field === field} disabled={disabled || !!override || !option.choices.length}
-        onClick={e => toggle(field, e.currentTarget)}>
-        <Icon size={14} aria-hidden="true" /><span className="agent-control-label">{value}</span>
+    {chat.model?.options.filter(o => o !== reasoning && (o.type === "toggle" || o.choices.length > 0)).map(option => {
+      const selected = option.type === "select" ? option.choices.find(choice => choice.id === (options[option.id] ?? option.defaultValue)) : undefined;
+      const overridden = option.overriddenBy && options[option.overriddenBy.id] === option.overriddenBy.value;
+      const Icon = selected?.caution && !overridden && option.role === "permissions" ? ShieldAlert : option.role ? icons[option.role] : Settings2;
+      const value = overridden ? option.overriddenBy!.label : optionLabel(option, options);
+      const label = `${option.name}: ${value}`;
+      const tooltip = [label, !overridden && selected?.description, option.description, option.role === "permissions" ? telemetry?.permissionSummary ?? chat.selectedProvider?.details?.permissionSummary : undefined,
+        chat.busy && (!option.live || telemetry?.activeSettings && telemetry.activeSettings.options?.[option.id] !== options[option.id]) ? "Applies to the next turn" : undefined].filter(Boolean).join(" — ");
+      return <Button key={option.id} variant="ghost" className="agent-control" title={tooltip} aria-label={label}
+        aria-haspopup="dialog" aria-expanded={open?.field === "option" && open.id === option.id}
+        disabled={disabled || !!overridden} onClick={e => setOpen(open?.field === "option" && open.id === option.id ? undefined : {field:"option",id:option.id,anchor:above(e.currentTarget)})}>
+        <Icon size={14} aria-hidden="true"/><span className="agent-control-label">{value}</span>
       </Button>;
     })}
-    {open?.field === "Model" && (candidate ?
-      <ChoicePicker key="effort" title="Effort" anchor={open.anchor} selected={[recommended]}
-        back={{ current: candidate.name, label: "Back to models", run: () => setOpen({ field: "Model", anchor: open.anchor }) }}
-        choices={efforts.map(id => ({ id, name: effortLabel(id) }))} onClose={close}
-        onPick={effort => apply({ model: candidate.id, effort,
-          speed: selectedChoice(candidate.speeds, settings.speed),
-          permissions: selectedChoice(candidate.permissions, candidate.provider === chat.provider ? settings.permissions : undefined),
-          agentMode: selectedChoice(accounts.entries.find(p => p.id === candidate.provider)?.details?.modes, settings.agentMode),
-        }, candidate.provider)} /> :
-      <ChoicePicker key="model" title="Model" anchor={open.anchor} choices={choices} selected={[selectedModel]}
-        searchable={choices.length > 0} onClose={close} onPick={candidate => setOpen({ ...open, candidate })}
-        empty={chat.setup && !accounts.selected.length ? "No providers selected" : undefined} />)}
-    {open && activeOption && !(open.field === "Permissions" && permissionLabel) && <ChoicePicker title={open.field} anchor={open.anchor} choices={activeOption.choices}
-      selected={[settings[activeOption.key] ?? ""]} onPick={id => apply({ [activeOption.key]: id })} onClose={close} />}
+    {open?.field === "model" && (candidate && candidateReasoning ?
+      <ChoicePicker key="reasoning" title={candidateReasoning.name} anchor={open.anchor}
+        selected={[String(candidateOptions[candidateReasoning.id] ?? "")]}
+        back={{current:candidate.name,label:"Back to models",run:()=>setOpen({field:"model",anchor:open.anchor})}}
+        choices={choices(candidateReasoning)} onClose={close}
+        onPick={value=>apply({model:candidate.id,options:{...candidateOptions,[candidateReasoning.id]:candidateReasoning.type==="toggle" ? value==="true" : value}},candidate.provider)}/> :
+      <ChoicePicker key="model" title="Model" anchor={open.anchor} choices={modelChoices} selected={[selectedModel]}
+        searchable={modelChoices.length > 0} onClose={close} onPick={pickModel} empty={chat.setup && !modelChoices.length ? (chat.notice?.startsWith("Select a provider") ? "No providers selected" : "No models available") : undefined}/>)}
+    {open?.field === "option" && activeOption && <ChoicePicker title={activeOption.name} anchor={open.anchor} choices={choices(activeOption)}
+      selected={[String(options[activeOption.id] ?? activeOption.defaultValue ?? "")]} onClose={close}
+      onPick={id=>apply({options:{[activeOption.id]:activeOption.type==="toggle" ? id==="true" : id}})}/>}
+    {children}
   </div>;
 }

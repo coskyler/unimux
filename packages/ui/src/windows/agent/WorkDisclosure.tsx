@@ -3,7 +3,7 @@ import { memo, useEffect, useState } from "react";
 import { Button } from "../../design/Button";
 import { elapsedLabel, type WorkHeader } from "./timelineModel";
 
-function Elapsed({startedAt,visible}: {startedAt:string;visible:boolean}) {
+export function Elapsed({startedAt,visible}: {startedAt:string;visible:boolean}) {
   const [now,setNow] = useState(Date.now);
   useEffect(()=>{
     setNow(Date.now());

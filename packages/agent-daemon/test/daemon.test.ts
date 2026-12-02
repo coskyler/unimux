@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
-import type { SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
+import type { ConversationItem, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
 import { startDaemon } from "../src/daemon.js";
 import { ProviderRegistry } from "../src/providers/registry.js";
 import type { Provider } from "../src/providers/types.js";
@@ -96,7 +96,7 @@ test("pages a large session catalog without disconnecting the client", async (t)
   }
 
   const client = await connect(daemon.discovery);
-  await assert.rejects(client.rpc("sessions.list"), /Use limit and before/);
+  assert.equal((await client.rpc<SessionSummary[]>("sessions.list")).length, 22000);
   const first = await client.rpc<SessionSummary[]>("sessions.list", { limit: 2 });
   assert.deepEqual(first.map(({ id }) => Number(id)), [22000, 21999]);
   const cursor = first.at(-1);
@@ -290,7 +290,7 @@ test("authenticates, reconnects to pending work, deduplicates prompts, and resum
   assert.equal((await third.rpc<SessionSummary>("session.reopen", session)).status, "idle");
 });
 
-test("reports output truncation once and retains the marker through reconnect and settlement", async (t) => {
+test("preserves full deferred output through reconnect and settlement", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-output-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [fakeProvider([])]);
   t.after(async () => {
@@ -304,27 +304,37 @@ test("reports output truncation once and retains the marker through reconnect an
     sessionId, clientMessageId: "long", text: "long output",
   });
   await client.event(({ type }) => type === "request.opened");
-  const marker = client.events.filter((event) => event.type === "turn.outputTruncated");
-  assert.equal(marker.length, 1);
-  assert.ok(marker[0]?.type === "turn.outputTruncated");
-  assert.equal(marker[0].turnId, turnId);
-  assert.equal(marker[0].limitChars, 128 * 1024);
+  assert.ok(client.events.some(event => event.type === "conversation.item" && event.item.deferred));
+  assert.ok(!client.events.some(event => event.type === "turn.outputTruncated"));
   client.close();
 
   const reconnected = await connect(daemon.discovery);
   const snapshot = await reconnected.rpc<SessionSnapshot>("session.subscribe", { sessionId });
-  assert.equal(snapshot.outputTruncated, true);
-  const partial = snapshot.timeline.filter((item): item is Extract<typeof item,{type:"message.assistant"}> => item.type === "message.assistant" && !!item.streaming)[0]?.text;
-  assert.equal(partial, "x".repeat(128 * 1024 - 1));
+  const partial = snapshot.timeline.find(item=>item.type==="message.assistant" && item.streaming);
+  assert.ok(partial?.deferred);
+  const expected = "x".repeat(128 * 1024 - 1) + "😀 after the limitanother dropped chunk";
+  const read = async (item: ConversationItem) => {
+    const parts: Buffer[] = [];
+    let offset = 0, size = 0;
+    do {
+      const page = await reconnected.rpc<{size:number;data:string}>("session.item.read",{sessionId,itemId:item.id,revision:item.revision,offset});
+      size = page.size;
+      const bytes = Buffer.from(page.data,"base64");
+      parts.push(bytes); offset += bytes.length;
+    } while (offset < size);
+    return JSON.parse(Buffer.concat(parts).toString("utf8"));
+  };
+  assert.equal((await read(partial)).text,expected);
   const request = snapshot.pendingRequests[0];
   assert.ok(request);
   await reconnected.rpc("session.respond", { sessionId, requestId: request.id, response: { choice: "yes" } });
   await reconnected.event((event) => event.type === "session.status" && event.turnId === turnId && event.outcome === "completed");
   const finished = await reconnected.rpc<SessionSnapshot>("session.subscribe", { sessionId });
-  assert.equal(finished.timeline.filter((event) => event.type === "turn.outputTruncated").length, 1);
+  assert.equal(finished.timeline.filter((event) => event.type === "turn.outputTruncated").length, 0);
   const reply = finished.timeline.find((event) => event.type === "message.assistant");
   assert.ok(reply?.type === "message.assistant");
-  assert.equal(reply.text, partial);
+  assert.ok(reply.deferred);
+  assert.equal((await read(reply)).text, expected+"long output");
 });
 
 test("idle release rechecks active work and a prompt during shutdown resumes with the native ID", { timeout: 10_000 }, async (t) => {
@@ -409,7 +419,7 @@ test("concurrent creates recover one session, including after metadata eviction"
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
   const peer = await connect(daemon.discovery);
-  const params = { sessionId: "draft-id", provider: "fake", cwd: dataDir, effort: "default" };
+  const params = { sessionId: "draft-id", provider: "fake", cwd: dataDir };
   const first = await Promise.all([client.rpc("session.create", params), peer.rpc("session.create", params)]);
   assert.deepEqual(first[0], first[1]);
   await peer.rpc("session.subscribe", { sessionId: params.sessionId });

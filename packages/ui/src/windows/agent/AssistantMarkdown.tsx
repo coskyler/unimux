@@ -1,9 +1,10 @@
-import { type WebCitation } from "@unimux/agent-protocol";
+import { type WebCitation, type MediaReference } from "@unimux/agent-protocol";
 import { Check, Copy } from "lucide-react";
-import { isValidElement, lazy, Suspense, memo, useRef, useState, type ReactNode } from "react";
-import Markdown, { type Components } from "react-markdown";
+import { isValidElement, lazy, Suspense, memo, useRef, useMemo, useState, type ReactNode, type ComponentProps } from "react";
+import Markdown, { defaultUrlTransform, type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { IconButton } from "../../design/Button";
+import { AttachmentPreview, ExternalImage } from "./AttachmentPreview";
 import { CitationGroup, WebLink } from "./WebLink";
 
 const CodeHighlight = lazy(() => import("./CodeHighlight"));
@@ -49,23 +50,41 @@ function CodeBlock({ children }: { children: ReactNode }) {
   );
 }
 
-const components: Components = {
-  pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
-  table: ({ children }) => <div className="agent-table scroll-x" role="region" aria-label="Table" tabIndex={0}><table>{children}</table></div>,
-  a: ({ children, href, node: _node, ...props }) => href?.startsWith("#") ?
+const renderLink = ({ children, href, node: _node, ...props }: ComponentProps<"a"> & ExtraProps) => href?.startsWith("#") ?
     <a {...props} href={href} className="agent-link" onClick={event => {
       event.preventDefault();
-      // Footnote IDs can repeat across assistant messages; resolve only inside this one.
       const target = event.currentTarget.closest(".agent-markdown")?.querySelector(`#${CSS.escape(href.slice(1))}`);
       target?.scrollIntoView({ block: "nearest" });
     }}>{children}</a> :
-    href ? <WebLink href={href}>{children}</WebLink> : <span>{children}</span>,
-  img: ({ alt }) => alt ? <span>{alt}</span> : null,
+    href ? <WebLink href={href}>{children}</WebLink> : <span>{children}</span>;
+
+const components: Components = {
+  pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+  table: ({ children }) => <div className="agent-table scroll-x" role="region" aria-label="Table" tabIndex={0}><table>{children}</table></div>,
+  a: renderLink,
+  img: ({ alt }) => <span className="agent-muted">{alt || "Image"} — Media unavailable</span>,
 };
 const extensions = [remarkGfm];
 
-const MarkdownBlock = memo(function MarkdownBlock({text}:{text:string}) {
-  return <Markdown skipHtml remarkPlugins={extensions} components={components}>{text}</Markdown>;
+type MarkdownMedia = { media?: readonly MediaReference[]; sessionId: string; online: boolean };
+const MarkdownBlock = memo(function MarkdownBlock({text, media, sessionId, online}:{text:string}&MarkdownMedia) {
+  const { renderers, transform } = useMemo(() => {
+    const refs = new Map(media?.map(ref=>[ref.source,ref]));
+    const render = (source: string, alt: string) => {
+      const ref = refs.get(source);
+      if (!ref) return;
+      return ref.attachment ? <AttachmentPreview file={ref.attachment} sessionId={sessionId} online={online} inline label={alt}/> :
+        <span className="agent-muted">{alt || "Media"} — {ref.error}</span>;
+    };
+    const renderers: Components = {
+      ...components,
+      img: ({src,alt}) => (src && render(src,alt??"")) || (src && /^https?:\//i.test(src) ?
+        <ExternalImage key={src} src={src} alt={alt ?? ""}/> : <span className="agent-muted">{alt || "Image"} — Media unavailable</span>),
+      a: props => (props.href && render(props.href,typeof props.children === "string" ? props.children : "")) || renderLink(props),
+    };
+    return { renderers, transform: (url:string) => refs.has(url) ? url : defaultUrlTransform(url) };
+  },[media,sessionId,online]);
+  return <Markdown skipHtml remarkPlugins={extensions} components={renderers} urlTransform={transform}>{text}</Markdown>;
 });
 
 // Only split unambiguous top-level blocks. Complex CommonMark constructs retain
@@ -89,8 +108,8 @@ function markdownBlocks(text:string): string[] {
   blocks.push(text.slice(start));
   return blocks;
 }
-export default memo(function AssistantMarkdown({ text, citations }: { text: string; citations?: readonly WebCitation[] }) {
-  return <div className="agent-markdown">{markdownBlocks(text).map((block,index)=><MarkdownBlock key={index} text={block}/>)}
+export default memo(function AssistantMarkdown({ text, citations, media, sessionId, online }: { text: string; citations?: readonly WebCitation[] }&MarkdownMedia) {
+  return <div className="agent-markdown">{markdownBlocks(text).map((block,index)=><MarkdownBlock key={index} text={block} media={media} sessionId={sessionId} online={online}/>)}
     {citations && <CitationGroup citations={citations} />}
   </div>;
 });

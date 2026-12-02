@@ -78,8 +78,32 @@ test("native account quota readers use fixed HTTPS origins and normalize only su
   });
   assert.deepEqual(await readClaudeUsage(), [{ label: "Session", used: 12 }, { label: "Weekly", used: 31 }]);
   assert.deepEqual(await readCodexUsage(), [{ label: "Weekly", used: 42 }]);
-  assert.deepEqual(codexUsageEvent({ rateLimits: { limitId: "other", primary: { usedPercent: 88 } } }), []);
+  assert.deepEqual(codexUsageEvent({ rateLimits: { limitId: "other", primary: { usedPercent: 88 } } }), [{ label: "Session", bucket: { id: "other", name: "other" }, used: 88 }]);
   await writeFile(join(dir, "auth.json"), "{}");
   assert.equal(await readCodexUsage(), undefined);
   assert.equal(requests.mock.callCount(), 2);
+});
+
+test("native model-specific quota buckets are independent and legacy model limits reconcile with scoped rows", async () => {
+  const { claudeQuotaWindows } = await import("../src/providers/claude/usage.js");
+  const { codexQuotaWindows } = await import("../src/providers/codex/usage.js");
+  assert.deepEqual(claudeQuotaWindows({seven_day:{utilization:20}, seven_day_opus:{utilization:1}, limits:[
+    {kind:"weekly_scoped", percent:34, scope:{model:{display_name:"Opus"}}},
+    {kind:"weekly_scoped", percent:4, scope:{model:{id:"sonnet",display_name:"Sonnet"}}},
+  ]}), [
+    {label:"Weekly",used:20}, {label:"Weekly",used:34,bucket:{id:"seven_day_opus",name:"Opus"}},
+    {label:"Weekly",used:4,bucket:{id:"model:sonnet",name:"Sonnet"}},
+  ]);
+  const windows = codexQuotaWindows({ rate_limit:{primary_window:{used_percent:12}}, additional_rate_limits:[
+    {metered_feature:"model",limit_name:"Special model",rate_limit:{primary_window:{used_percent:25}}},
+  ]});
+  assert.equal(windows.length,2);
+  assert.equal(windows[1]?.bucket?.name,"Special model");
+  const usage = new ProviderUsage(async () => windows);
+  const snapshots: QuotaWindow[][] = [];
+  const stop = usage.watch(value=>snapshots.push(value));
+  await flush();
+  usage.observer()([{label:"Session",used:65,bucket:{id:"model",name:"Special model"}}]);
+  assert.deepEqual(snapshots.at(-1)?.map(w=>w.used),[12,65]);
+  stop();
 });

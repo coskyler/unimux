@@ -2,6 +2,7 @@ import { activityCategory, type ActivityUpdate, type ConversationItem } from "@u
 import type { SessionState } from "../../agentClient/session";
 
 export type ActivityItem = Extract<ConversationItem, { type: "tool.updated" | "activity.updated" }>;
+export type BackgroundItem = Extract<ConversationItem, { type: "background.updated" }>;
 export type RequestItem = Extract<ConversationItem, { type: "request.opened" }>;
 export type MessageItem = Extract<ConversationItem, { type: "message.user" | "message.assistant" }>;
 type OutcomeItem = Extract<ConversationItem, { type: "session.status" }>;
@@ -40,9 +41,13 @@ export function itemTurn(item: ConversationItem): string | null {
   return item.type === "request.opened" ? item.request.turnId : item.turnId;
 }
 
+function isPendingQuestion(item: ConversationItem): boolean {
+  return item.type === "request.opened" && item.request.kind === "question" && !item.resolution;
+}
+
 function isWork(item: ConversationItem): boolean {
-  return isActivity(item) && item.category !== "image" ||
-    item.type === "request.opened" ||
+  return item.type === "background.updated" || isActivity(item) && item.category !== "image" && item.category !== "media" ||
+    item.type === "request.opened" && !isPendingQuestion(item) ||
     item.type === "message.assistant" && item.phase === "commentary" && !item.attachments?.length;
 }
 
@@ -77,7 +82,7 @@ function fileTarget(activity: ActivityUpdate, fallback: string) {
 export function activityLabel(activity: ActivityUpdate): string {
   const running = activity.status === "running";
   switch (activityCategory(activity)) {
-    case "image": return running ? "Saving image" : "Image";
+    case "image": case "media": return running ? "Saving media" : "Media";
     case "reasoning": return running ? "Thinking" : "Reasoning";
     case "plan": return activity.steps ? "Task plan" : activity.name;
     case "compaction": return running ? "Compacting context" : "Context compaction";
@@ -125,7 +130,7 @@ function turnHeader(data: SessionState | undefined, turnId: string, turn: Turn, 
 }
 
 /** Fold visibility, never chronology. A request's opening item remains its
- * only timeline position, across resolution, pagination and reconnect. */
+ * only historical timeline position. Pending questions live in the composer. */
 export function projectTimeline(data: SessionState | undefined, expanded: ReadonlySet<string>, flags: Flags): Timeline {
   const items = data?.items ?? EMPTY_ITEMS;
   const turns = new Map<string, Turn>();
@@ -133,7 +138,7 @@ export function projectTimeline(data: SessionState | undefined, expanded: Readon
   const blockedIds = new Set<string>();
   for (const item of items) {
     if (item.type === "request.opened" && !item.resolution) {
-      pendingIds.push(item.id);
+      if (!isPendingQuestion(item)) pendingIds.push(item.id);
       const request = item.request;
       if (request.kind === "approval" && request.turnId && request.itemId) blockedIds.add(`activity:${request.turnId}:${request.itemId}`);
     }
@@ -174,7 +179,7 @@ export function projectTimeline(data: SessionState | undefined, expanded: Readon
   for (const item of items) {
     const header = headers.get(item.id);
     if (header) entries.push(header);
-    if (hiddenHosts.has(item.id)) continue;
+    if (hiddenHosts.has(item.id) || isPendingQuestion(item)) continue;
     if (item.type === "session.status" && !(item.outcome === "failed" || item.error)) continue;
     entries.push({kind:"item",id:item.id,item,nested:nestedIds.has(item.id),blocked:blockedIds.has(item.id)});
   }

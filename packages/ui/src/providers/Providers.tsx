@@ -1,12 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import type { ProviderAuthAction, ProviderAuthState, ProviderDetails, ProviderStatus } from "@unimux/agent-protocol";
+import type { ProviderAuthAction, ProviderAuthState, ProviderStatus } from "@unimux/agent-protocol";
 import { useAgentClient, useAgentConnection } from "../agentClient/context";
 import { errorText } from "../agentClient/client";
 import { ProviderSignInDialog } from "../windows/agent/ProviderSignIn";
 import { builtInProviders } from "./icons";
 import { useSelectedProviders } from "./preferences";
 
-type Catalog = ProviderStatus & { details?: ProviderDetails; auth?: ProviderAuthState; error?: string };
+export type Catalog = ProviderStatus & { auth?: ProviderAuthState };
 type Accounts = {
   entries: Catalog[]; selected: string[]; ready: boolean;
   signIn(id: string): void;
@@ -20,35 +20,13 @@ export function useAccounts() {
   return value;
 }
 
-function ProviderMonitor({ id, checkAuth, signedIn, refreshAuth, update }: {
-  id: string; checkAuth: boolean; signedIn: boolean; refreshAuth: Accounts["refreshAuth"]; update(id: string, patch: Partial<Catalog>): void;
-}) {
-  const client = useAgentClient();
+function ProviderMonitor({ id, refreshAuth }: { id: string; refreshAuth: Accounts["refreshAuth"] }) {
   useEffect(() => {
-    let current = true;
-    let retry = false;
-    async function load() {
-      retry = false;
-      try {
-        const details = await client.request("provider.details", { provider: id });
-        if (current) update(id, { details, error: undefined });
-      } catch {
-        retry = true;
-        if (current) update(id, { error: "Provider details unavailable" });
-      }
-    }
-    const retryOnFocus = () => { if (retry) void load(); };
-    void load();
-    window.addEventListener("focus", retryOnFocus);
-    return () => { current = false; window.removeEventListener("focus", retryOnFocus); };
-  }, [client, id, signedIn, update]);
-  useEffect(() => {
-    if (!checkAuth) return;
     const check = () => { void refreshAuth(id).catch(() => {}); };
     check();
     window.addEventListener("focus", check);
     return () => window.removeEventListener("focus", check);
-  }, [id, checkAuth, refreshAuth]);
+  }, [id, refreshAuth]);
   return null;
 }
 
@@ -117,8 +95,7 @@ export function Providers({ children }: { children: ReactNode }) {
     }, failure => update(id, { auth: { status: "failed", message: errorText(failure) } }));
   }
   return <AccountsContext value={{ entries, selected, signIn, watch, refreshAuth, ready }}>
-    {ready && watched.map(e => <ProviderMonitor key={e.id} id={e.id} signedIn={e.auth?.status === "signed_in"} checkAuth={!!e.canSignIn && dialog !== e.id}
-      refreshAuth={refreshAuth} update={update} />)}
+    {ready && watched.filter(e => e.canSignIn && dialog !== e.id).map(e => <ProviderMonitor key={e.id} id={e.id} refreshAuth={refreshAuth} />)}
     {children}
     {dialog && account && <ProviderSignInDialog key={dialog} name={account.name} state={account.auth} online={ready}
       focusFallback={focusFallback} onStart={() => signIn(dialog)} onOpenPage={url => client.openSignInPage(url)}

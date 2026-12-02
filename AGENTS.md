@@ -33,7 +33,12 @@ sessions started through unimux and can resume saved conversations.
   checkpoints streamed items and commits terminal state before publishing. Clients
   project the same items into the transcript. Persist interaction resolutions, not
   live callbacks or secret responses. Message-mode questions survive runtime retirement.
-  Provider output images use the attachment store and conversation-scoped reads.
+  Large conversation bodies are separated from timeline metadata and retrieved by revision.
+  Native media output, draft uploads, and authorized local Markdown media use one immutable
+  attachment store; conversation-scoped or draft-authorized previews use range-readable URLs.
+  Background work is a canonical conversation item independent of foreground settlement;
+  adapters own native task identity, lifecycle and scoped stop. The composer indicator
+  projects active items from the same history rather than maintaining a second task store.
 - [Providers](packages/agent-daemon/src/providers/types.ts) implement a common
   adapter interface. Claude uses the Agent SDK and Codex uses App Server
   over stdio. Adapters manage process and native conversation lifecycles
@@ -51,12 +56,20 @@ sessions started through unimux and can resume saved conversations.
 - Provider adapters discover models, supported settings, and account quotas without creating a conversation.
   Adapters can implement `readUsage` for direct quota reads and report partial live windows through
   `ProviderConfig.onUsage`. The daemon owns polling, merging, and subscriptions across windows.
-  Provider selection and last-used model/effort are app preferences. The daemon owns each conversation’s
-  provider and settings. A turn captures its settings at admission so changes in any pane apply to the next turn.
+  Provider selection and last-used model/options are app preferences. The daemon owns each conversation’s
+  provider and settings. Adapters advertise typed option descriptors, expose native defaults, and validate
+  selections. Permission choices and native mode application share adapter-owned definitions;
+  honor provider-managed restrictions and restore the native baseline when leaving an overriding mode.
+  A turn captures its settings at admission except for explicitly supported live changes.
+  Runtime telemetry is a daemon-owned observation read model, separate from replayed transcript history.
+  Shared subscriptions retain last-known values during refreshes and runtime retirement; only context
+  measurements persist across daemon restart. Native runtime identity scopes reads and MCP actions. Model-specific quota buckets
+  remain distinct from account quotas. MCP actions are available only when the adapter can perform them natively.
 - [Agent protocol](packages/agent-protocol/src/index.ts) defines the shared WebSocket
   schemas and event types. The [README](README.md#websocket-api) describes the
   client contract. The daemon binds to loopback and publishes discovery
   information locally. The first request is an authenticated `hello`.
+  Logical messages can span bounded transport frames.
   Clients resubscribe from a fresh snapshot after reconnecting, track events
   by sequence, and reset their live cursor when the daemon instance changes.
   Agent tabs persist the pending prompt and its ID before creating a session or sending.
@@ -67,11 +80,23 @@ sessions started through unimux and can resume saved conversations.
   control transcript subscriptions; the shared window attention controller follows window records
   so completion signals survive tab and workspace changes. The agent daemon owns session lifetimes.
   The Agent window projects canonical conversation items into one ordered timeline. A turn
-  disclosure controls visibility, not chronology; unresolved interactions stay visible at their
-  original item positions. Response locks are shared by panes until the daemon closes the request.
+  disclosure controls visibility, not chronology. Pending questions are presented one request at
+  a time above the composer; resolved questions appear at their original timeline positions. Other
+  unresolved interactions remain inline. Response locks are shared by panes until the daemon
+  closes the request.
 
 ## Repository conventions
 
+- Unimux is an agent manager, not an additional quota or content gate. Do not
+  impose arbitrary application-level limits on prompt length, output, attachments,
+  generated media, queued messages, interactions, or conversation history.
+  Preserve provider output faithfully; use streaming, pagination, disk-backed
+  storage, backpressure, and lazy rendering rather than dropping or truncating
+  content. Bounded chunks, working sets, and caches are implementation details,
+  not limits on the total content a user can access. Respect provider-enforced
+  capabilities and restrictions, file-access authorization, and platform/resource
+  constraints. Report unavoidable failures explicitly rather than silently
+  discarding data.
 - unimux is in early development. Replace superseded schemas and APIs directly.
   Add migrations, legacy readers, or compatibility shims only when explicitly
   requested. An incompatible local development state format may start fresh.
@@ -128,6 +153,8 @@ sessions started through unimux and can resume saved conversations.
   `data-selectable` and own any pane-specific Select All behavior. Keep shell text and controls unselectable.
   The shell clears selection on a plain primary press, on leaving a pane, and on window blur.
   Window components receive `isActive` only for the selected tab of the focused OS window.
+  The window host routes clipboard and file-drop events to an opt-in intake hook; each window declares
+  accepted file types and owns its handling. Keep non-file drag events available to Dockview.
 
 ### Color tokens
 

@@ -1,7 +1,9 @@
+import type { ChatSettings, ProviderModel } from "./settings.js";
 import type { ApprovalRequest } from "./approval.js";
 import type { Attachment } from "./messages.js";
 import type { WebCitation } from "./links.js";
 import type { ActivityUpdate, ActivityDelta, ActiveTurnView } from "./activity.js";
+import type { BackgroundWork } from "./background.js";
 import type { ConversationItem } from "./conversation.js";
 
 export type SessionStatus = "idle" | "running" | "waiting" | "closed";
@@ -13,28 +15,10 @@ export interface TurnResult {
   errorCode?: TurnErrorCode;
 }
 
-export type ChatSettings = {
-  model?: string;
-  effort?: string;
-  permissions?: string;
-  speed?: string;
-  agentMode?: string;
-};
-
-export type SettingChoice = { id: string; name: string };
-
-export interface ProviderModel {
-  id: string;
-  name: string;
-  efforts: string[];
-  defaultEffort?: string;
-  speeds: SettingChoice[];
-  permissions: SettingChoice[];
-  isDefault?: boolean;
-}
-
 export interface QuotaWindow {
   label: "Session" | "Weekly";
+  /** A provider-reported model family or named allowance (not a guessed model match). */
+  bucket?: { id: string; name: string };
   used: number;
   resetsAt?: string;
 }
@@ -47,7 +31,9 @@ export interface ProviderCapabilities {
 export interface ProviderDetails {
   capabilities?: ProviderCapabilities;
   models: ProviderModel[];
-  modes: (SettingChoice & { permissionLabel?: string })[];
+  /** Native configuration, sanitized for display only. */
+  permissionSummary?: string;
+  configuredMcp?: { name: string; enabled: boolean }[];
 }
 
 export interface SessionSummary extends ChatSettings {
@@ -66,7 +52,7 @@ export interface Question {
   id: string;
   prompt: string;
   header?: string;
-  options?: { id: string; label: string; description?: string }[];
+  options?: { id: string; label: string; description?: string; preview?: string }[];
   multiple?: boolean;
   allowOther?: boolean;
   secret?: boolean;
@@ -87,7 +73,7 @@ export type Interaction =
   | { kind: "form"; title: string; description: string; fields: FormField[]; approvalScopes?: ApprovalScope[] }
   | { kind: "link"; title: string; description: string; url: string };
 
-export type InteractionResponse = { choice: string } | { answers: Record<string, string[]> } | { form: Record<string, FormValue>; scope?: ApprovalScope } | { cancel: true };
+export type InteractionResponse = { choice: string } | { answers: Record<string, string[]>; attachments?: Attachment[] } | { form: Record<string, FormValue>; scope?: ApprovalScope } | { cancel: true };
 export type PendingRequest = Interaction & { id: string; turnId: string | null; responseMode?: "message" };
 export type InteractionResolution = { status: "answered" | "cancelled" | "expired"; response?: InteractionResponse; redacted?: true };
 export type MessagePhase = "commentary" | "partial" | "final";
@@ -101,7 +87,7 @@ export interface QueuedMessage {
 export type ProviderUpdate =
   | ({ type: "message.delta"; itemId: string; delta: string } & MessageClassification)
   | ({ type: "message.completed"; itemId: string; citations?: WebCitation[]; text?: string; attachments?: Attachment[] } & MessageClassification)
-  | { type: "image.output"; itemId: string; source: { path: string } | { data: string; mimeType: string }; name?: string }
+  | { type: "media.output"; itemId: string; source: { path: string } | { data: string; mimeType: string }; name?: string }
   | { type: "question.asked"; itemId: string; questions: (Omit<Question,"secret"> & {secret?:false})[] }
   | ActivityUpdate | ActivityDelta;
 
@@ -110,20 +96,23 @@ export type SteeringDelivery = { status: "pending" | "accepted" | "applied" | "r
 
 export type SessionEventBody =
   | ({ type: "session.status"; status: SessionStatus; turnId: string | null; startedAt?: string } & Partial<TurnResult>)
+  | { type: "conversation.item"; item: ConversationItem }
   | { type: "session.settings"; settings: ChatSettings }
   | { type: "message.user"; turnId: string; text: string; clientMessageId?: string; attachments?: Attachment[]; steering?: SteeringDelivery }
   | { type: "message.delivery"; turnId: string; clientMessageId: string; steering: SteeringDelivery }
+  | { type: "background.updated"; turnId: string | null; work: BackgroundWork }
   | { type: "queue.changed"; queued: QueuedMessage[] }
   | ({ type: "message.assistant" } & AssistantMessage)
   | { type: "turn.outputTruncated"; turnId: string; limitChars: number }
   | { type: "turn.settlementPending"; turnId: string }
   | { type: "turn.phase"; turnId: string; phase: ActiveTurnView["phase"]; startedAt: string }
-  | ({ turnId: string } & Exclude<ProviderUpdate, { type: "message.completed" | "question.asked" | "image.output" }>)
+  | ({ turnId: string } & Exclude<ProviderUpdate, { type: "message.completed" | "question.asked" | "media.output" }>)
   | { type: "request.opened"; request: PendingRequest }
   | { type: "request.closed"; requestId: string; resolution?: InteractionResolution };
 
 export type SessionEvent = SessionEventBody & { sessionId: string; sequence: number; at: string };
 
+export type MediaReference = { source: string; attachment: Attachment; error?: never } | { source: string; error: string; attachment?: never };
 export interface AssistantMessage extends MessageClassification {
   turnId: string;
   itemId: string;
@@ -132,6 +121,7 @@ export interface AssistantMessage extends MessageClassification {
   startedAt: string;
   citations?: WebCitation[];
   attachments?: Attachment[];
+  media?: MediaReference[];
   interrupted?: true;
 }
 

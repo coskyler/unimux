@@ -5,7 +5,7 @@ import { Button } from "../../design/Button";
 import { projectTimeline } from "./timelineModel";
 import { TimelineItem } from "./TimelineItem";
 import { WorkDisclosure } from "./WorkDisclosure";
-import { useTimelineScroll } from "./useTimelineScroll";
+import { usePreservedLayoutChange, useTimelineScroll } from "./useTimelineScroll";
 
 export interface TranscriptHandle { reviewRequest():void }
 
@@ -19,14 +19,15 @@ export function Transcript({ ref, messages, data, live, stopping, sending, visib
   const historyBefore=data?.historyBefore ?? null;
   const scroll=useTimelineScroll(timeline,historyBefore,onOlder,onError);
   useImperativeHandle(ref,()=>({reviewRequest:scroll.reviewRequest}),[scroll.reviewRequest]);
+  const preserveLayout=usePreservedLayoutChange(scroll.prepareLayoutChange);
   const toggle=useCallback((id:string,element:HTMLElement)=>{
-    scroll.beforeToggle(element);
+    preserveLayout(element);
     setExpanded(current=>{
       const next=new Set(current);
       if (next.has(id)) next.delete(id); else next.add(id);
       return next;
     });
-  },[scroll.beforeToggle]);
+  },[preserveLayout]);
   return <div className="agent-transcript-region">
     <div className="agent-transcript scroll-y scroll-isolated" role="region" aria-label="Conversation" tabIndex={timeline.entries.length ? 0 : -1}
       ref={scroll.viewport} onScroll={event=>scroll.track(event.currentTarget)}>

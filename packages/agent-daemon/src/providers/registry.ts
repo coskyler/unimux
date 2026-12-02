@@ -43,14 +43,16 @@ export class ProviderRegistry {
 
   private readonly detailsCache = new Map<string, { expires: number; result: Promise<ProviderDetails> }>();
 
-  details(id: string) {
+  details(id: string, cwd?: string) {
     const provider = this.get(id);
-    const cached = this.detailsCache.get(id);
+    const key = JSON.stringify([id, cwd]);
+    const cached = this.detailsCache.get(key);
     if (cached && cached.expires > Date.now()) return cached.result;
-    const result = (provider.details?.() ?? Promise.resolve({ models: [], modes: [] })).then(details => ({ ...details, ...(provider.capabilities && { capabilities: provider.capabilities }) }));
+    const result = (provider.details?.(cwd) ?? Promise.resolve({ models: [] })).then(details => ({ ...details, ...(provider.capabilities && { capabilities: provider.capabilities }) }));
     const entry = { expires: Date.now() + 45_000, result };
-    this.detailsCache.set(id, entry);
-    void result.catch(() => { if (this.detailsCache.get(id) === entry) this.detailsCache.delete(id); });
+    if (this.detailsCache.size >= 128) this.detailsCache.delete(this.detailsCache.keys().next().value!);
+    this.detailsCache.set(key, entry);
+    void result.catch(() => { if (this.detailsCache.get(key) === entry) this.detailsCache.delete(key); });
     return result;
   }
 
@@ -90,7 +92,7 @@ export class ProviderRegistry {
         this.authStates.set(id, { state, at: Date.now() });
         if (previous !== state.status) {
           if (previous) {
-            this.detailsCache.delete(id);
+            for (const key of this.detailsCache.keys()) if (JSON.parse(key)[0] === id) this.detailsCache.delete(key);
             this.usage(id).invalidate();
           }
           for (const listener of this.listeners) listener(id, state);

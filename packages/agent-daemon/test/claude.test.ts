@@ -3,10 +3,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { Options, ResolvedSettings, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { ProviderCommand, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
 import { startDaemon } from "../src/daemon.js";
 import { claudeProvider } from "../src/providers/claude/adapter.js";
+import { claudeFullAccessAvailable } from "../src/providers/claude/permissions.js";
 import { ClaudeRuntimeSafety } from "../src/providers/claude/runtime-safety.js";
 import { connect } from "./client.js";
 
@@ -54,17 +55,18 @@ function claudeFixture(observed: Options[]) {
             yield { type: "system", subtype: "status", status: "compacting", uuid: "compact" } as unknown as SDKMessage;
             yield { type: "system", subtype: "compact_boundary", uuid: "boundary", compact_metadata: { trigger: "auto", pre_tokens: 100 } } as unknown as SDKMessage;
             reply = "Done";
-          } else if (text === "ask" || text === "tool" || text === "approve long" || text === "oversized") {
+          } else if (text === "ask" || text === "ask many" || text === "tool" || text === "approve long" || text === "oversized") {
             assert.ok(options.canUseTool);
             assert.ok(options.abortController);
             const params = { signal: options.abortController.signal, toolUseID: "tool", requestId: "fixture" };
-            if (text === "ask") {
-              const response = await options.canUseTool("AskUserQuestion", {
-                questions: [{ question: "Which color?", options: [{ label: "Blue" }] }],
-              }, params);
+            if (text === "ask" || text === "ask many") {
+              const questions = text === "ask many" ? Array.from({ length: 40 }, (_, i) => ({
+                question: `Question ${i + 1}?`, options: [{ label: "Blue" }],
+              })) : [{ question: "Which color?", options: [{ label: "Blue" }] }];
+              const response = await options.canUseTool("AskUserQuestion", { questions }, params);
               assert.ok(response?.behavior === "allow");
               const answers = response.updatedInput?.answers as Record<string, string>;
-              reply = answers["Which color?"] ?? "";
+              reply = text === "ask many" ? JSON.stringify(answers) : answers["Which color?"] ?? "";
             } else {
               const command = text === "approve long" ? longCommand :
                 text === "oversized" ? oversizedCommand : "echo fixture";
@@ -137,19 +139,19 @@ test("Claude validates per-model controls and restores the selected permissions 
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
   const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir,
-    model: "large", permissions: "auto", speed: "fast", agentMode: "plan" });
+    model: "large", options: { permissions: "auto", speed: "fast", agentMode: "plan" } });
   await client.rpc("session.subscribe", { sessionId });
   const configure = (settings: object) => client.rpc("session.configure", { sessionId, settings });
-  await assert.rejects(configure({ model: "small" }), /Unsupported speed/);
-  await assert.rejects(configure({ model: "small", speed: "normal" }), /Unsupported permissions/);
+  await assert.rejects(configure({ model: "small" }), /Unsupported (speed|permissions)/);
+  await assert.rejects(configure({ model: "small", options: { speed: "normal", permissions: "auto" } }), /Unsupported permissions/);
   async function turn(clientMessageId: string) {
     const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "hello", clientMessageId });
     await client.event(e => e.type === "session.status" && e.turnId === turnId && e.outcome === "completed");
   }
   await turn("plan");
-  await configure({ agentMode: "agent" });
+  await configure({ options: { agentMode: "agent" } });
   await turn("agent");
-  await configure({ model: "small", speed: "normal", permissions: "dontAsk" });
+  await configure({ model: "small", options: { speed: "normal", permissions: "dontAsk", agentMode: "agent" } });
   await turn("small");
   assert.deepEqual(modes, ["plan", "auto", "dontAsk"]);
   assert.deepEqual(flags, [{ model: "large", fastMode: true }, { model: "small", fastMode: false }]);
@@ -273,6 +275,16 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
   await settled(ask.turnId);
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "Blue"));
 
+  const many = await send("ask many");
+  const largeQuestion = await client.event(e => e.type === "request.opened" && e.request.turnId === many.turnId);
+  assert.ok(largeQuestion.type === "request.opened" && largeQuestion.request.kind === "question");
+  assert.equal(largeQuestion.request.questions.length, 40);
+  const largeAnswers = Object.fromEntries(largeQuestion.request.questions.map(q => [q.id, ["Blue"]]));
+  await client.rpc("session.respond", { sessionId, requestId: largeQuestion.request.id, response: { answers: largeAnswers } });
+  await settled(many.turnId);
+  const expected = Object.fromEntries(largeQuestion.request.questions.map(q => [q.prompt, "Blue"]));
+  assert.ok(client.events.some(e => e.type === "message.assistant" && e.turnId === many.turnId && e.text === JSON.stringify(expected)));
+
   const tool = await send("tool");
   const approval = await client.event((event) => event.type === "request.opened" && event.request.turnId === tool.turnId);
   assert.equal(approval.type, "request.opened");
@@ -289,9 +301,12 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
   assert.ok(approved.type === "session.status" && approved.outcome === "completed");
 
   const oversized = await send("oversized");
+  const largeApproval = await client.event(event => event.type === "request.opened" && event.request.turnId === oversized.turnId);
+  assert.ok(largeApproval.type === "request.opened" && largeApproval.request.kind === "approval");
+  assert.deepEqual(largeApproval.request.detail, { kind: "command", command: oversizedCommand });
+  await client.rpc("session.respond", {sessionId, requestId:largeApproval.request.id,response:{choice:"deny"}});
   const denied = await settled(oversized.turnId);
   assert.ok(denied.type === "session.status" && denied.outcome === "completed");
-  assert.ok(!client.events.some((event) => event.type === "request.opened" && event.request.turnId === oversized.turnId));
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.turnId === oversized.turnId &&
     event.text === "deny"));
 
@@ -435,4 +450,70 @@ test("Claude streams reasoning and native tool lifecycle independently of assist
   assert.ok(snapshot.timeline.some(e => e.type === "tool.updated" && e.status === "completed" && e.category === "read" && e.paths?.[0] === "app.ts" && e.output === "file contents"));
   assert.ok(snapshot.timeline.some(e => e.type === "activity.updated" && e.category === "compaction" && e.status === "completed"));
   assert.deepEqual(snapshot.timeline.flatMap(e => e.type === "message.assistant" ? [e.text] : []), ["Done"]);
+});
+
+test("Claude permission catalog respects native settings and machine-policy availability", () => {
+  const normal: ResolvedSettings = { effective: {}, sources: [], provenance: {} };
+  assert.equal(claudeFullAccessAvailable(normal, false), true);
+  assert.equal(claudeFullAccessAvailable(normal, true), false);
+  assert.equal(claudeFullAccessAvailable(undefined, false), false);
+  assert.equal(claudeFullAccessAvailable({ ...normal, machinePolicy: { didNotLoad: ["file"] } }, false), false);
+  assert.equal(claudeFullAccessAvailable({ ...normal, effective: { permissions: { disableBypassPermissionsMode: "disable" } } }, false), false);
+  assert.equal(claudeFullAccessAvailable({ ...normal, sources: [{ source: "managed", settings: { permissions: { disableBypassPermissionsMode: "disable" } } }] }, false), false);
+});
+
+test("Claude explicitly switches native permission modes within one query, including Plan restoration and a refused transition", { skip: process.getuid?.() === 0 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), "unimux-claude-full-access-"));
+  const launches: Options[] = [];
+  const modes: string[] = [];
+  let settings: ResolvedSettings = { effective: {}, sources: [], provenance: {} };
+  let refuse = false;
+  const fixture = claudeFixture(launches);
+  const provider = claudeProvider({ executable: process.execPath, resolveSettings: async () => settings,
+    loadQuery: async () => input => ({
+      ...fixture(input),
+      async supportedModels() { return [{ value: "fixture", displayName: "Fixture", description: "" }]; },
+      async applyFlagSettings() {},
+      async setPermissionMode(mode) {
+        modes.push(mode);
+        return { mode: refuse ? "default" : mode };
+      },
+    }),
+  });
+  const daemon = await startDaemon({ dataDir: dir, port: 0 }, [provider]);
+  t.after(async () => { await daemon.close(); await rm(dir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dir, model: "fixture",
+    options: { permissions: "default", agentMode: "agent" } });
+  await client.rpc("session.subscribe", { sessionId });
+  async function turn(clientMessageId: string, outcome = "completed") {
+    const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "fixture response", clientMessageId });
+    const event = await client.event(e => e.type === "session.status" && e.turnId === turnId && !!e.outcome);
+    assert.ok(event.type === "session.status");
+    assert.equal(event.outcome, outcome);
+    return turnId;
+  }
+  const configure = (options: Record<string, string>) => client.rpc("session.configure", { sessionId, settings: { options } });
+  await turn("default");
+  await configure({ permissions: "bypassPermissions" });
+  await turn("full");
+  await configure({ agentMode: "plan" });
+  await turn("plan");
+  await configure({ agentMode: "agent" });
+  await turn("full-again");
+  await configure({ permissions: "default" });
+  await turn("safe");
+  assert.deepEqual(modes, ["default", "bypassPermissions", "plan", "bypassPermissions", "default"]);
+  const live = launches.filter(options => options.persistSession !== false);
+  assert.equal(live.length, 1);
+  assert.equal(live[0]!.allowDangerouslySkipPermissions, true);
+  assert.notEqual(live[0]!.permissionMode, "bypassPermissions");
+  await configure({ permissions: "bypassPermissions" });
+  refuse = true;
+  const refused = await turn("refused", "failed");
+  assert.ok(!client.events.some(e => e.type === "message.assistant" && e.turnId === refused));
+  settings = { ...settings, effective: { permissions: { disableBypassPermissionsMode: "disable" } } };
+  const restricted = await turn("restricted", "failed");
+  assert.ok(!client.events.some(e => e.type === "message.assistant" && e.turnId === restricted));
+  client.close();
 });

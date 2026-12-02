@@ -4,10 +4,10 @@ export function validFormValue(field: FormField, value: unknown): value is FormV
   if (field.type === "boolean") return typeof value === "boolean";
   if (field.type === "number" || field.type === "integer") return typeof value === "number" && Number.isFinite(value) &&
     (field.type !== "integer" || Number.isInteger(value)) && (field.min === undefined || value >= field.min) && (field.max === undefined || value <= field.max);
-  if (field.type === "strings") return Array.isArray(value) && value.length <= 32 && value.every(item => typeof item === "string" && item.length <= 4096 && (!field.options || field.options.includes(item))) &&
+  if (field.type === "strings") return Array.isArray(value) && value.every(item => typeof item === "string" && (!field.options || field.options.includes(item))) &&
     (field.minItems === undefined || value.length >= field.minItems) && (field.maxItems === undefined || value.length <= field.maxItems) &&
     (!field.uniqueItems || new Set(value).size === value.length);
-  if (typeof value !== "string" || value.length > 4096 || (field.options && !field.options.includes(value)) ||
+  if (typeof value !== "string" || (field.options && !field.options.includes(value)) ||
     (field.minLength !== undefined && Array.from(value).length < field.minLength) ||
     (field.maxLength !== undefined && Array.from(value).length > field.maxLength)) return false;
   if (field.format === "email") return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);

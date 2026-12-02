@@ -1,18 +1,20 @@
 import { homedir } from "node:os";
-import type { ProviderAuthAction, ProviderAuthState, ProviderDetails, ProviderModel } from "@unimux/agent-protocol";
+import type { ProviderAuthAction, ProviderAuthState, ProviderDetails, ProviderModel, ProviderOption, SettingChoice } from "@unimux/agent-protocol";
+import { codexPages } from "./pages.js";
 import { CodexRpc } from "./rpc.js";
+import { codexPermissionChoices, readCodexPermissionRequirements } from "./permissions.js";
 
 type ModelRow = {
-  model: string; displayName: string; hidden?: boolean; isDefault?: boolean;
+  model: string; displayName: string; description?: string; defaultServiceTier?: string; hidden?: boolean; isDefault?: boolean;
   defaultReasoningEffort?: string; supportedReasoningEfforts?: { reasoningEffort: string }[];
-  serviceTiers?: { id: string; name: string }[];
+  serviceTiers?: { id: string; name: string; description?: string }[]; additionalSpeedTiers?: string[];
 };
 export function codexAccount(command: string, args: readonly string[], initialize: (rpc: CodexRpc) => Promise<string>) {
   let login: { rpc: CodexRpc; id?: string; url?: string; timeout: NodeJS.Timeout } | undefined;
   let failure: string | undefined;
-  const connect = () => new CodexRpc(command, homedir(), args);
-  async function read<T>(fn: (rpc: CodexRpc, userAgent: string) => Promise<T>) {
-    const rpc = connect();
+  const connect = (cwd = homedir()) => new CodexRpc(command, cwd, args);
+  async function read<T>(fn: (rpc: CodexRpc, userAgent: string) => Promise<T>, cwd?: string) {
+    const rpc = connect(cwd);
     try {
       return await fn(rpc, await initialize(rpc));
     } finally {
@@ -67,15 +69,18 @@ export function codexAccount(command: string, args: readonly string[], initializ
       return { status: "failed", message: "Could not start Codex sign-in." };
     }
   }
-  async function details(): Promise<ProviderDetails> {
+  async function details(cwd?: string): Promise<ProviderDetails> {
     return read(async (rpc, userAgent) => {
       // The handshake reports the server version before the OS and client versions.
       const version = /^[^/]+\/(\d+)\.(\d+)\.\d+\b/.exec(userAgent);
       const atLeast = (minor: number) => !!version && (Number(version[1]) > 0 || Number(version[2]) >= minor);
-      const permissions = [{ id: "default", name: "Default permissions" },
-        { id: "askUntrusted", name: "Ask for untrusted commands" }];
-      if (atLeast(115)) permissions.push({ id: "autoReview", name: "Auto-review" });
-      const modes: ProviderDetails["modes"] = [];
+      const modes: SettingChoice[] = [];
+      const [requirements, configResponse] = await Promise.all([
+        readCodexPermissionRequirements(rpc),
+        rpc.request("config/read", { includeLayers: false, ...(cwd && { cwd }) }).catch(() => undefined) as Promise<{ config?: Record<string, unknown> } | undefined>,
+      ]);
+      const config = configResponse?.config ?? {};
+      const permissions = codexPermissionChoices(requirements, atLeast(115), config.default_permissions);
       const collaboration = await rpc.request("collaborationMode/list", {}).catch((error: unknown) => {
         if ((error as { code?: number })?.code === -32601) return { data: [] };
         throw error;
@@ -83,23 +88,43 @@ export function codexAccount(command: string, args: readonly string[], initializ
       if (collaboration.data.some(m => m.mode === "default")) modes.push({ id: "agent", name: "Agent" });
       if (collaboration.data.some(m => m.mode === "plan")) modes.push({ id: "plan", name: "Plan" });
       const models: ProviderModel[] = [];
-      let cursor: string | null = null;
-      do {
-        const page = await rpc.request("model/list", { cursor, limit: 100 }) as { data: ModelRow[]; nextCursor: string | null };
-        for (const model of page.data.filter(row => !row.hidden)) {
-          const tiers = new Map((model.serviceTiers ?? []).map(tier => [tier.id, tier]));
+      for await (const page of codexPages<ModelRow>(rpc,"model/list",{},100)) {
+        for (const model of page.filter(row => !row.hidden)) {
+          const tiers = new Map((model.serviceTiers?.length ? model.serviceTiers : (model.additionalSpeedTiers ?? []).map(id => ({ id, name: id === "priority" ? "Fast" : effortName(id) }))).map(tier => [tier.id, tier]));
           tiers.delete("default");
           tiers.delete("normal");
           // Like Paseo, include Flex from 0.156.0 when the runtime accepts it but model/list omits it.
           if (atLeast(156) && !tiers.has("flex")) tiers.set("flex", { id: "flex", name: "Flex" });
-          models.push({ id: model.model, name: model.displayName, isDefault: model.isDefault, permissions,
-            efforts: model.supportedReasoningEfforts?.map(e => e.reasoningEffort) ?? [],
-            defaultEffort: model.defaultReasoningEffort, speeds: [{ id: "normal", name: "Normal" }, ...tiers.values()] });
+          const efforts = model.supportedReasoningEfforts?.map(e => ({ id: e.reasoningEffort, name: effortName(e.reasoningEffort) })) ?? [];
+          const speeds = [{ id: "normal", name: "Normal" }, ...tiers.values()];
+          const configuredEffort = config.model_reasoning_effort;
+          const configuredTier = config.service_tier === "default" ? "normal" : config.service_tier;
+          const defaultTier = model.defaultServiceTier === "default" ? "normal" : model.defaultServiceTier;
+          const options: ProviderOption[] = [
+            ...(efforts.length ? [{ id: "effort", role: "reasoning", name: "Effort", type: "select", choices: efforts,
+              defaultValue: efforts.find(e => e.id === configuredEffort)?.id ?? model.defaultReasoningEffort } as const] : []),
+            { id: "permissions", role: "permissions", name: "Permissions", type: "select", choices: permissions, defaultValue: "default" },
+            { id: "speed", role: "speed", name: "Speed", type: "select", choices: speeds,
+              defaultValue: speeds.find(t => t.id === configuredTier)?.id ?? speeds.find(t => t.id === defaultTier)?.id ?? "normal" },
+            ...(modes.length ? [{ id: "agentMode", role: "mode", name: "Mode", type: "select", choices: modes, defaultValue: modes[0]?.id } as const] : []),
+          ];
+          models.push({ id: model.model, name: model.displayName, description: model.description, isDefault: model.isDefault, options });
         }
-        cursor = page.nextCursor;
-      } while (cursor && models.length < 500);
-      return { models, modes };
-    });
+      }
+      if (typeof config.model === "string" && config.model.length > 0) {
+        if (!models.some(model => model.id === config.model)) models.unshift({ id: config.model, name: config.model,
+          description: "Provider-configured model; optional capabilities not advertised", options: [] });
+        for (const model of models) model.isDefault = model.id === config.model;
+      }
+      const configuredPolicy = [config.sandbox_mode, config.approval_policy].filter((v): v is string => typeof v === "string");
+      const configuredMcp = config.mcp_servers && typeof config.mcp_servers === "object"
+        ? Object.entries(config.mcp_servers).map(([name, value]) => ({
+          name, enabled: !(value && typeof value === "object" && "enabled" in value && value.enabled === false),
+        })) : undefined;
+      return { models, configuredMcp, ...(configuredPolicy.length && { permissionSummary: configuredPolicy.join(" · ") }) };
+    }, cwd);
   }
   return { auth, details, shutdown };
 }
+
+function effortName(id: string) { return id === "xhigh" ? "Extra high" : id.charAt(0).toUpperCase() + id.slice(1); }

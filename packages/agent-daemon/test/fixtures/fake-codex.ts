@@ -12,10 +12,12 @@ const lines = createInterface({ input: process.stdin });
 let turn = 0;
 let turnId = "";
 const threadId = "fixture-codex-thread";
+const nativeDefaults = { approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: { type: "readOnly", networkAccess: false } };
 let resumed = false;
 let stallInterrupt = false;
 let sendDiffs = true;
 let background = false;
+let visibleChild = false;
 let activeGoal = false;
 let interruptCommands = false;
 let terminalCleanupFails = false;
@@ -53,8 +55,22 @@ lines.on("line", (line) => {
         requestedSchema: { type: "object", properties: {} },
       } });
     }
-    reply(id, { thread: { id: threadId } });
+    reply(id, { thread: { id: threadId }, ...nativeDefaults });
   }
+  if (method === "configRequirements/read") {
+    if (process.argv.includes("--unknown-requirements")) send({ id, error: { code: -32601, message: "Method not found" } });
+    else reply(id, { requirements: process.argv.includes("--restricted-permissions") ?
+      { allowedApprovalPolicies: ["on-request"], allowedSandboxModes: ["read-only"], allowedApprovalsReviewers: ["user"] } : null });
+  }
+  if (method === "config/read") reply(id, { config: process.argv.includes("--configured") ? { model: "fixture", model_reasoning_effort: "high", service_tier: "priority" } : {} });
+  if (method === "thread/settings/update") reply(id, {});
+  if (method === "mcpServerStatus/list") reply(id, { data: process.argv.includes("--runtime-status") ? [
+    {name:"docs", runtimeStatus:"connected"},
+    {name:"calendar", environmentId:"local", runtimeStatus:"authenticationRequired", authStatus:"notLoggedIn"},
+    {name:"notes", runtimeStatus:"starting"},
+    {name:"disabled", runtimeStatus:"disabled", authStatus:"notLoggedIn"},
+  ] : [], nextCursor:null });
+  if (method === "mcpServer/oauth/login") reply(id, { authorizationUrl:"https://example.test/sign-in", loginId:"fixture-mcp" });
   if (method === "model/list") reply(id, { data: [{ model: "fixture", displayName: "Fixture", isDefault: true,
     supportedReasoningEfforts: [{ reasoningEffort: "high" }], serviceTiers: [{ id: "priority", name: "Fast" },
       ...(process.argv.includes("--flex") ? [{ id: "flex", name: "Catalog Flex" }] : [])] }], nextCursor: null });
@@ -78,11 +94,13 @@ lines.on("line", (line) => {
     notify("turn/completed", { turn: { id: turnId, status: "completed" } });
     reply(id, {});
   }
-  if (method === "thread/loaded/list") reply(id, { data: background ? [threadId, "child"] : [threadId], nextCursor: null });
-  if (method === "thread/read") reply(id, { thread: { status: { type: "idle" } } });
+  if (method === "thread/loaded/list") reply(id, { data: [threadId, ...(background ? ["child"] : []), ...(visibleChild ? ["visible-child"] : [])], nextCursor: null });
+  if (method === "thread/read") reply(id, { thread: params?.threadId === "visible-child"
+    ? { id: "visible-child", parentThreadId: threadId, status: { type: visibleChild ? "active" : "idle" } }
+    : { status: { type: "idle" } } });
   if (method === "thread/backgroundTerminals/list") {
     if (params?.limit === 64) {
-      const entries = [...commands].map(([itemId, processId]) => ({ itemId, processId }));
+      const entries = params.threadId === threadId ? [...commands].map(([itemId, processId]) => ({ itemId, processId })) : [];
       reply(id, params.cursor === "later" ? { data: entries.slice(1), nextCursor: null } :
         { data: entries.slice(0, 1), nextCursor: entries.length > 1 ? "later" : null });
     } else {
@@ -100,7 +118,7 @@ lines.on("line", (line) => {
   if (method === "thread/goal/get") reply(id, { goal: activeGoal ? { status: "active" } : null });
   if (method === "thread/resume") {
     resumed = params?.threadId === threadId && params.excludeTurns === true;
-    reply(id, { thread: { id: threadId } });
+    reply(id, { thread: { id: threadId }, ...nativeDefaults });
   }
   if (method === "turn/start") {
     turnId = `fixture-turn-${++turn}`;
@@ -119,11 +137,25 @@ lines.on("line", (line) => {
       notify("turn/completed", { turn: { id: "autonomous", status: "completed" } });
     }
     notify("turn/started", { turn: { id: turnId, status: "inProgress" } });
+    if (process.argv.includes("--runtime-status")) notify("thread/tokenUsage/updated", { tokenUsage: { last: { totalTokens: 6500 }, modelContextWindow: 100000 } });
     if (text !== "approve") reply(id, { turn: { id: turnId, status: "inProgress" } });
     stallInterrupt = text === "stalled interrupt";
     interruptCommands = text === "interrupt commands" || text === "interrupt cleanup failure";
     terminalCleanupFails = text === "interrupt cleanup failure";
     switch (text) {
+      case "async questions 40":
+        notify("item/completed", { item: { id: "many-questions", type: "agentMessage", phase: "final_answer", delivery: "async",
+          questions: Array.from({ length: 40 }, (_, i) => ({ title: `Question ${i + 1}?`, options: ["Yes", "No"] })) } });
+        finish("Asked 40 questions.");
+        break;
+      case "questions 40":
+        send({ id: "many-questions", method: "item/tool/requestUserInput", params: {
+          threadId, turnId, questions: Array.from({ length: 40 }, (_, i) => ({
+            id: String(i), question: `Question ${i + 1}?`, options: [{ label: "Yes" }, { label: "No" }],
+          })),
+        } });
+        break;
+      case "async question hold":
       case "async question fixture": {
         const question = {id:"question-item",type:"agentMessage",phase:"final_answer",delivery:"async",questions:[{title:"Which color?",options:["Blue","Green"]}],text:"Which color?"};
         // A delta can precede the first classification-bearing native event.
@@ -133,7 +165,7 @@ lines.on("line", (line) => {
         notify("item/started",{item:{...commentary,text:""}});
         notify("item/agentMessage/delta",{itemId:commentary.id,delta:commentary.text});
         notify("item/completed",{item:commentary});
-        finish("Let me know which color you prefer.");
+        if (text !== "async question hold") finish("Let me know which color you prefer.");
         break;
       }
       case "image output fixture": {
@@ -157,6 +189,9 @@ lines.on("line", (line) => {
         notify("item/reasoning/summaryTextDelta", { itemId: "unrelated", turnId: "another-turn", delta: "Wrong turn" });
         break;
       }
+      case "inspect permissions":
+        finish(JSON.stringify({ approval: params?.approvalPolicy, reviewer: params?.approvalsReviewer, sandbox: params?.sandboxPolicy }));
+        break;
       case "inspect settings":
         finish(JSON.stringify({ model: params?.model, mode: params?.collaborationMode, approval: params?.approvalPolicy,
           speed: params?.serviceTier, effort: params?.effort, reviewer: params?.approvalsReviewer }));
@@ -167,6 +202,9 @@ lines.on("line", (line) => {
           ? "skill received" : "invalid skill input");
         break;
       }
+      case "rate limit failure":
+        notify("turn/completed", { turn: { id: turnId, status: "failed", error: { message: "Limit reached", codexErrorInfo: "usageLimitExceeded" } } });
+        break;
       case "hold for multiple steers":
         batchedSteers = true;
         // fall through
@@ -233,6 +271,18 @@ lines.on("line", (line) => {
           threadId, turnId, questions: [{ id: "color", header: "Color", question: "Which?", options: [{ label: "Blue" }] }],
         } });
         break;
+      case "visible background": {
+        visibleChild = true;
+        const item = { type: "commandExecution", id: "background-command", processId: "background-process", command: "echo fixture" };
+        commands.set(item.id, item.processId);
+        notify("item/started", { item });
+        notify("item/completed", { item });
+        notify("thread/started", { thread: { id: "visible-child", parentThreadId: threadId, status: { type: "active" } } });
+        notify("turn/started", { threadId: "visible-child", turn: { id: "visible-child-turn", status: "inProgress" } });
+        notify("item/completed", { item: { type: "collabAgentToolCall", id: "spawn", tool: "spawnAgent", receiverThreadIds: ["visible-child"], prompt: "Review layout", agentsStates: { "visible-child": { status: "running" } } } });
+        finish("Started both background tasks");
+        break;
+      }
       case "start background":
         background = true;
         finish("started work in a child");
@@ -303,7 +353,11 @@ lines.on("line", (line) => {
     send({ method: "turn/completed", params: { threadId: "child", turn: { id: "child-turn", status: "completed" } } });
   }
   if (method === "turn/interrupt") {
-    if (interruptCommands) {
+    if (params?.threadId === "visible-child" && params.turnId === "visible-child-turn") {
+      visibleChild = false;
+      reply(id, {});
+      notify("turn/completed", { threadId: "visible-child", turn: { id: "visible-child-turn", status: "interrupted" } });
+    } else if (interruptCommands) {
       for (const interrupted of ["known", "listed"]) {
         notify("item/completed", { item: { id: interrupted, type: "commandExecution", status: "failed" } });
       }
@@ -321,6 +375,7 @@ lines.on("line", (line) => {
     finish(decision, decision === "cancel" ? "interrupted" : "completed");
   }
   if (!method && String(id) === "question") finish(result?.answers?.color?.answers[0] ?? "missing answer");
+  if (!method && String(id) === "many-questions") finish(JSON.stringify(result?.answers ?? {}));
   if (!method && ["patch-approval", "network-approval", "stale-approval", "unsupported-approval"].includes(String(id))) {
     finish(result?.decision ?? "missing decision");
   }

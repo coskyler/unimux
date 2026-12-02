@@ -1,24 +1,33 @@
-import { Brain, Check, Circle, ClipboardList, FileText, Globe, Image, List, LoaderCircle, MessageSquare, Minimize2, Pencil, Plug, Search, Shield, Terminal, Users, type LucideIcon } from "lucide-react";
+import { Brain, Check, Circle, ClipboardList, FileText, Globe, Image, List, LoaderCircle, Minimize2, Pencil, Plug, Search, Shield, Terminal, Users, type LucideIcon } from "lucide-react";
 import { activityCategory, type ActivityCategory, type ActivityUpdate } from "@unimux/agent-protocol";
-import { memo, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { activityLabel, type ActivityItem, type RequestItem } from "./timelineModel";
 import { ApprovalActions, ApprovalContext } from "./ApprovalContent";
 import { InteractionForm } from "./InteractionForm";
+import { QuestionPrompt } from "./QuestionForm";
 import { AssistantProse } from "./AssistantProse";
 
 const icons = {
   reasoning: Brain, plan: ClipboardList, compaction: Minimize2, read: FileText, list: List, edit: Pencil,
-  search: Search, webSearch: Globe, command: Terminal, mcp: Plug, subagent: Users, tool: Terminal, image: Image,
+  search: Search, webSearch: Globe, command: Terminal, mcp: Plug, subagent: Users, tool: Terminal, image: Image, media: Image,
 } satisfies Record<ActivityCategory, LucideIcon>;
 
+function WorkDetail({summary,children}:{summary:ReactNode;children:()=>ReactNode}) {
+  const [open,setOpen] = useState(false);
+  return <details className="agent-work-detail" onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary>{summary}</summary>
+    {open && children()}
+  </details>;
+}
+
 type WorkRowProps = {
-  id: string; nested?: boolean; icon: LucideIcon; title: string; status?: string; running?: boolean;
+  id: string; nested?: boolean; icon?: LucideIcon; title: string; status?: string; running?: boolean;
   pending?: boolean; region?: string; children?: ReactNode;
 };
-function WorkRow({id,nested,icon:Icon,title,status,running,pending,region,children}: WorkRowProps) {
+export function WorkRow({id,nested,icon:Icon,title,status,running,pending,region,children}: WorkRowProps) {
   return <section className="agent-work-row" data-chat-row={id} data-nested={nested || undefined}
-      data-pending={pending || undefined} aria-label={region} tabIndex={pending ? -1 : undefined}>
-    <Icon size={16} className="agent-work-icon" aria-hidden="true"/>
+      data-pending={pending || undefined} data-caption={!Icon || undefined} aria-label={region} tabIndex={pending ? -1 : undefined}>
+    {Icon && <Icon size={16} className="agent-work-icon" aria-hidden="true"/>}
     <div className="agent-work-main">
       <header className="agent-work-heading">
         <h3 className="agent-work-title">{title}</h3>
@@ -47,18 +56,17 @@ export const ActivityRow = memo(function ActivityRow({item,nested,blocked}: {ite
     {item.progress && <p className="agent-muted">{item.progress}</p>}
     {item.detail && (item.category === "reasoning" || item.category === "plan" ?
       <div className="agent-work-prose"><AssistantProse text={item.detail}/></div> : <pre className="agent-work-block scroll-y" data-selectable>{item.detail}</pre>)}
-    {item.fileChanges?.map((change,index)=><details key={index} className="agent-work-detail">
-      <summary>{change.operation === "add" ? "Added" : change.operation === "delete" ? "Deleted" : "Changed"} {change.path}{change.movePath && ` → ${change.movePath}`}</summary>
-      <pre className="agent-work-block agent-diff scroll-y" data-selectable>{change.diff.split("\n").map((line,index)=><span key={index} data-diff={line.startsWith("+") ? "add" : line.startsWith("-") ? "delete" : undefined}>{line}{"\n"}</span>)}</pre>
-    </details>)}
-    {item.output && <details className="agent-work-detail"><summary>Output</summary><pre className="agent-work-block scroll-y" data-selectable>{item.output}</pre></details>}
+    {item.fileChanges?.map((change,index)=><WorkDetail key={index} summary={<>{change.operation === "add" ? "Added" : change.operation === "delete" ? "Deleted" : "Changed"} {change.path}{change.movePath && ` → ${change.movePath}`}</>}>
+      {()=><pre className="agent-work-block agent-diff scroll-y" data-selectable>{change.diff.split("\n").map((line,index)=><span key={index} data-diff={line.startsWith("+") ? "add" : line.startsWith("-") ? "delete" : undefined}>{line}{"\n"}</span>)}</pre>}
+    </WorkDetail>)}
+    {item.output && <WorkDetail summary="Output">{()=><pre className="agent-work-block scroll-y" data-selectable>{item.output}</pre>}</WorkDetail>}
     {item.truncated && <small className="agent-muted">Activity detail truncated</small>}
   </WorkRow>;
 });
 
-function resolutionLabel(item:RequestItem): string {
+function resolutionLabel(item:RequestItem): string | undefined {
   const {request,resolution} = item;
-  if (!resolution) return request.responseMode === "message" ? "Answer when ready" : "Awaiting input";
+  if (!resolution) return request.kind === "question" ? undefined : "Awaiting input";
   if (resolution.status === "expired") return "Expired";
   if (resolution.status === "cancelled") return "Cancelled";
   const response = resolution.response;
@@ -78,20 +86,22 @@ export const RequestRow = memo(function RequestRow({item,nested,online,stopping,
 }) {
   const {request,resolution} = item;
   const pending = !resolution;
+  if (request.kind === "question" && pending) return null;
   const approval = request.kind === "approval";
   const title = request.kind === "question" ? "Agent questions" : request.title;
-  const region = approval ? "Approval request" : request.kind === "question" ? "Agent questions" : "MCP interaction";
+  const region = approval ? "Approval request" : "MCP interaction";
   const status = pending && approval ? request.turnId ? "Permission required" : "Background permission required" : resolutionLabel(item);
-  return <WorkRow id={item.id} nested={nested} icon={approval ? Shield : request.kind === "question" ? MessageSquare : Plug}
+  return <WorkRow id={item.id} nested={nested} icon={approval ? Shield : request.kind === "question" ? undefined : Plug}
     title={title} status={status} pending={pending} region={pending ? region : undefined}>
     {request.kind === "approval" ? <>
       {pending ? <ApprovalContext request={request}/> :
-        (request.detail || request.description || request.reason || request.blockedPath) && <details className="agent-work-detail"><summary>Request details</summary><div className="agent-work-body"><ApprovalContext request={request}/></div></details>}
+        (request.detail || request.description || request.reason || request.blockedPath) && <WorkDetail summary="Request details">{()=><div className="agent-work-body"><ApprovalContext request={request}/></div>}</WorkDetail>}
       {pending && <ApprovalActions sessionId={item.sessionId} request={request} online={online} stopping={stopping} stopTurn={stopTurn}/>}
-    </> : pending ? <InteractionForm sessionId={item.sessionId} request={request} online={online}/> : <>
+    </> : pending && request.kind !== "question" ?
+      <InteractionForm sessionId={item.sessionId} request={request} online={online}/> : <>
       {request.kind === "question" ? request.questions.map(question=><div className="agent-work-answer" key={question.id}>
-        <p>{question.prompt}</p>
-        {resolution?.response && "answers" in resolution.response && <p className="agent-muted">{resolution.response.answers[question.id]?.map(answer=>question.options?.find(option=>option.id === answer)?.label ?? answer).join(", ")}</p>}
+        <QuestionPrompt question={question}/>
+        {resolution?.response && "answers" in resolution.response && <p className="agent-question-answer agent-muted">{resolution.response.answers[question.id]?.map(answer=>question.options?.find(option=>option.id === answer)?.label ?? answer).join(", ")}</p>}
       </div>) : <p>{request.description}</p>}
       {resolution?.redacted && <small className="agent-muted">Response not stored</small>}
     </>}

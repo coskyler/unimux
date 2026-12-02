@@ -48,8 +48,8 @@ export class ProviderUsage {
   }
 
   private publish(windows: QuotaWindow[]) {
-    const latest = new Map(windows.map(w => [w.label, w]));
-    this.windows = [...latest.values()].sort((a, b) => a.label.localeCompare(b.label));
+    const latest = new Map(windows.map(w => [JSON.stringify([w.bucket?.id, w.label]), w]));
+    this.windows = [...latest.values()].sort((a, b) => (a.bucket?.name ?? "").localeCompare(b.bucket?.name ?? "") || a.label.localeCompare(b.label));
     for (const listener of this.listeners) listener(this.windows);
   }
 

@@ -1,16 +1,22 @@
 import { useEffect, useRef } from "react";
-import { MAX_PROMPT_CHARS } from "@unimux/agent-protocol/constants";
+import { optionSelectionsSchema } from "@unimux/agent-protocol";
 import type { AgentClient } from "../../agentClient/client";
 import { agentAttention } from "./attention";
 import { useAgentClient } from "../../agentClient/context";
 import { isSelectAll, isTextField } from "../../keyboard";
+import { useWindowFileIntake } from "../fileIntake";
 import { useWindowApi } from "../api";
 import { defineWindow, isObject, type WindowProps, type WindowRecord } from "../registry";
 import { Button } from "../../design/Button";
 import { ChatComposer } from "./ChatComposer";
+import { useSessionTelemetry } from "./TelemetryControls";
+import { readQuestionDraft } from "./questionDraft";
+import { PendingQuestions } from "./QuestionForm";
+import { BackgroundWorkPanel } from "./BackgroundWork";
+import { QueuedFollowups } from "./QueuedFollowups";
 import { SignInCard } from "./ProviderSignIn";
 import { Transcript, type TranscriptHandle } from "./Transcript";
-import { providerName, readAttachments, readPending, useAgentChat, type AgentState } from "./useAgentChat";
+import { providerName, readAttachments, readPending, readWithdrawal, useAgentChat, type AgentState } from "./useAgentChat";
 import "./agent.css";
 
 function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, homeDirectory, sessionRecord }: WindowProps<AgentState> & {
@@ -20,12 +26,16 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
   const client = useAgentClient();
   const windowApi = useWindowApi();
   const chat = useAgentChat({ savedState, setSavedState, runTask }, homeDirectory);
+  useWindowFileIntake({ dropLabel: "Drop files to attach", accept: chat.mimeTypes, onReject: () => chat.setError("This provider does not support that file type."), enabled: chat.canAttach, receive: files => void chat.receiveAttachments(files) });
   const input = useRef<HTMLTextAreaElement>(null);
   const messages = useRef<HTMLDivElement>(null);
   const transcript = useRef<TranscriptHandle>(null);
   const focused = useRef(false);
   const pending = chat.data?.pending ?? [];
+  const questions = pending.filter(request => request.kind === "question");
+  const inlineRequestCount = pending.length - questions.length;
   const live = chat.ready && chat.session?.phase === "ready";
+  const telemetry = useSessionTelemetry(chat.id, isVisible);
 
   useEffect(() => {
     if (!isActive || !isVisible || focused.current || savedState.mode !== "setup") return;
@@ -70,7 +80,7 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
       <Transcript key={chat.id ?? "draft"} ref={transcript} messages={messages} data={chat.data} live={live} stopping={chat.stopping} sending={chat.operation === "sending"} visible={isVisible} stopTurn={()=>void chat.stop()}
         onOlder={async () => { if (chat.id) await client.older(chat.id); }} onError={chat.setError}
         activeSignInFailure={chat.authFailure || undefined} />
-      <ChatComposer chat={chat} input={input} visible={isVisible} onSignIn={chat.signIn} onRecent={(session) => {
+      <ChatComposer chat={chat} telemetry={telemetry} input={input} visible={isVisible} onSignIn={chat.signIn} onRecent={(session) => {
         if (chat.selectRecent(session)) return true;
         windowApi.open(sessionRecord(session.id));
         return false;
@@ -79,19 +89,16 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
           <SignInCard name={providerName(chat.provider)} signedIn={chat.authState === "signed_in"}
             disabled={!chat.ready} onSignIn={chat.signIn} onRetry={chat.canRetryPrompt ? chat.retryPrompt : undefined} />
         )}
-        {!!chat.data?.queued.length && <div className="agent-interactions scroll-y">
-          <section className="agent-interaction" aria-label="Queued follow-ups">
-            <h3>Queued follow-ups ({chat.data.queued.length})</h3>
-            {chat.data.queued.map(item => <div key={item.clientMessageId} className="agent-actions">
-              <span className="agent-queued-text">{item.text || item.attachments?.map(file => file.name).join(", ")}</span>
-              <Button disabled={!live} onClick={() => void chat.queueAction(item.clientMessageId)}>Remove</Button>
-            </div>)}
-            {!chat.busy && <Button variant="primary" disabled={!live} onClick={() => void chat.queueAction()}>Send next</Button>}
-          </section>
+        {chat.id && <BackgroundWorkPanel sessionId={chat.id} items={chat.data?.items} online={live} visible={isVisible} onError={chat.setError}/>}
+        <QueuedFollowups chat={chat} live={live} onRestore={() => input.current?.focus({ preventScroll: true })}/>
+        {!!inlineRequestCount && <div className="agent-request-review">
+          <Button variant="ghost" onClick={()=>transcript.current?.reviewRequest()}>{inlineRequestCount === 1 ? "Review request" : `Review requests (${inlineRequestCount})`}</Button>
         </div>}
-        {!!pending.length && <div className="agent-request-review">
-          <Button variant="ghost" onClick={()=>transcript.current?.reviewRequest()}>{pending.length === 1 ? "Review request" : `Review requests (${pending.length})`}</Button>
-        </div>}
+        {chat.id && <PendingQuestions sessionId={chat.id} requests={questions} online={live} active={isActive && isVisible} mimeTypes={chat.mimeTypes} attachmentsReady={!!chat.selectedProvider?.details} runTask={runTask} saved={savedState.questionDraft} onSave={draft => setSavedState(current => {
+          if (current.mode !== "session" || current.sessionId !== chat.id || (draft && draft.requestId !== questions[0]?.id)) return current;
+          const { questionDraft: _, ...state } = current;
+          return draft ? { ...state, questionDraft: draft } : state;
+        })}/>}
       </ChatComposer>
     </section>
   );
@@ -111,25 +118,25 @@ export function createAgentWindow(homeDirectory: string, client: AgentClient) {
       if (!isObject(value)) return;
       const pending = readPending(value.pending);
       if (value.pending !== undefined && !pending) return;
+      const questionDraft = readQuestionDraft(value.questionDraft);
+      const withdrawal = readWithdrawal(value.withdrawal);
+      if (value.withdrawal !== undefined && !withdrawal) return;
       const attachments = readAttachments(value.attachments);
       if (!attachments) return;
       const draft = value.draft ?? "";
-      if (typeof draft !== "string" || draft.length > MAX_PROMPT_CHARS) return;
+      if (typeof draft !== "string") return;
       if (value.mode === "session" && typeof value.sessionId === "string" &&
         value.sessionId.length > 0 && value.sessionId.length <= 128) {
-        return { mode: "session", sessionId: value.sessionId, draft, ...(attachments.length && { attachments }), ...(pending && { pending }) };
+        return { mode: "session", sessionId: value.sessionId, ...(questionDraft && { questionDraft }), ...(withdrawal && { withdrawal }), draft, ...(attachments.length && { attachments }), ...(pending && { pending }) };
       }
       if (value.mode === "setup" &&
-        (value.provider === undefined || (typeof value.provider === "string" && value.provider.length <= 128)) &&
+        (value.provider === undefined || (typeof value.provider === "string" && !!value.provider)) &&
         (value.cwd === undefined || (typeof value.cwd === "string" && value.cwd.length > 0 && value.cwd.length <= 32768))) {
         return {
           mode: "setup",
           draft, ...(attachments.length && { attachments }), ...(pending && { pending }),
-          ...(typeof value.model === "string" && value.model.length <= 128 ? { model: value.model } : {}),
-          ...(typeof value.effort === "string" && value.effort.length <= 128 ? { effort: value.effort } : {}),
-          ...(typeof value.speed === "string" && value.speed.length <= 128 ? { speed: value.speed } : {}),
-          ...(typeof value.agentMode === "string" && value.agentMode.length <= 128 ? { agentMode: value.agentMode } : {}),
-          ...(typeof value.permissions === "string" && value.permissions.length <= 128 ? { permissions: value.permissions } : {}),
+          ...(typeof value.model === "string" && !!value.model ? { model: value.model } : {}),
+          ...(optionSelectionsSchema.safeParse(value.options).success ? { options: optionSelectionsSchema.parse(value.options) } : {}),
           ...(value.provider !== undefined ? { provider: value.provider } : {}),
           cwd: typeof value.cwd === "string" ? value.cwd : homeDirectory,
         };

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import type { SessionTelemetry } from "@unimux/agent-protocol";
 import { expect, test, type Page } from "@playwright/test";
 import { projectConversation } from "@unimux/agent-protocol";
 import type { Attachment, InteractionResponse, QueuedMessage, PendingRequest, QuotaWindow, ProviderAuthState, SessionEvent, SessionEventBody, SessionSummary } from "@unimux/agent-protocol";
@@ -6,6 +8,9 @@ import type { WorkspaceBoardState } from "../src/workspaces";
 import { fromSnapshot, withEvent, withHistory } from "../src/agentClient/session";
 import { projectTimeline, isActivity } from "../src/windows/agent/timelineModel";
 
+const previewImage = readFileSync(new URL("./fixtures/preview.png",import.meta.url));
+const previewVideo = readFileSync(new URL("./fixtures/preview.webm",import.meta.url));
+const deferredOutput = "full command output ".repeat(15000);
 const startAt = "2026-01-01T00:00:00.000Z";
 const directory = "C:/checkout";
 const homeDirectory = "C:/Users/unimux";
@@ -75,12 +80,15 @@ test("work duration uses the first final response start, excludes partial answer
   expect(projectTimeline(stopped,new Set(),{live:true,stopping:false,sending:false}).entries.find(entry=>entry.kind === "work")?.label).toBe("Stopped after 40s");
 });
 
-async function agentDaemon(page: Page, options: { desktop?: boolean; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; parity?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { desktop?: boolean; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+  const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
   const openedLinks: string[] = [];
   let connections = 0;
   let activeConnection = "";
+  let telemetryWatched = false;
+  let telemetry: SessionTelemetry = options.telemetry ?? { revision: 0, runtimeId: "fixture-runtime", context: { status: "unknown" }, mcp: { status: "unknown" } };
   let session: SessionSummary | undefined;
   let sequence = 0;
   let timeline: SessionEvent[] = [];
@@ -106,7 +114,7 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
       params: { provider, windows } }) });
   }
 
-  async function emit(body: SessionEventBody, at = startAt) {
+  async function emit(body: SessionEventBody, at = fixtureAt) {
     if (!session) throw new Error("Missing fixture session");
     const event: SessionEvent = { ...body, sessionId: session.id, sequence: ++sequence, at };
     if (body.type === "session.status") {
@@ -165,16 +173,24 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
           { id: "codex", name: "Codex", available: true }]);
       case "provider.details":
         await options.detailsReady;
-        return respond({ ...(options.parity && { capabilities: { steer: true, attachmentMimeTypes: ["image/png"] } }), models: [{ id: params.provider === "claude" ? "sonnet" : "codex-test",
-          name: params.provider === "claude" ? "Sonnet" : "Codex model", efforts: ["low", "high"], defaultEffort: "low",
-          permissions: [{ id: "default", name: "Default permissions" }, { id: "auto", name: "Auto-review" }],
-          speeds: [{ id: "normal", name: "Normal" }, params.provider === "codex" ?
-            { id: "flex", name: "Flex" } : { id: "fast", name: "Fast" }], isDefault: true },
-          ...(params.provider === "codex" ? [{ id: "codex-mini", name: "Codex mini", efforts: ["low"],
-            defaultEffort: "low", speeds: [{ id: "normal", name: "Normal" }],
-            permissions: [{ id: "default", name: "Default permissions" }] }] : [])],
-          modes: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan",
-            ...(params.provider === "claude" && { permissionLabel: "Plan permissions" }) }] });
+        const mode = { id: "agentMode", name: "Mode", role: "mode", type: "select", defaultValue: "agent",
+          choices: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan" }] };
+        const modelOptions = (small = false) => [
+          { id: "effort", name: "Effort", role: "reasoning", type: "select", defaultValue: "low",
+            choices: [{ id: "low", name: "Low" }, ...(!small ? [{ id: "high", name: "High" }] : [])] },
+          { id: "permissions", name: "Permissions", role: "permissions", type: "select", defaultValue: "default",
+            choices: [{ id: "default", name: "Default permissions" }, ...(!small ? [{ id: "auto", name: "Auto-review" }] : []),
+              { id: params.provider === "claude" ? "bypassPermissions" : "fullAccess", name: "Full access", caution: true,
+                description: "Provider-managed restrictions still apply." }],
+            ...(params.provider === "claude" && { overriddenBy: { id: "agentMode", value: "plan", label: "Plan permissions" } }) },
+          { id: "speed", name: "Speed", role: "speed", type: "select", defaultValue: "normal", choices: [
+            { id: "normal", name: "Normal" }, ...(!small ? [params.provider === "codex" ? { id: "flex", name: "Flex" } : { id: "fast", name: "Fast" }] : [])] },
+          mode,
+          ...(options.advanced && !small && params.provider === "claude" ? [{ id: "ultracode", type: "toggle", name: "Ultracode", defaultValue: false }] : []),
+        ];
+        return respond({ ...(options.parity && { capabilities: { steer: true, attachmentMimeTypes: ["image/png"] } }), models: [{
+          id: params.provider === "claude" ? "sonnet" : "codex-test", name: params.provider === "claude" ? "Sonnet" : "Codex model",
+          options: modelOptions(), isDefault: true }, ...(params.provider === "codex" ? [{ id: "codex-mini", name: "Codex mini", options: modelOptions(true) }] : [])] });
       case "provider.usage.watch":
         if (params.enabled) {
           await options.detailsReady;
@@ -182,10 +198,18 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
             [{ label: "Session", used: 8 }, { label: "Weekly", used: 28 }]);
         }
         return respond(null);
-      case "session.configure":
-        session = { ...session!, ...params.settings as object };
-        await emit({ type: "session.settings", settings: params.settings as object });
+      case "session.configure": {
+        const patch = params.settings as {model?:string;options?:Record<string, string|boolean>};
+        const settings = { ...patch, options: patch.model && patch.options ? patch.options : { ...session?.options as object, ...patch.options } };
+        session = { ...session!, ...settings };
+        await emit({ type: "session.settings", settings });
         return respond(session);
+      }
+      case "session.telemetry.watch":
+        telemetryWatched = !!params.enabled;
+        return respond(params.enabled ? telemetry : null);
+      case "session.background.stop": return respond(null);
+      case "session.mcp.action": return respond({authorizationUrl:"https://example.test/sign-in"});
       case "provider.auth":
         if (params.action === "start") auth = { status: "signing_in" };
         if (params.action === "cancel") auth = { status: "signed_out" };
@@ -202,7 +226,7 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
       case "sessions.list": return respond(session && !params.before ? [session] : []);
       case "session.create":
         session ??= { ...params, id: String(params.sessionId), provider: String(params.provider), cwd: String(params.cwd),
-          status: "idle", turnId: null, createdAt: startAt, updatedAt: startAt };
+          status: "idle", turnId: null, createdAt: fixtureAt, updatedAt: fixtureAt };
         if (loseCreateReceipt) {
           loseCreateReceipt = false;
           return send({ type: "closed" });
@@ -210,12 +234,36 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
         return respond(session);
       case "session.subscribe":
         return respond({ session, sequence, timeline: projectConversation(timeline), historyBefore: null, pendingRequests, queued,
-          activeTurn: session?.turnId ? {id:session.turnId,startedAt: startAt,phase:"running"} : undefined });
+          activeTurn: session?.turnId ? {id:session.turnId,startedAt: fixtureAt,phase:"running"} : undefined });
       case "attachment.stage": return respond(attachment);
-      case "attachment.read": return respond({data:params.attachmentId === "b".repeat(64) ? "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDh8AAAAASUVORK5CYII=" : btoa("x".repeat(80))});
+      case "attachment.upload": {
+        if (Number(params.offset) + Buffer.from(String(params.data),"base64").length < Number(params.size)) return respond(null);
+        const name = String(params.name);
+        return respond({id:(name.startsWith("drop") ? "d" : "e").repeat(64), name, mimeType:params.mimeType, size:params.size});
+      }
+      case "attachment.upload.abort": return respond(null);
+      case "session.media.resolve": return respond(null);
+      case "attachment.url": {
+        const file = params.file as Attachment;
+        return respond({url:file.mimeType.startsWith("video/") ?
+          "data:video/webm;base64,"+previewVideo.toString("base64") : "data:image/png;base64,"+previewImage.toString("base64")});
+      }
+      case "session.item.read": {
+        const bytes=Buffer.from(JSON.stringify({output:deferredOutput}));
+        const offset=Number(params.offset);
+        return respond({size:bytes.length,data:bytes.subarray(offset,offset+128*1024).toString("base64")});
+      }
+      case "session.queue.withdraw":
       case "session.queue.remove":
         await emit({ type: "queue.changed", queued: queued.filter(item => item.clientMessageId !== params.clientMessageId) });
         return respond(null);
+      case "session.queue.steer": {
+        const item = queued.find(item=>item.clientMessageId===params.clientMessageId)!;
+        await emit({type:"message.user",turnId:String(params.expectedTurnId),clientMessageId:item.clientMessageId,text:item.text,attachments:item.attachments,steering:{status:"pending"}});
+        await emit({type:"message.delivery",turnId:String(params.expectedTurnId),clientMessageId:item.clientMessageId,steering:{status:"accepted"}});
+        await emit({type:"queue.changed",queued:queued.filter(value=>value!==item)});
+        return respond({turnId:params.expectedTurnId});
+      }
       case "session.send":
       case "session.command": {
         const clientMessageId = String(params.clientMessageId);
@@ -233,6 +281,7 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
           return respond({ turnId });
         }
         await emit({ type: "session.status", status: "running", turnId });
+        await emit({ type: "turn.phase", phase: "running", turnId, startedAt: fixtureAt });
         const text = method === "session.command" ? `/${params.commandId} ${params.args}`.trim() : String(params.text);
         await emit({ type: "message.user", turnId, text, ...(options.parity && { clientMessageId, attachments: params.attachments as Attachment[] | undefined }) });
         if (loseNextReceipt) {
@@ -291,6 +340,10 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
 
   return {
     calls, emit, usage, openedSignInPages, openedLinks, folderPicks: () => folderPicks,
+    async telemetry(patch: Partial<SessionTelemetry>) {
+      telemetry = { ...telemetry, ...patch, revision: telemetry.revision + 1 };
+      if (telemetryWatched && session) await send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", method: "session.telemetry.changed", params: { sessionId: session.id, state: telemetry } }) });
+    },
     disconnect: () => send({ type: "closed" }),
     pickFolder: (value: string | null) => { pickedDirectory = value; },
     dropReceipt: () => { loseNextReceipt = true; },
@@ -506,7 +559,7 @@ test("provider selection filters drafts, while an existing chat keeps its provid
   await composer(page).press("Enter");
   await expect(page.getByRole("article", { name: "You" })).toBeVisible();
   expect(daemon.calls.find(c => c.method === "session.create")?.params).toMatchObject({
-    provider: "codex", model: "codex-test", effort: "high", speed: "flex", permissions: "auto", agentMode: "plan" });
+    provider: "codex", model: "codex-test", options: { effort: "high", speed: "flex", permissions: "auto", agentMode: "plan" } });
   await page.getByRole("button", { name: "Select providers" }).click();
   const codex = page.getByRole("menuitemcheckbox", { name: "Codex", exact: true });
   await codex.click();
@@ -545,6 +598,34 @@ test("Claude Plan owns permissions and leaving it restores the draft's choice", 
   await page.getByRole("menuitemradio", { name: "Agent" }).click();
   await expect(page.getByRole("button", { name: "Permissions: Auto-review" })).toBeEnabled();
 });
+
+for (const [provider, nativeMode] of [["Claude", "bypassPermissions"], ["Codex", "fullAccess"]] as const) {
+  test(`${provider} Full access uses the provider catalog and can be changed back to default`, async ({ page }) => {
+    const daemon = await agentDaemon(page);
+    await page.goto("/");
+    await selectProvider(page, provider);
+    const permission = page.getByRole("button", { name: "Permissions: Default permissions" });
+    await permission.click();
+    const full = page.getByRole("menuitemradio", { name: "Full access" });
+    await expect(full).not.toBeChecked();
+    await expect(full).toHaveAttribute("title", "Provider-managed restrictions still apply.");
+    if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ scale: "css", path: `${process.env.UNIMUX_VISUAL_AUDIT_DIR}/${provider.toLowerCase()}-permissions.png` });
+    await full.click();
+    const selected = page.getByRole("button", { name: "Permissions: Full access" });
+    await expect(selected).toBeVisible();
+    await expect(selected.locator("svg.lucide-shield-alert")).toHaveCount(1);
+    await page.reload();
+    await expect(selected).toBeVisible();
+    await composer(page).fill("Fixture");
+    await composer(page).press("Enter");
+    await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+    expect(daemon.calls.find(call => call.method === "session.create")?.params).toMatchObject({ options: { permissions: nativeMode } });
+    await selected.click();
+    await page.getByRole("menuitemradio", { name: "Default permissions" }).click();
+    await expect(permission).toBeVisible();
+    expect(daemon.calls.find(call => call.method === "session.configure")?.params).toMatchObject({ settings: { options: { permissions: "default" } } });
+  });
+}
 
 test("the model picker shows only a message when no providers are selected", async ({ page }) => {
   await agentDaemon(page);
@@ -912,9 +993,9 @@ test("the first send uses the home folder without prompting and keeps the compos
   await expect(page.getByRole("article", { name: "You" })).toHaveText("First prompt");
   await expect(message).toHaveValue("");
   expect(await message.evaluate((element, original) => element === original, input)).toBe(true);
-  expect(daemon.calls.filter(({ method }) => method.startsWith("session.")).map(({ method }) => method))
+  expect(daemon.calls.filter(({ method }) => method.startsWith("session.") && method !== "session.telemetry.watch").map(({ method }) => method))
     .toEqual(["session.create", "session.subscribe", "session.send"]);
-  expect(daemon.calls.find(({ method }) => method === "session.create")?.params).toMatchObject({ provider: "codex", cwd: homeDirectory, model: "codex-test", effort: "low" });
+  expect(daemon.calls.find(({ method }) => method === "session.create")?.params).toMatchObject({ provider: "codex", cwd: homeDirectory, model: "codex-test", options: { effort: "low" } });
   expect(daemon.folderPicks()).toBe(0);
   await expect(page.getByRole("button", { name: "Folder: ~" })).toBeDisabled();
   await page.reload();
@@ -965,8 +1046,7 @@ test("two panes follow one session, resolve a shared approval, stop, and restore
     questions: [{ id: "scope", prompt: "Which scope?", options: [{ id: "ui", label: "UI" }, { id: "all", label: "All" }] }],
   } });
   const question = page.getByRole("region", { name: "Agent questions" }).first();
-  await question.getByRole("radio", { name: "UI" }).check();
-  await question.getByRole("button", { name: "Submit answers" }).click();
+  await question.getByRole("radio", { name: "UI" }).click();
   await expect(page.getByRole("region", { name: "Agent questions" })).toHaveCount(0);
   expect(daemon.calls.findLast(({ method }) => method === "session.respond")?.params.response).toEqual({ answers: { scope: ["ui"] } });
 
@@ -1619,6 +1699,9 @@ test("attach, steer, queue and remove follow-ups through capability-driven compo
   await selectProvider(page, "Codex");
   await page.getByRole("button", { name: "Attach files" }).click();
   await expect(page.getByRole("button", { name: "Remove diagram.png" })).toBeVisible();
+  await expect(page.locator(".agent-attachment-thumb img")).toBeVisible();
+  await expect.poll(()=>page.locator(".agent-attachment-thumb img").evaluate((image:HTMLImageElement)=>image.naturalWidth)).toBe(320);
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/composer-attachment.png`});
   await page.reload();
   await expect(page.getByRole("button", { name: "Remove diagram.png" })).toBeVisible();
   await composer(page).fill("Review this");
@@ -1650,6 +1733,404 @@ test("attach, steer, queue and remove follow-ups through capability-driven compo
   expect(daemon.calls.find(c => c.method === "session.respond")?.params.response).toEqual({ form: { enabled: false, tags: ["one, including a comma", "two"] }, scope: "session" });
 });
 
+
+for (const messageMode of [false, true]) test(`${messageMode ? "Asynchronous" : "Synchronous"} questions use the same compact form and preserve step drafts`, async ({page}) => {
+  const daemon = await agentDaemon(page, {parity:true});
+  await page.goto("/");
+  await selectProvider(page,"Codex");
+  await composer(page).fill("Ask me questions");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  if (!messageMode) await daemon.emit({type:"session.status",status:"waiting",turnId:"turn-1"});
+  await daemon.emit({type:"request.opened",request:{
+    id:"multi-question",kind:"question",turnId:"turn-1",...(messageMode && {responseMode:"message" as const}),
+    questions:[
+      {id:"color",prompt:"Pick a color",options:[{id:"blue",label:"Blue"},{id:"green",label:"Green"}]},
+      {id:"features",prompt:"Choose features",multiple:true,allowOther:true,options:[{id:"layout",label:"Layout"},{id:"style",label:"Style"}]},
+      {id:"note",prompt:"Additional note"},
+    ],
+  }});
+  const card = page.getByRole("region",{name:"Agent questions"});
+  const nav = card.getByRole("group",{name:"Question navigation"});
+  const next = nav.getByRole("button",{name:"Next question"});
+  const previous = nav.getByRole("button",{name:"Previous question"});
+  await expect(card.getByText("Answer when ready",{exact:true})).toHaveCount(0);
+  await expect(nav.getByText("1/3",{exact:true})).toBeVisible();
+  await expect(card.getByText("Choose features",{exact:true})).toHaveCount(0);
+  await expect(previous).toBeDisabled();
+  await expect(next).toBeEnabled();
+  await expect(card.getByRole("button",{name:"Submit answers"})).toHaveCount(0);
+  const firstDot=nav.getByRole("button",{name:"Question 1 of 3"});
+  const accent=await page.evaluate(()=>{
+    const probe=document.createElement("span");
+    probe.style.color="var(--accent)";
+    document.body.append(probe);
+    const color=getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  const dotFill=(dot:ReturnType<Page["locator"]>)=>dot.evaluate(element=>getComputedStyle(element,"::before").backgroundColor);
+  await expect(firstDot).toHaveAttribute("aria-current","step");
+  const dotStyle=(dot:ReturnType<Page["locator"]>)=>dot.evaluate(element=>{
+    const style=getComputedStyle(element,"::before");
+    return {width:parseFloat(style.width),outline:style.outlineStyle};
+  });
+  const currentDotStyle=await dotStyle(firstDot);
+  expect(currentDotStyle.outline).toBe("none");
+  expect(currentDotStyle.width).toBeGreaterThan((await dotStyle(nav.getByRole("button",{name:"Question 2 of 3"}))).width);
+  expect(await dotFill(firstDot)).not.toBe(accent);
+  await next.click();
+  await expect(nav.getByText("2/3",{exact:true})).toBeVisible();
+  await expect(firstDot).not.toHaveAttribute("aria-current");
+  await expect(firstDot).not.toHaveAttribute("data-answered");
+  await previous.click();
+  await card.getByRole("radio",{name:"Blue"}).click();
+  const answeredDot=nav.getByRole("button",{name:"Question 1 of 3, answered"});
+  await expect(nav.getByText("2/3",{exact:true})).toBeVisible();
+  await expect(answeredDot).not.toHaveAttribute("aria-current");
+  expect(await dotFill(answeredDot)).toBe(accent);
+  await card.getByRole("checkbox",{name:"Layout"}).check();
+  const otherOption=card.getByRole("checkbox",{name:"Other",exact:true});
+  const other=card.getByRole("textbox",{name:"Other answer for Choose features"});
+  await expect(other).toHaveAttribute("placeholder","Other");
+  await otherOption.check();
+  await expect(other).toBeFocused();
+  await other.fill("Accessibility");
+  await previous.click();
+  await expect(card.getByRole("radio",{name:"Blue"})).toBeChecked();
+  await card.getByRole("radio",{name:"Blue"}).click();
+  await expect(card.getByRole("checkbox",{name:"Layout"})).toBeChecked();
+  await expect(otherOption).toBeChecked();
+  await expect(other).toHaveValue("Accessibility");
+  await next.click();
+  await expect(nav.getByText("3/3",{exact:true})).toBeVisible();
+  const note=card.getByRole("textbox",{name:"Additional note"});
+  await expect(note).toBeFocused();
+  await note.fill("Keep it simple");
+  expect(daemon.calls.filter(call=>call.method==="session.respond")).toHaveLength(0);
+  await note.press("Enter");
+  await expect(card).toHaveCount(0);
+  expect(daemon.calls.filter(call=>call.method==="session.respond").map(call=>call.params.response)).toEqual([
+    {answers:{color:["blue"],features:["layout","Accessibility"],note:["Keep it simple"]}},
+  ]);
+});
+
+test("question navigation remains centered and stable across count digit changes", async ({page})=>{
+  const daemon=await agentDaemon(page,{parity:true});
+  await page.goto("/");
+  await composer(page).fill("Ask me questions");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  await daemon.emit({type:"request.opened",request:{id:"eleven",kind:"question",turnId:"turn-1",responseMode:"message",
+    questions:Array.from({length:11},(_,i)=>({id:String(i),prompt:`Question ${i+1}`,options:[{id:"yes",label:"Yes"},{id:"no",label:"No"}]}))}});
+  const card=page.getByRole("region",{name:"Agent questions"});
+  const nav=card.getByRole("group",{name:"Question navigation"});
+  const dismiss=card.getByRole("button",{name:"Dismiss"});
+  await expect(dismiss).toBeVisible();
+  await expect(dismiss).toHaveText("");
+  await nav.getByRole("button",{name:"Question 9 of 11"}).click();
+  await expect(nav.getByText("9/11",{exact:true})).toBeVisible();
+  const layout=async()=>Promise.all([nav,nav.locator(".agent-question-count"),nav.getByRole("button",{name:"Next question"})].map(el=>el.boundingBox()));
+  const before=await layout();
+  const bounds=(await card.boundingBox())!;
+  const close=(await dismiss.boundingBox())!;
+  expect(Math.abs(before[0]!.x+before[0]!.width/2-(bounds.x+bounds.width/2))).toBeLessThan(1);
+  expect(close.x+close.width).toBeGreaterThan(bounds.x+bounds.width-20);
+  expect(close.y).toBeLessThan(bounds.y+20);
+  await nav.getByRole("button",{name:"Next question"}).click();
+  await expect(nav.getByText("10/11",{exact:true})).toBeVisible();
+  expect(await layout()).toEqual(before);
+  await dismiss.click();
+  await expect(card).toHaveCount(0);
+  expect(daemon.calls.findLast(call=>call.method==="session.respond")?.params).toMatchObject({requestId:"eleven",response:{cancel:true}});
+});
+
+test("custom answers advance on Enter and the last unanswered question submits without wrapping", async ({page}) => {
+  const daemon=await agentDaemon(page,{parity:true});
+  await page.goto("/");
+  await composer(page).fill("Ask me questions");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  await daemon.emit({type:"request.opened",request:{id:"skip-question",kind:"question",turnId:"turn-1",responseMode:"message",questions:[
+    {id:"first",prompt:"First choice",options:[{id:"one",label:"One"}]},
+    {id:"custom",prompt:"Second choice",allowOther:true,options:[{id:"two",label:"Two"}]},
+    {id:"last",prompt:"Last choice",options:[{id:"three",label:"Three"}]},
+  ]}});
+  const card=page.getByRole("region",{name:"Agent questions"});
+  const next=card.getByRole("button",{name:"Next question"});
+  await next.click();
+  const field=card.getByRole("textbox",{name:"Other answer for Second choice"});
+  const radio=card.getByRole("radio",{name:"Other",exact:true});
+  await radio.click();
+  await expect(radio).toBeChecked();
+  await expect(field).toBeFocused();
+  await field.press("Enter");
+  await expect(card.getByText("Second choice",{exact:true})).toBeVisible();
+  await field.fill("A custom answer");
+  await expect(card.getByText("Second choice",{exact:true})).toBeVisible();
+  await field.press("Enter");
+  await expect(card.getByText("Last choice",{exact:true})).toBeVisible();
+  const three=card.getByRole("radio",{name:"Three"});
+  await three.click();
+  await expect(three).toBeChecked();
+  await expect(card.getByText("Last choice",{exact:true})).toBeVisible();
+  await expect(next).toBeDisabled();
+  await three.press("ArrowRight");
+  await expect(card.getByText("Last choice",{exact:true})).toBeVisible();
+  expect(daemon.calls.filter(call=>call.method==="session.respond")).toHaveLength(0);
+  await card.getByRole("button",{name:"Question 1 of 3",exact:true}).click();
+  await expect(card.getByText("First choice",{exact:true})).toBeVisible();
+  await card.getByRole("radio",{name:"One"}).click();
+  await expect(card).toHaveCount(0);
+  expect(daemon.calls.filter(call=>call.method==="session.respond").map(call=>call.params.response)).toEqual([
+    {answers:{first:["one"],custom:["A custom answer"],last:["three"]}},
+  ]);
+});
+
+test("confirming the last unanswered multi-select question submits from any position", async ({page})=>{
+  const daemon=await agentDaemon(page,{parity:true});
+  await page.goto("/");
+  await composer(page).fill("Ask me questions");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  await daemon.emit({type:"request.opened",request:{id:"last-unanswered",kind:"question",turnId:"turn-1",responseMode:"message",questions:[
+    {id:"scope",prompt:"Which scope?",options:[{id:"ui",label:"UI"}]},
+    {id:"features",prompt:"Which features?",multiple:true,options:[{id:"tests",label:"Tests"},{id:"docs",label:"Docs"}]},
+    {id:"format",prompt:"Which format?",options:[{id:"plain",label:"Plain"}]},
+  ]}});
+  const card=page.getByRole("region",{name:"Agent questions"});
+  await card.getByRole("radio",{name:"UI"}).click();
+  await card.getByRole("button",{name:"Next question"}).click();
+  await card.getByRole("radio",{name:"Plain"}).click();
+  await expect(card.getByRole("button",{name:"Next question"})).toBeDisabled();
+  await card.getByRole("button",{name:"Previous question"}).click();
+  await card.getByRole("checkbox",{name:"Tests"}).check();
+  expect(daemon.calls.filter(call=>call.method==="session.respond")).toHaveLength(0);
+  await card.getByRole("button",{name:"Finish questions"}).click();
+  await expect(card).toHaveCount(0);
+  expect(daemon.calls.filter(call=>call.method==="session.respond").map(call=>call.params.response)).toEqual([
+    {answers:{scope:["ui"],features:["tests"],format:["plain"]}},
+  ]);
+});
+
+test("a single multi-select question confirms selections with its arrow instead of a submit button", async ({page}) => {
+  const daemon=await agentDaemon(page,{parity:true});
+  await page.goto("/");
+  await composer(page).fill("Ask me a question");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  await daemon.emit({type:"request.opened",request:{id:"multiple",kind:"question",turnId:"turn-1",responseMode:"message",questions:[
+    {id:"choices",prompt:"Which features?",multiple:true,allowOther:true,options:[{id:"one",label:"One"},{id:"two",label:"Two"}]},
+  ]}});
+  const card=page.getByRole("region",{name:"Agent questions"});
+  const confirm=card.getByRole("button",{name:"Confirm selections"});
+  await expect(confirm).toBeDisabled();
+  await card.getByRole("checkbox",{name:"One"}).check();
+  await card.getByRole("checkbox",{name:"Two"}).check();
+  await expect(confirm).toBeEnabled();
+  const field=card.getByPlaceholder("Other",{exact:true});
+  await field.click();
+  await expect(card.getByRole("checkbox",{name:"Other",exact:true})).toBeChecked();
+  await expect(confirm).toBeDisabled();
+  await field.fill("Three");
+  await expect(confirm).toBeEnabled();
+  expect(daemon.calls.filter(call=>call.method==="session.respond")).toHaveLength(0);
+  await confirm.click();
+  await expect(card).toHaveCount(0);
+  expect(daemon.calls.filter(call=>call.method==="session.respond").map(call=>call.params.response)).toEqual([
+    {answers:{choices:["one","two","Three"]}},
+  ]);
+});
+
+test("question navigation stays above the composer with a separately scrolling body", async ({page}) => {
+  const daemon=await agentDaemon(page,{parity:true});
+  await page.setViewportSize({width:650,height:400});
+  await page.goto("/");
+  await composer(page).fill("Ask me questions");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  await daemon.emit({type:"request.opened",request:{
+    id:"varying-height",kind:"question",turnId:"turn-1",responseMode:"message",questions:[
+      {id:"long",prompt:"First question",options:Array.from({length:12},(_,i)=>({id:String(i),label:`Option ${i+1}`}))},
+      {id:"short",prompt:"Second question",options:[{id:"a",label:"A"},{id:"b",label:"B"}]},
+      {id:"equal",prompt:"Third question",options:[{id:"a",label:"A"},{id:"b",label:"B"}]},
+    ],
+  }});
+  const card=page.getByRole("region",{name:"Agent questions"});
+  const transcript=page.getByRole("region",{name:"Conversation"});
+  await daemon.emit({type:"message.assistant",turnId:"turn-1",itemId:"final",phase:"final",startSequence:4,startedAt:startAt,
+    text:Array.from({length:25},(_,i)=>`Response paragraph ${i}\n\n`).join("")});
+  await daemon.emit({type:"session.status",turnId:"turn-1",status:"idle",outcome:"completed",startedAt:startAt});
+  await expect(transcript.getByRole("region",{name:"Agent questions"})).toHaveCount(0);
+  const cardBounds=(await card.boundingBox())!;
+  const composerBounds=(await page.locator(".agent-composer").boundingBox())!;
+  expect(composerBounds.y).toBeGreaterThan(cardBounds.y+cardBounds.height);
+  const next=card.getByRole("button",{name:"Next question"});
+  const previous=card.getByRole("button",{name:"Previous question"});
+  const body=card.locator(".agent-question-body");
+  await expect.poll(()=>body.evaluate(el=>el.scrollHeight > el.clientHeight)).toBe(true);
+  await body.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+  await expect(card.getByText("First question",{exact:true})).not.toBeInViewport();
+  await expect(next).toBeInViewport();
+  await expect(composer(page)).toBeInViewport();
+  await transcript.evaluate(el=>{el.scrollTop=0;});
+  await expect(page.getByRole("button",{name:"Jump to latest"})).toBeVisible();
+  await next.click();
+  await expect(card.getByText("Second question",{exact:true})).toBeInViewport();
+  await expect(card).toBeInViewport({ratio:0.98});
+  await next.click();
+  await expect(card.getByText("Third question",{exact:true})).toBeInViewport();
+  await previous.click();
+  await previous.click();
+  await expect(card.getByText("First question",{exact:true})).toBeInViewport();
+  await card.getByRole("radio",{name:"Option 12",exact:true}).click();
+  await expect(card).toBeInViewport({ratio:0.98});
+  expect(await transcript.evaluate(el=>el.scrollTop)).toBeLessThan(2);
+  await page.getByRole("button",{name:"Jump to latest"}).click();
+  await expect(transcript.getByText("Response paragraph 24",{exact:true})).toBeInViewport();
+});
+
+test("pending question forms advance in request order without replacing the active draft", async ({page})=>{
+  const daemon=await agentDaemon(page,{parity:true});
+  await page.goto("/");
+  await composer(page).fill("Ask me questions");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  const card=page.getByRole("region",{name:"Agent questions"});
+  await daemon.emit({type:"request.opened",request:{id:"first",kind:"question",turnId:"turn-1",responseMode:"message",
+    questions:[{id:"answer",prompt:"First request"}]}});
+  const first=card.getByRole("textbox",{name:"First request"});
+  await first.fill("My first answer");
+  await daemon.emit({type:"request.opened",request:{id:"second",kind:"question",turnId:"turn-1",
+    questions:[{id:"answer",prompt:"Second request",options:[{id:"a",label:"A"}]}]}});
+  await expect(card).toHaveCount(1);
+  await expect(card.getByText("2 pending",{exact:true})).toBeVisible();
+  await expect(first).toHaveValue("My first answer");
+  await expect(card.getByText("Second request",{exact:true})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:/^Review requests?/})).toHaveCount(0);
+  await first.press("Enter");
+  await expect(card.getByText("Second request",{exact:true})).toBeVisible();
+  await expect(card.getByText("2 pending",{exact:true})).toHaveCount(0);
+  await card.getByRole("radio",{name:"A"}).click();
+  await expect(card).toHaveCount(0);
+  expect(daemon.calls.filter(call=>call.method==="session.respond").map(call=>[call.params.requestId,call.params.response])).toEqual([
+    ["first",{answers:{answer:["My first answer"]}}],
+    ["second",{answers:{answer:["a"]}}],
+  ]);
+});
+
+test("question arrow keys only highlight and Enter selects; text editing stays native", async ({page})=>{
+  const daemon=await agentDaemon(page,{parity:true});
+  await page.goto("/");
+  await composer(page).fill("Ask me questions");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  await daemon.emit({type:"request.opened",request:{id:"keys",kind:"question",turnId:"turn-1",responseMode:"message",questions:[
+    {id:"scope",prompt:"Which scope?",options:[{id:"ui",label:"UI"},{id:"all",label:"All"}]},
+    {id:"features",prompt:"Which features?",multiple:true,options:[{id:"tests",label:"Tests"},{id:"docs",label:"Docs"}]},
+    {id:"format",prompt:"Which format?",allowOther:true,options:[{id:"plain",label:"Plain"}]},
+  ]}});
+  const card=page.getByRole("region",{name:"Agent questions"});
+  const ui=card.getByRole("radio",{name:"UI"});
+  const all=card.getByRole("radio",{name:"All"});
+  const selectedBackground=await page.evaluate(()=>{
+    const probe=document.createElement("span");
+    probe.style.background="var(--surface-selected)";
+    document.body.append(probe);
+    const color=getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return color;
+  });
+  const row=(input:ReturnType<Page["locator"]>)=>input.locator("..");
+  await expect(ui).toBeFocused();
+  await expect(ui).not.toBeChecked();
+  await expect(row(ui)).toHaveCSS("background-color",selectedBackground);
+  await expect(row(ui)).toHaveCSS("outline-style","none");
+  await expect(ui).toHaveCSS("outline-style","none");
+  const currentDot=card.getByRole("button",{name:"Question 1 of 3",exact:true});
+  await currentDot.focus();
+  await expect(currentDot).toHaveCSS("outline-style","none");
+  await currentDot.click();
+  await expect(ui).toBeFocused();
+  await expect(row(ui)).toHaveCSS("background-color",selectedBackground);
+  await page.keyboard.press("ArrowDown");
+  await expect(all).toBeFocused();
+  await expect(row(all)).toHaveCSS("background-color",selectedBackground);
+  await expect(all).toHaveCSS("outline-style","none");
+  await expect(row(ui)).not.toHaveCSS("background-color",selectedBackground);
+  await expect(all).not.toBeChecked();
+  await expect(ui).not.toBeChecked();
+  await expect(currentDot).not.toHaveAttribute("data-answered");
+  await expect(card.getByText("1/3",{exact:true})).toBeVisible();
+  await page.keyboard.press("ArrowUp");
+  await expect(ui).toBeFocused();
+  await expect(ui).not.toBeChecked();
+  await page.keyboard.press("ArrowRight");
+  const tests=card.getByRole("checkbox",{name:"Tests"});
+  const docs=card.getByRole("checkbox",{name:"Docs"});
+  await expect(tests).toBeFocused();
+  await expect(row(tests)).toHaveCSS("background-color",selectedBackground);
+  await page.keyboard.press("ArrowDown");
+  await expect(docs).toBeFocused();
+  await expect(row(docs)).toHaveCSS("background-color",selectedBackground);
+  await expect(docs).not.toBeChecked();
+  await page.keyboard.press("Space");
+  await expect(docs).toBeChecked();
+  await page.keyboard.press("ArrowLeft");
+  await expect(ui).not.toBeChecked();
+  await expect(ui).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(docs).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(ui).toBeChecked();
+  await page.keyboard.press("ArrowDown");
+  await expect(all).toBeFocused();
+  await expect(all).not.toBeChecked();
+  await expect(ui).toBeChecked();
+  await page.keyboard.press("Enter");
+  await expect(docs).toBeFocused();
+  await page.keyboard.press("Enter");
+  const other=card.getByRole("radio",{name:"Other",exact:true});
+  await page.keyboard.press("ArrowDown");
+  await expect(other).not.toBeChecked();
+  await expect(other).toBeFocused();
+  await expect(card.getByText("3/3",{exact:true})).toBeVisible();
+  await page.keyboard.press("Enter");
+  const text=card.getByRole("textbox",{name:"Other answer for Which format?"});
+  await expect(text).toBeFocused();
+  await expect(other).toBeChecked();
+  await text.fill("Custom");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowUp");
+  await expect(text).toBeFocused();
+  await expect(card.getByText("3/3",{exact:true})).toBeVisible();
+  expect(daemon.calls.filter(call=>call.method==="session.respond")).toHaveLength(0);
+  await text.press("Enter");
+  await expect(card).toHaveCount(0);
+  expect(daemon.calls.filter(call=>call.method==="session.respond").map(call=>call.params.response)).toEqual([
+    {answers:{scope:["all"],features:["docs"],format:["Custom"]}},
+  ]);
+});
+
+test("an asynchronous question does not steal a normal message's caret", async ({page})=>{
+  const daemon=await agentDaemon(page,{parity:true});
+  await page.goto("/");
+  await composer(page).fill("Start");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  await composer(page).fill("Another message");
+  await daemon.emit({type:"request.opened",request:{id:"async",kind:"question",turnId:"turn-1",responseMode:"message",
+    questions:[{id:"choice",prompt:"Pick one",options:[{id:"one",label:"One"},{id:"two",label:"Two"}]}]}});
+  const card=page.getByRole("region",{name:"Agent questions"});
+  await expect(card).toBeVisible();
+  await expect(composer(page)).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowDown");
+  await expect(composer(page)).toBeFocused();
+  await expect(card.getByRole("radio",{name:"One"})).not.toBeChecked();
+  await expect(card.getByRole("radio",{name:"Two"})).not.toBeChecked();
+  expect(daemon.calls.filter(call=>call.method==="session.respond")).toHaveLength(0);
+});
 
 test("async question cards survive reload, commentary is muted live, and final answer folds work", async ({page})=>{
   const daemon=await agentDaemon(page,{parity:true});
@@ -1692,6 +2173,7 @@ test("async question cards survive reload, commentary is muted live, and final a
   await daemon.emit({type:"session.status",status:"idle",turnId:"turn-1",outcome:"completed",startedAt:startAt});
   const card=page.getByRole("region",{name:"Agent questions"});
   await expect(card).toBeVisible();
+  await expect(card.getByRole("group",{name:"Question navigation"})).toHaveCount(0);
   await expect(page.getByRole("article",{name:"Assistant"})).toHaveCount(1);
   await expect(commentary).toHaveCount(0);
   const finalAnswer=page.getByRole("article",{name:"Assistant"});
@@ -1701,7 +2183,6 @@ test("async question cards survive reload, commentary is muted live, and final a
   await page.reload();
   await expect(card).toBeVisible();
   await card.getByText("Blue",{exact:true}).click();
-  await card.getByRole("button",{name:"Submit answers"}).click();
   await expect(card).toHaveCount(0);
   const work=page.getByRole("button",{name:/^Worked for /});
   await work.click();
@@ -1774,13 +2255,320 @@ test("expanded work preserves canonical chronology and pending input survives fo
   await fold.click();
   const order=()=>transcript.locator("[data-chat-row]").evaluateAll(rows=>rows.map(row=>(row as HTMLElement).dataset.chatRow));
   const expected=["work:turn-1","activity:turn-1:read","user:steer","assistant:turn-1:partial","activity:turn-1:command","request:approve-test","assistant:turn-1:next","assistant:turn-1:final"];
-  expect((await order()).slice(-expected.length)).toEqual(expected);
+  const pendingOrder=expected.filter(id=>id!=="assistant:turn-1:next");
+  expect((await order()).slice(-pendingOrder.length)).toEqual(pendingOrder);
   await expect(transcript.locator('[data-chat-row="request:approve-test"]')).toContainText("Approved once");
-  await question.getByRole("button",{name:"Submit answers"}).click();
+  await field.press("Enter");
   await expect(question).toHaveCount(0);
   expect((await order()).slice(-expected.length)).toEqual(expected);
   await page.reload();
   await fold.click();
   expect((await order()).slice(-expected.length)).toEqual(expected);
   await expect(transcript.locator('[data-chat-row="assistant:turn-1:next"]')).toContainText("Check the README");
+});
+
+test("window intake handles clipboard images and drag/drop without swallowing ordinary text", async ({page}) => {
+  const daemon = await agentDaemon(page,{parity:true});
+  await page.goto("/");
+  await selectProvider(page,"Codex");
+  const message = composer(page);
+  await message.fill("Existing text");
+  await message.evaluate(element => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array([137,80,78,71])],"clipboard.png",{type:"image/png"}));
+    const event = new Event("paste",{bubbles:true,cancelable:true});
+    Object.defineProperty(event,"clipboardData",{value:transfer});
+    element.dispatchEvent(event);
+  });
+  await expect(page.getByRole("button",{name:"Remove clipboard.png"})).toBeVisible();
+  await expect(message).toHaveValue("Existing text");
+  await page.locator(".agent-window").evaluate(element => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array([137,80,78,71])],"drop.png"));
+    const event = new Event("dragover",{bubbles:true,cancelable:true});
+    Object.defineProperty(event,"dataTransfer",{value:transfer});
+    element.dispatchEvent(event);
+  });
+  await expect(page.getByText("Drop files to attach")).toBeVisible();
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/drop.png`});
+  await page.locator(".agent-window").evaluate(element => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array([137,80,78,71])],"drop.png"));
+    const event = new Event("drop",{bubbles:true,cancelable:true});
+    Object.defineProperty(event,"dataTransfer",{value:transfer});
+    element.dispatchEvent(event);
+  });
+  await expect(page.getByRole("button",{name:"Remove drop.png"})).toBeVisible();
+  await expect(page.getByText("Drop files to attach")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("button",{name:"Remove clipboard.png"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Remove drop.png"})).toBeVisible();
+  expect(daemon.calls.filter(c=>c.method==="attachment.upload")).toHaveLength(2);
+});
+
+test("queue restore preserves text-only drafts and native steer promotion stays in the active turn", async ({page})=>{
+  const daemon=await agentDaemon(page,{parity:true});
+  await page.goto("/");
+  await selectProvider(page,"Codex");
+  await composer(page).fill("Start work");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  await composer(page).fill("Follow up with the summary");
+  await page.getByRole("button",{name:"Queue follow-up"}).click();
+  const queue=page.getByRole("region",{name:"Queued follow-ups"});
+  await expect(queue).toBeVisible();
+  await expect(queue.getByRole("button",{name:"Return to composer"})).toBeEnabled();
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) {
+    await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/queue.png`});
+    await page.setViewportSize({width:490,height:680});
+    await page.waitForFunction(() => document.querySelector(".agent-window")!.getBoundingClientRect().right <= innerWidth + 1);
+    await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/queue-compact.png`});
+    await page.setViewportSize({width:1280,height:800});
+  }
+  await queue.getByRole("button",{name:"Return to composer"}).click();
+  await expect(composer(page)).toHaveValue("Follow up with the summary");
+  await expect(queue).toHaveCount(0);
+  await page.getByRole("button",{name:"Queue follow-up"}).click();
+  await queue.getByRole("button",{name:"Steer now"}).click();
+  await expect(queue).toHaveCount(0);
+  expect(daemon.calls.find(c=>c.method==="session.queue.withdraw")).toBeTruthy();
+  expect(daemon.calls.find(c=>c.method==="session.queue.steer")?.params.expectedTurnId).toBe("turn-1");
+});
+
+test("asynchronous question drafts and answer attachments survive reload, rich previews remain selectable",async({page})=>{
+  const daemon=await agentDaemon(page,{parity:true});
+  await page.goto("/");
+  await selectProvider(page,"Codex");
+  await composer(page).fill("Ask me two questions");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  await daemon.emit({type:"request.opened",request:{id:"draft-questions",turnId:"turn-1",kind:"question",responseMode:"message",
+    questions:[{id:"choice",prompt:"Choose **a design**",allowOther:true,options:[
+      {id:"simple",label:"Simple layout",description:"Use existing design tokens.",preview:"Toolbar\n  Model · Context · Send"},
+      {id:"dense",label:"Dense layout",description:"More controls per row."}]},
+      {id:"detail",prompt:"Any additional details?"}]}});
+  const card=page.getByRole("region",{name:"Agent questions"});
+  await expect(card.locator("strong")).toHaveText("a design");
+  await card.getByRole("button",{name:"Attach to answers"}).click();
+  await expect(card.getByRole("button",{name:"Remove diagram.png from answers"})).toBeVisible();
+  await expect(card.locator(".agent-attachment-thumb img")).toBeVisible();
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) {
+    await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/question.png`});
+    await page.setViewportSize({width:490,height:680});
+    await page.waitForFunction(() => document.querySelector(".agent-window")!.getBoundingClientRect().right <= innerWidth + 1);
+    await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/question-compact.png`});
+    await page.setViewportSize({width:1280,height:800});
+  }
+  await card.getByText("Simple layout",{exact:true}).click();
+  await card.getByRole("textbox",{name:"Any additional details?"}).fill("Keep it compact");
+  await page.reload();
+  await expect(card.getByRole("textbox",{name:"Any additional details?"})).toHaveValue("Keep it compact");
+  await expect(card.getByRole("button",{name:"Remove diagram.png from answers"})).toBeVisible();
+  await card.getByRole("textbox",{name:"Any additional details?"}).press("Enter");
+  await expect(card).toHaveCount(0);
+  expect(daemon.calls.find(c=>c.method==="session.respond")?.params.response).toMatchObject({answers:{choice:["simple"],detail:["Keep it compact"]},attachments:[{name:"diagram.png"}]});
+});
+
+for (const provider of ["Claude", "Codex"]) test(`${provider} telemetry controls stay visible through setup, refresh, failure, empty results and reconnect`, async ({ page }) => {
+  const daemon = await agentDaemon(page, { parity: true });
+  await page.goto("/");
+  await selectProvider(page, provider);
+  const meter = page.getByRole("progressbar", { name: "Context window utilization" });
+  const mcp = page.getByRole("button", { name: /^MCP servers/ });
+  const popup = page.getByRole("dialog", { name: "MCP servers" });
+  await expect(meter).toBeVisible();
+  await expect(meter).toHaveAttribute("aria-valuetext", "Not yet reported");
+  await mcp.click();
+  await expect(popup).toContainText("Available after the first message.");
+  expect(daemon.calls.some(call => call.method === "session.create")).toBe(false);
+  await page.keyboard.press("Escape");
+  await expect(popup).toHaveCount(0);
+  await expect(mcp).toBeFocused();
+  await composer(page).fill("Hello");
+  await sendButton(page).click();
+  await expect.poll(() => daemon.calls.filter(call => call.method === "session.telemetry.watch" && call.params.enabled).length).toBe(1);
+  const context = { used: 43000, max: 100000, model: provider === "Claude" ? "sonnet" : "codex-test" };
+  const servers = [{ id: "docs", name: "Documentation", status: "needs-auth" as const, actions: ["signIn" as const] }];
+  await daemon.telemetry({ context: { status: "ready", value: context }, mcp: { status: "ready", value: servers } });
+  await expect(meter).toHaveAttribute("value", "43");
+  await mcp.click();
+  await expect(popup).toContainText("Sign-in required");
+  const action = popup.getByRole("button", { name: "Sign in" });
+  await expect(action).toBeEnabled();
+  await daemon.telemetry({ mcp: { status: "stale", value: servers } });
+  await expect(popup).toBeVisible();
+  await expect(popup).toContainText("Documentation");
+  await expect(action).toBeDisabled();
+  await daemon.telemetry({ context: { status: "stale", value: context }, mcp: { status: "stale", value: servers, error: "MCP read failed" } });
+  await expect(popup).toContainText("MCP read failed");
+  await expect(meter).toHaveAttribute("value", "43");
+  await expect(mcp).toBeVisible();
+  await daemon.telemetry({ mcp: { status: "ready", value: [] } });
+  await expect(popup).toContainText("No MCP servers reported.");
+  await expect(popup).not.toContainText("Documentation");
+  await daemon.disconnect();
+  await expect(popup).toBeVisible();
+  await expect(meter).toBeVisible();
+  await expect.poll(() => daemon.calls.filter(call => call.method === "session.telemetry.watch" && call.params.enabled).length).toBe(2);
+  await expect(meter).toHaveAttribute("value", "43");
+  await expect(mcp).toBeVisible();
+  await page.reload();
+  await expect(meter).toHaveAttribute("value", "43");
+  await expect(mcp).toBeVisible();
+});
+
+test("provider options, context meter, model quotas, MCP and rate-limit recovery render from shared capability state",async({page})=>{
+  const daemon=await agentDaemon(page,{parity:true,advanced:true,telemetry:{revision:1,runtimeId:"fixture-runtime",context:{status:"ready",value:{used:43200,max:100000}},
+    mcp:{status:"ready",value:[{id:"docs",name:"Documentation",status:"connected"},{id:"calendar",name:"Calendar",status:"needs-auth",actions:["signIn"]},
+      {id:"files",name:"Files",status:"failed",actions:["reconnect"]}]}}});
+  await page.goto("/");
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) {
+    await page.getByRole("button",{name:/^Model:/}).click();
+    await page.getByRole("menuitemradio",{name:"Sonnet",exact:true}).waitFor();
+    await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/models.png`});
+    await page.getByRole("menuitemradio",{name:"Sonnet",exact:true}).click();
+    await page.getByRole("menuitemradio",{name:"High",exact:true}).waitFor();
+    await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/effort.png`});
+    await page.getByRole("menuitemradio",{name:"High",exact:true}).click();
+    await page.getByRole("button",{name:/^Permissions:/}).click();
+    await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/permissions.png`});
+    await page.keyboard.press("Escape");
+    await page.getByRole("button",{name:/^Speed:/}).click();
+    await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/speed.png`});
+    await page.keyboard.press("Escape");
+  } else await selectProvider(page,"Claude","High");
+  await page.getByRole("button",{name:/Ultracode:/}).click();
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/options.png`});
+  await page.getByRole("menuitemradio",{name:"On"}).click();
+  await composer(page).fill("Review component layout");
+  await sendButton(page).click();
+  await expect(page.getByRole("progressbar",{name:"Context window utilization"})).toBeVisible();
+  await expect(page.getByRole("progressbar",{name:"Context window utilization"})).toHaveAttribute("value","43");
+  await daemon.usage("claude",[{label:"Session",used:14},{label:"Weekly",used:29},
+    {label:"Weekly",used:58,bucket:{id:"model:opus",name:"Opus"}},
+    {label:"Session",used:17,bucket:{id:"model:opus",name:"Opus"}},
+    {label:"Weekly",used:15,bucket:{id:"model:sonnet",name:"Sonnet"}}]);
+  const quota=page.getByRole("button",{name:"Claude Code model limits"});
+  await quota.click();
+  await expect(page.getByRole("progressbar",{name:"Claude Code Opus Weekly usage"})).toBeVisible();
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/quotas.png`});
+  await page.keyboard.press("Escape");
+  const mcp=page.getByRole("button",{name:/MCP servers/});
+  await mcp.click();
+  const popup=page.getByRole("dialog",{name:"MCP servers"});
+  await expect(popup).toContainText("Sign-in required");
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/mcp.png`});
+  await popup.getByRole("button",{name:"Sign in"}).click();
+  await expect.poll(()=>daemon.openedLinks).toContain("https://example.test/sign-in");
+  await page.keyboard.press("Escape");
+  await daemon.emit({type:"session.status",status:"idle",outcome:"failed",turnId:"turn-1",errorCode:"rate_limit",error:"Usage limit reached"});
+  await expect(page.getByRole("button",{name:"Retry",exact:true})).toBeVisible();
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) {
+    await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/recovery.png`});
+    await page.setViewportSize({width:680,height:720});
+    await page.waitForFunction(() => document.querySelector(".agent-window")!.getBoundingClientRect().right <= innerWidth + 1);
+    await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/compact.png`});
+    await page.setViewportSize({width:490,height:680});
+    await page.waitForFunction(() => document.querySelector(".agent-window")!.getBoundingClientRect().right <= innerWidth + 1);
+    await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/runtime-narrow.png`});
+  }
+});
+
+
+test("background work remains visible after foreground completion, reconnects, and settles in original history", async ({page}) => {
+  const daemon = await agentDaemon(page,{parity:true});
+  await page.goto("/");
+  await selectProvider(page,"Codex");
+  await composer(page).fill("Review the layout");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  const startedAt = new Date(Date.now()-12000).toISOString();
+  const subagent = { id:"subagent-one", kind:"subagent" as const, title:"Review design consistency", status:"running" as const,
+    startedAt, canStop:true as const, progress:"Checking the shared components", originTurnId:"turn-1" };
+  const command = { id:"cmd-one", kind:"command" as const, title:"Background command", status:"running" as const,
+    startedAt, canStop:true as const, command:"pnpm test", originTurnId:"turn-1" };
+  await daemon.emit({type:"background.updated",turnId:"turn-1",work:subagent});
+  await daemon.emit({type:"background.updated",turnId:"turn-1",work:command});
+  await daemon.emit({type:"message.assistant",itemId:"response",turnId:"turn-1",startSequence:5,startedAt,text:"The review is still running."});
+  await daemon.emit({type:"session.status",status:"idle",outcome:"completed",turnId:"turn-1",startedAt});
+  const trigger = page.getByRole("button",{name:"Background work (2)"});
+  await expect(trigger).toBeVisible();
+  await expect(sendButton(page)).toBeVisible();
+  await page.reload();
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  const popup = page.getByRole("dialog",{name:"Background work"});
+  await expect(popup).toContainText("Review design consistency");
+  await expect(popup).toContainText("pnpm test");
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/background.png`});
+  await popup.getByRole("button",{name:"Stop Background command"}).click();
+  await expect.poll(()=>daemon.calls.find(c=>c.method==="session.background.stop")?.params.workId).toBe("cmd-one");
+  await daemon.emit({type:"background.updated",turnId:"turn-1",work:{...command,status:"interrupted",canStop:undefined,endedAt:new Date().toISOString()}});
+  await expect(page.getByRole("button",{name:"Background work (1)"})).toBeVisible();
+  await expect(popup).not.toContainText("pnpm test");
+  await daemon.emit({type:"background.updated",turnId:"turn-1",work:{...subagent,status:"completed",canStop:undefined,progress:"Review finished",endedAt:new Date().toISOString()}});
+  await expect(page.getByRole("button",{name:/Background work \(/})).toHaveCount(0);
+  await expect(popup).toHaveCount(0);
+  await page.locator('[data-chat-row="work:turn-1"] button').click();
+  const row = page.locator('[data-chat-row="background:subagent-one"]');
+  await expect(row).toContainText("Completed");
+  await expect(row).toContainText("Review finished");
+  await expect(page.locator('[data-chat-row="background:cmd-one"]')).toContainText("Stopped");
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/background-history.png`});
+});
+
+test("Markdown images and video use the same media presentation; external images require a user action",async({page})=>{
+  const daemon=await agentDaemon(page);
+  let remoteLoads=0;
+  await page.route("https://example.test/picture.png",route=>{remoteLoads++;return route.fulfill({contentType:"image/png",body:previewImage});});
+  await page.goto("/");
+  await composer(page).fill("Show images and a video");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  const image={id:"f".repeat(64),mimeType:"image/png",name:"local.png",size:previewImage.length};
+  const video={id:"e".repeat(64),mimeType:"video/webm",name:"clip.webm",size:previewVideo.length};
+  await daemon.emit({type:"message.assistant",turnId:"turn-1",itemId:"rich",startSequence:5,startedAt:startAt,text:
+    "Here is the image and video.\n\n![Local illustration](/workspace/local.png)\n\n[Generated clip](/workspace/clip.webm)\n\n![External illustration](https://example.test/picture.png)",
+    attachments:[image,video],media:[{source:"/workspace/local.png",attachment:image},{source:"/workspace/clip.webm",attachment:video}]});
+  const local=page.getByRole("img",{name:"Local illustration"});
+  await expect(local).toHaveCount(1);
+  await expect.poll(()=>local.evaluate((el:HTMLImageElement)=>el.naturalWidth)).toBe(320);
+  const clip=page.locator("video[aria-label='Generated clip']");
+  await expect(clip).toHaveCount(1);
+  await expect.poll(()=>clip.evaluate((el:HTMLVideoElement)=>el.videoWidth)).toBe(320);
+  await expect(clip).toHaveJSProperty("controls",true);
+  const external=page.getByRole("button",{name:/External illustration.*Load image/});
+  await expect(external).toBeVisible();
+  expect(remoteLoads).toBe(0);
+  if(process.env.UNIMUX_VISUAL_AUDIT_DIR) {
+    await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/media.png`});
+    await page.setViewportSize({width:490,height:680});
+    await external.scrollIntoViewIfNeeded();
+    await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/media-compact.png`});
+  }
+  await external.click();
+  await expect(page.getByRole("img",{name:"External illustration"})).toBeVisible();
+  expect(remoteLoads).toBe(1);
+  await page.reload();
+  await expect(page.getByRole("img",{name:"Local illustration"})).toBeVisible();
+});
+
+test("large activity bodies are only read when the folded work becomes visible",async({page})=>{
+  const daemon=await agentDaemon(page);
+  await page.goto("/");
+  await composer(page).fill("Run a long command");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  await daemon.emit({type:"tool.updated",turnId:"turn-1",itemId:"long",category:"command",name:"Command",status:"completed",detail:"echo fixture"});
+  await daemon.emit({type:"message.assistant",turnId:"turn-1",itemId:"answer",startSequence:5,startedAt:startAt,text:"Finished the command."});
+  const work=page.getByRole("button",{name:/^Worked for /});
+  await expect(work).toBeVisible();
+  await daemon.emit({type:"conversation.item",item:{type:"tool.updated",sessionId:"session",sequence:3,at:startAt,revision:999,id:"activity:turn-1:long",turnId:"turn-1",itemId:"long",category:"command",name:"Command",status:"completed",deferred:true}});
+  expect(daemon.calls.filter(c=>c.method==="session.item.read")).toHaveLength(0);
+  await work.click();
+  const output=page.getByText("Output",{exact:true});
+  await expect(output).toBeVisible();
+  await output.click();
+  await expect(page.locator(".agent-work-block").last()).toHaveText(deferredOutput);
+  expect(daemon.calls.filter(c=>c.method==="session.item.read").length).toBeGreaterThan(1);
 });

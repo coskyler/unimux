@@ -1,4 +1,4 @@
-import { validForm, type ApprovalScope, type FormField, type FormValue, type PendingRequest, type Question } from "@unimux/agent-protocol";
+import { validForm, type ApprovalScope, type FormField, type FormValue, type PendingRequest } from "@unimux/agent-protocol";
 import { useId, useState } from "react";
 import { errorText } from "../../agentClient/client";
 import { useAgentClient } from "../../agentClient/context";
@@ -8,32 +8,17 @@ import { useInteractionResponse } from "./useInteractionResponse";
 
 export function InteractionForm({ sessionId, request, online }: {
   sessionId: string;
-  request: Exclude<PendingRequest, { kind: "approval" }>;
+  request: Extract<PendingRequest, { kind: "form" | "link" }>;
   online: boolean;
 }) {
   const client = useAgentClient();
   const [form, setForm] = useState<Record<string, FormValue>>(() => request.kind === "form" ? Object.fromEntries(request.fields.filter(field => field.default !== undefined).map(field => [field.id, field.default!])) : {});
   const [scope, setScope] = useState<ApprovalScope>();
-  const [answers, setAnswers] = useState<Record<string, string[]>>({});
   const { respond, enabled, error, setError } = useInteractionResponse(sessionId, request.id, online);
 
   return (
     <>
-      {request.kind === "question" ? (
-        <form className="agent-form" onSubmit={(event) => {
-          event.preventDefault();
-          if (enabled && request.questions.every(({ id }) => answers[id]?.length)) void respond({ answers });
-        }}>
-          {request.questions.map((question) => (
-            <QuestionField key={question.id} question={question} disabled={!enabled}
-              onChange={(values) => setAnswers((current) => ({ ...current, [question.id]: values }))} />
-          ))}
-          <div className="agent-actions">
-            <Button disabled={!enabled} onClick={() => void respond({ cancel: true })}>{request.responseMode === "message" ? "Dismiss" : "Cancel request"}</Button>
-            <Button type="submit" variant="primary" disabled={!enabled || !request.questions.every(({ id }) => answers[id]?.length)}>Submit answers</Button>
-          </div>
-        </form>
-      ) : request.kind === "form" ? (
+      {request.kind === "form" ? (
         <form className="agent-form" onSubmit={event => {
           event.preventDefault();
           if (enabled && validForm(request.fields, form)) void respond({ form, ...(scope && { scope }) });
@@ -75,42 +60,6 @@ export function InteractionForm({ sessionId, request, online }: {
   );
 }
 
-function QuestionField({ question, disabled, onChange }: { question: Question; disabled: boolean; onChange(values: string[]): void }) {
-  const name = useId();
-  const [selected, setSelected] = useState<string[]>([]);
-  const [freeText, setFreeText] = useState("");
-  const options = question.options ?? [];
-
-  function update(choices: string[], text: string) {
-    setSelected(choices);
-    setFreeText(text);
-    const other = text.trim() ? [text] : [];
-    onChange([...choices, ...other]);
-  }
-
-  return (
-    <fieldset disabled={disabled}>
-      <legend>{question.header ? `${question.header} · ${question.prompt}` : question.prompt}</legend>
-      {options.map((option) => (
-        <label key={option.id} className="agent-option">
-          <input type={question.multiple ? "checkbox" : "radio"} name={name} checked={selected.includes(option.id)}
-            onChange={(event) => {
-              if (!question.multiple) update([option.id], "");
-              else if (event.currentTarget.checked) update([...selected, option.id], freeText);
-              else update(selected.filter((id) => id !== option.id), freeText);
-            }} />
-          <span>{option.label}{option.description && <small className="agent-muted">{option.description}</small>}</span>
-        </label>
-      ))}
-      {(options.length === 0 || question.allowOther) && (
-        <Input type={question.secret ? "password" : "text"} maxLength={4096} value={freeText}
-          autoComplete="off" aria-label={options.length ? `Other answer for ${question.prompt}` : question.prompt}
-          onChange={(event) => update(question.multiple ? selected : [], event.currentTarget.value)} />
-      )}
-    </fieldset>
-  );
-}
-
 function McpField({ field, value, disabled, onChange }: { field: FormField; value?: FormValue; disabled: boolean; onChange(value?: FormValue): void }) {
   const id = useId();
   const values = Array.isArray(value) ? value : [];
@@ -125,18 +74,18 @@ function McpField({ field, value, disabled, onChange }: { field: FormField; valu
         onChange={event => onChange(event.target.checked ? [...values, option] : values.filter(v => v !== option))} />{field.optionLabels?.[option] ?? option}</label>
     ) : field.type === "strings" ? <div className="agent-form">
       {values.map((item, index) => <div key={index} className="agent-actions">
-        <Input aria-label={`${field.label} ${index + 1}`} value={item} maxLength={4096}
+        <Input aria-label={`${field.label} ${index + 1}`} value={item}
           onChange={event => onChange(values.with(index, event.target.value))} />
         <Button onClick={() => onChange(values.filter((_, i) => i !== index))}>Remove value</Button>
       </div>)}
-      <Button disabled={values.length >= Math.min(field.maxItems ?? 32, 32)} onClick={() => onChange([...values, ""])}>Add {field.label}</Button>
+      <Button disabled={field.maxItems !== undefined && values.length >= field.maxItems} onClick={() => onChange([...values, ""])}>Add {field.label}</Button>
     </div>
     : field.options ? <select aria-label={field.label} value={typeof value === "string" && field.options.includes(value) ? String(field.options.indexOf(value)) : ""}
       onChange={event => onChange(event.target.value === "" ? undefined : field.options![Number(event.target.value)])}>
       <option value="">Choose…</option>{field.options.map((option, index) => <option key={option} value={index}>{field.optionLabels?.[option] ?? (option || "Empty string")}</option>)}
     </select> : <Input id={id} aria-label={field.label} type={field.type === "number" || field.type === "integer" ? "number" : "text"}
       value={typeof value === "number" || typeof value === "string" ? value : ""} min={field.min} max={field.max}
-      step={field.type === "integer" ? 1 : "any"} minLength={field.minLength} maxLength={Math.min(field.maxLength ?? 4096, 4096)} required={field.required}
+      step={field.type === "integer" ? 1 : "any"} minLength={field.minLength} maxLength={field.maxLength} required={field.required}
       onChange={event => onChange(event.target.value === "" ? undefined : field.type === "number" || field.type === "integer" ? event.target.valueAsNumber : event.target.value)} />}
   </fieldset>;
 }

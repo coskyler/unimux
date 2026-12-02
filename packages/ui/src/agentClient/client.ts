@@ -1,6 +1,7 @@
 import type {
-  Attachment, ProviderDetails, QuotaWindow, MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
+  Attachment, SessionTelemetry, ProviderDetails, QuotaWindow, MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
 } from "@unimux/agent-protocol";
+import { MessageFrames } from "@unimux/agent-protocol";
 import { rpcError } from "@unimux/agent-protocol/constants";
 import { fromSnapshot, withEvent, withHistory, type HistoryPage, type SessionState } from "./session";
 import type { AgentConnection, AgentTransport } from "./transport";
@@ -9,6 +10,9 @@ interface Results {
   "providers.list": ProviderStatus[];
   "provider.details": ProviderDetails;
   "provider.usage.watch": null;
+  "session.telemetry.watch": SessionTelemetry | null;
+  "session.background.stop": null;
+  "session.mcp.action": { authorizationUrl?: string };
   "session.configure": SessionSummary;
   "provider.auth": ProviderAuthState;
   "provider.commands": ProviderCommand[];
@@ -17,9 +21,15 @@ interface Results {
   "session.subscribe": SessionSnapshot;
   "session.unsubscribe": null;
   "session.history": HistoryPage;
-  "attachment.read": {data:string};
+  "attachment.url": {url:string};
+  "session.media.resolve": null;
+  "session.item.read": {size:number;data:string};
   "attachment.stage": Attachment;
+  "attachment.upload.abort": null;
+  "attachment.upload": Attachment | null;
   "session.queue.start": null;
+  "session.queue.withdraw": null;
+  "session.queue.steer": { turnId: string };
   "session.queue.remove": null;
   "session.send": { turnId: string };
   "session.command": { turnId: string };
@@ -62,6 +72,7 @@ export class AgentConnectionError extends Error {}
 
 export class AgentClient {
   private connection?: AgentConnection;
+  private readonly frames = new MessageFrames();
   private status: ConnectionView;
   private listeners = new Set<Listener>();
   private sessions = new Map<string, SessionEntry>();
@@ -79,6 +90,9 @@ export class AgentClient {
 
   private providerList?: Promise<ProviderStatus[]>;
   private quotaWatches = new Map<string, { listeners: Set<(windows: QuotaWindow[]) => void>; windows?: QuotaWindow[] }>();
+  private telemetryWatches = new Map<string, {
+    listeners: Set<Listener>; state?: SessionTelemetry; attempt?: object; remote: boolean;
+  }>();
   private commandLists = new Map<string, { expires: number; result: Promise<ProviderCommand[]> }>();
 
   constructor(private readonly transport?: AgentTransport) {
@@ -128,6 +142,7 @@ export class AgentClient {
       this.attempts = 0;
       this.setConnection({ phase: "ready" });
       for (const entry of this.sessions.values()) void this.attach(entry);
+      for (const sessionId of this.telemetryWatches.keys()) this.attachTelemetry(sessionId);
     }, (error: unknown) => {
       if (generation === this.generation) this.lost(errorText(error));
     });
@@ -180,6 +195,48 @@ export class AgentClient {
       this.quotaWatches.delete(provider);
       void this.request("provider.usage.watch", { provider, enabled: false }).catch(() => {});
     };
+  }
+
+  getTelemetry = (sessionId: string) => this.telemetryWatches.get(sessionId)?.state;
+
+  watchTelemetry(sessionId: string, listener: Listener) {
+    let entry = this.telemetryWatches.get(sessionId);
+    if (!entry) {
+      entry = { listeners: new Set(), remote: false };
+      this.telemetryWatches.set(sessionId, entry);
+    }
+    entry.listeners.add(listener);
+    this.attachTelemetry(sessionId);
+    const current = entry;
+    return () => {
+      current.listeners.delete(listener);
+      if (current.listeners.size || this.telemetryWatches.get(sessionId) !== current) return;
+      // Keep the observation while the conversation is followed; pausing observation is not data loss.
+      current.attempt = undefined;
+      if (current.remote && this.connection) void this.request("session.telemetry.watch", { sessionId, enabled: false }).catch(() => {});
+      current.remote = false;
+      if (!this.sessions.has(sessionId)) this.telemetryWatches.delete(sessionId);
+    };
+  }
+
+  private attachTelemetry(sessionId: string) {
+    const entry = this.telemetryWatches.get(sessionId);
+    if (!this.connection || !entry?.listeners.size || entry.remote || entry.attempt) return;
+    const attempt = entry.attempt = {};
+    entry.remote = true;
+    void this.request("session.telemetry.watch", { sessionId, enabled: true }).then(state => {
+      if (entry.attempt === attempt && state) this.telemetryChanged(sessionId, state);
+    }, () => {
+      if (entry.attempt !== attempt) return;
+      entry.remote = false;
+    }).finally(() => { if (entry.attempt === attempt) entry.attempt = undefined; });
+  }
+
+  private telemetryChanged(sessionId: string, state: SessionTelemetry) {
+    const entry = this.telemetryWatches.get(sessionId);
+    if (!entry?.remote || entry.state && state.revision <= entry.state.revision) return;
+    entry.state = state;
+    for (const listener of entry.listeners) listener();
   }
 
   private usageChanged(provider: string, windows: QuotaWindow[]) {
@@ -273,18 +330,23 @@ export class AgentClient {
     if (!connection) return Promise.reject(new AgentConnectionError("Agent daemon is disconnected."));
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
+      let timeout: ReturnType<typeof setTimeout> | undefined;
       const complete = () => {
         clearTimeout(timeout);
         this.pending.delete(id);
       };
-      const timeout = setTimeout(() => {
-        this.pending.get(id)?.fail(new AgentConnectionError("The agent daemon did not reply."));
-      }, 15_000);
       this.pending.set(id, {
         finish: (value) => { complete(); resolve(value as Results[M]); },
         fail: (error) => { complete(); reject(error); },
       });
-      void connection.send(JSON.stringify({ jsonrpc: "2.0", id, method, params })).catch((error: unknown) => {
+      void connection.send(JSON.stringify({ jsonrpc: "2.0", id, method, params })).then(() => {
+        // Transmission time is not provider/daemon response time. Disk-backed
+        // media acquisition can run as long as needed; disconnect still fails it.
+        if (!this.pending.has(id) || method === "attachment.stage" || method === "session.media.resolve") return;
+        timeout = setTimeout(() => {
+          this.pending.get(id)?.fail(new AgentConnectionError("The agent daemon did not reply."));
+        }, 15_000);
+      }, (error: unknown) => {
         this.pending.get(id)?.fail(new AgentConnectionError(errorText(error)));
       });
     });
@@ -323,6 +385,7 @@ export class AgentClient {
   private release(entry: SessionEntry) {
     if (entry.listeners.size || entry.attaching || this.sessions.get(entry.id) !== entry) return;
     this.sessions.delete(entry.id);
+    if (!this.telemetryWatches.get(entry.id)?.listeners.size) this.telemetryWatches.delete(entry.id);
     if (entry.remote && this.connection) {
       void this.request("session.unsubscribe", { sessionId: entry.id }).catch(() => {});
     }
@@ -331,7 +394,8 @@ export class AgentClient {
   private receive(frame: string) {
     let packet: unknown;
     try {
-      packet = JSON.parse(frame);
+      packet = this.frames.accept(frame);
+      if (packet === undefined) return;
     } catch {
       this.lost("The agent daemon sent an unreadable message.");
       return;
@@ -347,6 +411,9 @@ export class AgentClient {
       }
     } else if ("method" in packet && packet.method === "session.event" && "params" in packet) {
       this.event(packet.params as SessionEvent);
+    } else if ("method" in packet && packet.method === "session.telemetry.changed" && "params" in packet) {
+      const { sessionId, state } = packet.params as { sessionId: string; state: SessionTelemetry };
+      this.telemetryChanged(sessionId, state);
     } else if ("method" in packet && packet.method === "provider.auth.changed" && "params" in packet) {
       const { provider, state } = packet.params as { provider: string; state: ProviderAuthState };
       for (const listener of this.authListeners) listener(provider, state);
@@ -377,6 +444,7 @@ export class AgentClient {
   }
 
   private reset() {
+    this.frames.reset();
     ++this.generation;
     clearTimeout(this.reconnect);
     this.reconnect = undefined;
@@ -385,6 +453,16 @@ export class AgentClient {
     this.providerList = undefined;
     this.commandLists.clear();
     this.quotaWatches.clear();
+    for (const entry of this.telemetryWatches.values()) {
+      entry.attempt = undefined;
+      entry.remote = false;
+      if (entry.state) {
+        entry.state = { ...entry.state, revision: -1, runtimeId: undefined,
+          context: { ...entry.state.context, status: entry.state.context.value ? "stale" : "unavailable" },
+          mcp: { ...entry.state.mcp, status: "unavailable" } };
+      }
+      for (const listener of entry.listeners) listener();
+    }
     for (const entry of this.sessions.values()) {
       entry.attaching = undefined;
       entry.remote = false;

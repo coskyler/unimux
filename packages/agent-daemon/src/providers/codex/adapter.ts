@@ -2,9 +2,9 @@ import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { JSONRPCErrorException } from "json-rpc-2.0";
-import { IMAGE_ATTACHMENT_MIME_TYPES } from "@unimux/agent-protocol";
+import { contextWindow, type ContextWindow, type McpServer, IMAGE_ATTACHMENT_MIME_TYPES } from "@unimux/agent-protocol";
 import { SteeringRejected, type ResolvedAttachment, type SteeringInput } from "../types.js";
-import { codexApprovalChoices, codexApprovalDescription, codexApprovalItem, MAX_APPROVAL_DETAIL_BYTES, type ApprovalItem } from "./approval.js";
+import { codexApprovalChoices, codexApprovalDescription, codexApprovalItem, type ApprovalItem } from "./approval.js";
 import { codexElicitation } from "./elicitation.js";
 import { codexActivity, codexPlan } from "./activity.js";
 import type { Interaction, InteractionResponse, ProviderCommand, Question, TurnResult } from "@unimux/agent-protocol";
@@ -18,13 +18,12 @@ import type { TurnInterruptParams } from "./generated/v2/TurnInterruptParams.js"
 import type { TurnStartParams } from "./generated/v2/TurnStartParams.js";
 import { codexUsageEvent, readCodexUsage } from "./usage.js";
 import { codexAccount } from "./account.js";
+import { codexPages } from "./pages.js";
 import { CodexRpc } from "./rpc.js";
+import { CodexBackgroundWork } from "./background.js";
+import { codexPermissionBaseline, CodexPermissions } from "./permissions.js";
 
 const execFileAsync = promisify(execFile);
-const MAX_APPROVAL_ITEMS = 64;
-const MAX_EARLY_NOTIFICATIONS = 2048;
-const MAX_EARLY_NOTIFICATION_CHARS = 8 * 1024 * 1024;
-const MAX_TERMINAL_PAGES = 16;
 
 interface ActiveTurn {
   context: ProviderTurn;
@@ -39,7 +38,6 @@ interface ActiveTurn {
   activityIds: Set<string>;
   steers: Map<string, SteeringInput["report"]>;
   early: { method: string; params: Record<string, unknown> }[];
-  earlyChars: number;
   approvalItems: Map<string, ApprovalItem>;
   commands: Map<string, string | undefined>;
 }
@@ -106,11 +104,11 @@ async function listSkills(rpc: CodexRpc, cwd: string): Promise<(ProviderCommand 
   for (const value of skills) {
     const skill = record(value);
     if (!skill?.enabled || typeof skill.name !== "string" || typeof skill.path !== "string" ||
-        !/^[a-z\d][a-z\d_-]{0,79}$/i.test(skill.name) ||
+        !/^[a-z\d][a-z\d_-]*$/i.test(skill.name) ||
         commands.has(skill.name)) continue;
     const short = record(skill.interface)?.shortDescription ?? skill.description;
     commands.set(skill.name, {
-      id: ["compact", "usage"].includes(skill.name) ? `skill:${skill.name}` : skill.name, name: ["compact", "usage"].includes(skill.name) ? `skill:${skill.name}` : skill.name, description: typeof short === "string" ? short.slice(0, 400) : "",
+      id: ["compact", "usage"].includes(skill.name) ? `skill:${skill.name}` : skill.name, name: ["compact", "usage"].includes(skill.name) ? `skill:${skill.name}` : skill.name, description: typeof short === "string" ? short : "",
       argumentHint: "[instructions]", path: skill.path,
     });
   }
@@ -123,21 +121,27 @@ class CodexSession implements ProviderSession {
   private readonly nativeTurns = new Map<string, Map<string, ApprovalItem>>();
   private readonly completedTurns = new Set<string>();
   private readonly childThreads = new Set<string>();
+  private readonly background: CodexBackgroundWork;
+  private discoveringBackground = false;
   private readonly pendingRequests = new Map<string | number, { controller: AbortController; threadId: string; turnId: string | null }>();
   private readonly resolvedRequests = new Set<string>();
   private readonly rootTurns = new Set<string>();
   private active?: ActiveTurn;
   private activityRevision = 0;
+  private context?: ContextWindow;
+  private contextModel?: string;
+  private mcpStarting = new Map<string, string>();
+  private mcpLogins = new Map<string, { name: string; expires: number }>();
+  private mcpCompleted = new Set<string>();
+  private mcpScopes = new Map<string, {name: string; environmentId?: string}>();
+  private currentPolicy?: string;
 
   static async open(rpc: CodexRpc, config: ProviderConfig): Promise<CodexSession> {
     // Native frames can arrive in the same pipe read as the attach response.
     // Capture them before initialization, then route only after verifying the root.
     const ready = Promise.withResolvers<CodexSession | undefined>();
     const early: { method: string; params: unknown; chars: number }[] = [];
-    let earlyChars = 0;
     rpc.onNotification((method, params, chars) => {
-      earlyChars += chars;
-      if (early.length >= MAX_EARLY_NOTIFICATIONS || earlyChars > MAX_EARLY_NOTIFICATION_CHARS) throw new Error("Codex exceeded the attachment notification buffer");
       early.push({ method, params, chars });
     });
     const handle = (method: string, run: (session: CodexSession, params: unknown, id: string | number | null) => Promise<unknown>) => {
@@ -161,11 +165,11 @@ class CodexSession implements ProviderSession {
         : await rpc.request("thread/start", { cwd, model } satisfies ThreadStartParams);
       const threadId = record(record(result)?.thread)?.id;
       if (typeof threadId !== "string" || (nativeSessionId && threadId !== nativeSessionId)) throw new Error("Codex App Server did not return the requested thread");
-      const session = new CodexSession(rpc, threadId, cwd, !!nativeSessionId, config.onUsage, config.request,
-        record(result)?.model as string | undefined, record(result)?.approvalPolicy as TurnStartParams["approvalPolicy"],
-        record(result)?.approvalsReviewer as TurnStartParams["approvalsReviewer"]);
+      const session = new CodexSession(rpc, threadId, cwd, !!nativeSessionId, config.onUsage, config.request, config.onBackgroundWork,
+        new CodexPermissions(codexPermissionBaseline(result)), record(result)?.model as string | undefined, config);
       for (const { method, params, chars } of early) session.notify(method, params, chars);
       ready.resolve(session);
+      if (nativeSessionId) void session.restoreBackgroundWork();
       return session;
     } catch (error) {
       ready.resolve(undefined);
@@ -181,11 +185,15 @@ class CodexSession implements ProviderSession {
     private hasConversation: boolean,
     private readonly onUsage: ProviderConfig["onUsage"],
     private readonly sessionRequest: ProviderConfig["request"],
+    onBackgroundWork: ProviderConfig["onBackgroundWork"],
+    private readonly permissionPolicy: CodexPermissions,
     private readonly initialModel?: string,
-    private readonly initialApproval?: TurnStartParams["approvalPolicy"],
-    private readonly initialReviewer?: TurnStartParams["approvalsReviewer"],
+    private readonly telemetry: Pick<ProviderConfig, "onContext" | "onTelemetryChanged"> = {},
   ) {
+    this.background = new CodexBackgroundWork(rpc, threadId, () => [threadId, ...this.childThreads], onBackgroundWork);
     rpc.onClose((error) => {
+      this.telemetry.onTelemetryChanged?.("metadata");
+      this.background.close();
       this.cancelRequests();
       this.active?.compaction?.reject(error);
       this.active?.completed.resolve({ outcome: "failed", error: error.message });
@@ -193,26 +201,50 @@ class CodexSession implements ProviderSession {
     rpc.onNotification((method, params, frameChars) => this.notify(method, params, frameChars));
   }
 
+  private async restoreBackgroundWork() {
+    if (this.discoveringBackground || this.closed) return;
+    this.discoveringBackground = true;
+    try {
+      for await (const page of codexPages(this.rpc,"thread/loaded/list",{})) for (const id of page) {
+        if (typeof id !== "string" || id === this.threadId || this.closed || !await this.confirmThread(id)) continue;
+        const revision = this.activityRevision;
+        const details = record(record(await this.rpc.request("thread/read", { threadId: id, includeTurns: false }))?.thread);
+        if (!this.closed && this.ownsThread(id) && revision === this.activityRevision && record(details?.status)?.type === "active") {
+          this.background.childStarted(id, details);
+        }
+      }
+    } catch { /* Live notifications still provide the authoritative updates. */ }
+    finally {
+      this.discoveringBackground = false;
+      this.background.changed();
+    }
+  }
+
+  stopBackgroundWork(id: string) { return this.background.stop(id); }
+
   get closed(): boolean {
     return this.rpc.closed;
   }
 
   async canReleaseIdle(): Promise<boolean> {
-    if (this.active || this.closed || this.pendingRequests.size) return false;
+    if (this.active || this.closed || this.pendingRequests.size || this.hasMcpLogin()) return false;
     const revision = this.activityRevision;
     // Paseo inspects all loaded threads, since subagents own their own terminals.
     // Treat unsupported, incomplete, or malformed inventories as a veto.
-    const loaded = record(await this.rpc.request("thread/loaded/list", { limit: 16 }));
-    if (!loaded || loaded.nextCursor !== null || !Array.isArray(loaded.data) ||
-      !loaded.data.every((id): id is string => typeof id === "string")) return false;
-    const stillIdle = () => !this.active && !this.closed && this.activityRevision === revision;
-    for (const threadId of new Set([this.threadId, ...loaded.data])) {
+    const stillIdle = () => !this.active && !this.closed && !this.pendingRequests.size && !this.hasMcpLogin() && this.activityRevision === revision;
+    const ids = new Set([this.threadId]);
+    for await (const page of codexPages(this.rpc,"thread/loaded/list",{})) {
+      if (!stillIdle() || !page.every((id): id is string=>typeof id==="string")) return false;
+      for (const id of page) ids.add(id);
+    }
+    for (const threadId of ids) {
       if (!stillIdle()) return false;
       const details = record(await this.rpc.request("thread/read", { threadId, includeTurns: false }));
       const status = record(record(details?.thread)?.status)?.type;
       if (status !== "idle" || !stillIdle()) return false;
-      const terminals = record(await this.rpc.request("thread/backgroundTerminals/list", { threadId, limit: 1 }));
-      if (!terminals || terminals.nextCursor !== null || !Array.isArray(terminals.data) || terminals.data.length) return false;
+      for await (const page of codexPages(this.rpc,"thread/backgroundTerminals/list",{threadId},1)) {
+        if (page.length || !stillIdle()) return false;
+      }
     }
     if (!stillIdle()) return false;
     const goal = record(await this.rpc.request("thread/goal/get", { threadId: this.threadId }))?.goal;
@@ -288,6 +320,12 @@ class CodexSession implements ProviderSession {
   }
 
   private async runTurn(context: ProviderTurn, input?: TurnStartParams["input"]): Promise<TurnResult> {
+    if (context.signal.aborted) return { outcome: "interrupted" };
+    let policy: Awaited<ReturnType<CodexPermissions["forTurn"]>> | undefined;
+    if (input) {
+      try { policy = await this.permissionPolicy.forTurn(context.settings?.options?.permissions, this.rpc); }
+      catch (error) { return { outcome: "failed", error: errorMessage(error) }; }
+    }
     // A provider-owned wake-up may outlive the foreground message. A new
     // queued message must not become an implicit steer of that native turn.
     while (this.rootTurns.size && !context.signal.aborted && !this.closed) {
@@ -297,22 +335,21 @@ class CodexSession implements ProviderSession {
     if (this.closed) return { outcome: "failed", error: "Codex session closed" };
     const active: ActiveTurn = {
       context, completed: Promise.withResolvers(), messages: new Set(), messageMetadata: new Map(), activityIds: new Set(), steers: new Map(),
-      approvalItems: new Map(), commands: new Map(), early: [], earlyChars: 0,
+      approvalItems: new Map(), commands: new Map(), early: [],
     };
     this.active = active;
     let timer: NodeJS.Timeout | undefined;
     const settings = context.settings;
     const model = settings?.model ?? this.initialModel;
-    const effort = settings?.effort === "default" ? undefined : settings?.effort;
+    this.contextModel = model;
+    const options = settings?.options;
+    const effort = typeof options?.effort === "string" ? options.effort : undefined;
     const start = input ? this.rpc.request("turn/start", {
       threadId: this.threadId, input, model, effort,
-      serviceTier: settings?.speed === "normal" ? "default" : settings?.speed,
-      approvalPolicy: settings?.permissions === "autoReview" ? "on-request" :
-        settings?.permissions === "askUntrusted" ? "untrusted" : this.initialApproval,
-      approvalsReviewer: settings?.permissions === "autoReview" ? "auto_review" :
-        settings?.permissions === "askUntrusted" ? "user" : this.initialReviewer ?? "user",
-      collaborationMode: settings?.agentMode && model ? {
-        mode: settings.agentMode === "plan" ? "plan" : "default",
+      serviceTier: options?.speed === "normal" ? "default" : options?.speed,
+      ...policy,
+      collaborationMode: options?.agentMode && model ? {
+        mode: options.agentMode === "plan" ? "plan" : "default",
         settings: { model, reasoning_effort: effort ?? null, developer_instructions: null },
       } : undefined,
     }).then((value) =>
@@ -339,6 +376,11 @@ class CodexSession implements ProviderSession {
       // An interrupted turn event settles model work, but owned terminals can still be alive.
       await active.interruption;
       return result;
+    } catch (error) {
+      const data = error instanceof JSONRPCErrorException ? record(error.data) : undefined;
+      const code = codexErrorCode(data?.codexErrorInfo ?? data?.error);
+      if (code) return { outcome: "failed", error: errorMessage(error), errorCode: code };
+      throw error;
     } finally {
       clearTimeout(timer);
       this.active = undefined;
@@ -371,16 +413,8 @@ class CodexSession implements ProviderSession {
       else unresolved.add(itemId);
     }
     if (unresolved.size) {
-      let cursor: string | null = null;
-      for (let page = 0; page < MAX_TERMINAL_PAGES; page++) {
-        const result = record(await this.rpc.request("thread/backgroundTerminals/list", {
-          threadId: this.threadId, cursor, limit: 64,
-        }));
-        if (!result || !Array.isArray(result.data) ||
-          (result.nextCursor !== null && typeof result.nextCursor !== "string")) {
-          throw new Error("Codex did not return its background terminal inventory");
-        }
-        for (const entry of result.data) {
+      for await (const page of codexPages(this.rpc,"thread/backgroundTerminals/list",{threadId:this.threadId})) {
+        for (const entry of page) {
           const terminal = record(entry);
           if (typeof terminal?.itemId !== "string" || !unresolved.has(terminal.itemId)) continue;
           if (typeof terminal.processId !== "string" || !terminal.processId) {
@@ -388,10 +422,7 @@ class CodexSession implements ProviderSession {
           }
           processes.add(terminal.processId);
         }
-        cursor = result.nextCursor;
-        if (cursor === null) break;
       }
-      if (cursor !== null) throw new Error("Codex terminal inventory exceeded the cleanup limit");
     }
     await Promise.all([...processes].map(async (processId) => {
       const result = record(await this.rpc.request("thread/backgroundTerminals/terminate", { threadId: this.threadId, processId }));
@@ -399,12 +430,66 @@ class CodexSession implements ProviderSession {
     }));
   }
 
+  async readContext() { return this.context; }
+
+  permissionSummary() { return this.currentPolicy ?? this.permissionPolicy.summary; }
+
+  async readMcp(): Promise<McpServer[]> {
+    const rows: unknown[] = [];
+    for await (const page of codexPages(this.rpc,"mcpServerStatus/list",{threadId:this.threadId,detail:"toolsAndAuthOnly"},32)) {
+      for (const row of page) rows.push(row);
+    }
+    const scopes = new Map<string, {name: string; environmentId?: string}>();
+    const servers = rows.flatMap(value => {
+      const entry = record(value);
+      const name = nonempty(entry?.name);
+      if (!name) return [];
+      const environmentId = nonempty(entry?.environmentId);
+      const id = JSON.stringify([name, environmentId ?? null]);
+      if (scopes.has(id)) return [];
+      scopes.set(id, {name, environmentId});
+      const runtime = entry?.runtimeStatus;
+      const status: McpServer["status"] = runtime === "connected" ? "connected" :
+        runtime === "disabled" ? "disabled" : runtime === "authenticationRequired" || entry?.authStatus === "notLoggedIn" ? "needs-auth" :
+        runtime === "failed" || runtime === "cancelled" ? "failed" : runtime === "starting" || runtime === "notStarted" ? "pending" :
+        "unknown";
+      return [{ id, name, status, ...(status === "needs-auth" && { actions: ["signIn" as const] }) }];
+    });
+    this.mcpScopes = scopes;
+    return servers.map(server => this.hasMcpLogin(server.name) ? { ...server, status: "pending", actions: undefined } : server);
+  }
+
+  async mcpAction(serverId: string, action: "reconnect" | "signIn") {
+    const entry = (await this.readMcp()).find(item => item.id === serverId);
+    const scope = this.mcpScopes.get(serverId);
+    if (action !== "signIn" || !entry?.actions?.includes(action) || !scope || this.hasMcpLogin(entry.name) || (!scope.environmentId && [...this.mcpScopes.values()].filter(s => s.name === entry.name).length > 1)) throw new Error("This MCP action is unavailable");
+    this.mcpStarting.set(serverId, entry.name);
+    try {
+      const result = record(await this.rpc.request("mcpServer/oauth/login", { ...scope, threadId: this.threadId }));
+      const url = nonempty(result?.authorizationUrl);
+      if (!url) return {};
+      const parsed = new URL(url);
+      if (parsed.protocol !== "https:" || parsed.username || parsed.password) throw new Error("Invalid MCP authorization URL");
+      const loginId = nonempty(result?.loginId) ?? entry.name;
+      if (!this.mcpCompleted.delete(loginId)) this.mcpLogins.set(loginId, {name: entry.name, expires: Date.now() + 10 * 60_000});
+      this.telemetry.onTelemetryChanged?.("mcp");
+      return { authorizationUrl: url };
+    } finally { this.mcpStarting.delete(serverId); }
+  }
+
+  private hasMcpLogin(name?: string) {
+    const now = Date.now();
+    for (const [id, attempt] of this.mcpLogins) if (attempt.expires <= now) this.mcpLogins.delete(id);
+    return [...this.mcpStarting.values()].some(server => !name || server === name) || [...this.mcpLogins.values()].some(attempt => !name || attempt.name === name);
+  }
+
   close(): Promise<void> {
+    this.background.close();
     this.cancelRequests();
     return this.rpc.close();
   }
 
-  private notify(method: string, payload: unknown, frameChars: number): void {
+  private notify(method: string, payload: unknown, _frameChars: number): void {
     if (method === "account/rateLimits/updated") {
       this.onUsage?.(codexUsageEvent(payload));
       return;
@@ -418,14 +503,47 @@ class CodexSession implements ProviderSession {
     if (method === "thread/started") {
       const thread = record(params.thread);
       if (typeof thread?.id === "string" && typeof thread.parentThreadId === "string" &&
-          this.ownsThread(thread.parentThreadId)) this.childThreads.add(thread.id);
+          this.ownsThread(thread.parentThreadId) && thread.id !== this.threadId) {
+        this.childThreads.add(thread.id);
+        this.background.childStarted(thread.id, thread);
+        this.background.changed();
+      }
     }
     const threadId = nonempty(params.threadId);
+    if (method === "mcpServer/oauthLogin/completed" && threadId === this.threadId) {
+      const name = nonempty(params.name);
+      const id = nonempty(params.loginId) ?? name;
+      if (id && !this.mcpLogins.delete(id)) this.mcpCompleted.add(id);
+      this.telemetry.onTelemetryChanged?.("mcp");
+      this.activityRevision++;
+      return;
+    }
+    if (method === "mcpServer/startupStatus/updated" || method === "mcpServer/status/updated") this.telemetry.onTelemetryChanged?.("mcp");
     if (!threadId) return;
+    if (method === "thread/settings/updated" && threadId === this.threadId) {
+      const settings = record(params.threadSettings);
+      const values = [record(settings?.sandboxPolicy)?.type, settings?.approvalPolicy, settings?.approvalsReviewer].filter((value): value is string => typeof value === "string");
+      if (values.length) {
+        this.currentPolicy = values.join(" · ");
+        this.telemetry.onTelemetryChanged?.("metadata");
+      }
+      return;
+    }
+    if (method === "thread/tokenUsage/updated" && threadId === this.threadId) {
+      const usage = record(params.tokenUsage);
+      const context = contextWindow(record(usage?.last)?.totalTokens, usage?.modelContextWindow);
+      if (context) {
+        this.context = { ...context, model: this.contextModel ?? this.initialModel, nativeSessionId: this.threadId };
+        this.telemetry.onContext?.(this.context);
+      }
+      return;
+    }
     if (method === "thread/closed") {
+      this.background.threadClosed(threadId);
       this.cancelRequests(threadId);
       this.childThreads.delete(threadId);
       const threadPrefix = JSON.stringify([threadId]).slice(0, -1) + ",";
+      for (const key of this.resolvedRequests) if (key.startsWith(threadPrefix)) this.resolvedRequests.delete(key);
       for (const key of this.nativeTurns.keys()) {
         if (key.startsWith(threadPrefix)) this.nativeTurns.delete(key);
       }
@@ -444,7 +562,7 @@ class CodexSession implements ProviderSession {
     if (method === "serverRequest/resolved" && (typeof params.requestId === "number" || typeof params.requestId === "string")) {
       const pending = this.pendingRequests.get(params.requestId);
       if (pending?.threadId === threadId) pending.controller.abort();
-      else if (this.resolvedRequests.size < MAX_EARLY_NOTIFICATIONS) this.resolvedRequests.add(JSON.stringify([threadId, params.requestId]));
+      else this.resolvedRequests.add(JSON.stringify([threadId, params.requestId]));
       return;
     }
     const key = nativeId && this.nativeTurnKey(threadId, nativeId);
@@ -460,6 +578,17 @@ class CodexSession implements ProviderSession {
       this.cancelRequests(threadId, nativeId);
     }
     if (!this.ownsThread(threadId)) return;
+    if (method === "item/started" || method === "item/completed") {
+      const item = record(params.item);
+      if (item?.type === "collabAgentToolCall" && item.tool === "spawnAgent" && Array.isArray(item.receiverThreadIds)) {
+        for (const child of item.receiverThreadIds) if (typeof child === "string" && child !== this.threadId) this.childThreads.add(child);
+      } else if (item?.type === "subAgentActivity" && item.kind === "started" && typeof item.agentThreadId === "string" && item.agentThreadId !== this.threadId) {
+        this.childThreads.add(item.agentThreadId);
+      }
+    }
+    const origin = threadId === this.threadId && nativeId && nativeId === this.active?.remoteId ? this.active.context.turnId : undefined;
+    this.background.observe(threadId, method, params, origin);
+    if (threadId === this.threadId && method === "turn/completed") void this.restoreBackgroundWork();
     if (key && (method === "item/started" || method === "item/completed")) {
       const item = record(params.item);
       const cache = this.nativeTurns.get(key);
@@ -478,10 +607,6 @@ class CodexSession implements ProviderSession {
           record(params.item)?.type === "contextCompaction" && typeof params.turnId === "string") {
         active.compaction.resolve(params.turnId);
       }
-      active.earlyChars += frameChars;
-      if (active.early.length >= MAX_EARLY_NOTIFICATIONS || active.earlyChars > MAX_EARLY_NOTIFICATION_CHARS) {
-        throw new Error("Codex exceeded the notification buffer before confirming the turn");
-      }
       active.early.push({ method, params });
       return;
     }
@@ -495,7 +620,9 @@ class CodexSession implements ProviderSession {
     if (method === "turn/completed" && turn) {
       active.terminal = true;
       const status = turn.status;
-      const error = record(turn.error)?.message;
+      const errorDetail = record(turn.error);
+      const error = errorDetail?.message;
+      const errorCode = codexErrorCode(errorDetail?.codexErrorInfo);
       if (status === "completed" && active.compaction) {
         const itemId = `compaction:${active.remoteId}`;
         active.context.update({ type: "message.delta", itemId, delta: "Conversation context compacted." });
@@ -504,7 +631,8 @@ class CodexSession implements ProviderSession {
       active.completed.resolve({
         outcome: status === "completed" ? "completed" : status === "interrupted" ? "interrupted" : "failed",
         ...(status !== "completed" && status !== "interrupted" ? {
-          error: typeof error === "string" ? error.slice(0, 4000) : "Codex did not complete the turn",
+          error: typeof error === "string" ? error : "Codex did not complete the turn",
+          ...(errorCode && { errorCode }),
         } : {}),
       });
     } else if (method === "turn/plan/updated") {
@@ -564,14 +692,27 @@ class CodexSession implements ProviderSession {
       return;
     }
     if (item.type === "imageGeneration") {
-      if (complete && item.status === "completed" && !item.failure) {
-        if (typeof item.savedPath === "string") active.context.update({type:"image.output",itemId,source:{path:item.savedPath}});
-        else if (typeof item.result === "string") {
+      const activity = {type:"tool.updated" as const,itemId,category:"media" as const,name:"Image"};
+      if (!complete) { active.context.update({...activity,status:"running"}); return; }
+      if (item.status === "completed" && !item.failure) {
+        if (typeof item.savedPath === "string") {
+          active.context.update({type:"media.output",itemId,source:{path:item.savedPath}});
+          return;
+        }
+        if (typeof item.result === "string") {
           const data = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=]+)$/.exec(item.result);
-          if (data) active.context.update({type:"image.output",itemId,source:{mimeType:data[1]!,data:data[2]!}});
+          if (data) {
+            active.context.update({type:"media.output",itemId,source:{mimeType:data[1]!,data:data[2]!}});
+            return;
+          }
         }
       }
+      active.context.update({...activity,status:"failed",detail:typeof item.failure==="string" ? item.failure : "Provider did not supply usable image content"});
       return;
+    }
+    if (active.context.turnId) {
+      if (item.type === "commandExecution") this.background.linkCommand(this.threadId, item, active.context.turnId);
+      else this.background.collaboration(item, active.context.turnId);
     }
     const activity = codexActivity(item, complete);
     if (!activity) return;
@@ -587,8 +728,11 @@ class CodexSession implements ProviderSession {
       const content = record(item.result)?.content;
       if (Array.isArray(content)) for (const [index,value] of content.entries()) {
         const image = record(value);
-        if (image?.type === "image" && typeof image.data === "string" && typeof image.mimeType === "string")
-          active.context.update({type:"image.output",itemId:itemId+":image:"+index,source:{data:image.data,mimeType:image.mimeType}});
+        const resource = image?.type === "resource" ? record(image.resource) : undefined;
+        const data = image?.type === "image" || image?.type === "video" ? image.data : resource?.blob;
+        const mimeType = resource?.mimeType ?? image?.mimeType;
+        if (typeof data === "string" && typeof mimeType === "string" && /^(image|video)\//.test(mimeType))
+          active.context.update({type:"media.output",itemId:itemId+":media:"+index,source:{data,mimeType}});
       }
     }
   }
@@ -597,10 +741,6 @@ class CodexSession implements ProviderSession {
     const approval = codexApprovalItem(item);
     items.delete(id);
     if (!approval) return;
-    if (items.size >= MAX_APPROVAL_ITEMS) {
-      const oldest = items.keys().next().value;
-      if (oldest !== undefined) items.delete(oldest);
-    }
     items.set(id, approval);
   }
 
@@ -610,7 +750,7 @@ class CodexSession implements ProviderSession {
     if (!active || !params || id === null || typeof params.itemId !== "string") return { decision: "cancel" };
     const item = active.approvalItems?.get(params.itemId);
     const approval = codexApprovalDescription(kind, params, item);
-    if (!approval || Buffer.byteLength(JSON.stringify(approval)) > MAX_APPROVAL_DETAIL_BYTES) return { decision: "cancel" };
+    if (!approval) return { decision: "cancel" };
     const choices = codexApprovalChoices(params.availableDecisions);
     if (!choices.some(choice => choice.effect === "allow")) return { decision: "cancel" };
     const response = await this.request(active, id, { kind: "approval", ...approval, itemId: params.itemId, choices });
@@ -624,7 +764,6 @@ class CodexSession implements ProviderSession {
     const denied = { permissions: {}, scope: "turn" };
     if (!active || !permissions || id === null) return denied;
     const detail = JSON.stringify(permissions);
-    if (Buffer.byteLength(detail) > MAX_APPROVAL_DETAIL_BYTES) return denied;
     const response = await this.request(active, id, {
       kind: "approval",
       title: "Grant additional Codex permissions for this turn?",
@@ -639,7 +778,7 @@ class CodexSession implements ProviderSession {
     const params = record(input);
     const active = await this.requestTurn(params);
     if (!active || id === null || !Array.isArray(params?.questions)) return { answers: {} };
-    const questions = params.questions.flatMap(codexQuestion).slice(0, 16);
+    const questions = params.questions.flatMap(codexQuestion);
     if (!questions.length) return { answers: {} };
     const response = await this.request(active, id, { kind: "question", questions });
     const answers = "answers" in response
@@ -670,14 +809,14 @@ class CodexSession implements ProviderSession {
     // Follow only app-server-verified parent links back to this root.
     const chain: string[] = [];
     let current = threadId;
-    while (!this.ownsThread(current) && chain.length < 16 && !chain.includes(current)) {
+    while (!this.ownsThread(current) && !chain.includes(current)) {
       const result = record(await this.rpc.request("thread/read", { threadId: current, includeTurns: false }).catch(() => undefined));
       const thread = record(result?.thread);
       if (thread?.id !== current || typeof thread.parentThreadId !== "string") return false;
       chain.push(current);
       current = thread.parentThreadId;
     }
-    if (!this.ownsThread(current)) return false;
+    if (this.closed || !this.ownsThread(current)) return false;
     for (const child of chain) this.childThreads.add(child);
     return true;
   }
@@ -695,6 +834,9 @@ class CodexSession implements ProviderSession {
     }
     const key = nativeTurnId && this.nativeTurnKey(threadId, nativeTurnId);
     if (key && this.completedTurns.has(key)) return;
+    if (threadId !== this.threadId && nativeTurnId) {
+      this.background.childRequest(threadId, nativeTurnId);
+    }
     // The request itself originates on the verified native session transport.
     // A missing start notification is not a reason to deny live background work.
     if (this.sessionRequest && (nativeTurnId || allowSession) && !this.closed) {
@@ -749,11 +891,11 @@ function codexQuestion(value: unknown): Question[] {
     const option = record(value);
     if (typeof option?.label !== "string") return [];
     return [{ id: option.label, label: option.label, description: typeof option.description === "string"
-      ? option.description.slice(0, 1000) : undefined }];
-  }).slice(0, 32) : undefined;
+      ? option.description : undefined, ...(typeof option.preview === "string" && { preview: option.preview }) }];
+  }) : undefined;
   return [{
-    id: item.id, prompt: item.question.slice(0, 4000),
-    header: typeof item.header === "string" ? item.header.slice(0, 1000) : undefined,
+    id: item.id, prompt: item.question,
+    header: typeof item.header === "string" ? item.header : undefined,
     options, allowOther: item.isOther === true, secret: item.isSecret === true,
   }];
 }
@@ -771,10 +913,16 @@ function messageMetadata(item: Record<string,unknown>): {phase?: "commentary"|"f
 }
 function asyncQuestions(item: Record<string,unknown>) {
   if (!Array.isArray(item.questions)) return [];
-  return item.questions.slice(0,16).flatMap((value,index) => {
+  return item.questions.flatMap((value,index) => {
     const question = record(value);
     if (!question || typeof question.title !== "string" || !question.title.trim()) return [];
-    const options = Array.isArray(question.options) ? question.options.filter((option):option is string => typeof option === "string" && !!option.trim()).slice(0,16).map((label,index) => ({id:String(index),label:label.slice(0,1000)})) : [];
-    return [{id:String(index),prompt:question.title.slice(0,4000),options,allowOther:true}];
+    const options = Array.isArray(question.options) ? question.options.filter((option):option is string => typeof option === "string" && !!option.trim()).map((label,index) => ({id:String(index),label:label})) : [];
+    return [{id:String(index),prompt:question.title,options,allowOther:true}];
   });
+}
+
+function codexErrorCode(info: unknown): TurnResult["errorCode"] {
+  const status = Object.values(record(info) ?? {}).map(value => record(value)?.httpStatusCode);
+  if (info === "usageLimitExceeded" || info === "rateLimitExceeded" || status.includes(429)) return "rate_limit";
+  if (info === "unauthorized" || status.includes(401)) return "authentication_required";
 }

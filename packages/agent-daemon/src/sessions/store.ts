@@ -1,6 +1,7 @@
+import { splitItem, itemMetadata, hydrateItem, ConversationBodies } from "./content.js";
 import { DatabaseSync } from "node:sqlite";
-import { applyConversationEvent, conversationActivity, conversationItemId, mergeConversationItems, type ConversationItem, type PendingRequest, type Attachment } from "@unimux/agent-protocol";
-import type { QueuedMessage, SessionEvent, SessionListCursor, SessionSummary, SteeringDelivery, ActivityUpdate } from "@unimux/agent-protocol";
+import { isBackgroundActive, applyConversationEvent, conversationActivity, conversationItemId, mergeConversationItems, type ConversationItem, type PendingRequest, type Attachment } from "@unimux/agent-protocol";
+import type { ContextWindow, Observation, QueuedMessage, SessionEvent, SessionListCursor, SessionSummary, SteeringDelivery, ActivityUpdate } from "@unimux/agent-protocol";
 
 const SESSION_ROWS = "SELECT sessions.*, options FROM sessions LEFT JOIN session_options ON session_id = id";
 const BUSY_TIMEOUT_MS = 1000;
@@ -47,7 +48,7 @@ function readSession(row: SessionRow): StoredSession {
       id: row.id,
       provider: row.provider,
       cwd: row.cwd,
-      ...JSON.parse(row.options ?? "{}"),
+      options: JSON.parse(row.options ?? "{}"),
       model: row.model ?? undefined,
       status: row.status,
       turnId: row.turn_id,
@@ -61,6 +62,7 @@ function readSession(row: SessionRow): StoredSession {
 
 export class SessionStore {
   private readonly db: DatabaseSync;
+  private readonly bodies: ConversationBodies;
   private readonly staged = new Map<string, Map<string, ConversationItem>>();
   private readonly checkpoint: NodeJS.Timeout;
 
@@ -88,6 +90,7 @@ export class SessionStore {
           COMMIT;
         `);
       }
+      this.bodies = new ConversationBodies(this.db);
       if (version === 1) {
         this.db.exec(`BEGIN;
           ${CONVERSATION_SCHEMA}
@@ -106,6 +109,8 @@ export class SessionStore {
       }
       this.db.exec("CREATE TABLE IF NOT EXISTS session_options (session_id TEXT PRIMARY KEY REFERENCES sessions(id), options TEXT NOT NULL)");
       this.db.exec("CREATE TABLE IF NOT EXISTS queued_messages (session_id TEXT NOT NULL REFERENCES sessions(id), client_message_id TEXT NOT NULL, message TEXT NOT NULL, PRIMARY KEY(session_id, client_message_id))");
+      this.db.exec("CREATE TABLE IF NOT EXISTS queue_withdrawals (session_id TEXT NOT NULL REFERENCES sessions(id), client_message_id TEXT NOT NULL, withdrawal_id TEXT NOT NULL, PRIMARY KEY(session_id, client_message_id))");
+      this.db.exec("CREATE TABLE IF NOT EXISTS session_context (session_id TEXT PRIMARY KEY REFERENCES sessions(id), observation TEXT NOT NULL)");
       this.db.exec("CREATE INDEX IF NOT EXISTS sessions_created ON sessions (created_at DESC, id DESC)");
       this.checkpoint = setInterval(() => {
         for (const id of this.staged.keys()) {
@@ -119,6 +124,17 @@ export class SessionStore {
       this.db.close();
       throw error;
     }
+  }
+
+  context(id: string): Observation<ContextWindow> | undefined {
+    const row = this.db.prepare("SELECT observation FROM session_context WHERE session_id = ?").get(id);
+    return row ? JSON.parse(String(row.observation)) as Observation<ContextWindow> : undefined;
+  }
+
+  saveContext(id: string, context: Observation<ContextWindow>): void {
+    if (!context.value) this.db.prepare("DELETE FROM session_context WHERE session_id = ?").run(id);
+    else this.db.prepare("INSERT INTO session_context VALUES (?, ?) ON CONFLICT(session_id) DO UPDATE SET observation = excluded.observation")
+      .run(id, JSON.stringify(context));
   }
 
   create(session: SessionSummary): void {
@@ -136,9 +152,9 @@ export class SessionStore {
     }
   }
 
-  private saveOptions({ id, effort, agentMode, speed, permissions }: SessionSummary) {
+  private saveOptions({ id, options }: SessionSummary) {
     this.db.prepare("INSERT OR REPLACE INTO session_options VALUES (?, ?)").run(id,
-      JSON.stringify({ effort, agentMode, speed, permissions }));
+      JSON.stringify(options ?? {}));
   }
 
   get(id: string): StoredSession | undefined {
@@ -180,12 +196,41 @@ export class SessionStore {
 
   private readItem(sessionId: string, id: string): ConversationItem | undefined {
     const row = this.db.prepare("SELECT item FROM conversation_items WHERE session_id=? AND id=?").get(sessionId,id);
-    return row ? JSON.parse(String(row.item)) : undefined;
+    if (!row) return undefined;
+    const item = JSON.parse(String(row.item)) as ConversationItem;
+    if (!item.deferred) return item;
+    return hydrateItem(item, this.bodies.read(item));
   }
 
   private saveItem(item: ConversationItem) {
+    const { metadata, body } = splitItem(item);
+    this.bodies.save(item,body);
     this.db.prepare("INSERT OR REPLACE INTO conversation_items VALUES (?,?,?,?,?)")
-      .run(item.sessionId,item.id,item.sequence,item.revision,JSON.stringify(item));
+      .run(item.sessionId,item.id,item.sequence,item.revision,JSON.stringify(metadata));
+  }
+
+  wireEvent(event: SessionEvent): SessionEvent {
+    const id = conversationItemId(event);
+    if (!id) return event;
+    const staged = this.staged.get(event.sessionId)?.get(id);
+    const metadata = staged ? itemMetadata(staged) : (() => {
+      const row = this.db.prepare("SELECT item FROM conversation_items WHERE session_id=? AND id=?").get(event.sessionId,id);
+      return row ? JSON.parse(String(row.item)) as ConversationItem : undefined;
+    })();
+    if (metadata?.deferred && metadata.revision === event.sequence)
+      return { type: "conversation.item", item: metadata, sessionId: event.sessionId, sequence: event.sequence, at: event.at };
+    return event;
+  }
+
+  readPayload(sessionId: string, id: string, revision: number, offset: number) {
+    const staged = this.staged.get(sessionId)?.get(id);
+    if (staged) {
+      if (staged.revision !== revision) return;
+      const stored = this.get(sessionId);
+      if (!stored) return;
+      this.record(stored.summary, [], stored.sequence, { failIfBusy: true });
+    }
+    return this.bodies.page(sessionId,id,revision,offset);
   }
 
   private saveEvent(event: SessionEvent) {
@@ -207,14 +252,17 @@ export class SessionStore {
     }
   }
 
-  private items(id: string, condition = "1"): ConversationItem[] {
+  private items(id: string, condition: string, metadataOnly: boolean): ConversationItem[] {
     const rows = this.db.prepare(`SELECT item FROM conversation_items WHERE session_id=? AND (${condition})`).all(id);
-    return mergeConversationItems(rows.map(row => JSON.parse(String(row.item))), [...(this.staged.get(id)?.values() ?? [])]);
+    return mergeConversationItems(rows.map(row => {
+      const item = JSON.parse(String(row.item)) as ConversationItem;
+      return !metadataOnly && item.deferred ? this.readItem(id,item.id)! : item;
+    }), [...(this.staged.get(id)?.values() ?? [])].map(item=>metadataOnly ? itemMetadata(item) : item));
   }
 
-  activeItems(id: string): ConversationItem[] {
-    return this.items(id, "json_extract(item,'$.streaming') = 1 OR json_extract(item,'$.status')='running' OR json_extract(item,'$.type')='request.opened' AND json_extract(item,'$.resolution') IS NULL")
-      .filter(item => item.type === "message.assistant" && item.streaming || (item.type === "tool.updated" || item.type === "activity.updated") && item.status === "running" || item.type === "request.opened" && !item.resolution);
+  activeItems(id: string, metadataOnly = false): ConversationItem[] {
+    return this.items(id, "json_extract(item,'$.type')='background.updated' AND json_extract(item,'$.work.status') IN ('running','finishing') OR json_extract(item,'$.streaming') = 1 OR json_extract(item,'$.status')='running' OR json_extract(item,'$.type')='request.opened' AND json_extract(item,'$.resolution') IS NULL", metadataOnly)
+      .filter(item => item.type === "background.updated" && isBackgroundActive(item.work) || item.type === "message.assistant" && item.streaming || (item.type === "tool.updated" || item.type === "activity.updated") && item.status === "running" || item.type === "request.opened" && !item.resolution);
   }
 
   attachment(id:string,attachmentId:string): Attachment | undefined {
@@ -224,7 +272,15 @@ export class SessionStore {
   }
 
   pendingRequests(id: string): PendingRequest[] {
-    return this.activeItems(id).flatMap(item => item.type === "request.opened" ? [item.request] : []);
+    return this.activeItems(id,true).flatMap(item => item.type === "request.opened" ? [item.request] : []);
+  }
+
+  recoverBackgroundWork() {
+    // The new daemon has no native authority over tasks owned by the old runtime.
+    this.db.prepare(`UPDATE conversation_items SET item=json_set(json_remove(item,'$.work.canStop'),
+      '$.work.status','unconfirmed','$.work.endedAt',?)
+      WHERE json_extract(item,'$.type')='background.updated'
+      AND json_extract(item,'$.work.status') IN ('running','finishing')`).run(new Date().toISOString());
   }
 
   recoverInteractions() {
@@ -245,6 +301,10 @@ export class SessionStore {
     `).get(sessionId, clientMessageId) as { turn_id: string; prompt_hash: string } | undefined;
   }
 
+  withdrawal(id: string, clientMessageId: string) {
+    return this.db.prepare("SELECT withdrawal_id FROM queue_withdrawals WHERE session_id = ? AND client_message_id = ?").get(id, clientMessageId)?.withdrawal_id;
+  }
+
   queued(id: string): QueuedMessage[] {
     return (this.db.prepare("SELECT message FROM queued_messages WHERE session_id = ? ORDER BY rowid").all(id) as { message: string }[])
       .map(row => JSON.parse(row.message) as QueuedMessage);
@@ -254,7 +314,7 @@ export class SessionStore {
     summary: SessionSummary,
     events: readonly SessionEvent[],
     sequence: number,
-    options?: { receipt?: { clientMessageId: string; turnId: string; promptHash: string }; failIfBusy?: boolean; enqueue?: QueuedMessage; dequeue?: string },
+    options?: { receipt?: { clientMessageId: string; turnId: string; promptHash: string }; failIfBusy?: boolean; enqueue?: QueuedMessage; dequeue?: string; withdrawalId?: string; promoteTurnId?: string },
   ): void {
     const receipt = options?.receipt;
     if (options?.failIfBusy) this.db.exec("PRAGMA busy_timeout = 0");
@@ -283,6 +343,8 @@ export class SessionStore {
           this.db.prepare("INSERT INTO queued_messages VALUES (?, ?, ?)").run(summary.id, options.enqueue.clientMessageId, JSON.stringify(options.enqueue));
         }
         if (options?.dequeue) {
+          if (options.withdrawalId) this.db.prepare("INSERT INTO queue_withdrawals VALUES (?, ?, ?)").run(summary.id, options.dequeue, options.withdrawalId);
+          if (options.promoteTurnId) this.db.prepare("UPDATE receipts SET turn_id = ? WHERE session_id = ? AND client_message_id = ?").run(options.promoteTurnId, summary.id, options.dequeue);
           this.db.prepare("DELETE FROM queued_messages WHERE session_id = ? AND client_message_id = ?").run(summary.id, options.dequeue);
         }
         this.db.exec("COMMIT");
@@ -304,14 +366,11 @@ export class SessionStore {
       SELECT item FROM conversation_items WHERE session_id = ? AND sequence < ?
       ORDER BY sequence DESC LIMIT ?
     `).all(id, before, limit + 1);
-    const candidates = mergeConversationItems(rows.map(row=>JSON.parse(String(row.item))), [...(this.staged.get(id)?.values() ?? [])].filter(item=>item.sequence < before)).reverse();
+    const candidates = mergeConversationItems(rows.map(row=>JSON.parse(String(row.item))), [...(this.staged.get(id)?.values() ?? [])].filter(item=>item.sequence < before).map(itemMetadata)).reverse();
     const timeline: ConversationItem[] = [];
-    let bytes = 0;
     for (const item of candidates) {
-      const size = Buffer.byteLength(JSON.stringify(item));
-      if (timeline.length === limit || (timeline.length > 0 && bytes + size > 768 * 1024)) break;
+      if (timeline.length === limit) break;
       timeline.push(item);
-      bytes += size;
     }
     return {
       historyBefore: candidates.length > timeline.length ? timeline.at(-1)?.sequence ?? null : null,
