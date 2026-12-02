@@ -1,4 +1,9 @@
 import { execFile } from "node:child_process";
+import { mcpInteraction, mcpResponse } from "../elicitation.js";
+import { claudeTool, claudeToolOutput } from "./activity.js";
+import { readFile } from "node:fs/promises";
+import { IMAGE_ATTACHMENT_MIME_TYPES } from "@unimux/agent-protocol";
+import { SteeringRejected, type ResolvedAttachment, type SteeringInput } from "../types.js";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { EventEmitter, on } from "node:events";
@@ -6,7 +11,7 @@ import { promisify } from "node:util";
 import type {
   EffortLevel, CanUseTool, Options, Query, SDKMessage, SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { ChatSettings, ProviderDetails, ProviderCommand, Question, TurnResult } from "@unimux/agent-protocol";
+import type { ApprovalChoice, ApprovalDetail, ChatSettings, ProviderDetails, ProviderCommand, Question, TurnResult, WebCitation, ToolUpdate } from "@unimux/agent-protocol";
 import { errorMessage } from "../../errors.js";
 import type { Provider, ProviderConfig, ProviderSession, ProviderTurn } from "../types.js";
 import { claudeUsageEvent, readClaudeUsage } from "./usage.js";
@@ -15,9 +20,11 @@ import { claudeExecutable } from "./executable.js";
 import { ClaudeRuntimeSafety } from "./runtime-safety.js";
 
 const execFileAsync = promisify(execFile);
-const APPROVALS = [{ id: "allow", label: "Approve" }, { id: "deny", label: "Decline" }];
+const APPROVALS: ApprovalChoice[] = [
+  { id: "allow", label: "Approve once", effect: "allow", scope: "once" },
+  { id: "deny", label: "Deny", effect: "deny" },
+];
 const CORRELATION_GRACE_MS = 5000;
-const CHAT_BUILTINS = new Set(["compact", "context", "usage"]);
 
 type ClaudeQuery = Pick<Query, typeof Symbol.asyncIterator | "interrupt" | "close"> & {
   cancelAsyncMessage?(uuid: string): Promise<boolean>;
@@ -28,14 +35,20 @@ type QueryFactory = (options: { prompt: AsyncIterable<SDKUserMessage>; options: 
 interface ActiveTurn {
   context: ProviderTurn;
   done: PromiseWithResolvers<TurnResult>;
-  prompt: SDKUserMessage & { uuid: string; message: { role: "user"; content: string } };
+  prompt: SDKUserMessage & { uuid: string };
+  text: string;
+  steers: Map<string, SteeringInput["report"]>;
+  heldSuccess?: true;
+  startedSteers: Set<string>;
   prepared?: true;
   submitted: boolean;
   acknowledged?: boolean;
   correlationTimer?: NodeJS.Timeout;
   messageId?: string;
   streamed: Map<string, Map<number, number>>;
-  tools: Map<string, string>;
+  tools: Map<string, ToolUpdate>;
+  reasoning: Map<number, { itemId: string; completed: boolean }>;
+  compactionId?: string;
   hasText: boolean;
   diagnostic?: { code: string; text: string };
 }
@@ -49,6 +62,7 @@ export function claudeProvider(options: {
   return {
     id: "claude",
     name: "Claude Code",
+    capabilities: { steer: true, attachmentMimeTypes: [...IMAGE_ATTACHMENT_MIME_TYPES, "application/pdf"] },
     ...claudeAuth(executable),
     readUsage: readClaudeUsage,
     async details(): Promise<ProviderDetails> {
@@ -155,10 +169,10 @@ class ClaudeSession implements ProviderSession {
   private async submitPrompt(text: string, context: ProviderTurn): Promise<TurnResult> {
     if (this.closed) throw new Error("Claude session is closed");
     const active: ActiveTurn = {
-      context, done: Promise.withResolvers(), streamed: new Map(), tools: new Map(), hasText: false,
+      context, done: Promise.withResolvers(), streamed: new Map(), tools: new Map(), reasoning: new Map(), hasText: false, text, steers: new Map(), startedSteers: new Set(),
       submitted: false,
       prompt: {
-        type: "user", uuid: randomUUID(), message: { role: "user", content: text }, parent_tool_use_id: null,
+        type: "user", uuid: randomUUID(), message: { role: "user", content: await claudeContent(text, context.attachments) }, parent_tool_use_id: null,
       },
     };
     this.active = active;
@@ -174,6 +188,18 @@ class ClaudeSession implements ProviderSession {
       if (this.owner === active) this.owner = undefined;
       this.active = undefined;
     }
+  }
+
+  async steer(text: string, input: SteeringInput) {
+    const active = this.active;
+    if (!active || this.owner !== active || !this.query || active.context.signal.aborted) throw new SteeringRejected("Claude is not accepting steering input yet; queue the message instead");
+    const content = await claudeContent(input.literal ? text.replace(/^(\s*)\//, "$1\\/") : text, input.attachments)
+      .catch(error => { throw new SteeringRejected(errorMessage(error)); });
+    if (this.active !== active || this.owner !== active || active.context.signal.aborted) throw new SteeringRejected("The Claude turn finished before steering");
+    const uuid = randomUUID();
+    active.steers.set(uuid, input.report);
+    this.prompts.emit("prompt", { type: "user", uuid, message: { role: "user", content }, parent_tool_use_id: null, priority: "next" } satisfies SDKUserMessage);
+    input.report({ status: "accepted" });
   }
 
   private async configure(settings: ChatSettings) {
@@ -196,7 +222,13 @@ class ClaudeSession implements ProviderSession {
   async interrupt(): Promise<void> {
     const active = this.active;
     if (!active || !this.query) return;
-    if (!active.submitted) {
+    for (const [uuid, report] of active.steers) {
+      if (active.startedSteers.has(uuid)) continue;
+      if (!await this.query.cancelAsyncMessage?.(uuid)) throw new Error("Claude could not confirm cancellation of queued steering input");
+      report({ status: "rejected", detail: "Steering input was cancelled by Stop." });
+      active.steers.delete(uuid);
+    }
+    if (!active.submitted || (active.heldSuccess && this.owner !== active && !active.steers.size)) {
       active.done.resolve({ outcome: "interrupted" });
     } else if (this.owner === active) {
       await this.query.interrupt();
@@ -237,6 +269,11 @@ class ClaudeSession implements ProviderSession {
           includePartialMessages: true,
           systemPrompt: { type: "preset", preset: "claude_code" },
           canUseTool: this.permission,
+          onElicitation: async (input, options) => {
+            const interaction = mcpInteraction({ ...input, mode: input.mode ?? "form" });
+            const request = this.config.request;
+            return interaction && request ? mcpResponse(await request(interaction, options.signal)) : { action: "cancel" };
+          },
           hooks: {
             Stop: [{ hooks: [async (input) => {
               if (input.hook_event_name === "Stop") this.runtimeSafety.observeSchedules(input.session_crons);
@@ -273,7 +310,7 @@ class ClaudeSession implements ProviderSession {
   private submit(active: ActiveTurn): void {
     if (!active.prepared || this.mainTurnInFlight || active.submitted || active.context.signal.aborted) return;
     active.submitted = true;
-    this.runtimeSafety.submitted(active.prompt.message.content);
+    this.runtimeSafety.submitted(active.text);
     this.prompts.emit("prompt", active.prompt);
   }
 
@@ -285,7 +322,19 @@ class ClaudeSession implements ProviderSession {
     }
     const lifecycle = commandLifecycle(message);
     if (lifecycle) {
-      if (active?.prompt.uuid !== lifecycle.command_uuid) return;
+      if (!active || (active.prompt.uuid !== lifecycle.command_uuid && !active.steers.has(lifecycle.command_uuid))) return;
+      if (active.steers.has(lifecycle.command_uuid)) {
+        const uuid = lifecycle.command_uuid;
+        if (lifecycle.state === "started") { this.markSteerStarted(active, uuid); this.claim(active); }
+        if (lifecycle.state === "cancelled" || lifecycle.state === "discarded" || lifecycle.state === "refused") {
+          active.steers.get(uuid)?.({ status: "rejected", detail: `Claude ${lifecycle.state} the steering input.` });
+          active.steers.delete(uuid);
+          active.startedSteers.delete(uuid);
+          // A rejected steer does not turn an already successful original prompt into a failure.
+          if (!active.steers.size && this.owner !== active && active.heldSuccess) active.done.resolve({ outcome: "completed" });
+        }
+        return;
+      }
       this.acknowledge(active);
       if (lifecycle.state === "started") this.claim(active);
       if (lifecycle.state === "cancelled" && this.owner !== active) active.done.resolve({ outcome: "interrupted" });
@@ -298,15 +347,41 @@ class ClaudeSession implements ProviderSession {
       active?.context.saveSessionId(message.session_id);
     }
     const promptIds = replyTo(message);
-    if (active && promptIds?.includes(active.prompt.uuid)) this.claim(active);
+    const matches = active && promptIds?.some(id => id === active.prompt.uuid || active.steers.has(id));
+    if (matches && active) {
+      for (const id of promptIds!) this.markSteerStarted(active, id);
+      this.claim(active);
+    }
 
     if (message.type === "result") {
       const owned = active && this.owner === active;
-      if (owned && promptIds && !promptIds.includes(active.prompt.uuid)) return;
+      if (owned && promptIds && !matches) return;
       this.owner = undefined;
       this.mainTurnInFlight = false;
       if (!active) return;
-      if (owned) this.receive(active, message);
+      if (owned) {
+        for (const id of promptIds ?? active.startedSteers) active.steers.delete(id);
+        active.startedSteers.clear();
+        // A queued SDK steer may become the next native turn. Keep the foreground
+        // owner until all acknowledged steer messages have settled.
+        if (active.steers.size && message.subtype === "success" && !message.is_error) {
+          active.heldSuccess = true;
+          this.hasConversation = true;
+          if (!active.hasText) {
+            this.delta(active, message.uuid, message.result);
+            active.context.update({ type: "message.completed", itemId: message.uuid });
+          }
+          active.hasText = false;
+          return;
+        }
+        this.receive(active, message);
+        if (active.steers.size) {
+          // The foreground failed, so do not leave accepted steers running
+          // against a different native turn in the same runtime.
+          this.lifetime.abort();
+          this.query?.close();
+        }
+      }
       else if (!active.submitted) this.submit(active);
       else if (!active.acknowledged && !active.correlationTimer) {
         // A legacy executable may emit only unlabeled results. Fail clearly
@@ -318,9 +393,15 @@ class ClaudeSession implements ProviderSession {
           this.query?.close();
         }, CORRELATION_GRACE_MS);
       }
-    } else if (active && this.owner === active && (!promptIds || promptIds.includes(active.prompt.uuid))) {
+    } else if (active && this.owner === active && (!promptIds || matches)) {
       this.receive(active, message);
     }
+  }
+
+  private markSteerStarted(active: ActiveTurn, uuid: string): void {
+    if (!active.steers.has(uuid) || active.startedSteers.has(uuid)) return;
+    active.startedSteers.add(uuid);
+    active.steers.get(uuid)?.({ status: "applied" });
   }
 
   private acknowledge(active: ActiveTurn): void {
@@ -337,13 +418,36 @@ class ClaudeSession implements ProviderSession {
   private receive(active: ActiveTurn, message: SDKMessage): void {
     if (message.type === "stream_event" && message.parent_tool_use_id === null) {
       const { event } = message;
-      if (event.type === "message_start") active.messageId = event.message.id;
-      if (event.type === "content_block_delta" && event.delta.type === "text_delta" && active.messageId) {
-        const itemId = active.messageId;
-        const blocks = active.streamed.get(itemId) ?? new Map<number, number>();
-        blocks.set(event.index, (blocks.get(event.index) ?? 0) + event.delta.text.length);
-        active.streamed.set(itemId, blocks);
-        this.delta(active, itemId, event.delta.text);
+      if (event.type === "message_start") {
+        active.messageId = event.message.id;
+        active.reasoning.clear();
+      }
+      if (event.type === "content_block_start" && active.messageId) {
+        const block = event.content_block;
+        if (block.type === "thinking") {
+          this.reasoning(active, event.index, block.thinking);
+        } else if (block.type === "tool_use") {
+          this.tool(active, block.id, block.name, block.input);
+        }
+      }
+      if (event.type === "content_block_delta" && active.messageId) {
+        if (event.delta.type === "text_delta") {
+          const itemId = active.messageId;
+          const blocks = active.streamed.get(itemId) ?? new Map<number, number>();
+          blocks.set(event.index, (blocks.get(event.index) ?? 0) + event.delta.text.length);
+          active.streamed.set(itemId, blocks);
+          this.delta(active, itemId, event.delta.text);
+        } else if (event.delta.type === "thinking_delta") {
+          const itemId = this.reasoning(active, event.index);
+          if (itemId) active.context.update({ type: "activity.delta", itemId, channel: "detail", delta: event.delta.thinking });
+        }
+      }
+      if (event.type === "content_block_stop") {
+        const thought = active.reasoning.get(event.index);
+        if (thought && !thought.completed) {
+          thought.completed = true;
+          active.context.update({ type: "activity.updated", itemId: thought.itemId, category: "reasoning", name: "Reasoning", status: "completed" });
+        }
       }
     } else if (message.type === "assistant" && message.parent_tool_use_id === null) {
       const { id, content } = message.message;
@@ -355,26 +459,60 @@ class ClaudeSession implements ProviderSession {
         return;
       }
       const blocks = active.streamed.get(id);
+      const citations: WebCitation[] = [];
       for (const [index, block] of content.entries()) {
         if (block.type === "text") {
           this.delta(active, id, block.text.slice(blocks?.get(index) ?? 0));
+          for (const citation of block.citations ?? []) {
+            // Search-result sources are not necessarily URLs; the manager validates them.
+            if (citation.type === "web_search_result_location" || citation.type === "search_result_location") {
+              citations.push({ url: citation.type === "web_search_result_location" ? citation.url : citation.source,
+                ...(citation.title && { title: citation.title }) });
+            }
+          }
+        } else if (block.type === "thinking") {
+          const thought = active.messageId === id ? active.reasoning.get(index) : undefined;
+          if (!thought?.completed) active.context.update({ type: "activity.updated", itemId: thought?.itemId ?? `${id}:thinking:${index}`,
+            category: "reasoning", name: "Reasoning", status: "completed", detail: block.thinking });
         } else if (block.type === "tool_use") {
-          active.tools.set(block.id, block.name);
-          active.context.update({ type: "tool.updated", itemId: block.id, name: block.name, status: "running",
-            detail: preview(block.input) });
+          this.tool(active, block.id, block.name, block.input);
         }
       }
-      active.context.update({ type: "message.completed", itemId: id });
+      active.context.update({ type: "message.completed", itemId: id, ...(citations.length && { citations }), ...(message.message.stop_reason === "tool_use" ? {phase:"commentary"} : message.message.stop_reason === "end_turn" ? {phase:"final"} : {}) });
       active.streamed.delete(id);
       active.messageId = undefined;
+      active.reasoning.clear();
     } else if (message.type === "user" && Array.isArray(message.message.content)) {
       for (const block of message.message.content) {
         if (block.type !== "tool_result") continue;
-        const name = active.tools.get(block.tool_use_id);
-        if (!name) continue;
+        const tool = active.tools.get(block.tool_use_id);
+        if (!tool) continue;
         active.tools.delete(block.tool_use_id);
-        active.context.update({ type: "tool.updated", itemId: block.tool_use_id, name,
-          status: block.is_error ? "failed" : "completed" });
+        active.context.update({ ...tool, status: block.is_error ? "failed" : "completed", output: claudeToolOutput(block.content) });
+        if (Array.isArray(block.content)) for (const [index,content] of block.content.entries()) {
+          if (content.type === "image" && content.source.type === "base64")
+            active.context.update({type:"image.output",itemId:block.tool_use_id+":image:"+index,source:{data:content.source.data,mimeType:content.source.media_type}});
+        }
+      }
+    } else if (message.type === "system" && message.subtype === "status" && message.status === "compacting") {
+      if (!active.compactionId) {
+        active.compactionId = `compaction:${message.uuid}`;
+        active.context.update({ type: "activity.updated", itemId: active.compactionId, category: "compaction", name: "Context", status: "running" });
+      }
+    } else if (message.type === "system" && message.subtype === "compact_boundary") {
+      active.context.update({ type: "activity.updated", itemId: active.compactionId ?? `compaction:${message.uuid}`,
+        category: "compaction", name: "Context", status: "completed" });
+      active.compactionId = undefined;
+    } else if (message.type === "system" && message.subtype === "status" && message.compact_result === "failed" && active.compactionId) {
+      active.context.update({ type: "activity.updated", itemId: active.compactionId, category: "compaction", name: "Context",
+        status: "failed", detail: message.compact_error });
+      active.compactionId = undefined;
+    } else if (message.type === "system" && message.subtype === "task_progress" && message.tool_use_id) {
+      // Only progress explicitly tied to a foreground tool is attributed here.
+      const tool = active.tools.get(message.tool_use_id);
+      if (tool?.category === "subagent") {
+        const progress = message.summary || message.description;
+        active.context.update({ ...tool, progress });
       }
     } else if (message.type === "result") {
       active.context.saveSessionId(message.session_id);
@@ -389,6 +527,22 @@ class ClaudeSession implements ProviderSession {
     }
   }
 
+  private reasoning(active: ActiveTurn, index: number, detail?: string): string | undefined {
+    if (!active.messageId) return;
+    const existing = active.reasoning.get(index);
+    if (existing) return existing.completed ? undefined : existing.itemId;
+    const itemId = `${active.messageId}:thinking:${index}`;
+    active.reasoning.set(index, { itemId, completed: false });
+    active.context.update({ type: "activity.updated", itemId, category: "reasoning", name: "Reasoning", status: "running", detail });
+    return itemId;
+  }
+
+  private tool(active: ActiveTurn, id: string, name: string, input: unknown): void {
+    const update = claudeTool(id, name, input);
+    active.tools.set(id, update);
+    active.context.update(update);
+  }
+
   private delta(active: ActiveTurn, itemId: string, delta: string): void {
     if (!delta) return;
     active.hasText = true;
@@ -397,13 +551,12 @@ class ClaudeSession implements ProviderSession {
 
   private readonly permission: CanUseTool = async (name, input, options) => {
     const active = this.active;
-    if (!active || this.owner !== active || active.context.signal.aborted) {
-      return { behavior: "deny", message: "No matching foreground turn" };
-    }
+    const request = active && this.owner === active && !options.agentID ? active.context.request : this.config.request;
+    if (!request || this.lifetime.signal.aborted) return { behavior: "deny", message: "Provider session is closed" };
     if (name === "AskUserQuestion") {
       const questions = questionsFrom(input.questions);
       if (!questions.length) return { behavior: "deny", message: "Unsupported question format" };
-      const response = await active.context.request({ kind: "question", questions }, options.signal);
+      const response = await request({ kind: "question", questions }, options.signal);
       if ("answers" in response) {
         const answers = Object.fromEntries(questions.map(({ id, prompt }) => [
           (input.questions as { question: string }[])[Number(id)]?.question ?? prompt,
@@ -414,14 +567,25 @@ class ClaudeSession implements ProviderSession {
     } else {
       // Approval requires the original input. As in Paseo, tool timeline previews
       // are separate from permission requests. The daemon cancels oversized requests.
-      const response = await active.context.request({
-        kind: "approval", title: `Allow ${name}?`, detail: JSON.stringify(input),
+      const detail = claudeApprovalDetail(name, input);
+      const response = await request({
+        kind: "approval", title: options.title || `Allow ${name}?`, detail,
+        description: options.description, reason: options.decisionReason, blockedPath: options.blockedPath,
         itemId: options.toolUseID, choices: APPROVALS,
       }, options.signal);
       if ("choice" in response && response.choice === "allow") return { behavior: "allow", updatedInput: input };
     }
     return { behavior: "deny", message: "The user declined or the request was cancelled" };
   };
+}
+
+function claudeApprovalDetail(name: string, input: Record<string, unknown>): ApprovalDetail {
+  if (name === "Bash" && typeof input.command === "string") {
+    const { command, ...other } = input;
+    return { kind: "command", command: command as string,
+      ...(Object.keys(other).length && { toolInput: JSON.stringify(other) }) };
+  }
+  return { kind: "tool", tool: name, input: JSON.stringify(input) };
 }
 
 function failedTurn(error?: string, diagnostic?: ActiveTurn["diagnostic"]): TurnResult {
@@ -468,10 +632,9 @@ async function claudeCommands(query: ClaudeQuery, signal: AbortSignal): Promise<
     deadline.addEventListener("abort", stop, { once: true });
     void query.supportedCommands!().then((entries) => {
       const commands = new Map<string, ProviderCommand>();
-      // Claude lists terminal-only operations too. Expose the built-ins we can run in a pane.
+      // The live SDK is authoritative for its command catalog.
       for (const entry of entries) {
-        if (!/^[a-z\d][a-z\d_:-]{0,79}$/i.test(entry.name) ||
-            (entry.builtin && !CHAT_BUILTINS.has(entry.name)) || ["login", "logout", "help"].includes(entry.name)) continue;
+        if (!/^[a-z\d][a-z\d_:-]{0,79}$/i.test(entry.name)) continue;
         if (commands.has(entry.name) && !entry.builtin) continue;
         commands.set(entry.name, {
           id: entry.name, name: entry.name, description: entry.description.slice(0, 400),
@@ -479,7 +642,7 @@ async function claudeCommands(query: ClaudeQuery, signal: AbortSignal): Promise<
           ...(entry.name === "compact" ? { requiresSession: true } : {}),
         });
       }
-      return [...commands.values()].slice(0, 300);
+      return [...commands.values()];
     }).then(resolve, reject).finally(() => deadline.removeEventListener("abort", stop));
   });
 }
@@ -487,7 +650,7 @@ async function claudeCommands(query: ClaudeQuery, signal: AbortSignal): Promise<
 interface CommandLifecycle {
   type: "command_lifecycle";
   command_uuid: string;
-  state: "queued" | "started" | "completed" | "cancelled";
+  state: "queued" | "started" | "completed" | "cancelled" | "discarded" | "refused";
 }
 
 function commandLifecycle(message: SDKMessage): CommandLifecycle | undefined {
@@ -501,10 +664,6 @@ function replyTo(message: SDKMessage): readonly string[] | undefined {
   if (message.type !== "result" && message.type !== "assistant" && message.type !== "stream_event") return undefined;
   if ("parent_tool_use_id" in message && message.parent_tool_use_id !== null) return undefined;
   return message.user_message_uuids ?? (message.user_message_uuid ? [message.user_message_uuid] : undefined);
-}
-
-function preview(input: unknown): string | undefined {
-  return JSON.stringify(input)?.slice(0, 4000);
 }
 
 function questionsFrom(input: unknown): Question[] {
@@ -529,4 +688,19 @@ function questionsFrom(input: unknown): Question[] {
       allowOther: true,
     }];
   });
+}
+
+async function claudeContent(text: string, files: readonly ResolvedAttachment[] = []): Promise<SDKUserMessage["message"]["content"]> {
+  if (!files.length) return text;
+  const blocks: Array<{ type: "text"; text: string } |
+    { type: "document"; source: { type: "base64"; media_type: "application/pdf"; data: string }; title: string } |
+    { type: "image"; source: { type: "base64"; media_type: "image/jpeg" | "image/png" | "image/gif" | "image/webp"; data: string } }> = [];
+  if (text && !text.startsWith("/")) blocks.push({ type: "text", text });
+  for (const file of files) {
+    const data = (await readFile(file.path)).toString("base64");
+    if (file.mimeType === "application/pdf") blocks.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data }, title: file.name });
+    else blocks.push({ type: "image", source: { type: "base64", media_type: file.mimeType as "image/jpeg" | "image/png" | "image/gif" | "image/webp", data } });
+  }
+  if (text.startsWith("/")) blocks.push({ type: "text", text });
+  return blocks as SDKUserMessage["message"]["content"];
 }

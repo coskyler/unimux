@@ -34,7 +34,7 @@ export function PopupActions({ actions, onDismiss, onSelect }: {
       default: return;
     }
     event.preventDefault();
-    items[next]?.focus({ preventScroll: true });
+    items[next]?.focus();
   }
 
   return (

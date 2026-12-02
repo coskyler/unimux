@@ -1,0 +1,18 @@
+/* Native scrollbars follow the same design across app surfaces, including
+ * controls and third-party scroll containers. Respect the OS's visibility policy. */
+*, *::before, *::after {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--transparent);
+}
+
+@supports not (scrollbar-width: thin) {
+  ::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: var(--transparent); }
+  ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: var(--radius-round); }
+}
+
+/* Scroll only on the intended axis. Nested content can still hand the wheel
+ * to its containing scroll region; independent regions stop that chain. */
+.scroll-y { overflow: hidden auto; }
+.scroll-x { overflow: auto hidden; }
+.scroll-isolated { overscroll-behavior: none; }

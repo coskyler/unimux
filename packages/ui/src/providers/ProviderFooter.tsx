@@ -15,11 +15,11 @@ export function ProviderFooter() {
   const close = useCallback(() => setAnchor(undefined), []);
   if (!accounts) return null;
   const { entries, selected, signIn } = accounts;
-  return <footer className="provider-footer" aria-label="Providers">
+  return <footer className="provider-footer scroll-y scroll-isolated" aria-label="Providers">
     <IconButton className="provider-selector" title="Select providers" aria-label="Select providers" aria-expanded={!!anchor}
       onClick={e => setAnchor(anchor ? undefined : above(e.currentTarget))}><ListChecks size={13} /></IconButton>
     {anchor && <ChoicePicker anchor={anchor} title="Select providers" choices={entries} selected={selected} multiple
-      onPick={toggleProvider} onClose={close} />}
+      onPick={id => toggleProvider(id, entries.map(entry => entry.id))} onClose={close} />}
     {entries.filter(e => selected.includes(e.id)).map(e => <section key={e.id} aria-label={e.name}>
       <span className="provider-identity" title={e.name}><ProviderIcon provider={e.id} size={17} /></span>
       <div className="provider-readout">

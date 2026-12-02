@@ -50,7 +50,7 @@ export function ComposerOptions({ chat, visible, focus }: { chat: ReturnType<typ
     focus();
   }
   const activeOption = open && open.field !== "Model" ? options[open.field] : undefined;
-  const disabled = !chat.ready || !!chat.operation || !!chat.unconfirmed;
+  const disabled = !chat.ready || !!chat.operation || chat.attaching || !!chat.unconfirmed;
   return <div className="agent-context">
     <Button variant="ghost" className="agent-control" title={modelLabel} aria-label={`Model: ${modelLabel}`}
       aria-haspopup="dialog" aria-expanded={open?.field === "Model"} disabled={disabled}

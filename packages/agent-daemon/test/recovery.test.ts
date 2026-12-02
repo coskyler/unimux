@@ -54,13 +54,13 @@ test("a hard daemon exit clears pending approvals, interrupts the turn, and neve
   const snapshot = await second.client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
   assert.equal(snapshot.session.status, "idle");
   assert.equal(snapshot.pendingRequests.length, 0);
-  assert.equal(snapshot.partialMessages.length, 0);
+  assert.equal(snapshot.timeline.filter((item): item is Extract<typeof item,{type:"message.assistant"}> => item.type === "message.assistant" && !!item.streaming).length, 0);
   assert.ok(snapshot.timeline.some((event) => event.type === "session.status" &&
     event.turnId === original.turnId && event.outcome === "interrupted"));
   const tools = snapshot.timeline.flatMap((event) => event.type === "tool.updated" && event.turnId === original.turnId
     ? [[event.itemId, event.status]] : []);
   assert.deepEqual(tools, [
-    ["done", "running"], ["done", "completed"], ["pending", "running"], ["pending", "interrupted"],
+    ["done", "completed"], ["pending", "interrupted"],
   ]);
   assert.deepEqual(await second.client.rpc("session.send", prompt), original);
 

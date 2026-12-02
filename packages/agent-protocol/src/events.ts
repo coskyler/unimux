@@ -1,3 +1,9 @@
+import type { ApprovalRequest } from "./approval.js";
+import type { Attachment } from "./messages.js";
+import type { WebCitation } from "./links.js";
+import type { ActivityUpdate, ActivityDelta, ActiveTurnView } from "./activity.js";
+import type { ConversationItem } from "./conversation.js";
+
 export type SessionStatus = "idle" | "running" | "waiting" | "closed";
 export type TurnOutcome = "completed" | "interrupted" | "failed";
 export type TurnErrorCode = "authentication_required" | "rate_limit";
@@ -33,7 +39,13 @@ export interface QuotaWindow {
   resetsAt?: string;
 }
 
+export interface ProviderCapabilities {
+  steer?: true;
+  attachmentMimeTypes?: string[];
+}
+
 export interface ProviderDetails {
+  capabilities?: ProviderCapabilities;
   models: ProviderModel[];
   modes: (SettingChoice & { permissionLabel?: string })[];
 }
@@ -60,54 +72,77 @@ export interface Question {
   secret?: boolean;
 }
 
+export type ApprovalScope = "session" | "always";
+export type FormValue = string | number | boolean | string[];
+export interface FormField {
+  id: string; label: string; description?: string; type: "string" | "number" | "integer" | "boolean" | "strings";
+  required?: boolean; options?: string[]; optionLabels?: Record<string, string>; default?: FormValue; min?: number; max?: number;
+  minLength?: number; maxLength?: number; minItems?: number; maxItems?: number; uniqueItems?: boolean;
+  format?: "email" | "uri" | "date" | "date-time";
+}
+
 export type Interaction =
-  | { kind: "approval"; title: string; detail?: string; itemId?: string; choices: { id: string; label: string }[] }
-  | { kind: "question"; questions: Question[] };
+  | ApprovalRequest
+  | { kind: "question"; questions: Question[] }
+  | { kind: "form"; title: string; description: string; fields: FormField[]; approvalScopes?: ApprovalScope[] }
+  | { kind: "link"; title: string; description: string; url: string };
 
-export type InteractionResponse = { choice: string } | { answers: Record<string, string[]> } | { cancel: true };
-export type PendingRequest = Interaction & { id: string; turnId: string };
+export type InteractionResponse = { choice: string } | { answers: Record<string, string[]> } | { form: Record<string, FormValue>; scope?: ApprovalScope } | { cancel: true };
+export type PendingRequest = Interaction & { id: string; turnId: string | null; responseMode?: "message" };
+export type InteractionResolution = { status: "answered" | "cancelled" | "expired"; response?: InteractionResponse; redacted?: true };
+export type MessagePhase = "commentary" | "partial" | "final";
+export type MessageClassification = { phase?: MessagePhase; delivery?: "async" };
 
-export interface ToolUpdate {
-  type: "tool.updated";
-  itemId: string;
-  name: string;
-  status: "running" | "completed" | "failed" | "interrupted";
-  detail?: string;
+export interface QueuedMessage {
+  clientMessageId: string; turnId: string; text: string; attachments?: Attachment[];
+  command?: { id: string; args: string }; literal?: true;
 }
 
 export type ProviderUpdate =
-  | { type: "message.delta"; itemId: string; delta: string }
-  | { type: "message.completed"; itemId: string }
-  | ToolUpdate;
+  | ({ type: "message.delta"; itemId: string; delta: string } & MessageClassification)
+  | ({ type: "message.completed"; itemId: string; citations?: WebCitation[]; text?: string; attachments?: Attachment[] } & MessageClassification)
+  | { type: "image.output"; itemId: string; source: { path: string } | { data: string; mimeType: string }; name?: string }
+  | { type: "question.asked"; itemId: string; questions: (Omit<Question,"secret"> & {secret?:false})[] }
+  | ActivityUpdate | ActivityDelta;
+
+/** Provider acceptance is distinct from observing the message in native model context. */
+export type SteeringDelivery = { status: "pending" | "accepted" | "applied" | "rejected" | "uncertain"; detail?: string };
 
 export type SessionEventBody =
-  | ({ type: "session.status"; status: SessionStatus; turnId: string | null } & Partial<TurnResult>)
+  | ({ type: "session.status"; status: SessionStatus; turnId: string | null; startedAt?: string } & Partial<TurnResult>)
   | { type: "session.settings"; settings: ChatSettings }
-  | { type: "message.user"; turnId: string; text: string }
+  | { type: "message.user"; turnId: string; text: string; clientMessageId?: string; attachments?: Attachment[]; steering?: SteeringDelivery }
+  | { type: "message.delivery"; turnId: string; clientMessageId: string; steering: SteeringDelivery }
+  | { type: "queue.changed"; queued: QueuedMessage[] }
   | ({ type: "message.assistant" } & AssistantMessage)
   | { type: "turn.outputTruncated"; turnId: string; limitChars: number }
   | { type: "turn.settlementPending"; turnId: string }
-  | ({ turnId: string } & Exclude<ProviderUpdate, { type: "message.completed" }>)
+  | { type: "turn.phase"; turnId: string; phase: ActiveTurnView["phase"]; startedAt: string }
+  | ({ turnId: string } & Exclude<ProviderUpdate, { type: "message.completed" | "question.asked" | "image.output" }>)
   | { type: "request.opened"; request: PendingRequest }
-  | { type: "request.closed"; requestId: string };
+  | { type: "request.closed"; requestId: string; resolution?: InteractionResolution };
 
 export type SessionEvent = SessionEventBody & { sessionId: string; sequence: number; at: string };
 
-export interface AssistantMessage {
+export interface AssistantMessage extends MessageClassification {
   turnId: string;
   itemId: string;
   text: string;
   startSequence: number;
   startedAt: string;
+  citations?: WebCitation[];
+  attachments?: Attachment[];
+  interrupted?: true;
 }
 
 export interface SessionSnapshot {
   session: SessionSummary;
   sequence: number;
-  timeline: SessionEvent[];
+  timeline: ConversationItem[];
   historyBefore: number | null;
-  partialMessages: AssistantMessage[];
   pendingRequests: PendingRequest[];
+  activeTurn?: ActiveTurnView;
+  queued?: QueuedMessage[];
   outputTruncated?: true;
   settlementPending?: true;
 }

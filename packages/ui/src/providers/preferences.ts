@@ -24,13 +24,13 @@ function usePreference(key: string): unknown {
   try { return raw && JSON.parse(raw); } catch { return null; }
 }
 
-export function useSelectedProviders() {
+export function useSelectedProviders(defaults = DEFAULT_PROVIDERS) {
   const value = usePreference(SELECTED);
-  return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : DEFAULT_PROVIDERS;
+  return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : defaults;
 }
 
-export function toggleProvider(id: string) {
-  let selected = DEFAULT_PROVIDERS;
+export function toggleProvider(id: string, defaults = DEFAULT_PROVIDERS) {
+  let selected = defaults;
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(SELECTED) ?? "null");
     if (Array.isArray(stored)) selected = stored;

@@ -47,8 +47,8 @@ export function useSlashCommands({ provider, sessionId, cwd, canSignIn, enabled 
   const result = catalog?.scope === scope ? catalog : undefined;
   const app = APP_COMMANDS.filter(({ id }) => (id !== "login" || canSignIn) && (id !== "folder" || !sessionId));
   const native: SlashCommand[] = (result?.commands ?? [])
-    .filter((command) => !RESERVED_NAMES.has(command.name.toLowerCase()) && (sessionId || !command.requiresSession))
-    .map((command) => ({ ...command, source: "provider" }));
+    .filter((command) => sessionId || !command.requiresSession)
+    .map((command) => ({ ...command, name: RESERVED_NAMES.has(command.name.toLowerCase()) ? `provider:${command.name}` : command.name, source: "provider" }));
   return { commands: [...app, ...native], loading: enabled && !!scope && !result, unavailable: !!result?.unavailable };
 }
 
@@ -66,7 +66,7 @@ export function SlashAutocomplete({ id, options, active, provider, empty, onSele
   }, [active]);
 
   return (
-    <div className="popup-surface agent-slash-popup" onMouseDown={(event) => event.preventDefault()}>
+    <div className="popup-surface agent-slash-popup scroll-y scroll-isolated" onMouseDown={(event) => event.preventDefault()}>
       <ul id={id} role="listbox" aria-label="Slash commands">
         {options.map((command, index) => (
           <li key={`${command.source}:${command.id}`} id={`${id}-${index}`} role="option"

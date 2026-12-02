@@ -4,7 +4,6 @@
   max-height: calc(100% - 32px);
   margin: auto;
   padding: 0;
-  overflow: auto;
   border: var(--surface-border-width) solid var(--border);
   border-radius: var(--radius-surface);
   background: var(--surface);

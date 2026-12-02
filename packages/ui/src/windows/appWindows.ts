@@ -1,8 +1,12 @@
+import type { AgentClient } from "../agentClient/client";
 import type { WindowConfiguration } from "./configuration";
-import { agentWindow } from "./agent/AgentWindow";
+import { createAgentWindow } from "./agent/AgentWindow";
 import { createWindowRegistry } from "./registry";
 
-export const appWindows: WindowConfiguration = {
-  registry: createWindowRegistry(agentWindow),
-  newWindow: () => agentWindow.create({ mode: "setup" }),
-};
+export function createAppWindows(homeDirectory: string, client: AgentClient): WindowConfiguration {
+  const agentWindow = createAgentWindow(homeDirectory, client);
+  return {
+    registry: createWindowRegistry(agentWindow),
+    newWindow: () => agentWindow.create({ mode: "setup", cwd: homeDirectory }),
+  };
+}

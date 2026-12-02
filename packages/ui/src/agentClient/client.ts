@@ -1,5 +1,5 @@
 import type {
-  ProviderDetails, QuotaWindow, MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
+  Attachment, ProviderDetails, QuotaWindow, MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
 } from "@unimux/agent-protocol";
 import { rpcError } from "@unimux/agent-protocol/constants";
 import { fromSnapshot, withEvent, withHistory, type HistoryPage, type SessionState } from "./session";
@@ -17,6 +17,10 @@ interface Results {
   "session.subscribe": SessionSnapshot;
   "session.unsubscribe": null;
   "session.history": HistoryPage;
+  "attachment.read": {data:string};
+  "attachment.stage": Attachment;
+  "session.queue.start": null;
+  "session.queue.remove": null;
   "session.send": { turnId: string };
   "session.command": { turnId: string };
   "session.interrupt": { accepted: boolean };
@@ -129,8 +133,17 @@ export class AgentClient {
     });
   };
 
-  chooseDirectory(current?: string) {
+  chooseDirectory(current: string) {
     return this.transport?.chooseDirectory(current);
+  }
+
+  chooseAttachments(mimeTypes: string[]) {
+    return this.transport?.chooseAttachments(mimeTypes);
+  }
+
+  async openExternalLink(url: string) {
+    if (!this.transport) throw new AgentConnectionError("Open the desktop app to launch the browser.");
+    await this.transport.openExternalLink(url);
   }
 
   async openSignInPage(url: string) {

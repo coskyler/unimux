@@ -254,6 +254,11 @@ pub fn agent_disconnect(
 }
 
 #[tauri::command]
+pub fn agent_home_directory(window: WebviewWindow) -> Result<PathBuf, String> {
+    window.path().home_dir().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub async fn agent_choose_directory(
     window: WebviewWindow,
     current: Option<PathBuf>,
@@ -269,6 +274,51 @@ pub async fn agent_choose_directory(
 }
 
 #[tauri::command]
+pub async fn agent_choose_attachments(
+    window: WebviewWindow,
+    mime_types: Vec<String>,
+) -> Vec<PathBuf> {
+    let extensions: Vec<&str> = [
+        ("image/png", "png"),
+        ("image/jpeg", "jpg"),
+        ("image/jpeg", "jpeg"),
+        ("image/gif", "gif"),
+        ("image/webp", "webp"),
+        ("application/pdf", "pdf"),
+    ]
+    .into_iter()
+    .filter_map(|(mime, extension)| {
+        mime_types
+            .iter()
+            .any(|value| value == mime)
+            .then_some(extension)
+    })
+    .collect();
+    if extensions.is_empty() {
+        return Vec::new();
+    }
+    rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .add_filter("Attachments", &extensions)
+        .pick_files()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|file| file.path().to_owned())
+        .collect()
+}
+
+#[tauri::command]
+pub async fn agent_open_external_link(url: String) -> Result<(), &'static str> {
+    let url = external_web_url(&url).ok_or("Only HTTP and HTTPS links without credentials can be opened")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        open::that_detached(url.as_str()).map_err(|_| "Could not open link in your browser")
+    })
+    .await
+    .map_err(|_| "Could not open link in your browser")?
+}
+
+#[tauri::command]
 pub async fn agent_open_sign_in_page(url: String) -> Result<(), &'static str> {
     let url = sign_in_url(&url).ok_or("The provider returned an invalid sign-in page")?;
     let message = "Could not open the sign-in page in your browser";
@@ -277,6 +327,15 @@ pub async fn agent_open_sign_in_page(url: String) -> Result<(), &'static str> {
     })
     .await
     .map_err(|_| message)?
+}
+
+fn external_web_url(raw: &str) -> Option<Url> {
+    if raw.len() > 8192 || raw.chars().any(|c| c.is_ascii_control()) {
+        return None;
+    }
+    let url = Url::parse(raw).ok()?;
+    (matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
+        && url.username().is_empty() && url.password().is_none()).then_some(url)
 }
 
 fn sign_in_url(raw: &str) -> Option<Url> {
@@ -296,6 +355,17 @@ fn sign_in_url(raw: &str) -> Option<Url> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_credential_free_web_links_can_open() {
+        for url in ["https://example.com/path?q=1#fragment", "http://localhost:1420/"] {
+            assert!(external_web_url(url).is_some());
+        }
+        for url in ["file:///tmp/example", "javascript:alert(1)", "data:text/html,x",
+            "https://user:pass@example.com", "https://example.com/\nfoo", "/relative/path"] {
+            assert!(external_web_url(url).is_none());
+        }
+    }
 
     #[test]
     fn only_official_https_sign_in_pages_can_open() {

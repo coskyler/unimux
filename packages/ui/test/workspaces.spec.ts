@@ -70,6 +70,33 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator(panels)).toHaveCount(3);
 });
 
+test("workspace navigation scrolls independently of the fixed dashboard", async ({ page }) => {
+  await page.setViewportSize({ width: 650, height: 440 });
+  await page.evaluate(() => {
+    const key = "unimux.workspaces.v3";
+    const state = JSON.parse(localStorage.getItem(key)!);
+    state.shell.workspaces.push(...Array.from({ length: 35 }, (_, index) => ({
+      id: `scroll-workspace-${index}`, name: `Workspace ${index}`,
+    })));
+    localStorage.setItem(key, JSON.stringify(state));
+  });
+  await page.reload();
+  const list = page.getByRole("navigation", { name: "Workspaces" });
+  const sidebar = page.getByRole("complementary", { name: "Workspace sidebar" });
+  await expect(list.getByRole("button", { name: "Workspace 34", exact: true })).toBeAttached();
+  await expect(sidebar).toHaveCSS("overflow", "clip");
+  await expect(list).toHaveCSS("overflow-y", "auto");
+  await expect(list).toHaveCSS("overscroll-behavior", "none");
+  await list.hover();
+  await page.mouse.wheel(0, 400);
+  await expect.poll(() => list.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  await list.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await page.mouse.wheel(500, 800);
+  await expect.poll(() => page.evaluate(() => [window.scrollX, window.scrollY])).toEqual([0, 0]);
+  await expect(page.locator(".app-chrome")).toBeInViewport();
+  await expect(page.getByRole("button", { name: "New workspace", exact: true })).toBeInViewport();
+});
+
 test("the compact window fills the area below its title strip and the sidebar can disappear", async ({ page }) => {
   const titleStrip = page.locator(".app-chrome");
   await expect(titleStrip).toHaveCSS("height", "24px");

@@ -47,7 +47,7 @@ export class ProviderRegistry {
     const provider = this.get(id);
     const cached = this.detailsCache.get(id);
     if (cached && cached.expires > Date.now()) return cached.result;
-    const result = provider.details?.() ?? Promise.resolve({ models: [], modes: [] });
+    const result = (provider.details?.() ?? Promise.resolve({ models: [], modes: [] })).then(details => ({ ...details, ...(provider.capabilities && { capabilities: provider.capabilities }) }));
     const entry = { expires: Date.now() + 45_000, result };
     this.detailsCache.set(id, entry);
     void result.catch(() => { if (this.detailsCache.get(id) === entry) this.detailsCache.delete(id); });

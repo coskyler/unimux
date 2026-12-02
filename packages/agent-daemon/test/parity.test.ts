@@ -1,0 +1,459 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import type { Attachment, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
+import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { startDaemon } from "../src/daemon.js";
+import { codexProvider } from "../src/providers/codex/adapter.js";
+import { claudeProvider } from "../src/providers/claude/adapter.js";
+import { connect } from "./client.js";
+import { SessionManager } from "../src/sessions/manager.js";
+import { SessionStore } from "../src/sessions/store.js";
+import { AttachmentStore } from "../src/sessions/attachments.js";
+import { ProviderRegistry } from "../src/providers/registry.js";
+import type { Provider } from "../src/providers/types.js";
+import { mcpInteraction } from "../src/providers/elicitation.js";
+import { codexElicitation } from "../src/providers/codex/elicitation.js";
+
+const fixture = fileURLToPath(new URL("./fixtures/fake-codex.js", import.meta.url));
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDh8AAAAASUVORK5CYII=", "base64");
+
+test("Codex steering retains both user messages and drains durable queued attachments exactly once", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-parity-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const path = join(dataDir, "image.png");
+  await writeFile(path, png);
+  const attachment = await client.rpc<Attachment>("attachment.stage", { path });
+  assert.equal(attachment.mimeType, "image/png");
+  await writeFile(path, "The selected image has changed.");
+  const send = (clientMessageId: string, text: string, extra = {}) => client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId, text, ...extra });
+  const first = await send("first", "hold for steer");
+  await client.event(e => e.type === "message.delta" && e.turnId === first.turnId);
+  const queued = await send("queued", "inspect image", { delivery: "queue", attachments: [attachment] });
+  assert.deepEqual(await send("queued", "inspect image", { delivery: "queue", attachments: [attachment] }), queued);
+  const snapshot = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.equal(snapshot.queued?.[0]?.turnId, queued.turnId);
+  assert.equal(snapshot.session.turnId, first.turnId);
+  const guidance = await send("steer", "please continue", { delivery: "steer", expectedTurnId: first.turnId });
+  assert.equal(guidance.turnId, first.turnId);
+  assert.deepEqual(await send("steer", "please continue", { delivery: "steer", expectedTurnId: first.turnId }), guidance);
+  await client.event(e => e.type === "session.status" && e.turnId === queued.turnId && e.outcome === "completed");
+  const final = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.equal(final.queued?.length, 0);
+  assert.deepEqual(final.timeline.filter(e => e.type === "message.user").map(e => e.text), ["hold for steer", "please continue", "inspect image"]);
+  assert.ok(final.timeline.some(e => e.type === "message.assistant" && e.text === "Steered: please continue"));
+  assert.ok(final.timeline.some(e => e.type === "message.user" && e.clientMessageId === "steer" && e.steering?.status === "applied"));
+  assert.ok(final.timeline.some(e => e.type === "message.assistant" && e.text === "image received"));
+});
+
+test("Queued messages survive shutdown and do not start until explicitly resumed", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-queue-restart-"));
+  const start = () => startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
+  let daemon = await start();
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  let client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const first = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "hold for steer", clientMessageId: "first" });
+  await client.event(e => e.type === "message.delta" && e.turnId === first.turnId);
+  const queue = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "follow-up", clientMessageId: "queued", delivery: "queue" });
+  await client.rpc("session.send", { sessionId, text: "remove me", clientMessageId: "remove", delivery: "queue" });
+  await client.rpc("session.queue.remove", { sessionId, clientMessageId: "remove" });
+  await daemon.close();
+  daemon = await start();
+  client = await connect(daemon.discovery);
+  const snapshot = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.equal(snapshot.session.status, "idle");
+  assert.deepEqual(snapshot.queued?.map(item => item.clientMessageId), ["queued"]);
+  await client.rpc("session.queue.start", { sessionId });
+  await client.event(e => e.type === "session.status" && e.turnId === queue.turnId && e.outcome === "completed");
+  assert.equal((await client.rpc<SessionSnapshot>("session.subscribe", { sessionId })).queued?.length, 0);
+});
+
+test("Codex MCP forms and confirmed child approval requests remain pending across disconnects", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-mcp-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])], { idleTimeoutMs: 20 });
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  let client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const formTurn = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "mcp form", clientMessageId: "form" });
+  const form = await client.event(e => e.type === "request.opened" && e.request.kind === "form");
+  assert.ok(form.type === "request.opened");
+  await assert.rejects(client.rpc("session.respond", { sessionId, requestId: form.request.id, response: { form: { name: "Red", confirmed: true } } }), /valid form/);
+  client.close();
+  client = await connect(daemon.discovery);
+  assert.equal((await client.rpc<SessionSnapshot>("session.subscribe", { sessionId })).pendingRequests[0]?.id, form.request.id);
+  await assert.rejects(client.rpc("session.respond", { sessionId, requestId: form.request.id, response: { form: { name: "Blue", confirmed: false }, scope: "always" } }), /valid form/);
+  await client.rpc("session.respond", { sessionId, requestId: form.request.id, response: { form: { name: "Blue", confirmed: false }, scope: "session" } });
+  await client.event(e => e.type === "session.status" && e.turnId === formTurn.turnId && e.outcome === "completed");
+  assert.ok(client.events.some(e => e.type === "message.assistant" && JSON.parse(e.text).content.confirmed === false && JSON.parse(e.text)._meta.persist === "session"));
+  await client.rpc("session.send", { sessionId, text: "child approval", clientMessageId: "child" });
+  const child = await client.event(e => e.type === "request.opened" && e.request.kind === "approval");
+  assert.ok(child.type === "request.opened");
+  assert.equal(child.request.turnId, null);
+  client.close();
+  await new Promise(resolve => setTimeout(resolve, 60));
+  client = await connect(daemon.discovery);
+  const waiting = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.equal(waiting.session.status, "waiting");
+  assert.equal(waiting.pendingRequests[0]?.id, child.request.id);
+  await client.rpc("session.respond", { sessionId, requestId: child.request.id, response: { choice: "decline" } });
+  assert.equal((await client.rpc<SessionSnapshot>("session.subscribe", { sessionId })).pendingRequests.length, 0);
+});
+
+for (const cancelled of [false, true]) test(`Claude uses native multimodal blocks and ${cancelled ? "reports cancelled steering" : "priority-next steering without settling the wrong prompt"}`, async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-steer-"));
+  const observed: SDKUserMessage[] = [];
+  const started = (prompt: SDKUserMessage) => ({ type: "command_lifecycle", command_uuid: prompt.uuid, state: "started" }) as unknown as SDKMessage;
+  const result = (prompt: SDKUserMessage, text: string) => ({ type: "result", subtype: "success", is_error: false, session_id: "native", uuid: text, result: text, user_message_uuid: prompt.uuid }) as unknown as SDKMessage;
+  const daemon = await startDaemon({ dataDir, port: 0 }, [claudeProvider({ executable: process.execPath, loadQuery: async () => ({ prompt }) => ({
+    async *[Symbol.asyncIterator]() {
+      const input = prompt[Symbol.asyncIterator]();
+      const first = (await input.next()).value as SDKUserMessage;
+      observed.push(first);
+      yield started(first);
+      yield { type: "system", subtype: "init", session_id: "native" } as SDKMessage;
+      yield { type: "stream_event", parent_tool_use_id: null, event: { type: "message_start", message: { id: "first" } } } as SDKMessage;
+      yield { type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "working" } } } as SDKMessage;
+      const steer = (await input.next()).value as SDKUserMessage;
+      observed.push(steer);
+      yield result(first, "first completed");
+      if (cancelled) {
+        yield { type: "command_lifecycle", command_uuid: steer.uuid, state: "cancelled" } as unknown as SDKMessage;
+      } else {
+        yield started(steer);
+        yield result(steer, "steering applied");
+      }
+    },
+    async interrupt() {},
+    close() {},
+  }) })]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const path = join(dataDir, "image.png");
+  await writeFile(path, png);
+  const attachment = await client.rpc<Attachment>("attachment.stage", { path });
+  const first = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "inspect", clientMessageId: "first", attachments: [attachment] });
+  await client.event(e => e.type === "message.delta" && e.turnId === first.turnId);
+  await client.rpc("session.send", { sessionId, text: "more guidance", clientMessageId: "steer", delivery: "steer", expectedTurnId: first.turnId });
+  await client.event(e => e.type === "session.status" && e.turnId === first.turnId && e.outcome === "completed");
+  assert.deepEqual(observed[0]?.message.content, [{ type: "text", text: "inspect" }, { type: "image", source: { type: "base64", media_type: "image/png", data: png.toString("base64") } }]);
+  assert.equal(observed[1]?.priority, "next");
+  assert.equal(client.events.some(e => e.type === "message.assistant" && e.text === "steering applied"), !cancelled);
+  const snapshot = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  const guidance = snapshot.timeline.find(e => e.type === "message.user" && e.clientMessageId === "steer");
+  assert.equal(guidance?.type === "message.user" && guidance.steering?.status, cancelled ? "rejected" : "applied");
+});
+
+test("steers bind to the submitted foreground generation and multiple accepted messages settle independently", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-steer-target-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const send = (clientMessageId: string, text: string, extra = {}) => client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId, text, ...extra });
+  const previous = await send("previous", "first turn");
+  await client.event(e => e.type === "session.status" && e.turnId === previous.turnId && e.outcome === "completed");
+  const current = await send("current", "hold for multiple steers");
+  await client.event(e => e.type === "message.delta" && e.turnId === current.turnId);
+  await assert.rejects(send("stale", "old instruction", { delivery: "steer", expectedTurnId: previous.turnId }), /intended turn/);
+  await assert.rejects(send("missing-target", "no target", { delivery: "steer" }), /Steering requires/);
+  const target = { delivery: "steer", expectedTurnId: current.turnId };
+  await send("rejected", "reject native", target);
+  await client.event(e => e.type === "message.delivery" && e.clientMessageId === "rejected" && e.steering.status === "rejected");
+  await send("uncertain", "uncertain native", target);
+  await client.event(e => e.type === "message.delivery" && e.clientMessageId === "uncertain" && e.steering.status === "uncertain");
+  await send("one", "accepted first", target);
+  await client.event(e => e.type === "message.delivery" && e.clientMessageId === "one" && e.steering.status === "accepted");
+  const before = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.ok(before.timeline.some(e => e.type === "message.user" && e.clientMessageId === "one" && e.steering?.status === "accepted"));
+  await send("two", "accepted second", target);
+  await client.event(e => e.type === "session.status" && e.turnId === current.turnId && e.outcome === "completed");
+  const after = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.deepEqual(after.timeline.flatMap(e => e.type === "message.user" && e.steering ? [[e.clientMessageId, e.steering.status]] : []), [["rejected", "rejected"], ["uncertain", "uncertain"], ["one", "applied"], ["two", "applied"]]);
+  assert.ok(after.timeline.some(e => e.type === "message.assistant" && e.text === "Steered: accepted first, accepted second"));
+});
+
+test("attachment preflight does not retain a stale managed session across idle eviction", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-admission-"));
+  const store = new SessionStore(join(dataDir, "sessions.sqlite"));
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  class DeferredAttachments extends AttachmentStore {
+    override async resolve(attachments: readonly Attachment[]) {
+      entered.resolve();
+      await release.promise;
+      return super.resolve(attachments);
+    }
+  }
+  const attachments = new DeferredAttachments(join(dataDir, "attachments"));
+  const active = Promise.withResolvers<void>();
+  let opens = 0;
+  const provider: Provider = {
+    id: "fixture", name: "Fixture", capabilities: { attachmentMimeTypes: ["image/png"] },
+    async probe() { return { available: true }; },
+    async open() {
+      ++opens;
+      return {
+        closed: false,
+        async run(_text, context) {
+          active.resolve();
+          await new Promise<void>(resolve => context.signal.addEventListener("abort", () => resolve(), { once: true }));
+          return { outcome: "interrupted" };
+        },
+        async interrupt() {}, async close() {},
+      };
+    },
+  };
+  const manager = new SessionManager(new ProviderRegistry([provider]), store, { idleTimeoutMs: 5 }, attachments);
+  t.after(async () => { release.resolve(); await manager.shutdown(); store.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const { id } = await manager.create({ provider: provider.id, cwd: dataDir });
+  const path = join(dataDir, "image.png");
+  await writeFile(path, png);
+  const file = await attachments.stage(path);
+  const preflight = manager.send(id, "image", "first attachment", undefined, [file]);
+  const rejected = assert.rejects(preflight, /must be idle/);
+  await entered.promise;
+  // Let the idle sweep evict metadata-only sessions while filesystem work is held.
+  await delay(30);
+  const other = await manager.send(id, "other", "new foreground");
+  await active.promise;
+  release.resolve();
+  await rejected;
+  assert.equal(manager.snapshot(id).session.turnId, other.turnId);
+  assert.equal(opens, 1);
+});
+
+test("Codex buffers native interaction requests that arrive before thread attachment completes", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-early-mcp-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture, "--early-request"])]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  await client.rpc("session.send", { sessionId, text: "hold for steer", clientMessageId: "first" });
+  const request = await client.event(e => e.type === "request.opened" && e.request.kind === "form");
+  assert.ok(request.type === "request.opened" && request.request.turnId === null);
+  const snapshot = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.equal(snapshot.session.status, "running");
+  assert.equal(snapshot.pendingRequests[0]?.id, request.request.id);
+  await client.rpc("session.respond", { sessionId, requestId: request.request.id, response: { form: {} } });
+  await client.event(e => e.type === "request.closed" && e.requestId === request.request.id);
+});
+
+test("Claude subagent approval survives the foreground result and does not gate unrelated steering", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-subagent-"));
+  const allowFinish = Promise.withResolvers<void>();
+  const response = Promise.withResolvers<unknown>();
+  const daemon = await startDaemon({ dataDir, port: 0 }, [claudeProvider({ executable: process.execPath, loadQuery: async () => ({ prompt, options }) => ({
+    async *[Symbol.asyncIterator]() {
+      const input = prompt[Symbol.asyncIterator]();
+      const first = (await input.next()).value as SDKUserMessage;
+      yield { type: "command_lifecycle", command_uuid: first.uuid, state: "started" } as unknown as SDKMessage;
+      void options.canUseTool?.("Bash", { command: "echo child" }, {
+        agentID: "background-worker", requestId: "child-permission", toolUseID: "child-tool", signal: new AbortController().signal,
+      }).then(response.resolve);
+      await allowFinish.promise;
+      yield { type: "result", subtype: "success", is_error: false, session_id: "native", uuid: "result", result: "root done", user_message_uuid: first.uuid } as unknown as SDKMessage;
+      await response.promise;
+    },
+    async interrupt() { allowFinish.resolve(); }, close() { allowFinish.resolve(); },
+  }) })]);
+  t.after(async () => { allowFinish.resolve(); await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  let client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const first = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "root prompt", clientMessageId: "root" });
+  const request = await client.event(e => e.type === "request.opened");
+  assert.equal(request.request.turnId, null);
+  assert.equal((await client.rpc<SessionSnapshot>("session.subscribe", { sessionId })).session.status, "running");
+  allowFinish.resolve();
+  await client.event(e => e.type === "session.status" && e.turnId === first.turnId && e.outcome === "completed");
+  client.close();
+  client = await connect(daemon.discovery);
+  const snapshot = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.equal(snapshot.session.status, "waiting");
+  assert.equal(snapshot.pendingRequests[0]?.id, request.request.id);
+  await client.rpc("session.respond", { sessionId, requestId: request.request.id, response: { choice: "deny" } });
+  assert.equal((await response.promise as { behavior: string }).behavior, "deny");
+});
+
+test("MCP translation preserves supported constraints and rejects unsupported ones rather than silently weakening them", () => {
+  const form = (field: unknown) => mcpInteraction({ serverName: "fixture", mode: "form", message: "Choose", requestedSchema: { type: "object", properties: { value: field }, required: ["value"] } });
+  assert.equal(form({ type: "string", pattern: "^fixed$" }), undefined);
+  assert.equal(form({ type: "number", enum: [1, 2] }), undefined);
+  assert.equal(form({ type: "array", items: { type: "string", minLength: 3 } }), undefined);
+  const valid = form({ type: "string", const: "fixed", default: "invalid" });
+  assert.ok(valid?.kind === "form");
+  assert.deepEqual(valid.fields[0]?.options, ["fixed"]);
+  assert.equal(valid.fields[0]?.default, undefined);
+});
+
+test("daemon recovery marks admitted but unconfirmed steering uncertain without replay", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-steer-recovery-"));
+  const db = join(dataDir, "sessions.sqlite");
+  const original = new SessionStore(db);
+  const at = new Date().toISOString();
+  const session: SessionSummary = { id: "recover", provider: "fixture", cwd: dataDir, status: "running", turnId: "turn", createdAt: at, updatedAt: at };
+  original.create(session);
+  original.record(session, [
+    { type: "message.user", sessionId: session.id, turnId: "turn", clientMessageId: "pending", text: "pending", at, sequence: 1, steering: { status: "pending" } },
+    { type: "message.user", sessionId: session.id, turnId: "turn", clientMessageId: "accepted", text: "accepted", at, sequence: 2, steering: { status: "accepted" } },
+    { type: "message.user", sessionId: session.id, turnId: "turn", clientMessageId: "applied", text: "applied", at, sequence: 3, steering: { status: "applied" } },
+  ], 3);
+  original.close();
+  const recovered = new SessionStore(db);
+  const manager = new SessionManager(new ProviderRegistry([]), recovered);
+  t.after(async () => { await manager.shutdown(); recovered.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const snapshot = manager.snapshot(session.id);
+  assert.equal(snapshot.session.status, "idle");
+  assert.deepEqual(snapshot.timeline.flatMap(e => e.type === "message.user" ? [[e.clientMessageId, e.steering?.status]] : []), [["pending", "uncertain"], ["accepted", "uncertain"], ["applied", "applied"]]);
+});
+
+test("steering handoff is FIFO and undispatched input cannot leak across a finished turn", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-steer-fifo-"));
+  const store = new SessionStore(join(dataDir, "sessions.sqlite"));
+  const started = Promise.withResolvers<void>();
+  const firstEntered = Promise.withResolvers<void>();
+  const secondEntered = Promise.withResolvers<void>();
+  const firstAck = Promise.withResolvers<void>();
+  const secondAck = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const dispatched: string[] = [];
+  const provider: Provider = {
+    id: "fixture", name: "Fixture", capabilities: { steer: true },
+    async probe() { return { available: true }; },
+    async open() { return {
+      closed: false,
+      async run(text) {
+        if (text === "first") { started.resolve(); await finish.promise; }
+        return { outcome: "completed" };
+      },
+      async steer(text, input) {
+        dispatched.push(text);
+        if (text === "one") { firstEntered.resolve(); await firstAck.promise; input.report({ status: "applied" }); }
+        if (text === "two") { secondEntered.resolve(); await secondAck.promise; input.report({ status: "accepted" }); }
+      },
+      async interrupt() { finish.resolve(); }, async close() { finish.resolve(); },
+    }; },
+  };
+  const manager = new SessionManager(new ProviderRegistry([provider]), store);
+  t.after(async () => { finish.resolve(); firstAck.resolve(); secondAck.resolve(); await manager.shutdown(); store.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const { id } = await manager.create({ provider: provider.id, cwd: dataDir });
+  const first = await manager.send(id, "root", "first");
+  await started.promise;
+  const steer = (message: string) => manager.send(id, message, message, undefined, undefined, "steer", first.turnId);
+  await steer("one");
+  await firstEntered.promise;
+  await steer("two");
+  await delay(10);
+  assert.deepEqual(dispatched, ["one"]);
+  firstAck.resolve();
+  await secondEntered.promise;
+  await steer("three");
+  const settled = Promise.withResolvers<void>();
+  const unlisten = manager.listen(e => { if (e.type === "session.status" && e.turnId === first.turnId && e.outcome) settled.resolve(); });
+  finish.resolve();
+  await settled.promise;
+  unlisten();
+  await manager.send(id, "new", "new turn");
+  secondAck.resolve();
+  await delay(10);
+  assert.deepEqual(dispatched, ["one", "two"]);
+  const statuses = manager.snapshot(id).timeline.flatMap(e => e.type === "message.user" && e.steering ? [[e.clientMessageId, e.steering.status]] : []);
+  assert.deepEqual(statuses, [["one", "applied"], ["two", "uncertain"], ["three", "rejected"]]);
+});
+
+test("Codex MCP consent fields and persistence metadata express one explicit authorization decision", () => {
+  const request = codexElicitation({ serverName: "fixture", message: "Allow access?", mode: "form",
+    _meta: { persist: ["session", "always"] }, requestedSchema: { type: "object", required: ["approval"], properties: {
+      approval: { type: "string", oneOf: [{ const: "once", title: "Once" }, { const: "session", title: "This session" }, { const: "always", title: "Always" }], default: "always" },
+    } } });
+  assert.ok(request?.interaction.kind === "form");
+  assert.equal(request.interaction.approvalScopes, undefined);
+  assert.equal(request.interaction.fields[0]?.default, undefined);
+  assert.deepEqual(request.respond({ form: { approval: "once" } }), { action: "accept", content: { approval: "once" }, _meta: null });
+  assert.deepEqual(request.respond({ form: { approval: "session" } }), { action: "accept", content: { approval: "session" }, _meta: { persist: "session" } });
+  const nullable = codexElicitation({ serverName: "fixture", message: "Allow?", mode: "form", requestedSchema: { type: "object", properties: {
+    approval: { type: "string", title: null, default: null, enum: ["once", "always"], enumNames: null },
+  } } });
+  assert.deepEqual(nullable?.respond({ form: { approval: "always" } }), { action: "accept", content: { approval: "always" }, _meta: { persist: "always" } });
+  const general = codexElicitation({ serverName: "fixture", message: "Choose a schedule", mode: "form", requestedSchema: { type: "object", properties: {
+    schedule: { type: "string", enum: ["once", "always"] },
+    always: { type: "boolean", title: "Always repeat" },
+  } } });
+  assert.deepEqual(general?.respond({ form: { schedule: "always", always: true } }), { action: "accept", content: { schedule: "always", always: true }, _meta: null });
+  const boolean = codexElicitation({ serverName: "fixture", message: "Allow access?", mode: "form", requestedSchema: { type: "object", properties: {
+    always: { type: "boolean", title: "Always allow access", default: true },
+  } } });
+  assert.ok(boolean?.interaction.kind === "form");
+  assert.equal(boolean.interaction.fields[0]?.default, undefined);
+  assert.deepEqual(boolean.respond({ form: { always: true } }), { action: "accept", content: { always: true }, _meta: { persist: "always" } });
+});
+
+
+test("native asynchronous questions reclassify provisional text, survive restart, and admit one explicit answer", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(),"unimux-async-question-"));
+  const start = ()=>startDaemon({dataDir,port:0},[codexProvider(process.execPath,[fixture])]);
+  let daemon = await start();
+  t.after(async()=>{await daemon.close();await rm(dataDir,{recursive:true,force:true});});
+  let client = await connect(daemon.discovery);
+  const {id:sessionId} = await client.rpc<SessionSummary>("session.create",{provider:"codex",cwd:dataDir});
+  await client.rpc("session.subscribe",{sessionId});
+  await client.rpc("session.send",{sessionId,clientMessageId:"ask",text:"async question fixture"});
+  const opened = await client.event(e=>e.type === "request.opened");
+  assert.equal(opened.type,"request.opened");
+  assert.equal(opened.request.responseMode,"message");
+  await client.event(e=>e.type === "session.status" && e.outcome === "completed");
+  assert.ok(client.events.some(e=>e.type === "message.delta" && e.itemId === "comment" && e.phase === "commentary"));
+  const before = await client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
+  assert.equal(before.session.status,"idle");
+  assert.equal(before.pendingRequests.length,1);
+  assert.ok(!before.timeline.some(e=>e.type === "message.assistant" && e.text === "Which color?"));
+  await daemon.close();
+  daemon = await start();
+  client = await connect(daemon.discovery);
+  const restored = await client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
+  assert.deepEqual(restored.pendingRequests,before.pendingRequests);
+  await client.rpc("session.respond",{sessionId,requestId:opened.request.id,response:{answers:{"0":["0"]}}});
+  await client.event(e=>e.type === "session.status" && e.outcome === "completed");
+  const after = await client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
+  assert.equal(after.pendingRequests.length,0);
+  assert.equal(after.timeline.filter(e=>e.type === "message.user" && e.text.includes("Which color?\nBlue")).length,1);
+  assert.ok(after.timeline.some(e=>e.type === "request.opened" && e.resolution?.status === "answered"));
+});
+
+test("native image and file change output are durable and image reads require a conversation reference",async t=>{
+  const dataDir = await mkdtemp(join(tmpdir(),"unimux-output-"));
+  const start=()=>startDaemon({dataDir,port:0},[codexProvider(process.execPath,[fixture])]);
+  let daemon=await start();
+  t.after(async()=>{await daemon.close();await rm(dataDir,{recursive:true,force:true});});
+  let client=await connect(daemon.discovery);
+  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{provider:"codex",cwd:dataDir});
+  await client.rpc("session.subscribe",{sessionId});
+  await client.rpc("session.send",{sessionId,clientMessageId:"output",text:"image output fixture"});
+  await client.event(e=>e.type === "session.status" && e.outcome === "completed");
+  await daemon.close();
+  daemon=await start();
+  client=await connect(daemon.discovery);
+  const snapshot=await client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
+  const image=snapshot.timeline.find(e=>e.type === "tool.updated" && e.category === "image");
+  assert.ok(image?.type === "tool.updated" && image.attachments?.length);
+  const file=image.attachments[0]!;
+  assert.deepEqual(Buffer.from((await client.rpc<{data:string}>("attachment.read",{sessionId,attachmentId:file.id,offset:0})).data,"base64"),png);
+  const {id:other}=await client.rpc<SessionSummary>("session.create",{provider:"codex",cwd:dataDir});
+  await assert.rejects(client.rpc("attachment.read",{sessionId:other,attachmentId:file.id,offset:0}),/not in this conversation/);
+  assert.ok(snapshot.timeline.some(e=>e.type === "tool.updated" && e.fileChanges?.[0]?.diff === "-old\n+new"));
+});

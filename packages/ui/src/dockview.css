@@ -18,10 +18,16 @@
   --dv-active-sash-color: var(--dv-sash-color);
   --dv-group-view-background-color: var(--canvas);
   --dv-icon-hover-background-color: var(--surface-hover);
-  --dv-tabs-container-scrollbar-color: var(--border-strong);
+  --dv-tabs-container-scrollbar-color: var(--scrollbar-thumb);
+  --dv-scrollbar-background-color: var(--scrollbar-thumb);
   --dv-context-menu-background-color: var(--surface);
   --dv-drag-over-background-color: var(--drop-fill);
   --dv-drag-over-border: 2px solid var(--accent);
+}
+
+/* Dockview owns tab scrolling, overflow detection and drag behavior. */
+.unimux-dock-theme :is(.dv-tabs-container, .dv-tabs-overflow-container, .dv-context-menu) {
+  overscroll-behavior: none;
 }
 
 /* Dockview's separator sits inside the following pane, so the grid gap carries the divider color. */

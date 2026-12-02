@@ -54,6 +54,28 @@ function savedDraft(page: Page, id: string) {
   return page.evaluate(({ key, id }) => JSON.parse(localStorage.getItem(key) ?? "null")?.boards.unimux.windows[id], { key: storageKey, id });
 }
 
+test("the Window API requests attention for an arbitrary registered window", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/test/fixtures/windows.html");
+  await openDraft(page);
+  const first = page.locator(".window-host").filter({ has: page.getByRole("textbox", { name: "Draft 1 text" }) });
+  await expect(first).toBeVisible();
+  const ring = first.locator('[data-attention="unread"]');
+  const flash = first.locator('[data-attention="flash"]');
+  const attention = page.getByRole("button", { name: "Request attention for first draft" });
+  await attention.click();
+  await expect(ring).toHaveCount(0);
+  await page.getByRole("button", { name: "Open draft in split", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Draft 2 text" })).toBeVisible();
+  await attention.click();
+  await expect(ring).toBeVisible();
+  await expect(page.locator('[data-attention="unread"]')).toHaveCount(1);
+  await page.getByRole("textbox", { name: "Draft 1 text" }).click();
+  await expect(ring).toHaveCount(0);
+  await expect(flash).toBeVisible();
+  await expect(flash).toHaveCount(0);
+});
+
 test("a registered window owns state across moves, workspace switches, reload, and close", async ({ page }) => {
   await page.goto("/test/fixtures/windows.html");
   await page.getByRole("button", { name: "New tab in Layout pane", exact: true }).click();

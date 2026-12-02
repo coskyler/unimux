@@ -3,6 +3,7 @@ import "dockview-react/dist/styles/dockview.css";
 import { App } from "../../src/App";
 import { getDesktopHost } from "../../src/workspaceHost";
 import "../../src/design/tokens.css";
+import "../../src/design/scroll.css";
 import "../../src/design/controls.css";
 import "../../src/styles.css";
 import "../../src/design/popup.css";

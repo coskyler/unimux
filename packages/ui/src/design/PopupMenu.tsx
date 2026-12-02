@@ -57,7 +57,7 @@ export function PopupSurface({ anchor, children, onClose, className, label }: {
   }, [anchor, label, onClose]);
 
   return createPortal(
-    <div className={`popup-surface popup-menu${className ? ` ${className}` : ""}`} ref={popup}
+    <div className={`popup-surface popup-menu scroll-y scroll-isolated${className ? ` ${className}` : ""}`} ref={popup}
       role={label ? "dialog" : "menu"} aria-label={label} tabIndex={label ? -1 : undefined}
       onBlur={(event) => {
         const next = event.relatedTarget;

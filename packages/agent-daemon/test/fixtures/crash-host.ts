@@ -15,7 +15,7 @@ const provider: Provider = {
           turn.update({ type: "tool.updated", itemId: "done", name: "Completed work", status: "completed" });
           turn.update({ type: "tool.updated", itemId: "pending", name: "Interrupted work", status: "running" });
           turn.update({ type: "message.delta", itemId: "partial", delta: "Unfinished" });
-          await turn.request({ kind: "approval", title: "Wait here", choices: [{ id: "ok", label: "OK" }] });
+          await turn.request({ kind: "approval", title: "Wait here", choices: [{ id: "ok", label: "OK", effect: "allow", scope: "once" }] });
         } else {
           turn.update({ type: "message.delta", itemId: "reply", delta: config.nativeSessionId ?? "new" });
         }

@@ -1,6 +1,6 @@
-import type { ChatSettings, SessionSummary, SettingChoice } from "@unimux/agent-protocol";
+import { attachmentSchema, type Attachment, type Delivery, type ChatSettings, type SessionSummary, type SettingChoice } from "@unimux/agent-protocol";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { MAX_PROMPT_CHARS } from "@unimux/agent-protocol/constants";
+import { MAX_PROMPT_CHARS, MAX_ATTACHMENT_COUNT, MAX_ATTACHMENT_TOTAL_BYTES } from "@unimux/agent-protocol/constants";
 import { AgentRpcError, errorText } from "../../agentClient/client";
 import { useAgentClient, useAgentConnection } from "../../agentClient/context";
 import { isObject, type JsonValue, type WindowProps } from "../registry";
@@ -8,27 +8,39 @@ import { useAccounts } from "../../providers/Providers";
 import { builtInProviders } from "../../providers/icons";
 import { rememberModel, useLastModel } from "../../providers/preferences";
 
-export type AgentSetup = ChatSettings & { mode: "setup"; provider?: string; cwd?: string };
-export type AgentState = (AgentSetup | { mode: "session"; sessionId: string }) & { draft?: string; pending?: Prompt };
+export type AgentSetup = ChatSettings & { mode: "setup"; provider?: string; cwd: string };
+export type AgentState = (AgentSetup | { mode: "session"; sessionId: string }) & { draft?: string; attachments?: Attachment[]; pending?: Prompt };
 type SendMode = { command: { id: string; args: string } } | { literal: true };
-type Prompt = { clientMessageId: string; text: string; mode?: SendMode };
+type Prompt = { clientMessageId: string; text: string; mode?: SendMode; attachments?: Attachment[]; delivery?: Delivery; expectedTurnId?: string };
+
+export function readAttachments(value: JsonValue | undefined): Attachment[] | undefined {
+  if (value === undefined) return [];
+  const parsed = attachmentSchema.array().max(MAX_ATTACHMENT_COUNT).safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
 
 export function readPending(value: JsonValue | undefined): Prompt | undefined {
   if (!isObject(value) || typeof value.clientMessageId !== "string" || !value.clientMessageId ||
-      value.clientMessageId.length > 128 || typeof value.text !== "string" || !value.text || value.text.length > MAX_PROMPT_CHARS) return;
+      value.clientMessageId.length > 128 || typeof value.text !== "string" || value.text.length > MAX_PROMPT_CHARS) return;
   const { clientMessageId, text, mode } = value;
-  if (mode === undefined) return { clientMessageId, text };
+  const attachments = readAttachments(value.attachments);
+  if (!attachments || (!text && !attachments.length)) return;
+  const delivery: Delivery | undefined = value.delivery === "queue" || value.delivery === "steer" ? value.delivery : undefined;
+  const expectedTurnId = typeof value.expectedTurnId === "string" && value.expectedTurnId.length > 0 && value.expectedTurnId.length <= 128 ? value.expectedTurnId : undefined;
+  if ((delivery === "steer") !== !!expectedTurnId) return;
+  const base = { clientMessageId, text, ...(attachments.length ? { attachments } : {}), ...(delivery && { delivery }), ...(expectedTurnId && { expectedTurnId }) };
+  if (mode === undefined) return base;
   if (!isObject(mode)) return;
-  if (mode.literal === true) return { clientMessageId, text, mode: { literal: true } };
+  if (mode.literal === true) return { ...base, mode: { literal: true } };
   const command = mode.command;
   if (isObject(command) && typeof command.id === "string" && command.id.length > 0 && command.id.length <= 128 &&
       typeof command.args === "string" && command.args.length <= MAX_PROMPT_CHARS) {
-    return { clientMessageId, text, mode: { command: { id: command.id, args: command.args } } };
+    return { ...base, mode: { command: { id: command.id, args: command.args } } };
   }
 }
 
-function newPrompt(text: string, mode?: SendMode): Prompt {
-  return { clientMessageId: crypto.getRandomValues(new Uint32Array(4)).join("-"), text, ...(mode && { mode }) };
+function newPrompt(text: string, mode?: SendMode, attachments?: Attachment[], delivery?: Delivery, expectedTurnId?: string): Prompt {
+  return { clientMessageId: crypto.getRandomValues(new Uint32Array(4)).join("-"), text, ...(mode && { mode }), ...(attachments?.length ? { attachments } : {}), ...(delivery && { delivery }), ...(expectedTurnId && { expectedTurnId }) };
 }
 
 export function selectedChoice(choices: SettingChoice[] | undefined, preferred?: string) {
@@ -43,7 +55,7 @@ export function directoryName(path: string) {
   return path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || path;
 }
 
-export function useAgentChat({ savedState, setSavedState, runTask }: Pick<WindowProps<AgentState>, "savedState" | "setSavedState" | "runTask">) {
+export function useAgentChat({ savedState, setSavedState, runTask }: Pick<WindowProps<AgentState>, "savedState" | "setSavedState" | "runTask">, homeDirectory: string) {
   const client = useAgentClient();
   const connection = useAgentConnection();
   const id = savedState.mode === "session" ? savedState.sessionId : undefined;
@@ -52,6 +64,8 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     useCallback(() => id ? client.getSession(id) : undefined, [client, id]),
   );
   const draft = savedState.draft ?? "";
+  const attachments = savedState.attachments ?? [];
+  const [attaching, setAttaching] = useState(false);
   function setDraft(text: string) {
     setSavedState(current => ({ ...current, draft: text }));
   }
@@ -94,21 +108,28 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const cwd = data?.session.cwd ?? setup?.cwd;
   const authState = selectedProvider?.auth?.status;
   const signedOut = authState === "signed_out" || authState === "signing_in" || authState === "failed";
-  const canSend = !signedOut && ready && !operation && !unconfirmed && Boolean(draft.trim()) &&
-    (setup ? available && !!model : session?.phase === "ready" && data?.session.status === "idle");
+  const capabilities = selectedProvider?.details?.capabilities;
+  const mimeTypes = capabilities?.attachmentMimeTypes ?? [];
+  const canSteer = !!capabilities?.steer && !!data?.session.turnId && data.session.status === "running" && !data.settlementPending && data.activeTurn?.phase !== "stopping";
+  const canSend = !signedOut && ready && !operation && !attaching && !unconfirmed && Boolean(draft.trim() || attachments.length) &&
+    attachments.every(file => mimeTypes.includes(file.mimeType)) && attachments.reduce((bytes, file) => bytes + file.size, 0) <= MAX_ATTACHMENT_TOTAL_BYTES &&
+    (setup ? available && !!model : session?.phase === "ready" && data?.session.status !== "closed");
   const turnId = data?.session.turnId;
   const busy = data?.session.status === "running" || data?.session.status === "waiting";
-  const stopping = !!turnId && stoppingTurn === turnId;
-  const rows = data?.rows;
-  const lastPrompt = useMemo(() => rows?.findLast(row => row.kind === "user"), [rows]);
-  const authFailure = useMemo(() => lastPrompt && rows?.findLast(row => row.turnId === lastPrompt.turnId &&
-    row.kind === "failure" && row.errorCode === "authentication_required")?.turnId, [lastPrompt, rows]);
+  const stopping = !!turnId && (stoppingTurn === turnId || data?.activeTurn?.phase === "stopping");
+  const items = data?.items;
+  const lastPrompt = useMemo(() => items?.findLast(item => item.type === "message.user"), [items]);
+  const authFailure = useMemo(() => {
+    const failure = lastPrompt && items?.findLast(item => item.type === "session.status" && item.turnId === lastPrompt.turnId &&
+      item.outcome === "failed" && item.errorCode === "authentication_required");
+    return failure?.type === "session.status" ? failure.turnId ?? undefined : undefined;
+  }, [lastPrompt, items]);
   const { refreshAuth } = accounts;
   useEffect(() => {
     if (authFailure && canSignIn && provider && ready) void refreshAuth(provider).catch(() => {});
   }, [authFailure, canSignIn, provider, ready, refreshAuth]);
-  const canRetryPrompt = !!lastPrompt && !!authFailure && !busy && liveIdle() && !operation && !unconfirmed && !draft.trim() &&
-    !data?.rows.some((row) => row.turnId === authFailure && row.kind === "tool") &&
+  const canRetryPrompt = !!lastPrompt && !!authFailure && !busy && liveIdle() && !operation && !unconfirmed && !draft.trim() && !attachments.length &&
+    !items?.some(item => item.type === "tool.updated" && item.turnId === authFailure) &&
     !/^\s*\/[a-z\d][a-z\d_:-]*(?=\s|$)/i.test(lastPrompt.text);
 
   function liveIdle() {
@@ -126,7 +147,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   }
 
   function attach(sessionId: string) {
-    setSavedState(current => ({ mode: "session", sessionId, draft: current.draft ?? "" }));
+    setSavedState(current => ({ mode: "session", sessionId, draft: current.draft ?? "", attachments: current.attachments ?? [] }));
     setError(undefined);
   }
 
@@ -137,7 +158,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     setError(undefined);
     try {
       await runTask(async () => {
-        const selected = await client.chooseDirectory(cwd);
+        const selected = await client.chooseDirectory(setup.cwd);
         if (selected && mounted.current) updateSetup({ cwd: selected });
       });
     } catch (failure) {
@@ -151,7 +172,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   async function send(prompt: Prompt) {
     if (locked.current || !ready) return;
     locked.current = true;
-    setOperation(setup && !cwd ? "choosing" : "sending");
+    setOperation("sending");
     setError(undefined);
     try {
       await runTask(async checkpoint => {
@@ -161,8 +182,8 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
           if (setup) {
             const chosen = unconfirmed ? setup.provider : provider;
             if (!chosen) return;
-            const directory = setup.cwd ?? await client.chooseDirectory();
-            if (!directory || !mounted.current) return;
+            const directory = setup.cwd;
+            if (!mounted.current) return;
             const initial = unconfirmed ? setup : settings;
             const { model, effort, speed, permissions, agentMode } = initial;
             const controls = { model, effort, speed, permissions, agentMode };
@@ -172,13 +193,12 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
               pending: prompt,
             }))) return;
             await checkpoint();
-            setOperation("sending");
             const created = await client.request("session.create", {
               sessionId: prompt.clientMessageId, provider: chosen, cwd: directory, ...controls,
             });
             targetId = created.id;
             if (!mounted.current || !setSavedState(current => ({
-              mode: "session", sessionId: created.id, draft: current.draft ?? "", pending: prompt,
+              mode: "session", sessionId: created.id, draft: current.draft ?? "", attachments: current.attachments ?? [], pending: prompt,
             }))) return;
           } else {
             if (!unconfirmed && !setSavedState(current => ({ ...current, pending: prompt }))) return;
@@ -188,16 +208,16 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
           if (!mounted.current) return;
           release = await client.waitUntilSubscribed(targetId);
           if (!mounted.current) return;
-          const { clientMessageId, mode, text } = prompt;
+          const { clientMessageId, mode, text, delivery, attachments, expectedTurnId } = prompt;
           if (mode && "command" in mode) {
-            await client.request("session.command", { sessionId: targetId, clientMessageId, commandId: mode.command.id, args: mode.command.args });
+            await client.request("session.command", { sessionId: targetId, clientMessageId, commandId: mode.command.id, args: mode.command.args, ...(delivery === "queue" && { delivery }), ...(attachments?.length && { attachments }) });
           } else {
-            await client.request("session.send", { sessionId: targetId, clientMessageId, text, ...mode });
+            await client.request("session.send", { sessionId: targetId, clientMessageId, text, ...mode, ...(delivery && { delivery }), ...(expectedTurnId && { expectedTurnId }), ...(attachments?.length && { attachments }) });
           }
           setSavedState(current => {
             if (current.pending?.clientMessageId !== clientMessageId) return current;
             const { pending: _, ...next } = current;
-            return { ...next, draft: current.draft === text ? "" : current.draft ?? "" };
+            return { ...next, draft: current.draft === text ? "" : current.draft ?? "", attachments: (current.attachments ?? []).filter(file => !attachments?.some(sent => sent.id === file.id)) };
           });
           if (provider && settings.model) rememberModel(provider, settings.model, settings.effort);
         } catch (failure) {
@@ -218,6 +238,42 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
       locked.current = false;
       setOperation(undefined);
     }
+  }
+
+  async function chooseAttachments() {
+    if (!mimeTypes.length || locked.current || unconfirmed || attachments.length >= MAX_ATTACHMENT_COUNT) return;
+    locked.current = true;
+    setAttaching(true);
+    setError(undefined);
+    try {
+      await runTask(async () => {
+        const paths = await client.chooseAttachments(mimeTypes);
+        let total = attachments.reduce((bytes, file) => bytes + file.size, 0);
+        const selected = new Set(attachments.map(file => file.id));
+        for (const path of (paths ?? []).slice(0, MAX_ATTACHMENT_COUNT - attachments.length)) {
+          if (!mounted.current) return;
+          const file = await client.request("attachment.stage", { path });
+          if (!mimeTypes.includes(file.mimeType)) throw new Error("This provider does not support that file type.");
+          if (selected.has(file.id)) continue;
+          if (total + file.size > MAX_ATTACHMENT_TOTAL_BYTES) throw new Error("Total attachment size exceeds 40 MiB.");
+          total += file.size;
+          selected.add(file.id);
+          if (mounted.current) setSavedState(current => {
+            const existing = current.attachments ?? [];
+            return existing.some(item => item.id === file.id) || existing.length >= MAX_ATTACHMENT_COUNT ? current : { ...current, attachments: [...existing, file] };
+          });
+        }
+      });
+    } catch (failure) { setError(errorText(failure)); }
+    finally { locked.current = false; setAttaching(false); }
+  }
+
+  async function queueAction(clientMessageId?: string) {
+    if (!id) return;
+    try {
+      if (clientMessageId) await client.request("session.queue.remove", { sessionId: id, clientMessageId });
+      else await client.request("session.queue.start", { sessionId: id });
+    } catch (failure) { setError(errorText(failure)); }
   }
 
   async function stop() {
@@ -255,8 +311,10 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     setup && eligible.length && eligible.every(p => p.error) ? "Model catalog unavailable." : undefined;
 
   return {
-    id, setup, provider, cwd, data, ready, connection, session,
-    draft, setDraft, operation, unconfirmed, notice, error, setError, canSend, busy, stopping,
+    id, setup, provider, cwd, homeDirectory, data, ready, connection, session,
+    draft, setDraft, attachments, attaching, mimeTypes, chooseAttachments, canSteer, queueAction,
+    removeAttachment: (id: string) => setSavedState(current => ({ ...current, attachments: (current.attachments ?? []).filter(file => file.id !== id) })),
+    operation, unconfirmed, notice, error, setError, canSend, busy, stopping,
     canSignIn, signedOut, authState, authFailure, canRetryPrompt, models, model, settings, selectedProvider,
     signIn: () => { if (provider) accounts.signIn(provider); },
     chooseFolder, stop, resume, attach,
@@ -272,20 +330,22 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     selectRecent: (recent: SessionSummary) => {
       if (recent.id === id) return true;
       if (operation || unconfirmed) return false;
-      if ((setup && !draft.trim()) || session?.phase === "missing") {
+      if ((setup && !draft.trim() && !attachments.length) || session?.phase === "missing") {
         attach(recent.id);
         return true;
       }
       return false;
     },
     resetMissing: () => {
-      setSavedState(current => ({ mode: "setup", draft: current.draft ?? "" }));
+      setSavedState(current => ({ mode: "setup", cwd: homeDirectory, draft: current.draft ?? "", attachments: current.attachments ?? [] }));
       setError(undefined);
     },
-    sendDraft: (mode?: SendMode) => {
-      if (canSend) void send(newPrompt(draft, mode));
+    sendDraft: (mode?: SendMode, delivery?: Delivery) => {
+      if (!canSend || (delivery === "steer" && !turnId)) return;
+      const chosenDelivery = delivery ?? (busy || data?.queued.length ? "queue" : undefined);
+      void send(newPrompt(draft, mode, attachments, chosenDelivery, chosenDelivery === "steer" ? turnId! : undefined));
     },
-    retryPrompt: () => { if (canRetryPrompt && lastPrompt) void send(newPrompt(lastPrompt.text)); },
+    retryPrompt: () => { if (canRetryPrompt && lastPrompt) void send(newPrompt(lastPrompt.text, undefined, lastPrompt.attachments)); },
     retrySend: () => { if (unconfirmed) void send(unconfirmed); },
   };
 }

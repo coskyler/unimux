@@ -80,7 +80,7 @@ test("Codex lists enabled project skills and dispatches skills and compaction th
   });
   const client = await connect(daemon.discovery);
   const commands = await client.rpc<ProviderCommand[]>("provider.commands", { provider: "codex", cwd: dataDir });
-  assert.deepEqual(commands.map(({ id }) => id), ["fixture-skill", "compact"]);
+  assert.deepEqual(commands.map(({ id }) => id), ["fixture-skill", "compact", "usage"]);
   assert.ok(commands.every((entry) => !("path" in entry)));
   assert.deepEqual(await client.rpc("sessions.list"), []);
   const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
@@ -94,6 +94,9 @@ test("Codex lists enabled project skills and dispatches skills and compaction th
   assert.ok(skill.type === "session.status" && skill.outcome === "completed");
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "skill received"));
   assert.deepEqual(await client.rpc("provider.commands", { sessionId }), commands);
+  const usage = await settled((await command("usage", "")).turnId);
+  assert.ok(usage.type === "session.status" && usage.outcome === "completed");
+  assert.ok(client.events.some(event => event.type === "message.assistant" && event.text.includes("42% used")));
   const compact = await settled((await command("compact", "")).turnId);
   assert.ok(compact.type === "session.status" && compact.outcome === "completed");
 });
@@ -119,7 +122,13 @@ test("Codex runs through WebSocket and stdio, handles requests, and recovers its
   const asked = await client.event((event) => event.type === "request.opened" && event.request.turnId === approval.turnId);
   assert.equal(asked.type, "request.opened");
   assert.equal(asked.request.kind, "approval");
-  assert.match(asked.request.detail ?? "", /echo ready\nWorking directory: .+\nAdditional permissions:/);
+  assert.equal(asked.request.detail?.kind, "command");
+  assert.equal(asked.request.detail.command, "echo ready");
+  assert.ok(asked.request.detail.cwd);
+  assert.deepEqual(JSON.parse(asked.request.detail.additionalPermissions ?? ""), { fileSystem: { read: [asked.request.detail.cwd] } });
+  assert.deepEqual(asked.request.choices.map(({ id, effect }) => [id, effect]), [
+    ["accept", "allow"], ["acceptForSession", "allow"], ["decline", "deny"], ["cancel", "stop"],
+  ]);
   await client.rpc("session.respond", { sessionId, requestId: asked.request.id, response: { choice: "accept" } });
   assert.deepEqual((await settled(approval.turnId)).type, "session.status");
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "accept"));
@@ -184,20 +193,30 @@ test("Codex approvals are scoped to the native turn and describe the precise ope
   };
   const respond = (requestId: string) => client.rpc("session.respond", { sessionId, requestId, response: { choice: "accept" } });
 
+  // Codex's native decline rejects the action; cancel aborts the turn.
+  for (const [text, choice, outcome] of [["deny approval", "decline", "completed"], ["stop approval", "cancel", "interrupted"]] as const) {
+    const { turnId } = await send(text);
+    const approval = await request(turnId);
+    await client.rpc("session.respond", { sessionId, requestId: approval.id, response: { choice } });
+    const terminal = await settled(turnId);
+    assert.equal(terminal.type === "session.status" && terminal.outcome, outcome);
+    assert.ok(client.events.some(event => event.type === "message.assistant" && event.turnId === turnId && event.text === choice));
+  }
+
   const patchTurn = await send("approve patch");
   const patch = await request(patchTurn.turnId);
   assert.equal(patch.title, "Apply file changes");
   assert.equal(patch.itemId, "patch");
-  assert.deepEqual(JSON.parse(patch.detail ?? ""), [
-    { path: "settings.json", kind: { type: "update" }, diff: "-before\n+after" },
-  ]);
+  assert.deepEqual(patch.detail, { kind: "fileChange", changes: [
+    { path: "settings.json", operation: "update", diff: "-before\n+after" },
+  ] });
   await respond(patch.id);
   await settled(patchTurn.turnId);
 
   const networkTurn = await send("approve network");
   const network = await request(networkTurn.turnId);
   assert.equal(network.title, "Allow network access");
-  assert.equal(network.detail, "Destination: https fixture.invalid");
+  assert.deepEqual(network.detail, { kind: "network", host: "fixture.invalid", protocol: "https" });
   assert.ok(!network.choices.some(({ id }) => id === "acceptForSession"));
   await respond(network.id);
   await settled(networkTurn.turnId);
@@ -272,4 +291,34 @@ test("Codex refuses idle release for a child terminal or an active goal", async 
   assert.equal(await runtime.canReleaseIdle?.(), false);
   await runtime.run("finish goal", context);
   assert.equal(await runtime.canReleaseIdle?.(), true);
+});
+
+test("Codex native reasoning, tool output and plan progress use one resumable activity lifecycle", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-activity-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const first = await connect(daemon.discovery);
+  const { id: sessionId } = await first.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  await first.rpc("session.subscribe", { sessionId });
+  const { turnId } = await first.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: "work", text: "activity fixture" });
+  const streamed = await first.event(e => e.type === "activity.delta" && e.itemId === "command");
+  assert.ok(streamed.type === "activity.delta" && streamed.truncated && streamed.delta.endsWith("last output") && streamed.delta.length <= 8192);
+  const second = await connect(daemon.discovery);
+  const snapshot = await second.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.equal(snapshot.activeTurn?.id, turnId);
+  assert.equal(snapshot.activeTurn?.phase, "running");
+  const command = snapshot.timeline.filter(item => item.type === "tool.updated" || item.type === "activity.updated").find(activity => activity.itemId === "command");
+  assert.equal(command?.category, "command");
+  assert.ok(command?.output?.endsWith("last output") && command.output.length === 8192);
+  const plan = snapshot.timeline.filter(item => item.type === "tool.updated" || item.type === "activity.updated").find(activity => activity.category === "plan");
+  assert.deepEqual(plan?.steps, [{ text: "Inspect", status: "completed" }, { text: "Validate", status: "running" }]);
+  assert.ok(snapshot.timeline.some(e => e.type === "activity.updated" && e.itemId === "thought" && e.detail === "Inspecting the layout" && e.status === "completed"));
+  assert.ok(snapshot.timeline.some(e => e.type === "tool.updated" && e.itemId === "read" && e.category === "read" && e.output === "fixture output" && e.status === "completed"));
+  assert.ok(!snapshot.timeline.filter(item => item.type === "tool.updated" || item.type === "activity.updated").some(activity => activity.itemId === "unrelated"));
+  await second.rpc("session.send", { sessionId, clientMessageId: "finish", text: "finish", delivery: "steer", expectedTurnId: turnId });
+  const done = await second.event(e => e.type === "session.status" && e.turnId === turnId && e.outcome === "completed");
+  assert.ok(done.type === "session.status" && done.startedAt === snapshot.activeTurn?.startedAt);
+  const final = await second.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.equal(final.activeTurn, undefined);
+  assert.ok(final.timeline.some(e => e.type === "tool.updated" && e.itemId === "command" && e.status === "unconfirmed" && e.output === command?.output));
 });

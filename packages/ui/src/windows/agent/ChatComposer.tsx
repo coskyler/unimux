@@ -1,6 +1,6 @@
-import type { SessionSummary } from "@unimux/agent-protocol";
-import { MAX_PROMPT_CHARS } from "@unimux/agent-protocol/constants";
-import { ArrowUp, Play, Square } from "lucide-react";
+import type { Delivery, SessionSummary } from "@unimux/agent-protocol";
+import { MAX_PROMPT_CHARS, MAX_ATTACHMENT_COUNT } from "@unimux/agent-protocol/constants";
+import { ArrowUp, Folder, Paperclip, Play, Square, X } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
 import { useAgentClient } from "../../agentClient/context";
 import { Button, IconButton } from "../../design/Button";
@@ -9,7 +9,7 @@ import { above } from "../../design/ChoicePicker";
 import type { PopupAnchor } from "../../design/PopupMenu";
 import { RecentSessions } from "./RecentSessions";
 import { parseSlash, SlashAutocomplete, useSlashCommands, type SlashCommand } from "./SlashAutocomplete";
-import { providerName, type useAgentChat } from "./useAgentChat";
+import { directoryName, providerName, type useAgentChat } from "./useAgentChat";
 
 type Chat = ReturnType<typeof useAgentChat>;
 
@@ -36,6 +36,7 @@ export function ChatComposer({ chat, input, visible, onRecent, onSignIn, childre
   const closePopup = useCallback(() => setPopup(undefined), []);
   const closed = chat.data?.session.status === "closed";
   const live = chat.ready && chat.session?.phase === "ready";
+  const folderName = chat.cwd === chat.homeDirectory ? "~" : chat.cwd ? directoryName(chat.cwd) : undefined;
   const provider = chat.provider ? providerName(chat.provider) : "Provider";
   const slash = parseSlash(chat.draft);
   const catalog = useSlashCommands({
@@ -49,7 +50,7 @@ export function ChatComposer({ chat, input, visible, onRecent, onSignIn, childre
   const canSubmit = command?.source === "app"
     ? !chat.operation && (!chat.unconfirmed || command.id !== "folder") && (command.id === "help" || chat.ready)
     : !closed && chat.canSend;
-  const noOptions = catalog.loading ? "Loading provider commands…" : !chat.cwd ? "Choose a folder to see project commands." :
+  const noOptions = catalog.loading ? "Loading provider commands…" :
     catalog.unavailable ? "Provider commands are unavailable." : "No matching commands.";
 
   useEffect(() => {
@@ -89,10 +90,10 @@ export function ChatComposer({ chat, input, visible, onRecent, onSignIn, childre
     input.current?.focus({ preventScroll: true });
   }
 
-  function submit() {
+  function submit(delivery?: Delivery) {
     if (!canSubmit) return;
     if (!slash) {
-      chat.sendDraft(chat.draft.trimStart().startsWith("/") ? { literal: true } : undefined);
+      chat.sendDraft(chat.draft.trimStart().startsWith("/") ? { literal: true } : undefined, delivery);
       return;
     }
     if (!command) {
@@ -120,7 +121,7 @@ export function ChatComposer({ chat, input, visible, onRecent, onSignIn, childre
       return;
     }
     setDismissed(chat.draft);
-    chat.sendDraft({ command: { id: command.id, args: slash.args } });
+    chat.sendDraft({ command: { id: command.id, args: slash.args } }, delivery === "steer" ? "queue" : delivery);
   }
 
   return (
@@ -128,7 +129,7 @@ export function ChatComposer({ chat, input, visible, onRecent, onSignIn, childre
       <div className="agent-lane">
         {children}
         {(chat.notice || chat.error || chat.unconfirmed || commandError) && (
-          <div className="agent-feedback">
+          <div className="agent-feedback scroll-y">
             {chat.notice && <span role="status">{chat.notice}</span>}
             {chat.error && <span role="alert">{chat.error}</span>}
             {commandError && <span role="alert">{commandError}</span>}
@@ -146,7 +147,13 @@ export function ChatComposer({ chat, input, visible, onRecent, onSignIn, childre
         <form className="agent-composer" onSubmit={(event) => { event.preventDefault(); submit(); }}>
           {showSlash && <SlashAutocomplete id={slashId} options={options} active={active} provider={provider}
             empty={noOptions} onSelect={pick} />}
-          <textarea ref={input} aria-label="Message" placeholder="Message…" rows={1} value={chat.draft}
+          {!!chat.attachments.length && <div className="agent-attachments">
+            {chat.attachments.map(file => <span className="agent-attachment" key={file.id}>
+              <span title={file.name}>{file.name}</span>
+              <IconButton aria-label={`Remove ${file.name}`} disabled={!!chat.unconfirmed} onClick={() => chat.removeAttachment(file.id)}><X size={12} /></IconButton>
+            </span>)}
+          </div>}
+          <textarea className="scroll-y scroll-isolated" ref={input} aria-label="Message" placeholder="Message…" rows={1} value={chat.draft}
             aria-autocomplete="list" aria-controls={showSlash ? slashId : undefined}
             aria-activedescendant={showSlash && active !== undefined ? `${slashId}-${active}` : undefined}
             maxLength={MAX_PROMPT_CHARS} onChange={(event) => edit(event.currentTarget.value)}
@@ -169,21 +176,34 @@ export function ChatComposer({ chat, input, visible, onRecent, onSignIn, childre
                 pick(options[active ?? 0]!);
               } else if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
-                submit();
+                submit(chat.canSteer && (event.metaKey || event.ctrlKey) && !slash ? "steer" : undefined);
               }
             }} />
           <div className="agent-composer-tools">
+            {!!chat.mimeTypes.length && <IconButton aria-label="Attach files" title="Attach images or supported documents"
+              disabled={chat.attaching || !!chat.operation || !!chat.unconfirmed || chat.attachments.length >= MAX_ATTACHMENT_COUNT}
+              onClick={() => void chat.chooseAttachments()}><Paperclip size={16} /></IconButton>}
             <ComposerOptions chat={chat} visible={visible} focus={() => input.current?.focus({ preventScroll: true })} />
+            {!closed && <>
+              {chat.canSteer && canSubmit && !slash && <Button variant="secondary" onClick={() => submit("steer")} title="Send guidance to the active turn">Steer</Button>}
+              {chat.busy && chat.data?.session.turnId && <IconButton variant="secondary" className="agent-turn-button" title="Stop" aria-label="Stop"
+                disabled={!live || chat.stopping || chat.data?.settlementPending} onClick={() => void chat.stop()}>
+                <Square size={13} fill="currentColor" aria-hidden="true" />
+              </IconButton>}
+            </>}
+            {folderName && <Button variant="ghost" className="agent-control agent-folder"
+              title={folderName} aria-label={`Folder: ${folderName}`}
+              disabled={!chat.setup || !chat.ready || !!chat.operation || chat.attaching || !!chat.unconfirmed}
+              onClick={() => void chat.chooseFolder()}>
+              <Folder size={14} aria-hidden="true" />
+              <span className="agent-control-label">{folderName}</span>
+            </Button>}
             {closed ? (
               <IconButton variant="primary" className="agent-turn-button" title="Resume session" aria-label="Resume session"
                 disabled={!live || !!chat.operation} onClick={() => void chat.resume()}><Play size={14} aria-hidden="true" /></IconButton>
-            ) : chat.busy ? (
-              <IconButton variant="secondary" className="agent-turn-button" title="Stop" aria-label="Stop"
-                disabled={!live || chat.stopping || chat.data?.settlementPending} onClick={() => void chat.stop()}>
-                <Square size={13} fill="currentColor" aria-hidden="true" />
-              </IconButton>
-            ) : (
-              <IconButton variant="primary" type="submit" className="agent-turn-button" title="Send" aria-label="Send" disabled={!canSubmit}>
+            ) : (!chat.busy || canSubmit) && (
+              <IconButton variant="primary" type="submit" className="agent-turn-button agent-send-button" title={chat.busy || chat.data?.queued.length ? "Queue follow-up" : "Send"}
+                aria-label={chat.busy || chat.data?.queued.length ? "Queue follow-up" : "Send"} disabled={!canSubmit}>
                 <ArrowUp size={16} aria-hidden="true" />
               </IconButton>
             )}

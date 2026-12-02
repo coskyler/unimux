@@ -1,6 +1,13 @@
 import { execFile } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import type { ProviderCommand, Question, TurnResult } from "@unimux/agent-protocol";
+import { JSONRPCErrorException } from "json-rpc-2.0";
+import { IMAGE_ATTACHMENT_MIME_TYPES } from "@unimux/agent-protocol";
+import { SteeringRejected, type ResolvedAttachment, type SteeringInput } from "../types.js";
+import { codexApprovalChoices, codexApprovalDescription, codexApprovalItem, MAX_APPROVAL_DETAIL_BYTES, type ApprovalItem } from "./approval.js";
+import { codexElicitation } from "./elicitation.js";
+import { codexActivity, codexPlan } from "./activity.js";
+import type { Interaction, InteractionResponse, ProviderCommand, Question, TurnResult } from "@unimux/agent-protocol";
 import { errorMessage } from "../../errors.js";
 import type { Provider, ProviderConfig, ProviderSession, ProviderTurn } from "../types.js";
 import type { InitializeParams } from "./generated/InitializeParams.js";
@@ -14,17 +21,10 @@ import { codexAccount } from "./account.js";
 import { CodexRpc } from "./rpc.js";
 
 const execFileAsync = promisify(execFile);
-const MAX_APPROVAL_DETAIL_BYTES = 16 * 1024;
 const MAX_APPROVAL_ITEMS = 64;
 const MAX_EARLY_NOTIFICATIONS = 2048;
 const MAX_EARLY_NOTIFICATION_CHARS = 8 * 1024 * 1024;
 const MAX_TERMINAL_PAGES = 16;
-const APPROVALS = [
-  { id: "accept", label: "Approve" },
-  { id: "acceptForSession", label: "Approve for this session" },
-  { id: "decline", label: "Decline" },
-  { id: "cancel", label: "Cancel" },
-];
 
 interface ActiveTurn {
   context: ProviderTurn;
@@ -35,18 +35,17 @@ interface ActiveTurn {
   terminal?: true;
   interruption?: Promise<void>;
   messages: Set<string>;
-  requests: Map<string | number, AbortController>;
-  resolvedRequests: Set<string | number>;
+  messageMetadata: Map<string, ReturnType<typeof messageMetadata>>;
+  activityIds: Set<string>;
+  steers: Map<string, SteeringInput["report"]>;
   early: { method: string; params: Record<string, unknown> }[];
   earlyChars: number;
   approvalItems: Map<string, ApprovalItem>;
   commands: Map<string, string | undefined>;
 }
 
-type ApprovalItem =
-  | { kind: "fileChange"; patch: string }
-  | { kind: "commandExecution"; command?: string; cwd?: string };
 
+const USAGE: ProviderCommand = { id: "usage", name: "usage", description: "Show current account usage limits." };
 const COMPACT: ProviderCommand = {
   id: "compact", name: "compact", description: "Reduce the conversation’s context usage.", requiresSession: true,
 };
@@ -58,6 +57,7 @@ export function codexProvider(
   return {
     id: "codex",
     name: "Codex",
+    capabilities: { steer: true, attachmentMimeTypes: [...IMAGE_ATTACHMENT_MIME_TYPES] },
     readUsage: readCodexUsage,
     ...codexAccount(command, args, initialize),
     async probe() {
@@ -72,30 +72,13 @@ export function codexProvider(
       const rpc = new CodexRpc(command, cwd, args);
       try {
         await initialize(rpc);
-        return [...(await listSkills(rpc, cwd)).map(({ path: _, ...command }) => command), COMPACT];
+        return [...(await listSkills(rpc, cwd)).map(({ path: _, ...command }) => command), COMPACT, USAGE];
       } finally {
         await rpc.close();
       }
     },
-    async open(config) {
-      const rpc = new CodexRpc(command, config.cwd, args);
-      try {
-        await initialize(rpc);
-        const { cwd, model, nativeSessionId } = config;
-        const result = nativeSessionId
-          ? await rpc.request("thread/resume", { threadId: nativeSessionId, cwd, model, excludeTurns: true } satisfies ThreadResumeParams)
-          : await rpc.request("thread/start", { cwd, model } satisfies ThreadStartParams);
-        const threadId = record(record(result)?.thread)?.id;
-        if (typeof threadId !== "string" || (nativeSessionId && threadId !== nativeSessionId)) {
-          throw new Error("Codex App Server did not return the requested thread");
-        }
-        return new CodexSession(rpc, threadId, cwd, !!nativeSessionId, config.onUsage,
-          record(result)?.model as string | undefined, record(result)?.approvalPolicy as TurnStartParams["approvalPolicy"],
-          record(result)?.approvalsReviewer as TurnStartParams["approvalsReviewer"]);
-      } catch (error) {
-        await rpc.close();
-        throw error;
-      }
+    open(config) {
+      return CodexSession.open(new CodexRpc(command, config.cwd, args), config);
     },
   };
 }
@@ -124,41 +107,90 @@ async function listSkills(rpc: CodexRpc, cwd: string): Promise<(ProviderCommand 
     const skill = record(value);
     if (!skill?.enabled || typeof skill.name !== "string" || typeof skill.path !== "string" ||
         !/^[a-z\d][a-z\d_-]{0,79}$/i.test(skill.name) ||
-        ["compact", "help", "login"].includes(skill.name) || commands.has(skill.name)) continue;
+        commands.has(skill.name)) continue;
     const short = record(skill.interface)?.shortDescription ?? skill.description;
     commands.set(skill.name, {
-      id: skill.name, name: skill.name, description: typeof short === "string" ? short.slice(0, 400) : "",
+      id: ["compact", "usage"].includes(skill.name) ? `skill:${skill.name}` : skill.name, name: ["compact", "usage"].includes(skill.name) ? `skill:${skill.name}` : skill.name, description: typeof short === "string" ? short.slice(0, 400) : "",
       argumentHint: "[instructions]", path: skill.path,
     });
-    if (commands.size >= 299) break;
   }
   return [...commands.values()];
 }
 
+type RequestScope = { threadId: string; nativeTurnId: string | null; request: NonNullable<ProviderConfig["request"]>; approvalItems?: Map<string, ApprovalItem> };
+
 class CodexSession implements ProviderSession {
+  private readonly nativeTurns = new Map<string, Map<string, ApprovalItem>>();
+  private readonly completedTurns = new Set<string>();
+  private readonly childThreads = new Set<string>();
+  private readonly pendingRequests = new Map<string | number, { controller: AbortController; threadId: string; turnId: string | null }>();
+  private readonly resolvedRequests = new Set<string>();
+  private readonly rootTurns = new Set<string>();
   private active?: ActiveTurn;
   private activityRevision = 0;
 
-  constructor(
+  static async open(rpc: CodexRpc, config: ProviderConfig): Promise<CodexSession> {
+    // Native frames can arrive in the same pipe read as the attach response.
+    // Capture them before initialization, then route only after verifying the root.
+    const ready = Promise.withResolvers<CodexSession | undefined>();
+    const early: { method: string; params: unknown; chars: number }[] = [];
+    let earlyChars = 0;
+    rpc.onNotification((method, params, chars) => {
+      earlyChars += chars;
+      if (early.length >= MAX_EARLY_NOTIFICATIONS || earlyChars > MAX_EARLY_NOTIFICATION_CHARS) throw new Error("Codex exceeded the attachment notification buffer");
+      early.push({ method, params, chars });
+    });
+    const handle = (method: string, run: (session: CodexSession, params: unknown, id: string | number | null) => Promise<unknown>) => {
+      rpc.handle(method, async (params, id) => {
+        const session = await ready.promise;
+        if (!session) throw new Error("Codex thread attachment failed");
+        return run(session, params, id);
+      });
+    };
+    handle("item/commandExecution/requestApproval", (s, p, id) => s.approve("commandExecution", p, id));
+    handle("item/fileChange/requestApproval", (s, p, id) => s.approve("fileChange", p, id));
+    handle("item/tool/requestUserInput", (s, p, id) => s.question(p, id));
+    handle("item/permissions/requestApproval", (s, p, id) => s.permissions(p, id));
+    handle("mcpServer/elicitation/request", (s, p, id) => s.elicitation(p, id));
+    handle("tool/requestUserInput", (s, p, id) => s.question(p, id));
+    try {
+      await initialize(rpc);
+      const { cwd, model, nativeSessionId } = config;
+      const result = nativeSessionId
+        ? await rpc.request("thread/resume", { threadId: nativeSessionId, cwd, model, excludeTurns: true } satisfies ThreadResumeParams)
+        : await rpc.request("thread/start", { cwd, model } satisfies ThreadStartParams);
+      const threadId = record(record(result)?.thread)?.id;
+      if (typeof threadId !== "string" || (nativeSessionId && threadId !== nativeSessionId)) throw new Error("Codex App Server did not return the requested thread");
+      const session = new CodexSession(rpc, threadId, cwd, !!nativeSessionId, config.onUsage, config.request,
+        record(result)?.model as string | undefined, record(result)?.approvalPolicy as TurnStartParams["approvalPolicy"],
+        record(result)?.approvalsReviewer as TurnStartParams["approvalsReviewer"]);
+      for (const { method, params, chars } of early) session.notify(method, params, chars);
+      ready.resolve(session);
+      return session;
+    } catch (error) {
+      ready.resolve(undefined);
+      await rpc.close();
+      throw error;
+    }
+  }
+
+  private constructor(
     private readonly rpc: CodexRpc,
     private readonly threadId: string,
     private readonly cwd: string,
     private hasConversation: boolean,
     private readonly onUsage: ProviderConfig["onUsage"],
+    private readonly sessionRequest: ProviderConfig["request"],
     private readonly initialModel?: string,
     private readonly initialApproval?: TurnStartParams["approvalPolicy"],
     private readonly initialReviewer?: TurnStartParams["approvalsReviewer"],
   ) {
     rpc.onClose((error) => {
+      this.cancelRequests();
       this.active?.compaction?.reject(error);
       this.active?.completed.resolve({ outcome: "failed", error: error.message });
     });
     rpc.onNotification((method, params, frameChars) => this.notify(method, params, frameChars));
-    rpc.handle("item/commandExecution/requestApproval", (params, id) => this.approve("commandExecution", params, id));
-    rpc.handle("item/fileChange/requestApproval", (params, id) => this.approve("fileChange", params, id));
-    rpc.handle("item/tool/requestUserInput", (params, id) => this.question(params, id));
-    rpc.handle("item/permissions/requestApproval", (params, id) => this.permissions(params, id));
-    rpc.handle("mcpServer/elicitation/request", () => ({ action: "cancel", content: null, _meta: null }));
   }
 
   get closed(): boolean {
@@ -166,7 +198,7 @@ class CodexSession implements ProviderSession {
   }
 
   async canReleaseIdle(): Promise<boolean> {
-    if (this.active || this.closed) return false;
+    if (this.active || this.closed || this.pendingRequests.size) return false;
     const revision = this.activityRevision;
     // Paseo inspects all loaded threads, since subagents own their own terminals.
     // Treat unsupported, incomplete, or malformed inventories as a veto.
@@ -189,13 +221,25 @@ class CodexSession implements ProviderSession {
   }
 
   async commands() {
-    return [...(await listSkills(this.rpc, this.cwd)).map(({ path: _, ...command }) => command), COMPACT];
+    return [...(await listSkills(this.rpc, this.cwd)).map(({ path: _, ...command }) => command), COMPACT, USAGE];
   }
 
   async runCommand(id: string, args: string, context: ProviderTurn): Promise<TurnResult> {
     if (context.signal.aborted) return { outcome: "interrupted" };
+    if (id === USAGE.id) {
+      if (args || context.attachments?.length) return { outcome: "failed", error: "Codex /usage takes no arguments or attachments." };
+      const result = await this.rpc.request("account/rateLimits/read", {});
+      const windows = codexUsageEvent(result);
+      this.onUsage?.(windows);
+      const itemId = "usage";
+      context.update({ type: "message.delta", itemId, delta: windows.length
+        ? windows.map(window => `${window.label}: ${window.used}% used${window.resetsAt ? `, resets ${window.resetsAt}` : ""}`).join("\n")
+        : "The provider did not report subscription usage limits." });
+      context.update({ type: "message.completed", itemId });
+      return { outcome: "completed" };
+    }
     if (id === COMPACT.id) {
-      if (!this.hasConversation || args) return { outcome: "failed", error: "Codex /compact needs an existing chat and takes no arguments." };
+      if (!this.hasConversation || args || context.attachments?.length) return { outcome: "failed", error: "Codex /compact needs an existing chat and takes no arguments." };
       return this.runTurn(context);
     }
     const stopped = Promise.withResolvers<undefined>();
@@ -213,20 +257,46 @@ class CodexSession implements ProviderSession {
     if (context.signal.aborted) return { outcome: "interrupted" };
     const skill = available?.find((entry) => entry.id === id);
     if (!skill) return { outcome: "failed", error: "This Codex skill is unavailable in this project." };
-    const text = args ? `$${skill.name} ${args}` : `$${skill.name}`;
+    const nativeName = skill.name.replace(/^skill:/, "");
+    const text = args ? `$${nativeName} ${args}` : `$${nativeName}`;
     return this.runTurn(context, [
-      { type: "text", text, text_elements: [] },
-      { type: "skill", name: skill.name, path: skill.path },
+      ...codexInput(text, context.attachments),
+      { type: "skill", name: nativeName, path: skill.path },
     ]);
   }
 
   run(text: string, context: ProviderTurn): Promise<TurnResult> {
-    return this.runTurn(context, [{ type: "text", text, text_elements: [] }]);
+    return this.runTurn(context, codexInput(text, context.attachments));
+  }
+
+  async steer(text: string, input: SteeringInput) {
+    const active = this.active;
+    if (!active || active.terminal || active.compaction || active.context.signal.aborted) throw new SteeringRejected("Codex is not accepting steering input yet");
+    const expectedTurnId = await active.started?.catch(() => undefined);
+    if (!expectedTurnId || this.active !== active || active.terminal || active.context.signal.aborted) throw new SteeringRejected("The Codex turn finished before steering");
+    active.steers.set(input.clientMessageId, input.report);
+    const response = record(await this.rpc.request("turn/steer", { threadId: this.threadId, expectedTurnId,
+      input: codexInput(text, input.attachments), clientUserMessageId: input.clientMessageId }).catch(error => {
+      if (definitiveSteerRejection(error)) {
+        active.steers.delete(input.clientMessageId);
+        throw new SteeringRejected(errorMessage(error));
+      }
+      throw error;
+    }));
+    if ((response?.turnId ?? record(response?.turn)?.id) !== expectedTurnId) throw new Error("Codex did not confirm the intended turn");
+    input.report({ status: "accepted" });
   }
 
   private async runTurn(context: ProviderTurn, input?: TurnStartParams["input"]): Promise<TurnResult> {
+    // A provider-owned wake-up may outlive the foreground message. A new
+    // queued message must not become an implicit steer of that native turn.
+    while (this.rootTurns.size && !context.signal.aborted && !this.closed) {
+      await delay(100, undefined, { signal: context.signal }).catch(() => {});
+    }
+    if (context.signal.aborted) return { outcome: "interrupted" };
+    if (this.closed) return { outcome: "failed", error: "Codex session closed" };
     const active: ActiveTurn = {
-      context, completed: Promise.withResolvers(), messages: new Set(), requests: new Map(), resolvedRequests: new Set(),
+      context, completed: Promise.withResolvers(), messages: new Set(), messageMetadata: new Map(), activityIds: new Set(), steers: new Map(),
       approvalItems: new Map(), commands: new Map(), early: [], earlyChars: 0,
     };
     this.active = active;
@@ -272,7 +342,7 @@ class CodexSession implements ProviderSession {
     } finally {
       clearTimeout(timer);
       this.active = undefined;
-      for (const controller of active.requests.values()) controller.abort();
+      if (active.remoteId) this.cancelRequests(this.threadId, active.remoteId);
     }
   }
 
@@ -330,6 +400,7 @@ class CodexSession implements ProviderSession {
   }
 
   close(): Promise<void> {
+    this.cancelRequests();
     return this.rpc.close();
   }
 
@@ -342,9 +413,63 @@ class CodexSession implements ProviderSession {
         method.startsWith("turn/") || method.startsWith("item/") || method.startsWith("thread/goal/")) {
       this.activityRevision++;
     }
-    const active = this.active;
     const params = record(payload);
-    if (!active || !params || params.threadId !== this.threadId) return;
+    if (!params) return;
+    if (method === "thread/started") {
+      const thread = record(params.thread);
+      if (typeof thread?.id === "string" && typeof thread.parentThreadId === "string" &&
+          this.ownsThread(thread.parentThreadId)) this.childThreads.add(thread.id);
+    }
+    const threadId = nonempty(params.threadId);
+    if (!threadId) return;
+    if (method === "thread/closed") {
+      this.cancelRequests(threadId);
+      this.childThreads.delete(threadId);
+      const threadPrefix = JSON.stringify([threadId]).slice(0, -1) + ",";
+      for (const key of this.nativeTurns.keys()) {
+        if (key.startsWith(threadPrefix)) this.nativeTurns.delete(key);
+      }
+      if (threadId === this.threadId) {
+        this.rootTurns.clear();
+        const active = this.active;
+        if (active && !active.terminal) {
+          active.terminal = true;
+          active.compaction?.reject(new Error("Codex closed its thread"));
+          active.completed.resolve({ outcome: "failed", error: "Codex closed its thread before completing the turn" });
+        }
+      }
+      return;
+    }
+    const nativeId = nonempty(record(params.turn)?.id ?? params.turnId);
+    if (method === "serverRequest/resolved" && (typeof params.requestId === "number" || typeof params.requestId === "string")) {
+      const pending = this.pendingRequests.get(params.requestId);
+      if (pending?.threadId === threadId) pending.controller.abort();
+      else if (this.resolvedRequests.size < MAX_EARLY_NOTIFICATIONS) this.resolvedRequests.add(JSON.stringify([threadId, params.requestId]));
+      return;
+    }
+    const key = nativeId && this.nativeTurnKey(threadId, nativeId);
+    if (key && method === "turn/started" && this.ownsThread(threadId)) {
+      this.nativeTurns.set(key, new Map());
+      if (threadId === this.threadId && nativeId) this.rootTurns.add(nativeId);
+    }
+    if (key && nativeId && method === "turn/completed") {
+      this.nativeTurns.delete(key);
+      if (threadId === this.threadId) this.rootTurns.delete(nativeId);
+      this.completedTurns.add(key);
+      if (this.completedTurns.size > 2048) this.completedTurns.delete(this.completedTurns.values().next().value!);
+      this.cancelRequests(threadId, nativeId);
+    }
+    if (!this.ownsThread(threadId)) return;
+    if (key && (method === "item/started" || method === "item/completed")) {
+      const item = record(params.item);
+      const cache = this.nativeTurns.get(key);
+      if (cache && item && typeof item.id === "string") {
+        if (method === "item/completed") cache.delete(item.id);
+        else this.rememberApprovalItem(cache, item.id, item);
+      }
+    }
+    const active = this.active;
+    if (!active || threadId !== this.threadId) return;
     if (!routedNotifications.has(method)) return;
     // turn/start is the authority. A notification for a previous or autonomous
     // turn may arrive before its response, even in the same pipe read.
@@ -364,13 +489,6 @@ class CodexSession implements ProviderSession {
   }
 
   private route(active: ActiveTurn, method: string, params: Record<string, unknown>): void {
-    if (method === "serverRequest/resolved" &&
-      (typeof params.requestId === "number" || typeof params.requestId === "string")) {
-      const request = active.requests.get(params.requestId);
-      if (request) request.abort();
-      else if (active.resolvedRequests.size < MAX_EARLY_NOTIFICATIONS) active.resolvedRequests.add(params.requestId);
-      return;
-    }
     const turn = record(params.turn);
     const eventTurn = turn?.id ?? params.turnId;
     if (eventTurn !== active.remoteId || active.terminal) return;
@@ -389,6 +507,23 @@ class CodexSession implements ProviderSession {
           error: typeof error === "string" ? error.slice(0, 4000) : "Codex did not complete the turn",
         } : {}),
       });
+    } else if (method === "turn/plan/updated") {
+      const update = codexPlan(params, `plan:${active.remoteId}`);
+      if (update) active.context.update(update);
+    } else if (method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/summaryPartAdded" ||
+        method === "item/plan/delta" || method === "item/commandExecution/outputDelta" || method === "item/fileChange/outputDelta") {
+      const itemId = nonempty(params.itemId);
+      if (!itemId) return;
+      const reasoning = method.startsWith("item/reasoning/");
+      const plan = method === "item/plan/delta";
+      if ((reasoning || plan) && !active.activityIds.has(itemId)) {
+        active.activityIds.add(itemId);
+        active.context.update({ type: "activity.updated", category: reasoning ? "reasoning" : "plan",
+          itemId, name: reasoning ? "Reasoning" : "Proposed plan", status: "running" });
+      }
+      const delta = method === "item/reasoning/summaryPartAdded" && Number(params.summaryIndex) > 0 ? "\n\n" : params.delta;
+      if (typeof delta === "string" && delta) active.context.update({ type: "activity.delta", itemId,
+        channel: reasoning || plan ? "detail" : "output", delta });
     } else if (method === "item/agentMessage/delta") {
       this.delta(active, params);
     } else if (method === "item/started" || method === "item/completed") {
@@ -399,72 +534,85 @@ class CodexSession implements ProviderSession {
   private delta(active: ActiveTurn, params: Partial<AgentMessageDeltaNotification>): void {
     const { itemId, delta } = params;
     if (typeof itemId !== "string" || typeof delta !== "string" || !delta) return;
+    const metadata = active.messageMetadata.get(itemId);
+    if (metadata?.question) return;
     active.messages.add(itemId);
-    active.context.update({ type: "message.delta", itemId, delta });
+    active.context.update({ type: "message.delta", itemId, delta, phase: metadata?.phase, delivery: metadata?.delivery });
   }
 
   private item(active: ActiveTurn, item: Record<string, unknown> | undefined, complete: boolean): void {
     if (!item || typeof item.id !== "string") return;
     const itemId = item.id;
-    if ((item.type === "agentMessage" || item.type === "plan") && complete) {
-      if (!active.messages.has(itemId) && typeof item.text === "string") this.delta(active, { itemId, delta: item.text });
-      active.context.update({ type: "message.completed", itemId });
-      active.messages.delete(itemId);
+    if (item.type === "userMessage" && typeof item.clientId === "string") {
+      active.steers.get(item.clientId)?.({ status: "applied" });
+      active.steers.delete(item.clientId);
       return;
     }
-    const tool = typeof item.type === "string" && Object.hasOwn(toolNames, item.type) && toolNames[item.type];
-    if (!tool) return;
+    if (item.type === "agentMessage") {
+      const metadata = messageMetadata(item);
+      active.messageMetadata.set(itemId,metadata);
+      if (!complete) return;
+      const questions = metadata.question ? asyncQuestions(item) : [];
+      if (questions.length) {
+        active.context.update({type:"question.asked",itemId,questions});
+      } else {
+        if (!active.messages.has(itemId) && typeof item.text === "string") this.delta(active, { itemId, delta: item.text });
+        active.context.update({ type: "message.completed", itemId, phase: metadata.phase, delivery: metadata.delivery, text: typeof item.text === "string" ? item.text : undefined });
+      }
+      active.messages.delete(itemId);
+      active.messageMetadata.delete(itemId);
+      return;
+    }
+    if (item.type === "imageGeneration") {
+      if (complete && item.status === "completed" && !item.failure) {
+        if (typeof item.savedPath === "string") active.context.update({type:"image.output",itemId,source:{path:item.savedPath}});
+        else if (typeof item.result === "string") {
+          const data = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=]+)$/.exec(item.result);
+          if (data) active.context.update({type:"image.output",itemId,source:{mimeType:data[1]!,data:data[2]!}});
+        }
+      }
+      return;
+    }
+    const activity = codexActivity(item, complete);
+    if (!activity) return;
+    active.activityIds.add(itemId);
     if (item.type === "commandExecution") {
       if (complete && (item.status === "completed" || item.status === "declined")) active.commands.delete(itemId);
       else active.commands.set(itemId, nonempty(item.processId) ?? active.commands.get(itemId));
     }
     if (complete) active.approvalItems.delete(itemId);
-    else this.rememberApprovalItem(active, itemId, item);
-    const status = !complete ? "running" : item.status === "failed" || item.status === "declined" ||
-      (typeof item.exitCode === "number" && item.exitCode !== 0) ? "failed" : "completed";
-    const paths = item.type === "fileChange" && Array.isArray(item.changes)
-      ? item.changes.map((change: unknown) => record(change)?.path)
-        .filter((path): path is string => typeof path === "string").join("\n")
-      : undefined;
-    const detail = [item.command, item.query, item.tool, item.name, paths].find((value): value is string => typeof value === "string");
-    active.context.update({ type: "tool.updated", itemId, name: tool, status, detail: detail?.slice(0, 4000) });
-  }
-
-  private rememberApprovalItem(active: ActiveTurn, id: string, item: Record<string, unknown>): void {
-    let approval: ApprovalItem | undefined;
-    if (item.type === "fileChange" && Array.isArray(item.changes) && item.changes.length &&
-      item.changes.every((change: unknown) => {
-        const value = record(change);
-        return typeof value?.path === "string" && typeof record(value.kind)?.type === "string" && typeof value.diff === "string";
-      })) {
-      const patch = JSON.stringify(item.changes, null, 2);
-      if (Buffer.byteLength(patch) <= MAX_APPROVAL_DETAIL_BYTES) approval = { kind: "fileChange", patch };
-    } else if (item.type === "commandExecution") {
-      const command = nonempty(item.command);
-      const cwd = nonempty(item.cwd);
-      if (Buffer.byteLength(command ?? "") + Buffer.byteLength(cwd ?? "") <= MAX_APPROVAL_DETAIL_BYTES) {
-        approval = { kind: "commandExecution", command, cwd };
+    else this.rememberApprovalItem(active.approvalItems, itemId, item);
+    active.context.update(activity);
+    if (complete && item.type === "mcpToolCall") {
+      const content = record(item.result)?.content;
+      if (Array.isArray(content)) for (const [index,value] of content.entries()) {
+        const image = record(value);
+        if (image?.type === "image" && typeof image.data === "string" && typeof image.mimeType === "string")
+          active.context.update({type:"image.output",itemId:itemId+":image:"+index,source:{data:image.data,mimeType:image.mimeType}});
       }
     }
-    active.approvalItems.delete(id);
+  }
+
+  private rememberApprovalItem(items: Map<string, ApprovalItem>, id: string, item: Record<string, unknown>): void {
+    const approval = codexApprovalItem(item);
+    items.delete(id);
     if (!approval) return;
-    if (active.approvalItems.size >= MAX_APPROVAL_ITEMS) {
-      const oldest = active.approvalItems.keys().next().value;
-      if (oldest !== undefined) active.approvalItems.delete(oldest);
+    if (items.size >= MAX_APPROVAL_ITEMS) {
+      const oldest = items.keys().next().value;
+      if (oldest !== undefined) items.delete(oldest);
     }
-    active.approvalItems.set(id, approval);
+    items.set(id, approval);
   }
 
   private async approve(kind: ApprovalItem["kind"], input: unknown, id: string | number | null) {
     const params = record(input);
     const active = await this.requestTurn(params);
     if (!active || !params || id === null || typeof params.itemId !== "string") return { decision: "cancel" };
-    const item = active.approvalItems.get(params.itemId);
-    const approval = approvalDescription(kind, params, item);
-    if (!approval || Buffer.byteLength(approval.detail) > MAX_APPROVAL_DETAIL_BYTES) return { decision: "cancel" };
-    const offered = params.availableDecisions;
-    const choices = Array.isArray(offered) ? APPROVALS.filter((choice) => offered.includes(choice.id)) : APPROVALS;
-    if (!choices.some(({ id }) => id === "accept" || id === "acceptForSession")) return { decision: "cancel" };
+    const item = active.approvalItems?.get(params.itemId);
+    const approval = codexApprovalDescription(kind, params, item);
+    if (!approval || Buffer.byteLength(JSON.stringify(approval)) > MAX_APPROVAL_DETAIL_BYTES) return { decision: "cancel" };
+    const choices = codexApprovalChoices(params.availableDecisions);
+    if (!choices.some(choice => choice.effect === "allow")) return { decision: "cancel" };
     const response = await this.request(active, id, { kind: "approval", ...approval, itemId: params.itemId, choices });
     return { decision: "choice" in response ? response.choice : "cancel" };
   }
@@ -480,9 +628,9 @@ class CodexSession implements ProviderSession {
     const response = await this.request(active, id, {
       kind: "approval",
       title: "Grant additional Codex permissions for this turn?",
-      detail,
+      detail: { kind: "permissions", permissions: detail },
       itemId: nonempty(params?.itemId),
-      choices: [{ id: "accept", label: "Grant for this turn" }, { id: "decline", label: "Decline" }],
+      choices: [{ id: "accept", label: "Grant for this turn", effect: "allow", scope: "turn" }, { id: "decline", label: "Deny", effect: "deny" }],
     });
     return "choice" in response && response.choice === "accept" ? { permissions, scope: "turn" } : denied;
   }
@@ -500,70 +648,90 @@ class CodexSession implements ProviderSession {
     return { answers };
   }
 
-  private async requestTurn(params: Record<string, unknown> | undefined): Promise<ActiveTurn | undefined> {
-    this.activityRevision++;
-    const active = this.active;
-    if (!active || params?.threadId !== this.threadId) return undefined;
-    const id = await active.started?.catch(() => undefined);
-    if (id && params.turnId === id && this.active === active && !active.terminal) return active;
-    return undefined;
+  private async elicitation(input: unknown, id: string | number | null) {
+    const params = record(input);
+    const scope = await this.requestTurn(params, true);
+    const elicitation = codexElicitation(params);
+    if (!scope || id === null || !elicitation) return { action: "cancel" };
+    return elicitation.respond(await this.request(scope, id, elicitation.interaction));
   }
 
-  private async request(active: ActiveTurn, id: string | number, ...[interaction]: Parameters<ProviderTurn["request"]>) {
-    if (active.resolvedRequests.delete(id) || active.terminal) return { cancel: true } as const;
-    const controller = new AbortController();
-    active.requests.set(id, controller);
-    try {
-      return await active.context.request(interaction, controller.signal);
-    } finally {
-      active.requests.delete(id);
+  private ownsThread(id: string) {
+    return id === this.threadId || this.childThreads.has(id);
+  }
+
+  private nativeTurnKey(threadId: string, turnId: string) {
+    return JSON.stringify([threadId, turnId]);
+  }
+
+  private async confirmThread(threadId: string): Promise<boolean> {
+    if (this.ownsThread(threadId)) return true;
+    // A restored subagent may have started before we attached notifications.
+    // Follow only app-server-verified parent links back to this root.
+    const chain: string[] = [];
+    let current = threadId;
+    while (!this.ownsThread(current) && chain.length < 16 && !chain.includes(current)) {
+      const result = record(await this.rpc.request("thread/read", { threadId: current, includeTurns: false }).catch(() => undefined));
+      const thread = record(result?.thread);
+      if (thread?.id !== current || typeof thread.parentThreadId !== "string") return false;
+      chain.push(current);
+      current = thread.parentThreadId;
+    }
+    if (!this.ownsThread(current)) return false;
+    for (const child of chain) this.childThreads.add(child);
+    return true;
+  }
+
+  private async requestTurn(params: Record<string, unknown> | undefined, allowSession = false): Promise<RequestScope | undefined> {
+    this.activityRevision++;
+    const threadId = nonempty(params?.threadId);
+    if (!threadId || this.closed || !await this.confirmThread(threadId)) return;
+    if (allowSession && this.sessionRequest) return { threadId, nativeTurnId: null, request: this.sessionRequest };
+    const active = this.active;
+    const nativeTurnId = nonempty(params?.turnId) ?? null;
+    const id = threadId === this.threadId ? await active?.started?.catch(() => undefined) : undefined;
+    if (active && id && nativeTurnId === id && this.active === active && !active.terminal) {
+      return { threadId, nativeTurnId, request: active.context.request, approvalItems: active.approvalItems };
+    }
+    const key = nativeTurnId && this.nativeTurnKey(threadId, nativeTurnId);
+    if (key && this.completedTurns.has(key)) return;
+    // The request itself originates on the verified native session transport.
+    // A missing start notification is not a reason to deny live background work.
+    if (this.sessionRequest && (nativeTurnId || allowSession) && !this.closed) {
+      return { threadId, nativeTurnId, request: this.sessionRequest, approvalItems: key ? this.nativeTurns.get(key) : undefined };
     }
   }
+
+  private async request(scope: RequestScope, id: string | number, interaction: Interaction): Promise<InteractionResponse> {
+    if (this.resolvedRequests.delete(JSON.stringify([scope.threadId, id])) || this.closed) return { cancel: true };
+    const controller = new AbortController();
+    this.pendingRequests.set(id, { controller, threadId: scope.threadId, turnId: scope.nativeTurnId });
+    try { return await scope.request(interaction, controller.signal); }
+    finally { this.pendingRequests.delete(id); }
+  }
+
+  private cancelRequests(threadId?: string, turnId?: string) {
+    for (const request of this.pendingRequests.values()) {
+      if ((!threadId || request.threadId === threadId) && (!turnId || request.turnId === turnId)) request.controller.abort();
+    }
+  }
+
 }
 
 const routedNotifications = new Set([
   "turn/completed", "item/agentMessage/delta", "item/started", "item/completed", "serverRequest/resolved",
+  "turn/plan/updated", "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "item/plan/delta",
+  "item/commandExecution/outputDelta", "item/fileChange/outputDelta",
 ]);
 
-function approvalDescription(kind: ApprovalItem["kind"], params: Record<string, unknown>, item?: ApprovalItem) {
-  const reason = nonempty(params.reason);
-  if (kind === "fileChange") {
-    if (item?.kind !== "fileChange") return undefined;
-    const grantRoot = nonempty(params.grantRoot);
-    return {
-      title: "Apply file changes",
-      detail: [item.patch, grantRoot && `Write access root: ${grantRoot}`, reason].filter(Boolean).join("\n"),
-    };
-  }
-
-  // Callback approvals can target a subcommand or write to a terminal that
-  // happens to share an item ID. The enclosing command does not describe them.
-  if (params.kind != null && params.kind !== "command" && params.kind !== "humanCommand") return undefined;
-  const enclosing = params.approvalId == null && params.kind !== "humanCommand" &&
-    item?.kind === "commandExecution" ? item : undefined;
-  const command = nonempty(params.command) ?? enclosing?.command;
-  const cwd = nonempty(params.cwd) ?? enclosing?.cwd;
-  const environment = nonempty(params.environmentId);
-  const environmentDetail = environment && `Environment: ${environment}`;
-  const additional = params.additionalPermissions;
-  if (additional != null && !record(additional)) return undefined;
-  const permissions = additional != null ? `Additional permissions: ${JSON.stringify(additional)}` : undefined;
-  const network = record(params.networkApprovalContext);
-  if (params.networkApprovalContext != null) {
-    const host = nonempty(network?.host);
-    const protocol = nonempty(network?.protocol);
-    if (!host || !protocol) return undefined;
-    return {
-      title: "Allow network access",
-      detail: [`Destination: ${protocol} ${host}${typeof network?.port === "number" ? `:${network.port}` : ""}`,
-        environmentDetail, permissions, reason].filter(Boolean).join("\n"),
-    };
-  }
-  if (!command || !cwd) return undefined;
-  return {
-    title: "Run command",
-    detail: [command, `Working directory: ${cwd}`, environmentDetail, permissions, reason].filter(Boolean).join("\n"),
-  };
+/** Only native errors that prove admission was refused are definitive. Transport failures may follow acceptance. */
+function definitiveSteerRejection(error: unknown): boolean {
+  if (!(error instanceof JSONRPCErrorException)) return false;
+  if (error.code === -32601) return true;
+  if (error.code !== -32600) return false;
+  const info = record(record(error.data)?.codexErrorInfo);
+  return !!record(info?.activeTurnNotSteerable) || error.message === "no active turn to steer" ||
+    /^expected active turn id `[^`]+` but found `[^`]+`$/.test(error.message) || error.message === "active turn uses a different output schema";
 }
 
 function nonempty(value: unknown): string | undefined {
@@ -590,11 +758,23 @@ function codexQuestion(value: unknown): Question[] {
   }];
 }
 
-const toolNames: Record<string, string> = {
-  commandExecution: "Command",
-  fileChange: "File change",
-  mcpToolCall: "MCP tool",
-  dynamicToolCall: "Tool",
-  collabAgentToolCall: "Agent",
-  webSearch: "Web search",
-};
+function codexInput(text: string, attachments: readonly ResolvedAttachment[] = []): TurnStartParams["input"] {
+  return [
+    ...(text ? [{ type: "text" as const, text, text_elements: [] }] : []),
+    ...attachments.map(file => ({ type: "localImage" as const, path: file.path })),
+  ];
+}
+
+function messageMetadata(item: Record<string,unknown>): {phase?: "commentary"|"final"|"partial";delivery?: "async";question?: boolean} {
+  return {phase:item.phase === "commentary" ? "commentary" : item.phase === "partial_answer" ? "partial" : item.phase === "final_answer" ? "final" : undefined,
+    delivery:item.delivery === "async" ? "async" : undefined,question:item.delivery === "async" && Array.isArray(item.questions) && item.questions.length > 0};
+}
+function asyncQuestions(item: Record<string,unknown>) {
+  if (!Array.isArray(item.questions)) return [];
+  return item.questions.slice(0,16).flatMap((value,index) => {
+    const question = record(value);
+    if (!question || typeof question.title !== "string" || !question.title.trim()) return [];
+    const options = Array.isArray(question.options) ? question.options.filter((option):option is string => typeof option === "string" && !!option.trim()).slice(0,16).map((label,index) => ({id:String(index),label:label.slice(0,1000)})) : [];
+    return [{id:String(index),prompt:question.title.slice(0,4000),options,allowOther:true}];
+  });
+}

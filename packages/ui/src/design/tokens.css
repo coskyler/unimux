@@ -5,11 +5,22 @@
   --surface-selected: #383838;
   --border: #404040;
   --border-strong: #838383;
+  --scrollbar-thumb: var(--border-strong);
   --text: #e3e3e3;
   --text-muted: #a7a7a7;
+  --syntax-keyword: #d4a0f0;
+  --syntax-string: #a7d49c;
+  --syntax-number: #e8bd82;
+  --syntax-function: #91c5ff;
+  --syntax-deletion: #eea0a0;
   --transparent: transparent;
   --scrim: rgb(0 0 0 / 50%);
   --accent: #579fff;
+  --attention-ring: #0091ff;
+  --attention-ring-glow: color-mix(in srgb, var(--attention-ring) 35%, var(--transparent));
+  --attention-arrival-color: color-mix(in srgb, var(--attention-ring) 60%, var(--text));
+  --attention-arrival-glow: color-mix(in srgb, var(--attention-arrival-color) 60%, var(--transparent));
+  --attention-flash-glow: color-mix(in srgb, var(--attention-ring) 60%, var(--transparent));
   --text-selection: color-mix(in srgb, var(--accent) 52%, var(--canvas));
   --drop-fill: color-mix(in srgb, var(--accent) 28%, var(--transparent));
   --app-icon-surface: #76dfc1;
@@ -17,6 +28,7 @@
 
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-size-compact: 12px;
+  --scrollbar-size: 6px;
   --surface-padding: 4px;
   --surface-pill-padding: 8px;
   --surface-border-width: 1px;

@@ -4,11 +4,12 @@ import "dockview-react/dist/styles/dockview.css";
 import { App } from "../../src/App";
 import { Button } from "../../src/design/Button";
 import "../../src/design/tokens.css";
+import "../../src/design/scroll.css";
 import "../../src/design/controls.css";
 import "../../src/styles.css";
 import "../../src/design/popup.css";
 import "../../src/dockview.css";
-import { useOpenWindow } from "../../src/windows/openWindow";
+import { useWindowApi } from "../../src/windows/api";
 import { createWindowRegistry, defineWindow, isObject } from "../../src/windows/registry";
 import { fixturePane, layoutWindows, seedPreview } from "./layoutWindows";
 
@@ -28,7 +29,7 @@ const draft = defineWindow<DraftState>({
   Component({ windowId, savedState, setSavedState, isActive, isVisible }) {
     if (savedState.text === "throw on render") throw new Error("Draft could not render");
     return (
-      <section className="pane-content" data-window-id={windowId} data-active={isActive} data-visible={isVisible}>
+      <section className="pane-content scroll-y scroll-isolated" data-window-id={windowId} data-active={isActive} data-visible={isVisible}>
         <input aria-label={`${savedState.title} text`} value={savedState.text} onChange={(event) => {
           const text = event.currentTarget.value;
           setSavedState((previous) => ({ ...previous, text }));
@@ -49,16 +50,19 @@ const draft = defineWindow<DraftState>({
 });
 
 function DraftActions() {
-  const openWindow = useOpenWindow();
+  const windowApi = useWindowApi();
   const count = useRef(0);
+  const firstDraft = useRef<string | undefined>(undefined);
 
   function openDraft(direction: "within" | "right") {
-    openWindow(draft.create({ title: `Draft ${++count.current}`, text: "", edits: 0 }), { direction });
+    const id = windowApi.open(draft.create({ title: `Draft ${++count.current}`, text: "", edits: 0 }), { direction });
+    firstDraft.current ??= id;
   }
 
   return <>
     <Button onClick={() => openDraft("within")}>Open draft</Button>
     <Button onClick={() => openDraft("right")}>Open draft in split</Button>
+    <Button onClick={() => { if (firstDraft.current) windowApi.requestAttention(firstDraft.current); }}>Request attention for first draft</Button>
   </>;
 }
 

@@ -1,40 +1,92 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { PendingRequest, QuotaWindow, ProviderAuthState, SessionEvent, SessionEventBody, SessionSummary } from "@unimux/agent-protocol";
+import { projectConversation } from "@unimux/agent-protocol";
+import type { Attachment, InteractionResponse, QueuedMessage, PendingRequest, QuotaWindow, ProviderAuthState, SessionEvent, SessionEventBody, SessionSummary } from "@unimux/agent-protocol";
 
 import type { WorkspaceBoardState } from "../src/workspaces";
 import { fromSnapshot, withEvent, withHistory } from "../src/agentClient/session";
+import { projectTimeline, isActivity } from "../src/windows/agent/timelineModel";
 
 const startAt = "2026-01-01T00:00:00.000Z";
 const directory = "C:/checkout";
+const homeDirectory = "C:/Users/unimux";
 
 test("streaming deltas preserve history until the assistant message settles", () => {
   const base = { at: startAt, sessionId: "session", turnId: "turn" };
   let state = fromSnapshot({
     session: { id: "session", provider: "codex", cwd: directory, status: "running", turnId: "turn", createdAt: startAt, updatedAt: startAt },
-    timeline: [], partialMessages: [], sequence: 1, pendingRequests: [], historyBefore: null,
+    timeline: [], sequence: 1, pendingRequests: [], historyBefore: null,
   });
   const delta = { ...base, type: "message.delta" as const, itemId: "reply", delta: "x" };
   state = withEvent(state, { ...delta, sequence: 2 });
-  state = withHistory(state, { timeline: [{ ...base, type: "message.user", text: "hello", sequence: 1 }], historyBefore: null });
-  const rows = state.rows;
+  state = withHistory(state, { timeline: projectConversation([{ ...base, type: "message.user", text: "hello", sequence: 1 }]), historyBefore: null });
+  const items = state.items;
   for (let sequence = 3; sequence <= 100; sequence++) state = withEvent(state, { ...delta, sequence });
-  expect(state.rows).toBe(rows);
-  expect(state.partials.get(rows[1]!.id)).toBe("x".repeat(99));
+  expect(state.items[0]).toBe(items[0]);
+  expect(state.items[1]).toMatchObject({text:"x".repeat(99),streaming:true});
   state = withEvent(state, { ...base, type: "message.assistant", itemId: "reply", sequence: 101, startSequence: 2,
     startedAt: startAt, text: "complete" });
-  expect(state.partials.size).toBe(0);
-  expect(state.rows.map(row => row.text)).toEqual(["hello", "complete"]);
+  expect(state.items.some(item=>item.type === "message.assistant" && item.streaming)).toBe(false);
+  expect(state.items.map(item => item.type === "message.user" || item.type === "message.assistant" ? item.text : null)).toEqual(["hello", "complete"]);
 });
 
-async function agentDaemon(page: Page, options: { desktop?: boolean; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void> } = {}) {
+test("activity snapshots merge with paginated history and preserve authoritative stopping state", () => {
+  const session: SessionSummary = { id: "session", provider: "codex", cwd: directory, status: "running", turnId: "turn",
+    createdAt: startAt, updatedAt: startAt };
+  const base = { sessionId: "session", turnId: "turn", at: startAt };
+  const activity = { ...base, type: "tool.updated" as const, itemId: "read", name: "Read", category: "read" as const,
+    paths: ["app.ts"], status: "running" as const, startSequence: 2, sequence: 2 };
+  let state = fromSnapshot({ session, sequence: 5, timeline: projectConversation([{ ...activity, sequence: 5, output: "latest output" }]), historyBefore: 2, pendingRequests: [],
+    activeTurn: { id: "turn", startedAt: startAt, phase: "running" } });
+  state = withHistory(state, { timeline: projectConversation([activity]), historyBefore: null });
+  expect(state.items).toHaveLength(1);
+  expect(state.items[0]).toMatchObject({output:"latest output"});
+  expect(projectTimeline(state,new Set(),{live:true,stopping:false,sending:false}).entries.find(entry=>entry.kind === "work")?.label).toBe("Reading app.ts");
+  state = withEvent(state, { ...base, type: "request.opened", sequence: 6, request: {
+    id: "background", turnId: null, kind: "approval", title: "Background request", choices: [{ id: "allow", label: "Approve once", effect: "allow" as const, scope: "once" as const }],
+  } });
+  expect(projectTimeline(state,new Set(),{live:true,stopping:false,sending:false}).entries.find(entry=>entry.kind === "work")?.label).toBe("Reading app.ts");
+  state = withEvent(state, { ...base, type: "turn.phase", phase: "stopping", startedAt: startAt, sequence: 7 });
+  expect(projectTimeline(state,new Set(),{live:true,stopping:false,sending:false}).entries.find(entry=>entry.kind === "work")?.label).toBe("Stopping");
+  state = withEvent(state, { ...activity, status: "completed", sequence: 8 });
+  const expanded = projectTimeline(state,new Set(["work:turn"]),{live:true,stopping:false,sending:false});
+  expect(expanded.entries.filter(entry=>entry.kind === "item" && isActivity(entry.item)).map(entry=>entry.kind === "item" && isActivity(entry.item) && entry.item.status)).toEqual(["completed"]);
+});
+
+test("work duration uses the first final response start, excludes partial answers, and survives settlement", () => {
+  const session: SessionSummary = { id: "session", provider: "codex", cwd: directory, status: "running", turnId: "turn",
+    createdAt: startAt, updatedAt: startAt };
+  const base = { sessionId: "session", turnId: "turn", at: startAt };
+  const at = (seconds: number) => new Date(Date.parse(startAt) + seconds * 1000).toISOString();
+  let state = fromSnapshot({ session, sequence: 0, timeline: [], historyBefore: null, pendingRequests: [],
+    activeTurn: { id: "turn", startedAt: startAt, phase: "running" } });
+  state = withEvent(state, { ...base, type: "message.user", sequence: 1, text: "Go" });
+  state = withEvent(state, { ...base, type: "message.delta", sequence: 2, itemId: "partial", phase: "partial", delta: "An interim answer", at: at(10) });
+  expect(projectTimeline(state,new Set(),{live:true,stopping:false,sending:false}).entries.find(entry=>entry.kind === "work")?.label).toBe("Responding");
+  state = withEvent(state, { ...base, type: "message.assistant", sequence: 3, itemId: "partial", phase: "partial", startSequence: 2, startedAt: at(10), text: "Interim" });
+  state = withEvent(state, { ...base, type: "message.delta", sequence: 4, itemId: "final", phase: "final", delta: "Final answer", at: at(24) });
+  let entries = projectTimeline(state,new Set(),{live:true,stopping:false,sending:false}).entries;
+  expect(entries.map(entry => entry.kind === "work" ? entry.label : "text" in entry.item ? entry.item.text : null)).toEqual(["Go", "Interim", "Worked for 24s", "Final answer"]);
+  state = withEvent(state, { ...base, type: "message.assistant", sequence: 5, itemId: "final", phase: "final", startSequence: 4, startedAt: at(24), text: "Final answer" });
+  state = withEvent(state, { ...base, type: "message.delta", sequence: 6, itemId: "final2", phase: "final", delta: "More", at: at(30) });
+  state = withEvent(state, { ...base, type: "session.status", sequence: 7, status: "idle", outcome: "completed", startedAt: startAt, at: at(40) });
+  entries = projectTimeline(state,new Set(),{live:true,stopping:false,sending:false}).entries;
+  expect(entries.filter(entry => entry.kind === "work").map(entry => entry.label)).toEqual(["Worked for 24s"]);
+  const stopped = withEvent(state, { ...base, type: "session.status", sequence: 8, status: "idle", outcome: "interrupted", startedAt: startAt, at: at(41) });
+  expect(projectTimeline(stopped,new Set(),{live:true,stopping:false,sending:false}).entries.find(entry=>entry.kind === "work")?.label).toBe("Stopped after 40s");
+});
+
+async function agentDaemon(page: Page, options: { desktop?: boolean; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; parity?: boolean } = {}) {
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
+  const openedLinks: string[] = [];
   let connections = 0;
   let activeConnection = "";
   let session: SessionSummary | undefined;
   let sequence = 0;
   let timeline: SessionEvent[] = [];
   let pendingRequests: PendingRequest[] = [];
+  let queued: QueuedMessage[] = [];
+  const attachment: Attachment = { id: "a".repeat(64), name: "diagram.png", mimeType: "image/png", size: 80 };
   let loseNextReceipt = false;
   let loseCreateReceipt = false;
   let pickedDirectory: string | null = directory;
@@ -54,17 +106,16 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
       params: { provider, windows } }) });
   }
 
-  async function emit(body: SessionEventBody) {
+  async function emit(body: SessionEventBody, at = startAt) {
     if (!session) throw new Error("Missing fixture session");
-    const event: SessionEvent = { ...body, sessionId: session.id, sequence: ++sequence, at: startAt };
+    const event: SessionEvent = { ...body, sessionId: session.id, sequence: ++sequence, at };
     if (body.type === "session.status") {
       session = { ...session, status: body.status, turnId: body.status === "idle" || body.status === "closed" ? null : body.turnId };
     }
+    if (body.type === "queue.changed") queued = body.queued;
     if (body.type === "request.opened") pendingRequests = [...pendingRequests, body.request];
     if (body.type === "request.closed") pendingRequests = pendingRequests.filter((item) => item.id !== body.requestId);
-    if (body.type !== "message.delta" && body.type !== "request.opened" && body.type !== "request.closed") {
-      timeline = [...timeline, event];
-    }
+    timeline = [...timeline, event];
     await send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", method: "session.event", params: event }) });
   }
 
@@ -89,10 +140,16 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
       };
       return;
     }
+    if (command === "agent_home_directory") return homeDirectory;
     if (command === "agent_connect") return { connectionId: activeConnection = String(++connections) };
+    if (command === "agent_choose_attachments" && options.parity) return ["C:/diagram.png"];
     if (command === "agent_choose_directory") {
       folderPicks++;
       return pickedDirectory;
+    }
+    if (command === "agent_open_external_link" && args?.url) {
+      openedLinks.push(args.url);
+      return;
     }
     if (command === "agent_open_sign_in_page" && args?.url) {
       openedSignInPages.push(args.url);
@@ -108,7 +165,7 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
           { id: "codex", name: "Codex", available: true }]);
       case "provider.details":
         await options.detailsReady;
-        return respond({ models: [{ id: params.provider === "claude" ? "sonnet" : "codex-test",
+        return respond({ ...(options.parity && { capabilities: { steer: true, attachmentMimeTypes: ["image/png"] } }), models: [{ id: params.provider === "claude" ? "sonnet" : "codex-test",
           name: params.provider === "claude" ? "Sonnet" : "Codex model", efforts: ["low", "high"], defaultEffort: "low",
           permissions: [{ id: "default", name: "Default permissions" }, { id: "auto", name: "Auto-review" }],
           speeds: [{ id: "normal", name: "Normal" }, params.provider === "codex" ?
@@ -152,17 +209,32 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
         }
         return respond(session);
       case "session.subscribe":
-        return respond({ session, sequence, timeline, historyBefore: null, partialMessages: [], pendingRequests });
+        return respond({ session, sequence, timeline: projectConversation(timeline), historyBefore: null, pendingRequests, queued,
+          activeTurn: session?.turnId ? {id:session.turnId,startedAt: startAt,phase:"running"} : undefined });
+      case "attachment.stage": return respond(attachment);
+      case "attachment.read": return respond({data:params.attachmentId === "b".repeat(64) ? "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDh8AAAAASUVORK5CYII=" : btoa("x".repeat(80))});
+      case "session.queue.remove":
+        await emit({ type: "queue.changed", queued: queued.filter(item => item.clientMessageId !== params.clientMessageId) });
+        return respond(null);
       case "session.send":
       case "session.command": {
         const clientMessageId = String(params.clientMessageId);
         const receipt = receipts.get(clientMessageId);
         if (receipt) return respond({ turnId: receipt });
-        const turnId = `turn-${receipts.size + 1}`;
+        const turnId = params.delivery === "steer" && session?.turnId ? session.turnId : `turn-${receipts.size + 1}`;
         receipts.set(clientMessageId, turnId);
+        if (params.delivery === "queue" && session?.turnId) {
+          await emit({ type: "queue.changed", queued: [...queued, { clientMessageId, turnId, text: String(params.text), attachments: params.attachments as Attachment[] | undefined }] });
+          return respond({ turnId });
+        }
+        if (params.delivery === "steer") {
+          await emit({ type: "message.user", turnId, text: String(params.text), clientMessageId, steering: { status: "pending" } });
+          await emit({ type: "message.delivery", turnId, clientMessageId, steering: { status: "accepted" } });
+          return respond({ turnId });
+        }
         await emit({ type: "session.status", status: "running", turnId });
         const text = method === "session.command" ? `/${params.commandId} ${params.args}`.trim() : String(params.text);
-        await emit({ type: "message.user", turnId, text });
+        await emit({ type: "message.user", turnId, text, ...(options.parity && { clientMessageId, attachments: params.attachments as Attachment[] | undefined }) });
         if (loseNextReceipt) {
           loseNextReceipt = false;
           return send({ type: "closed" });
@@ -170,11 +242,18 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
         await options.sendReceipt;
         return respond({ turnId });
       }
-      case "session.respond":
-        await emit({ type: "request.closed", requestId: String(params.requestId) });
-        await emit({ type: "session.status", status: "running", turnId: session!.turnId });
+      case "session.respond": {
+        const request = pendingRequests.find(request=>request.id===params.requestId);
+        const response = params.response as InteractionResponse;
+        await options.responseReady;
+        await emit({ type: "request.closed", requestId: String(params.requestId), resolution:"cancel" in response ? {status:"cancelled"} : {status:"answered",response} });
+        if (request?.responseMode !== "message") await emit({ type: "session.status", status: "running", turnId: session!.turnId });
         return respond(null);
+      }
       case "session.interrupt":
+        for (const request of pendingRequests.filter(request => request.turnId === String(params.turnId))) {
+          await emit({ type: "request.closed", requestId: request.id });
+        }
         await emit({ type: "session.status", status: "idle", outcome: "interrupted", turnId: String(params.turnId) });
         return respond({ accepted: true });
       case "session.reopen":
@@ -211,7 +290,8 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
   }, !!options.desktop);
 
   return {
-    calls, emit, usage, openedSignInPages, folderPicks: () => folderPicks,
+    calls, emit, usage, openedSignInPages, openedLinks, folderPicks: () => folderPicks,
+    disconnect: () => send({ type: "closed" }),
     pickFolder: (value: string | null) => { pickedDirectory = value; },
     dropReceipt: () => { loseNextReceipt = true; },
     dropCreateReceipt: () => { loseCreateReceipt = true; },
@@ -684,7 +764,7 @@ test("text selection stays in the active conversation or the field being edited"
   await page.getByRole("button", { name: "Show sidebar" }).click();
   const conversation = page.getByRole("region", { name: "Conversation" });
   await conversation.press(shortcut);
-  await expect.poll(selected).toMatch(/^First message\s+Second message$/);
+  await expect.poll(selected).toMatch(/^First message\s+Worked for 0s\s+Second message$/);
   await prompt.fill("editable draft");
   await prompt.press(shortcut);
   expect(await prompt.evaluate(el => {
@@ -693,7 +773,7 @@ test("text selection stays in the active conversation or the field being edited"
   })).toBe("editable draft");
   await prompt.fill("");
   await prompt.press(shortcut);
-  await expect.poll(selected).toMatch(/^First message\s+Second message$/);
+  await expect.poll(selected).toMatch(/^First message\s+Worked for 0s\s+Second message$/);
 
   await page.getByRole("tab", { name: "Agent" }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Split right" }).click();
@@ -703,13 +783,13 @@ test("text selection stays in the active conversation or the field being edited"
   expect(await selected()).toBe("");
   await tabs.first().click();
   await page.keyboard.press(shortcut);
-  await expect.poll(selected).toMatch(/^First message\s+Second message$/);
+  await expect.poll(selected).toMatch(/^First message\s+Worked for 0s\s+Second message$/);
 
   await page.keyboard.press("Alt+ArrowRight");
   await expect.poll(selected).toBe("");
   await page.keyboard.press("Alt+ArrowLeft");
   await page.keyboard.press(shortcut);
-  await expect.poll(selected).toMatch(/^First message\s+Second message$/);
+  await expect.poll(selected).toMatch(/^First message\s+Worked for 0s\s+Second message$/);
 
   await reply.click();
   await expect.poll(selected).toBe("");
@@ -781,7 +861,43 @@ test("a desktop workspace switch drains the send receipt and preserves newer edi
   expect(daemon.calls.filter(c => c.method === "session.send")).toHaveLength(1);
 });
 
-test("the first send creates one session after folder confirmation and keeps the composer mounted", async ({ page }) => {
+test("the composer folder selector shows the selected project and stays fixed after sending", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  const folder = page.getByRole("button", { name: "Folder: ~", exact: true });
+  await expect(folder).toBeEnabled();
+  await expect(folder).toHaveText("~");
+  daemon.pickFolder(null);
+  await folder.click();
+  await expect(folder).toBeEnabled();
+  await expect(folder).toHaveText("~");
+  daemon.pickFolder(directory);
+  await folder.click();
+  const selected = page.getByRole("button", { name: "Folder: checkout" });
+  await expect(selected).toHaveText("checkout");
+  await expect(selected).toHaveAttribute("title", "checkout");
+  const tools = page.locator(".agent-composer-tools");
+  await expect(tools.locator(":scope > :nth-last-child(2)")).toHaveClass(/agent-folder/);
+  const send = sendButton(page);
+  await expect(tools.locator(":scope > :last-child")).toHaveClass(/agent-send-button/);
+  await expect(send).toHaveCSS("border-radius", "9999px");
+  const bounds = (await send.boundingBox())!;
+  expect(bounds.width).toBe(bounds.height);
+  await page.reload();
+  await expect(selected).toBeEnabled();
+  await composer(page).fill("Use this folder");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toHaveText("Use this folder");
+  await expect(selected).toBeDisabled();
+  expect(daemon.folderPicks()).toBe(2);
+  expect(daemon.calls.find(({ method }) => method === "session.create")?.params.cwd).toBe(directory);
+  await page.reload();
+  await expect(selected).toHaveText("checkout");
+  await expect(selected).toBeDisabled();
+});
+
+test("the first send uses the home folder without prompting and keeps the composer mounted", async ({ page }) => {
   const daemon = await agentDaemon(page);
   await page.goto("/");
   const message = composer(page);
@@ -789,14 +905,8 @@ test("the first send creates one session after folder confirmation and keeps the
   await selectProvider(page, "Codex");
   await message.fill("First prompt");
   expect(daemon.calls.some(({ method }) => method === "session.create")).toBe(false);
+  await expect(page.getByRole("button", { name: "Folder: ~" })).toBeEnabled();
   daemon.pickFolder(null);
-  await sendButton(page).click();
-  await expect.poll(daemon.folderPicks).toBe(1);
-  await expect(sendButton(page)).toBeEnabled();
-  await expect(message).toHaveValue("First prompt");
-  expect(daemon.calls.some(({ method }) => method === "session.create")).toBe(false);
-
-  daemon.pickFolder(directory);
   const input = await message.elementHandle();
   await message.press("Enter");
   await expect(page.getByRole("article", { name: "You" })).toHaveText("First prompt");
@@ -804,13 +914,16 @@ test("the first send creates one session after folder confirmation and keeps the
   expect(await message.evaluate((element, original) => element === original, input)).toBe(true);
   expect(daemon.calls.filter(({ method }) => method.startsWith("session.")).map(({ method }) => method))
     .toEqual(["session.create", "session.subscribe", "session.send"]);
-  expect(daemon.calls.find(({ method }) => method === "session.create")?.params).toMatchObject({ provider: "codex", cwd: directory, model: "codex-test", effort: "low" });
+  expect(daemon.calls.find(({ method }) => method === "session.create")?.params).toMatchObject({ provider: "codex", cwd: homeDirectory, model: "codex-test", effort: "low" });
+  expect(daemon.folderPicks()).toBe(0);
+  await expect(page.getByRole("button", { name: "Folder: ~" })).toBeDisabled();
   await page.reload();
   await expect(message).toHaveValue("");
 });
 
 test("two panes follow one session, resolve a shared approval, stop, and restore after reload", async ({ page }) => {
-  const daemon = await agentDaemon(page);
+  const responseReady = Promise.withResolvers<void>();
+  const daemon = await agentDaemon(page,{responseReady:responseReady.promise});
   await page.goto("/");
   await composer(page).fill("Explain the layout.");
   await sendButton(page).click();
@@ -829,11 +942,21 @@ test("two panes follow one session, resolve a shared approval, stop, and restore
   await expect(page.getByText("A shared", { exact: true })).toHaveCount(2);
   await daemon.emit({ type: "session.status", status: "waiting", turnId: "turn-1" });
   await daemon.emit({ type: "request.opened", request: {
-    kind: "approval", id: "approval-1", turnId: "turn-1", title: "Read the project", detail: "Read-only directory listing",
-    choices: [{ id: "allow", label: "Allow once" }],
+    kind: "approval", id: "approval-1", turnId: "turn-1", title: "Read the project", detail: { kind: "tool", tool: "Read", input: JSON.stringify({ path: "app.ts" }) },
+    choices: [{ id: "allow", label: "Approve once", effect: "allow" as const, scope: "once" as const }],
   } });
   await expect(page.getByRole("region", { name: "Approval request" })).toHaveCount(2);
-  await page.getByRole("button", { name: "Allow once" }).last().click();
+  await page.getByRole("button", { name: "Approve once" }).last().click();
+  const submitting = page.getByRole("button", { name: "Approving…" });
+  await expect(submitting).toHaveCount(2);
+  await expect(submitting.first()).toBeDisabled();
+  await expect(submitting.last()).toBeDisabled();
+  await page.locator('.agent-work-summary > button').first().click();
+  await expect(submitting).toHaveCount(2);
+  expect(daemon.calls.filter(call=>call.method === "session.respond")).toHaveLength(1);
+  // Return to the collapsed state so resolved rows are hidden.
+  await page.locator('.agent-work-summary > button').first().click();
+  responseReady.resolve();
   await expect(page.getByRole("region", { name: "Approval request" })).toHaveCount(0);
 
   await daemon.emit({ type: "session.status", status: "waiting", turnId: "turn-1" });
@@ -851,7 +974,7 @@ test("two panes follow one session, resolve a shared approval, stop, and restore
     startSequence: 3, startedAt: startAt, text: "A shared answer." });
   await expect(page.getByText("A shared answer.", { exact: true })).toHaveCount(2);
   await page.getByRole("button", { name: "Stop", exact: true }).first().click();
-  await expect(page.getByText("Turn stopped", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("Stopped", { exact: true })).toHaveCount(2);
   await composer(page).first().fill("First pane draft");
   await second.fill("Second pane draft");
   await page.reload();
@@ -905,6 +1028,481 @@ test("an unconfirmed create keeps the prompt and recovers in the same chat", asy
   expect(daemon.calls.filter(({ method }) => method === "session.send")).toHaveLength(1);
 });
 
+test("successful completion marks only an unfocused pane unread and focus plays one cmux pulse", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  await composer(page).fill("First prompt");
+  await sendButton(page).click();
+  const original = page.locator(".window-host").filter({ has: page.getByRole("article", { name: "You" }) });
+  await expect(original).toBeVisible();
+  const ring = original.locator('[data-attention="unread"]');
+  const flash = original.locator('[data-attention="flash"]');
+
+  // A focused completion is already seen and must produce neither indicator nor placeholder.
+  await daemon.emit({ type: "session.status", status: "idle", outcome: "completed", turnId: "turn-1" });
+  await expect(original.locator(".agent-work-summary .agent-work-spinner")).toHaveCount(0);
+  await expect(original.getByText("Completed", { exact: true })).toHaveCount(0);
+  await expect(ring).toHaveCount(0);
+  await expect(flash).toHaveCount(0);
+  await daemon.emit({ type: "session.status", status: "running", turnId: "turn-2" });
+  await expect(original.locator(".agent-work-summary .agent-work-spinner")).toBeVisible();
+  await page.getByRole("tab", { name: "Agent" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Split right" }).click();
+  await expect(page.locator(".agent-window[data-active=true]")).toHaveCount(1);
+  await expect(original.locator(".agent-window")).toHaveAttribute("data-active", "false");
+
+  await daemon.emit({ type: "session.status", status: "idle", outcome: "completed", turnId: "turn-2" });
+  await expect(ring).toBeVisible();
+  await expect(ring).toHaveCSS("border-top-width", "2px");
+  await expect(ring).toHaveCSS("animation-name", "window-attention-arrival");
+  await expect(ring).toHaveCSS("animation-duration", "0.6s");
+  // The border touches the actual window content edge on all four sides.
+  const paneBounds = await original.boundingBox();
+  expect(await ring.boundingBox()).toEqual(paneBounds);
+  const attentionColor = await page.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--attention-ring)";
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  await expect(ring).toHaveCSS("border-top-color", attentionColor);
+  await expect(ring).toHaveCSS("opacity", "1");
+  await expect(ring).toHaveCSS("pointer-events", "none");
+  await expect(page.locator('[data-attention="unread"]')).toHaveCount(1);
+  await expect(flash).toHaveCount(0);
+  // Clicking through the ring focuses the actual pane and dismisses unread state.
+  await original.getByRole("textbox", { name: "Message" }).click();
+  await expect(ring).toHaveCount(0);
+  await expect(flash).toBeVisible();
+  await expect(flash).toHaveCSS("animation-duration", "0.6s");
+  await expect(flash).toHaveCount(0);
+  await composer(page).last().click();
+  await original.getByRole("textbox", { name: "Message" }).click();
+  await expect(flash).toHaveCount(0);
+
+  // A cancelled turn never looks like a successful completion.
+  await daemon.emit({ type: "session.status", status: "running", turnId: "turn-3" });
+  await composer(page).last().click();
+  await daemon.emit({ type: "session.status", status: "idle", outcome: "interrupted", turnId: "turn-3", startedAt: startAt,
+    error: "Interrupted by user." }, new Date(Date.parse(startAt) + 12000).toISOString());
+  await expect(original.getByText("Stopped after 12s", { exact: true })).toBeVisible();
+  await expect(original.getByText("Interrupted by user.", { exact: true })).toBeVisible();
+  await expect(ring).toHaveCount(0);
+});
+
+test("inline approvals preserve native actions, structured details and request navigation", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  await composer(page).fill("Review a change");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  const choices = [
+    { id: "accept", label: "Approve once", effect: "allow", scope: "once" },
+    { id: "acceptForSession", label: "Approve for this session", effect: "allow", scope: "session" },
+    { id: "decline", label: "Deny", effect: "deny" },
+    { id: "cancel", label: "Stop working", effect: "stop" },
+  ] satisfies import("@unimux/agent-protocol").ApprovalChoice[];
+  await daemon.emit({ type: "request.opened", request: { kind: "approval", id: "command", turnId: "turn-1",
+    title: "Run command", reason: "Requires approval to run outside the normal sandbox.",
+    detail: { kind: "command", command: "npm test", cwd: directory, environment: "local", additionalPermissions: JSON.stringify({ fileSystem: { read: [directory] } }) }, choices } });
+  const card = page.getByRole("region", { name: "Approval request" });
+  await expect(card).toHaveCount(1);
+  await expect(card.getByRole("heading", { name: "Run command" })).toBeVisible();
+  await expect(card.getByText("npm test", { exact: true })).toBeVisible();
+  const commandContext = card.locator(".agent-approval-command-context");
+  await expect(commandContext.getByText(directory, { exact: true })).toBeVisible();
+  await expect(commandContext.getByText("local", { exact: true })).toHaveCSS("text-align", "end");
+  await expect(card.getByText("Command", { exact: true })).toHaveCount(0);
+  await expect(card.getByText("Working directory", { exact: true })).toHaveCount(0);
+  await expect(card.getByText("Environment", { exact: true })).toHaveCount(0);
+  await expect(card.getByText("Additional permissions", { exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Approve once" })).toHaveClass(/button--primary.*button--pill/);
+  await expect(card.getByRole("button", { name: "Deny" })).toHaveClass(/button--secondary.*button--pill/);
+  await expect(card.getByRole("button", { name: "Stop working" })).toHaveClass(/button--secondary.*button--pill/);
+  await expect(card.getByRole("button", { name: "Cancel request" })).toHaveCount(0);
+  const blue = await page.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--attention-ring)";
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  await expect(card).toHaveCSS("border-top-color", blue);
+  await page.setViewportSize({ width: 490, height: 560 });
+  await expect.poll(() => card.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await expect(card.getByRole("button", { name: "Approve once" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Deny" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "More approval options" })).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Approve for this session" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Stop working" })).toBeVisible();
+  expect(daemon.calls.filter(call => call.method === "session.respond")).toHaveLength(0);
+
+  await daemon.emit({ type: "request.opened", request: { kind: "approval", id: "patch", turnId: "turn-1",
+    title: "Apply file changes", detail: { kind: "fileChange",
+      changes: [{ path: "settings.json", operation: "update", movePath: "renamed.json", diff: "-before\n+after" }] },
+    choices: choices.filter(choice => choice.id === "accept" || choice.id === "cancel") } });
+  await expect(card).toHaveCount(2);
+  const command = card.filter({has:page.getByRole("heading",{name:"Run command"})});
+  const patch = card.filter({has:page.getByRole("heading",{name:"Apply file changes"})});
+  await expect(patch.getByText("settings.json", { exact: true })).toBeVisible();
+  await expect(patch.getByText("renamed.json", { exact: true })).toBeVisible();
+  await expect(patch.getByText("-before +after")).toBeVisible();
+  const review = page.getByRole("button",{name:"Review requests (2)"});
+  await review.click();
+  await expect(command).toBeFocused();
+  await review.click();
+  await expect(patch).toBeFocused();
+  await command.getByRole("button", { name: "Deny", exact: true }).click();
+  await expect(card).toHaveCount(1);
+  expect(daemon.calls.findLast(call => call.method === "session.respond")?.params).toMatchObject({ requestId: "command", response: { choice: "decline" } });
+  expect(daemon.calls.filter(call => call.method === "session.interrupt")).toHaveLength(0);
+  await expect(patch.getByRole("button", { name: "Approve for this session" })).toHaveCount(0);
+  await expect(patch.getByRole("button", { name: "Deny" })).toHaveCount(0);
+  await patch.getByRole("button", { name: "Stop working" }).click();
+  await expect(card).toHaveCount(0);
+  expect(daemon.calls.findLast(call => call.method === "session.respond")?.params).toMatchObject({ requestId: "patch", response: { choice: "cancel" } });
+  expect(daemon.calls.filter(call => call.method === "session.interrupt")).toHaveLength(0);
+
+  // Providers without a native stop approval choice can use the existing,
+  // correlated foreground turn interrupt; no synthetic permission is offered.
+  await daemon.emit({ type: "request.opened", request: { kind: "approval", id: "native-only", turnId: "turn-1",
+    title: "Allow tool?", detail: { kind: "tool", tool: "Read", input: JSON.stringify({ file_path: "a.txt" }) },
+    choices: [{ id: "allow", label: "Approve once", effect: "allow", scope: "once" }, { id: "deny", label: "Deny", effect: "deny" }] } });
+  await card.getByRole("button", { name: "Stop working" }).click();
+  await expect.poll(() => daemon.calls.filter(call => call.method === "session.interrupt").length).toBe(1);
+  expect(daemon.calls.findLast(call => call.method === "session.interrupt")?.params.turnId).toBe("turn-1");
+  expect(daemon.calls.filter(call => call.method === "session.respond")).toHaveLength(2);
+  await expect(card).toHaveCount(0);
+});
+
+test("all live requests use window attention, and withdrawal cannot erase other notices", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  await composer(page).fill("Work needing input");
+  await sendButton(page).click();
+  const original = page.locator(".window-host").filter({ has: page.getByRole("article", { name: "You" }) });
+  await expect(original).toBeVisible();
+  const ring = original.locator('[data-attention="unread"]');
+  const flash = original.locator('[data-attention="flash"]');
+  const approval = (id: string) => ({ type: "request.opened" as const, request: {
+    kind: "approval" as const, id, turnId: "turn-1", title: "Approve change", choices: [{ id: "allow", label: "Approve once", effect: "allow" as const, scope: "once" as const }],
+  } });
+
+  // A request arriving in the active pane needs no visual notification.
+  await daemon.emit(approval("focused"));
+  await expect(original.getByRole("region", { name: "Approval request" })).toBeVisible();
+  await expect(ring).toHaveCount(0);
+  await expect(flash).toHaveCount(0);
+  await daemon.emit({ type: "request.closed", requestId: "focused" });
+
+  await page.getByRole("tab", { name: "Agent" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Split right" }).click();
+  await expect(original.locator(".agent-window")).toHaveAttribute("data-active", "false");
+
+  // Each request kind is a live attention reason, even without a foreground turn.
+  await daemon.emit(approval("approval"));
+  await expect(ring).toBeVisible();
+  await daemon.emit({ type: "request.opened", request: { id: "question", turnId: null, kind: "question",
+    questions: [{ id: "scope", prompt: "Which scope?" }] } });
+  await daemon.emit({ type: "request.closed", requestId: "approval" });
+  await expect(ring).toBeVisible();
+  await daemon.emit({ type: "request.opened", request: { id: "form", turnId: null, kind: "form",
+    title: "Connector", description: "Choose a value", fields: [{ id: "enabled", type: "boolean", label: "Enabled", required: true }] } });
+  await daemon.emit({ type: "request.closed", requestId: "question" });
+  await expect(ring).toBeVisible();
+  await daemon.emit({ type: "request.opened", request: { id: "link", turnId: null, kind: "link",
+    title: "Sign in", description: "Open the connector", url: "https://example.com/" } });
+  await daemon.emit({ type: "request.closed", requestId: "form" });
+  await expect(ring).toBeVisible();
+  await daemon.emit({ type: "request.closed", requestId: "link" });
+  await expect(ring).toHaveCount(0);
+
+  await daemon.emit(approval("acknowledged"));
+  await expect(ring).toBeVisible();
+  await page.getByRole("tab", { name: "Agent" }).first().click();
+  await expect(ring).toHaveCount(0);
+  await expect(flash).toBeVisible();
+  await expect(original.getByRole("region", { name: "Approval request" })).toBeVisible();
+  await expect(flash).toHaveCount(0);
+  expect(daemon.calls.filter(({ method }) => method === "session.respond")).toHaveLength(0);
+
+  // Reconnection must not re-notify an acknowledged request; newly discovered
+  // pending requests are still delivered from the authoritative snapshot.
+  await page.getByRole("tab", { name: "Agent" }).last().click();
+  await expect(original.locator(".agent-window")).toHaveAttribute("data-active", "false");
+  await daemon.disconnect();
+  await expect.poll(() => daemon.calls.filter(({ method }) => method === "session.subscribe").length).toBe(2);
+  await expect(original.getByRole("region", { name: "Approval request" })).toBeVisible();
+  await expect(ring).toHaveCount(0);
+  await daemon.disconnect();
+  await daemon.emit(approval("while-disconnected"));
+  await expect(ring).toBeVisible();
+  await daemon.emit({ type: "request.closed", requestId: "acknowledged" });
+  await expect(ring).toBeVisible();
+  await daemon.emit({ type: "session.status", status: "idle", outcome: "failed", turnId: "turn-1", startedAt: startAt,
+    errorCode: "rate_limit", error: "Try again later." }, new Date(Date.parse(startAt) + 5000).toISOString());
+  await daemon.emit({ type: "request.closed", requestId: "while-disconnected" });
+  await expect(original.getByRole("group", { name: "Response error" })).toBeVisible();
+  await expect(original.getByText("Failed after 5s", { exact: true })).toBeVisible();
+  await expect(ring).toBeVisible();
+  await page.getByRole("tab", { name: "Agent" }).first().click();
+  await expect(flash).toBeVisible();
+  await expect(flash).toHaveCount(0);
+  await expect(ring).toHaveCount(0);
+});
+
+test("pending requests in a fresh snapshot still request attention only for unfocused panes", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  await composer(page).fill("Wait for input");
+  await sendButton(page).click();
+  const original = page.locator(".window-host").filter({ has: page.getByRole("article", { name: "You" }) });
+  await expect(original).toBeVisible();
+  await page.getByRole("tab", { name: "Agent" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Split right" }).click();
+  await expect(original.locator(".agent-window")).toHaveAttribute("data-active", "false");
+  await daemon.emit({ type: "request.opened", request: { id: "restored", turnId: "turn-1", kind: "approval",
+    title: "Pending approval", choices: [{ id: "allow", label: "Approve once", effect: "allow" as const, scope: "once" as const }] } });
+  await expect(original.locator('[data-attention="unread"]')).toBeVisible();
+  await page.reload();
+  await expect(original.getByRole("region", { name: "Approval request" })).toBeVisible();
+  await expect(original.locator(".agent-window")).toHaveAttribute("data-active", "false");
+  await expect(original.locator('[data-attention="unread"]')).toBeVisible();
+  await page.getByRole("tab", { name: "Agent" }).first().click();
+  await expect(original.locator('[data-attention="flash"]')).toBeVisible();
+  await expect(original.locator('[data-attention="flash"]')).toHaveCount(0);
+  await page.reload();
+  await expect(original.getByRole("region", { name: "Approval request" })).toBeVisible();
+  await expect(original.locator(".agent-window")).toHaveAttribute("data-active", "true");
+  await expect(original.locator(".window-attention-ring")).toHaveCount(0);
+  expect(daemon.calls.filter(({ method }) => method === "session.respond")).toHaveLength(0);
+});
+
+for (const desktop of [false, true]) {
+  test(`${desktop ? "desktop" : "preview"} completion attention survives switching workspaces and old history never replays it`, async ({ page }) => {
+    const daemon = await agentDaemon(page, { desktop });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto("/");
+    await composer(page).fill("Background work");
+    await sendButton(page).click();
+    await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+    const navigation = page.getByRole("navigation", { name: "Workspaces" });
+    await navigation.getByRole("button", { name: "Experiments", exact: true }).click();
+    await expect(page.getByRole("article", { name: "You" })).toHaveCount(0);
+    await daemon.emit({ type: "session.status", status: "idle", outcome: "completed", turnId: "turn-1" });
+    await navigation.getByRole("button", { name: "unimux", exact: true }).click();
+    await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+    await expect(page.locator('[data-attention="flash"]')).toBeVisible();
+    await expect(page.locator('[data-attention="flash"]')).toHaveCount(0);
+    expect(daemon.calls.filter(({ method }) => method === "session.subscribe")).toHaveLength(1);
+    await page.reload();
+    await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+    await expect(page.locator(".window-attention-ring")).toHaveCount(0);
+  });
+}
+
+test("a hidden tab receives completion through reconnect and acknowledges it only on focus", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  await composer(page).fill("Hidden work");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  await page.getByRole("button", { name: "New tab in Agent pane" }).click();
+  await expect(page.getByRole("article", { name: "You" })).toHaveCount(0);
+  await daemon.disconnect();
+  await daemon.emit({ type: "session.status", status: "idle", outcome: "completed", turnId: "turn-1" });
+  await expect.poll(() => daemon.calls.filter(({ method }) => method === "session.subscribe").length).toBe(2);
+  await expect(page.locator(".window-attention-ring")).toHaveCount(0);
+  await page.getByRole("tab", { name: "Agent" }).first().click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  await expect(page.locator('[data-attention="flash"]')).toBeVisible();
+  await expect(page.locator('[data-attention="flash"]')).toHaveCount(0);
+});
+
+test("completion in an inactive OS window stays unread until the window returns to focus", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  await composer(page).fill("Work while away");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect(page.locator(".agent-window")).toHaveAttribute("data-active", "false");
+  await daemon.emit({ type: "session.status", status: "idle", outcome: "completed", turnId: "turn-1" });
+  await expect(page.locator('[data-attention="unread"]')).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.locator('[data-attention="unread"]')).toHaveCount(0);
+  await expect(page.locator('[data-attention="flash"]')).toBeVisible();
+  await expect(page.locator('[data-attention="flash"]')).toHaveCount(0);
+});
+
+test("live activity shows deterministic summaries, reasoning, plans, waiting and completed timing", async ({ page }) => {
+  const daemon = await agentDaemon(page, { parity: true });
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  await composer(page).fill("Inspect the project");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  const startedAt = new Date(Date.now() - 2000).toISOString();
+  await daemon.emit({ type: "turn.phase", turnId: "turn-1", phase: "running", startedAt });
+  const status = page.locator("[data-chat-row=\"work:turn-1\"]");
+  await expect(status.locator(".agent-work-summary-label")).toHaveText("Working");
+  await expect(status.locator(".agent-work-time")).toBeVisible();
+  const labelX = async () => (await status.locator(".agent-work-summary-label").boundingBox())?.x;
+  const initialX = await labelX();
+  const icon = status.locator(".agent-work-summary-icon");
+  const statusIcon = icon.locator(".agent-work-summary-state");
+  const arrow = icon.locator(".agent-work-chevron");
+  await expect(statusIcon).toBeVisible();
+  await expect(arrow).toHaveCount(0);
+  await daemon.emit({ type: "activity.updated", category: "reasoning", itemId: "thought", name: "Reasoning", status: "running", turnId: "turn-1" });
+  await daemon.emit({ type: "activity.delta", itemId: "thought", channel: "detail", delta: "Inspecting the layout.", turnId: "turn-1" });
+  await expect(status).toContainText("Thinking");
+  const thinking = page.getByRole("button", { name: "Thinking", exact: true });
+  await page.mouse.move(0, 0);
+  await expect(statusIcon).toBeVisible();
+  await expect(arrow).toBeHidden();
+  expect(await labelX()).toBe(initialX);
+  await thinking.hover();
+  await expect(statusIcon).toBeHidden();
+  await expect(arrow).toBeVisible();
+  expect(await labelX()).toBe(initialX);
+  await thinking.click();
+  await page.mouse.move(0, 0);
+  await expect(arrow).toBeVisible();
+  expect(await labelX()).toBe(initialX);
+  await expect(page.getByText("Inspecting the layout.", { exact: true })).toBeVisible();
+  await daemon.emit({ type: "activity.updated", category: "reasoning", itemId: "thought", name: "Reasoning", status: "completed", turnId: "turn-1", detail: "Inspecting the layout." });
+  await daemon.emit({ type: "tool.updated", category: "read", itemId: "read", name: "Read", status: "completed", turnId: "turn-1", paths: ["app.ts"] });
+  await daemon.emit({ type: "tool.updated", category: "command", itemId: "test", name: "Command", status: "running", turnId: "turn-1", target: "npm test", detail: "npm test" });
+  await daemon.emit({ type: "activity.delta", itemId: "test", channel: "output", delta: "Test started", turnId: "turn-1" });
+  await expect(status).toContainText("Running command");
+  await expect(status.locator(".agent-work-spinner")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Running command" })).toBeVisible();
+  const commandRow = page.locator(".agent-work-row").filter({ has: page.locator("pre").getByText("npm test", { exact: true }) });
+  await expect(commandRow.locator(".agent-work-title")).toHaveText("Running command");
+  await expect(commandRow.locator("pre").getByText("npm test", { exact: true })).toHaveCount(1);
+  await daemon.emit({ type: "request.opened", request: { kind: "approval", id: "background", turnId: null,
+    title: "Background approval", choices: [{ id: "allow", label: "Approve once", effect: "allow" as const, scope: "once" as const }] } });
+  await expect(status).toContainText("Running command");
+  await daemon.emit({ type: "request.opened", request: { kind: "approval", id: "foreground", turnId: "turn-1", itemId: "test",
+    title: "Foreground approval", choices: [{ id: "allow", label: "Approve once", effect: "allow" as const, scope: "once" as const }] } });
+  await daemon.emit({ type: "session.status", status: "waiting", turnId: "turn-1" });
+  await expect(status).toContainText("Awaiting approval");
+  await expect(status.locator(".agent-work-spinner")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Awaiting approval" })).toBeVisible();
+  await expect(page.locator(".agent-work-summary > button .agent-work-spinner")).toHaveCount(0);
+  await daemon.emit({ type: "request.closed", requestId: "foreground" });
+  await daemon.emit({ type: "request.closed", requestId: "background" });
+  await daemon.emit({ type: "session.status", status: "running", turnId: "turn-1" });
+  await daemon.emit({ type: "tool.updated", category: "command", itemId: "test", name: "Command", target: "npm test",
+    status: "completed", turnId: "turn-1", output: "Test passed" });
+  await expect(commandRow.locator(".agent-work-title")).toHaveText("Ran command");
+  await daemon.emit({ type: "activity.updated", category: "plan", itemId: "plan", name: "Plan", status: "running", turnId: "turn-1",
+    steps: [{ text: "Inspect", status: "completed" }, { text: "Verify", status: "running" }] });
+  await expect(page.getByRole("heading", { name: "Task plan" })).toBeVisible();
+  await expect(page.getByText("Verify", { exact: true })).toBeVisible();
+  await daemon.emit({ type: "activity.updated", category: "plan", itemId: "plan", name: "Plan", status: "completed", turnId: "turn-1",
+    steps: [{ text: "Inspect", status: "completed" }, { text: "Verify", status: "completed" }] });
+  const responseStart = new Date(Date.parse(startedAt) + 24000).toISOString();
+  await daemon.emit({ type: "message.delta", turnId: "turn-1", itemId: "answer", phase: "final", delta: "Verified." }, responseStart);
+  const work = page.getByRole("button", { name: "Worked for 24s", exact: true });
+  await expect(work).toBeVisible();
+  await expect(status.locator(".agent-work-time")).toHaveCount(0);
+  expect(await labelX()).toBe(initialX);
+  await expect(arrow).toBeVisible();
+  // One disclosure contains every work item, including the plan and reasoning.
+  await expect(page.locator(".agent-work-summary > button")).toHaveCount(1);
+  if (await work.getAttribute("aria-expanded") === "false") await work.click();
+  await expect(page.getByText("Inspecting the layout.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Verify", { exact: true })).toBeVisible();
+  await daemon.emit({ type: "message.assistant", turnId: "turn-1", itemId: "answer", phase: "final", startSequence: 18, startedAt: responseStart, text: "Verified." });
+  await daemon.emit({ type: "session.status", status: "idle", turnId: "turn-1", outcome: "completed", startedAt },
+    new Date(Date.parse(startedAt) + 65000).toISOString());
+  await expect(status.locator(".agent-work-time")).toHaveCount(0);
+  await expect(work).toBeVisible();
+  await expect(page.getByText("1m 5s", { exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(work).toBeVisible();
+  await expect(work).toHaveAttribute("aria-expanded", "false");
+  await page.mouse.move(0, 0);
+  await expect(icon.locator(".lucide-clock")).toBeVisible();
+  await expect(arrow).toBeHidden();
+  expect(await labelX()).toBe(initialX);
+  await work.focus();
+  await expect(arrow).toBeVisible();
+  await expect(statusIcon).toBeHidden();
+  expect(await labelX()).toBe(initialX);
+  await work.click();
+  await expect(page.getByText("Inspecting the layout.", { exact: true })).toBeVisible();
+});
+
+test("scrolling stays inside explicit regions and nested code scrolls only horizontally", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.setViewportSize({ width: 650, height: 440 });
+  await page.goto("/");
+  await composer(page).fill("Show a long result");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  const transcript = page.getByRole("region", { name: "Conversation" });
+  const markdown = ["```txt", "long".repeat(250), "```", "",
+    ...Array.from({ length: 40 }, (_, index) => `Paragraph ${index + 1}.`)].join("\n\n");
+  await daemon.emit({ type: "message.assistant", itemId: "long-result", turnId: "turn-1",
+    startSequence: 3, startedAt: startAt, text: markdown });
+  const code = transcript.locator(".agent-code pre");
+  await expect(code).toBeAttached();
+  await expect(transcript).toHaveCSS("overflow-y", "auto");
+  await expect(transcript).toHaveCSS("overflow-x", "hidden");
+  await expect(transcript).toHaveCSS("overscroll-behavior", "none");
+  await expect(code).toHaveCSS("overflow-x", "auto");
+  await expect(code).toHaveCSS("overflow-y", "hidden");
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCSS("overflow-y", "auto");
+  await expect(page.getByRole("navigation", { name: "Workspaces" })).toHaveCSS("overflow-y", "auto");
+  if (await page.evaluate(() => CSS.supports("scrollbar-width: thin"))) {
+    for (const region of [transcript, code, page.getByRole("textbox", { name: "Message" }),
+      page.getByRole("navigation", { name: "Workspaces" })]) {
+      await expect(region).toHaveCSS("scrollbar-width", "thin");
+    }
+  }
+  if (await page.evaluate(() => CSS.supports("scrollbar-color", "currentColor currentColor"))) {
+    const color = await page.locator("html").evaluate(element => getComputedStyle(element).scrollbarColor);
+    await expect(code).toHaveCSS("scrollbar-color", color);
+    await expect(transcript).toHaveCSS("scrollbar-color", color);
+  }
+  await transcript.evaluate(element => { element.scrollTop = 0; });
+  await expect(code).toBeInViewport();
+  await expect.poll(() => code.evaluate(element => element.scrollWidth - element.clientWidth)).toBeGreaterThan(0);
+  await code.hover();
+  await page.mouse.wheel(400, 0);
+  await expect.poll(() => code.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+  await expect.poll(() => transcript.evaluate(element => element.scrollTop)).toBe(0);
+  // Vertical scrolling over a horizontal-only code block still moves the transcript.
+  await page.mouse.wheel(0, 250);
+  await expect.poll(() => transcript.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  await transcript.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  const bottom = await transcript.evaluate(element => element.scrollTop);
+  await transcript.hover({ position: { x: 8, y: 30 } });
+  await page.mouse.wheel(700, 900);
+  await page.locator(".app-chrome").hover();
+  await page.mouse.wheel(700, 900);
+  await expect(page.locator("html")).toHaveCSS("overflow", "hidden");
+  await expect(page.locator("html")).toHaveCSS("overscroll-behavior", "none");
+  await expect.poll(() => page.evaluate(() => [window.scrollX, window.scrollY])).toEqual([0, 0]);
+  expect(await page.evaluate(() => {
+    const root = document.documentElement;
+    return [root.scrollWidth - root.clientWidth, root.scrollHeight - root.clientHeight];
+  })).toEqual([0, 0]);
+  expect(await transcript.evaluate(element => element.scrollTop)).toBe(bottom);
+});
+
 test("Markdown and grouped tools fit a narrow split and streaming respects the reading position", async ({ page }) => {
   const daemon = await agentDaemon(page);
   await page.setViewportSize({ width: 600, height: 440 });
@@ -922,7 +1520,7 @@ test("Markdown and grouped tools fit a narrow split and streaming respects the r
 
   await daemon.emit({ type: "tool.updated", turnId: "turn-1", itemId: "read", name: "Read", status: "completed", detail: "Read app.ts" });
   await daemon.emit({ type: "tool.updated", turnId: "turn-1", itemId: "search", name: "Search", status: "completed", detail: "Search complete" });
-  const tools = original.getByRole("button", { name: "2 tool calls" });
+  const tools = original.getByRole("button", { name: "Working", exact: true });
   await expect(tools).toHaveAttribute("aria-expanded", "false");
   await tools.click();
   await expect(original.getByText("Read app.ts")).toBeVisible();
@@ -951,4 +1549,238 @@ test("Markdown and grouped tools fit a narrow split and streaming respects the r
   expect(await transcript.evaluate((element) => element.scrollTop)).toBeCloseTo(position, 0);
   await jump.click();
   await expect(jump).toHaveCount(0);
+});
+
+test("Markdown links open and copy independently of provider-confirmed citation groups", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  const faviconRequests: string[] = [];
+  await page.route("https://www.google.com/s2/favicons?**", async route => {
+    faviconRequests.push(route.request().url());
+    await route.fulfill({ status: 404 });
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: {
+      writeText: async (text: string) => { (window as Window & { copiedLink?: string }).copiedLink = text; },
+    } });
+  });
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  await composer(page).fill("Show links");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  const url = "https://example.com/docs?q=private#anchor";
+  const text = `[Read documentation](${url}) and [Local web app](http://localhost:1420) and [Unsafe](javascript:alert%281%29) and [Credentials](https://user:pass@example.com)
+
+A footnote.[^1]
+
+[^1]: Footnote content.`;
+  await daemon.emit({ type: "message.delta", turnId: "turn-1", itemId: "response", delta: text });
+  const article = page.getByRole("article", { name: "Assistant" });
+  const ordinary = article.getByRole("link", { name: "Read documentation" });
+  await expect(ordinary).toHaveAttribute("href", url);
+  await expect(ordinary).toHaveAttribute("title", url);
+  await expect(article.getByRole("group", { name: "Citations" })).toHaveCount(0);
+  await expect(article.getByRole("link", { name: "Unsafe" })).toHaveCount(0);
+  await expect(article.getByRole("link", { name: "Credentials" })).toHaveCount(0);
+  expect(faviconRequests).toEqual([]);
+  await ordinary.click();
+  await expect.poll(() => daemon.openedLinks).toEqual([url]);
+  await expect.poll(() => faviconRequests.some(url => url.includes("domain=example.com") && !url.includes("private"))).toBe(true);
+  await article.getByRole("link", { name: "Local web app" }).click();
+  await expect.poll(() => daemon.openedLinks).toEqual([url, "http://localhost:1420/"]);
+  await ordinary.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Copy link" }).click();
+  await expect.poll(() => page.evaluate(() => (window as Window & { copiedLink?: string }).copiedLink)).toBe(url);
+  const citations = [
+    { url: "https://source-one.example.org/", title: "Source one" },
+    { url: "https://source-two.example.org/", title: "Source two" },
+    { url: "https://source-three.example.org/", title: "Source three" },
+  ];
+  await daemon.emit({ type: "message.assistant", turnId: "turn-1", itemId: "response", text,
+    startSequence: 3, startedAt: startAt, citations });
+  const group = article.getByRole("group", { name: "Citations" });
+  await expect(group.getByRole("link")).toHaveCount(2);
+  await expect(ordinary).not.toHaveClass(/agent-citation/);
+  await expect(group.getByRole("link", { name: "Source one" })).toHaveClass(/agent-citation/);
+  await group.getByRole("button", { name: "Show 1 more citations" }).click();
+  await expect(group.getByRole("link")).toHaveCount(3);
+  await group.getByRole("link", { name: "Source three" }).click();
+  await expect.poll(() => daemon.openedLinks.at(-1)).toBe(citations[2]!.url);
+  await group.getByRole("button", { name: "Show fewer citations" }).click();
+  await expect(group.getByRole("link")).toHaveCount(2);
+  await page.reload();
+  await expect(page.getByRole("group", { name: "Citations" }).getByRole("link")).toHaveCount(2);
+  await expect(page.getByRole("link", { name: "Read documentation" })).toBeVisible();
+});
+
+test("attach, steer, queue and remove follow-ups through capability-driven composer", async ({ page }) => {
+  const daemon = await agentDaemon(page, { parity: true });
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  await page.getByRole("button", { name: "Attach files" }).click();
+  await expect(page.getByRole("button", { name: "Remove diagram.png" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Remove diagram.png" })).toBeVisible();
+  await composer(page).fill("Review this");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toContainText("diagram.png");
+  expect(daemon.calls.find(c => c.method === "session.send")?.params.attachments).toEqual([{ id: "a".repeat(64), name: "diagram.png", mimeType: "image/png", size: 80 }]);
+  await composer(page).fill("After that, summarize");
+  await page.getByRole("button", { name: "Queue follow-up" }).click();
+  await expect(page.getByRole("region", { name: "Queued follow-ups" })).toContainText("After that, summarize");
+  await composer(page).fill("Focus on the diagram");
+  await page.getByRole("button", { name: "Steer", exact: true }).click();
+  await expect(page.getByRole("article", { name: "You" })).toHaveCount(2);
+  await expect(page.getByText("Guidance queued by provider")).toBeVisible();
+  const sent = daemon.calls.filter(c => c.method === "session.send");
+  expect(sent.map(c => c.params.delivery)).toEqual([undefined, "queue", "steer"]);
+  expect(sent[2]?.params.expectedTurnId).toBe("turn-1");
+  await daemon.emit({ type: "message.delivery", turnId: "turn-1", clientMessageId: String(sent[2]?.params.clientMessageId), steering: { status: "applied" } });
+  await expect(page.getByText("Guidance accepted into context")).toBeVisible();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Queued follow-ups" })).toHaveCount(0);
+  await daemon.emit({ type: "request.opened", request: { id: "mcp", turnId: null, kind: "form", title: "Connector", description: "Choose a value", approvalScopes: ["session"], fields: [{ id: "enabled", type: "boolean", label: "Enabled", required: true }, { id: "tags", type: "strings", label: "Tags", required: true }] } });
+  await page.getByRole("combobox", { name: "Enabled" }).selectOption("false");
+  await page.getByRole("button", { name: "Add Tags" }).click();
+  await page.getByRole("textbox", { name: "Tags 1" }).fill("one, including a comma");
+  await page.getByRole("button", { name: "Add Tags" }).click();
+  await page.getByRole("textbox", { name: "Tags 2" }).fill("two");
+  await page.getByRole("combobox", { name: "Authorization scope" }).selectOption("session");
+  await page.getByRole("button", { name: "Submit", exact: true }).click();
+  expect(daemon.calls.find(c => c.method === "session.respond")?.params.response).toEqual({ form: { enabled: false, tags: ["one, including a comma", "two"] }, scope: "session" });
+});
+
+
+test("async question cards survive reload, commentary is muted live, and final answer folds work", async ({page})=>{
+  const daemon=await agentDaemon(page,{parity:true});
+  await page.goto("/");
+  await selectProvider(page,"Codex");
+  await composer(page).fill("Inspect");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  await daemon.emit({type:"message.delta",turnId:"turn-1",itemId:"comment",phase:"commentary",delta:"Checking options."});
+  const commentary=page.locator(".agent-message--commentary");
+  await expect(commentary).toContainText("Checking options.");
+  await expect(commentary).not.toHaveAttribute("data-nested");
+  await expect(commentary.locator(".agent-work-icon")).toHaveCount(0);
+  await expect(commentary.getByText("Commentary",{exact:true})).toHaveCount(0);
+  const muted = await page.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--text-muted)";
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  await expect(commentary).toHaveCSS("color",muted);
+  await expect(commentary.locator(".agent-markdown")).toHaveCSS("color",muted);
+  const liveFold=page.locator('[data-chat-row="work:turn-1"] button');
+  const liveMessage=await commentary.elementHandle();
+  await liveFold.click();
+  await expect(commentary).toHaveAttribute("data-nested","true");
+  await expect(commentary.locator(".agent-work-icon")).toBeVisible();
+  await expect(commentary.getByText("Commentary",{exact:true})).toHaveCount(0);
+  await liveFold.click();
+  await expect(commentary).not.toHaveAttribute("data-nested");
+  await expect(commentary.locator(".agent-work-icon")).toHaveCount(0);
+  expect(await liveMessage?.evaluate(element=>element.isConnected)).toBe(true);
+  await daemon.emit({type:"message.assistant",turnId:"turn-1",itemId:"comment",phase:"commentary",startSequence:3,startedAt:startAt,text:"Checking options."});
+  await daemon.emit({type:"tool.updated",turnId:"turn-1",itemId:"read",category:"read",name:"Read",status:"completed",paths:["app.ts"]});
+  await daemon.emit({type:"message.delta",turnId:"turn-1",itemId:"question",delta:"Pick a color"});
+  await daemon.emit({type:"request.opened",request:{id:"async:turn-1:question",kind:"question",turnId:"turn-1",responseMode:"message",questions:[{id:"0",prompt:"Pick a color",options:[{id:"0",label:"Blue"}]}]}});
+  await daemon.emit({type:"message.assistant",turnId:"turn-1",itemId:"final",phase:"final",startSequence:7,startedAt:startAt,text:"Ready when you are."});
+  await daemon.emit({type:"session.status",status:"idle",turnId:"turn-1",outcome:"completed",startedAt:startAt});
+  const card=page.getByRole("region",{name:"Agent questions"});
+  await expect(card).toBeVisible();
+  await expect(page.getByRole("article",{name:"Assistant"})).toHaveCount(1);
+  await expect(commentary).toHaveCount(0);
+  const finalAnswer=page.getByRole("article",{name:"Assistant"});
+  await expect(finalAnswer).not.toHaveCSS("color",muted);
+  await expect(finalAnswer.locator(".agent-work-icon")).toHaveCount(0);
+  await expect(page.getByRole("button",{name:/^Worked for /})).toBeVisible();
+  await page.reload();
+  await expect(card).toBeVisible();
+  await card.getByText("Blue",{exact:true}).click();
+  await card.getByRole("button",{name:"Submit answers"}).click();
+  await expect(card).toHaveCount(0);
+  const work=page.getByRole("button",{name:/^Worked for /});
+  await work.click();
+  await expect(commentary).toHaveAttribute("data-nested","true");
+  await expect(commentary.locator(".agent-work-icon")).toBeVisible();
+  await expect(commentary).toHaveCSS("color",muted);
+  await expect(commentary.getByText("Commentary",{exact:true})).toHaveCount(0);
+  const history=page.locator('[data-chat-row="assistant:turn-1:question"]');
+  await expect(history).toContainText("Blue");
+  await expect(history).toContainText("Answered");
+  await page.reload();
+  await work.click();
+  await expect(history).toContainText("Answered");
+});
+
+test("generated image, native diff and highlighted fenced code render from durable items",async({page})=>{
+  const daemon=await agentDaemon(page);
+  await page.goto("/");
+  await composer(page).fill("Show output");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  await daemon.emit({type:"tool.updated",turnId:"turn-1",itemId:"image",category:"image",name:"Image",status:"completed",attachments:[{id:"b".repeat(64),name:"Generated image",mimeType:"image/png",size:68}]});
+  await daemon.emit({type:"tool.updated",turnId:"turn-1",itemId:"edit",category:"edit",name:"Edit",status:"completed",paths:["app.ts"],fileChanges:[{path:"app.ts",operation:"update",diff:"-old\n+new"}]});
+  await daemon.emit({type:"message.assistant",turnId:"turn-1",itemId:"code",startSequence:5,startedAt:startAt,text:"```js\nconst value = 42;\n```"});
+  const image=page.getByRole("img",{name:"Generated image"});
+  await expect(image).toBeVisible();
+  await expect.poll(()=>image.evaluate((element:HTMLImageElement)=>element.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.locator(".agent-code .hljs-keyword")).toHaveText("const");
+  await expect(page.locator(".agent-code")).toHaveCSS("border-radius","8px");
+  await page.getByRole("button",{name:/^Worked for /}).click();
+  await page.getByText("Changed app.ts",{exact:true}).click();
+  await expect(page.locator(".agent-diff [data-diff=add]")).toContainText("+new");
+  await page.reload();
+  await expect(image).toBeVisible();
+  await expect(page.locator(".agent-code .hljs-keyword")).toHaveText("const");
+});
+
+
+test("expanded work preserves canonical chronology and pending input survives folding", async ({page})=>{
+  const daemon=await agentDaemon(page,{parity:true});
+  await page.goto("/");
+  await selectProvider(page,"Codex");
+  await composer(page).fill("Review the project");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  await daemon.emit({type:"tool.updated",turnId:"turn-1",itemId:"read",name:"Read",category:"read",status:"completed",paths:["app.ts"],detail:"Read app.ts"});
+  await daemon.emit({type:"message.user",turnId:"turn-1",clientMessageId:"steer",text:"Check the tests too"});
+  await daemon.emit({type:"message.assistant",turnId:"turn-1",itemId:"partial",phase:"partial",startSequence:5,startedAt:startAt,text:"The layout looks good."});
+  await daemon.emit({type:"tool.updated",turnId:"turn-1",itemId:"command",name:"Command",category:"command",status:"running",detail:"npm test"});
+  await daemon.emit({type:"request.opened",request:{id:"approve-test",turnId:"turn-1",itemId:"command",kind:"approval",title:"Run tests",detail:{kind:"command",command:"npm test",cwd:directory,environment:"local"},choices:[{id:"allow",label:"Approve once",effect:"allow",scope:"once"}]}});
+  const approval=page.getByRole("region",{name:"Approval request"});
+  await expect(approval).toBeVisible();
+  await expect(page.getByRole("button",{name:"Review request"})).toBeVisible();
+  const transcript=page.getByRole("region",{name:"Conversation"});
+  const fold=transcript.locator('[data-chat-row="work:turn-1"] button');
+  await fold.click();
+  await expect(transcript.locator('[data-chat-row="activity:turn-1:read"]')).toBeVisible();
+  await approval.getByRole("button",{name:"Approve once"}).click();
+  await daemon.emit({type:"tool.updated",turnId:"turn-1",itemId:"command",name:"Command",category:"command",status:"completed",output:"Tests passed"});
+  await daemon.emit({type:"request.opened",request:{id:"async:turn-1:next",turnId:"turn-1",responseMode:"message",kind:"question",questions:[{id:"answer",prompt:"Anything else?",allowOther:true}]}});
+  const question=page.getByRole("region",{name:"Agent questions"});
+  const field=question.getByRole("textbox",{name:"Anything else?"});
+  await field.fill("Check the README");
+  await fold.click();
+  await expect(field).toHaveValue("Check the README");
+  await expect(transcript.locator('[data-chat-row="activity:turn-1:read"]')).toHaveCount(0);
+  await daemon.emit({type:"message.assistant",turnId:"turn-1",itemId:"final",phase:"final",startSequence:12,startedAt:startAt,text:"The tests passed."});
+  await daemon.emit({type:"session.status",turnId:"turn-1",status:"idle",outcome:"completed",startedAt:startAt});
+  await expect(field).toHaveValue("Check the README");
+  await fold.click();
+  const order=()=>transcript.locator("[data-chat-row]").evaluateAll(rows=>rows.map(row=>(row as HTMLElement).dataset.chatRow));
+  const expected=["work:turn-1","activity:turn-1:read","user:steer","assistant:turn-1:partial","activity:turn-1:command","request:approve-test","assistant:turn-1:next","assistant:turn-1:final"];
+  expect((await order()).slice(-expected.length)).toEqual(expected);
+  await expect(transcript.locator('[data-chat-row="request:approve-test"]')).toContainText("Approved once");
+  await question.getByRole("button",{name:"Submit answers"}).click();
+  await expect(question).toHaveCount(0);
+  expect((await order()).slice(-expected.length)).toEqual(expected);
+  await page.reload();
+  await fold.click();
+  expect((await order()).slice(-expected.length)).toEqual(expected);
+  await expect(transcript.locator('[data-chat-row="assistant:turn-1:next"]')).toContainText("Check the README");
 });

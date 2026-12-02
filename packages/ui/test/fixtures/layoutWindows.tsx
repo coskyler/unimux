@@ -10,7 +10,7 @@ export const fixturePane = defineWindow<FixtureState>({
   version: 1,
   title: "New tab",
   Component({ savedState }) {
-    return <p className="pane-content" data-content={savedState.title}>{savedState.detail}</p>;
+    return <p className="pane-content scroll-y scroll-isolated" data-content={savedState.title}>{savedState.detail}</p>;
   },
   readState(value) {
     if (isObject(value) && typeof value.title === "string" && typeof value.detail === "string") {

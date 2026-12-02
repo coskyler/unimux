@@ -7,7 +7,10 @@ export interface AgentConnection {
 
 export interface AgentTransport {
   connect(receive: (frame: string) => void, closed: () => void): Promise<AgentConnection>;
-  chooseDirectory(current?: string): Promise<string | null>;
+  homeDirectory(): Promise<string>;
+  chooseDirectory(current: string): Promise<string | null>;
+  chooseAttachments(mimeTypes: string[]): Promise<string[]>;
+  openExternalLink(url: string): Promise<void>;
   openSignInPage(url: string): Promise<void>;
 }
 
@@ -26,6 +29,9 @@ export function getAgentTransport(): AgentTransport | undefined {
   if (!core || !Channel) return;
 
   return {
+    chooseAttachments: (mimeTypes) => core.invoke("agent_choose_attachments", { mimeTypes }),
+    openExternalLink: (url) => core.invoke("agent_open_external_link", { url }),
+    homeDirectory: () => core.invoke("agent_home_directory"),
     chooseDirectory: (current) => core.invoke("agent_choose_directory", { current }),
     openSignInPage: (url) => core.invoke("agent_open_sign_in_page", { url }),
     async connect(receive, closed) {

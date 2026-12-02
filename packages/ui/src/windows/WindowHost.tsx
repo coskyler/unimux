@@ -4,11 +4,13 @@ import { Component, createContext, useCallback, useContext, useLayoutEffect, use
 import { IconButton } from "../design/Button";
 import type { WorkspaceStore } from "../workspaces";
 import type { WindowPlacement } from "./configuration";
+import type { WindowAttention } from "./attention";
 import type { WindowRegistry } from "./registry";
 
 interface WorkspaceWindows {
   workspaceId: string;
   windowFocused: boolean;
+  attention: WindowAttention;
   store: WorkspaceStore;
   registry: WindowRegistry;
   openDefault(placement?: WindowPlacement): void;
@@ -30,7 +32,7 @@ export function useWindow(windowId: string | undefined) {
 }
 
 export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
-  const { store, workspaceId, windowFocused } = useWorkspaceWindows();
+  const { store, workspaceId, windowFocused, attention } = useWorkspaceWindows();
   const window = useWindow(api.id);
   const staged = useSyncExternalStore(store.subscribe, store.isStaged);
   const [saveError, setSaveError] = useState<string>();
@@ -51,6 +53,12 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
   }, [api, containerApi]);
   const selected = useSyncExternalStore(subscribeToActivation, () => api.isActive && api.isGroupActive);
   const isActive = windowFocused && selected;
+  const subscribeAttention = useCallback((listener: () => void) => attention.subscribe(api.id, listener), [attention, api.id]);
+  const attentionView = useSyncExternalStore(subscribeAttention, () => attention.get(api.id));
+  useLayoutEffect(() => {
+    attention.focus(api.id, !staged && isVisible && isActive);
+    return () => attention.focus(api.id, false);
+  }, [attention, api.id, staged, isVisible, isActive]);
   const title = window?.title;
 
   useLayoutEffect(() => {
@@ -60,28 +68,33 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
   if (staged) return null;
   if (!window) return <UnavailableWindow />;
   return (
-    <WindowBoundary>
-      {window.render({ windowId: api.id, isVisible, isActive, runTask: work => store.runTask(workspaceId, work) }, (update) => {
-        try {
-          store.updateWindow(workspaceId, api.id, update);
-          return true;
-        } catch (error) {
-          setSaveError(error instanceof Error ? error.message : "Unable to save this tab's state.");
-          return false;
-        }
-      })}
-      {saveError && (
-        <div className="window-save-error">
-          <p role="alert">{saveError}</p>
-          <IconButton aria-label="Dismiss tab save error" onClick={() => setSaveError(undefined)}><X size={12} /></IconButton>
-        </div>
-      )}
-    </WindowBoundary>
+    <div className="window-host">
+      <WindowBoundary>
+        {window.render({ windowId: api.id, isVisible, isActive, runTask: work => store.runTask(workspaceId, work) }, (update) => {
+          try {
+            store.updateWindow(workspaceId, api.id, update);
+            return true;
+          } catch (error) {
+            setSaveError(error instanceof Error ? error.message : "Unable to save this tab's state.");
+            return false;
+          }
+        })}
+        {saveError && (
+          <div className="window-save-error">
+            <p role="alert">{saveError}</p>
+            <IconButton aria-label="Dismiss tab save error" onClick={() => setSaveError(undefined)}><X size={12} /></IconButton>
+          </div>
+        )}
+      </WindowBoundary>
+      {isVisible && attentionView.unread && <div className="window-attention-ring" data-attention="unread" aria-hidden="true" />}
+      {isVisible && attentionView.flash !== undefined && <div key={attentionView.flash} className="window-attention-ring" data-attention="flash" aria-hidden="true"
+        onAnimationEnd={() => attention.finishFlash(api.id, attentionView.flash!)} />}
+    </div>
   );
 }
 
 function UnavailableWindow() {
-  return <p className="pane-content" role="status">Unable to open this tab.</p>;
+  return <p className="pane-content scroll-y scroll-isolated" role="status">Unable to open this tab.</p>;
 }
 
 class WindowBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {

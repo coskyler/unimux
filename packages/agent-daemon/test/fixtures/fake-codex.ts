@@ -1,10 +1,11 @@
+import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 interface Message {
   id?: number;
   method?: string;
   params?: Record<string, unknown>;
-  result?: { decision?: string; answers?: Record<string, { answers: string[] }> };
+  result?: { decision?: string; action?: string; content?: unknown; answers?: Record<string, { answers: string[] }> };
 }
 
 const lines = createInterface({ input: process.stdin });
@@ -18,6 +19,8 @@ let background = false;
 let activeGoal = false;
 let interruptCommands = false;
 let terminalCleanupFails = false;
+let batchedSteers = false;
+let pendingSteers: { item: Record<string, unknown>; text?: string }[] = [];
 const commands = new Map<string, string>();
 
 const send = (value: unknown) => process.stdout.write(JSON.stringify(value) + "\n");
@@ -25,11 +28,11 @@ const reply = (id: number | undefined, result: unknown) => send({ id, result });
 const notify = (method: string, params: Record<string, unknown>) =>
   send({ method, params: { threadId, turnId, ...params } });
 
-function finish(text: string) {
+function finish(text: string, status = "completed") {
   const item = { id: "assistant", type: "agentMessage", text };
   notify("item/agentMessage/delta", { itemId: item.id, delta: text });
   notify("item/completed", { item });
-  notify("turn/completed", { turn: { id: turnId, status: "completed" } });
+  notify("turn/completed", { turn: { id: turnId, status } });
 }
 
 lines.on("line", (line) => {
@@ -43,12 +46,21 @@ lines.on("line", (line) => {
     if (process.argv.includes("--no-modes")) send({ id, error: { code: -32601, message: "Method not found" } });
     else reply(id, { data: [{ mode: "default" }, { mode: "plan" }] });
   }
-  if (method === "thread/start") reply(id, { thread: { id: threadId } });
+  if (method === "thread/start") {
+    if (process.argv.includes("--early-request")) {
+      send({ id: "early-mcp", method: "mcpServer/elicitation/request", params: {
+        threadId, turnId: null, serverName: "fixture", mode: "form", message: "Before thread attach",
+        requestedSchema: { type: "object", properties: {} },
+      } });
+    }
+    reply(id, { thread: { id: threadId } });
+  }
   if (method === "model/list") reply(id, { data: [{ model: "fixture", displayName: "Fixture", isDefault: true,
     supportedReasoningEfforts: [{ reasoningEffort: "high" }], serviceTiers: [{ id: "priority", name: "Fast" },
       ...(process.argv.includes("--flex") ? [{ id: "flex", name: "Catalog Flex" }] : [])] }], nextCursor: null });
   if (method === "account/read") reply(id, { account: null, requiresOpenaiAuth: true });
   if (method === "account/login/start") reply(id, { loginId: "fixture-login", authUrl: "https://auth.openai.com/oauth/authorize" });
+  if (method === "account/rateLimits/read") reply(id, { rateLimits: { limitId: "codex", primary: { usedPercent: 42, windowDurationMins: 300 } } });
   if (method === "account/login/cancel") reply(id, {});
   if (method === "skills/list") {
     reply(id, { data: [{ cwd: process.cwd(), skills: [
@@ -92,6 +104,8 @@ lines.on("line", (line) => {
   }
   if (method === "turn/start") {
     turnId = `fixture-turn-${++turn}`;
+    batchedSteers = false;
+    pendingSteers = [];
     send({ method: "account/rateLimits/updated", params: { rateLimits: { limitId: "codex",
       primary: { usedPercent: 42, windowDurationMins: 300 } } } });
     const input = params?.input as { type?: string; text?: string; name?: string; path?: string }[];
@@ -110,6 +124,39 @@ lines.on("line", (line) => {
     interruptCommands = text === "interrupt commands" || text === "interrupt cleanup failure";
     terminalCleanupFails = text === "interrupt cleanup failure";
     switch (text) {
+      case "async question fixture": {
+        const question = {id:"question-item",type:"agentMessage",phase:"final_answer",delivery:"async",questions:[{title:"Which color?",options:["Blue","Green"]}],text:"Which color?"};
+        // A delta can precede the first classification-bearing native event.
+        notify("item/agentMessage/delta",{itemId:question.id,delta:question.text});
+        notify("item/completed",{item:question});
+        const commentary = {id:"comment",type:"agentMessage",phase:"commentary",text:"Checking options."};
+        notify("item/started",{item:{...commentary,text:""}});
+        notify("item/agentMessage/delta",{itemId:commentary.id,delta:commentary.text});
+        notify("item/completed",{item:commentary});
+        finish("Let me know which color you prefer.");
+        break;
+      }
+      case "image output fixture": {
+        notify("item/completed",{item:{id:"generated",type:"imageGeneration",status:"completed",failure:null,result:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDh8AAAAASUVORK5CYII="}});
+        notify("item/completed",{item:{id:"edit",type:"fileChange",status:"completed",changes:[{path:"settings.txt",kind:{type:"update"},diff:"-old\n+new"}]}});
+        finish("Image generated.");
+        break;
+      }
+      case "activity fixture": {
+        const read = { id: "read", type: "commandExecution", command: "cat app.ts", commandActions: [{ type: "read", path: "app.ts" }] };
+        notify("item/started", { item: { id: "thought", type: "reasoning", summary: [] } });
+        notify("item/reasoning/summaryTextDelta", { itemId: "thought", summaryIndex: 0, delta: "Inspecting the layout" });
+        notify("item/completed", { item: { id: "thought", type: "reasoning", summary: ["Inspecting the layout"] } });
+        notify("item/started", { item: read });
+        notify("item/commandExecution/outputDelta", { itemId: "read", delta: "fixture output" });
+        notify("item/completed", { item: { ...read, exitCode: 0 } });
+        notify("turn/plan/updated", { plan: [{ step: "Inspect", status: "completed" }, { step: "Validate", status: "inProgress" }] });
+        notify("item/started", { item: { id: "command", type: "commandExecution", command: "npm test" } });
+        notify("item/commandExecution/outputDelta", { itemId: "command", delta: "x".repeat(12000) + "last output" });
+        // Unrelated native work must not become foreground activity.
+        notify("item/reasoning/summaryTextDelta", { itemId: "unrelated", turnId: "another-turn", delta: "Wrong turn" });
+        break;
+      }
       case "inspect settings":
         finish(JSON.stringify({ model: params?.model, mode: params?.collaborationMode, approval: params?.approvalPolicy,
           speed: params?.serviceTier, effort: params?.effort, reviewer: params?.approvalsReviewer }));
@@ -120,6 +167,32 @@ lines.on("line", (line) => {
           ? "skill received" : "invalid skill input");
         break;
       }
+      case "hold for multiple steers":
+        batchedSteers = true;
+        // fall through
+      case "hold for steer":
+        notify("item/agentMessage/delta", { itemId: "waiting", delta: "Ready for guidance" });
+        break;
+      case "inspect image":
+        finish(input[1]?.type === "localImage" && input[1].path && readFileSync(input[1].path).subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])) ? "image received" : "missing image");
+        break;
+      case "mcp form":
+        send({ id: "mcp-form", method: "mcpServer/elicitation/request", params: {
+          threadId, turnId, serverName: "fixture", mode: "form", message: "Choose values",
+          _meta: { persist: ["session"] },
+          requestedSchema: { type: "object", properties: { name: { type: "string", enum: ["Blue", "Green"] }, confirmed: { type: "boolean" } }, required: ["name", "confirmed"] },
+        } });
+        break;
+      case "child approval":
+        finish("parent finished");
+        send({ method: "thread/started", params: { thread: { id: "child", parentThreadId: threadId } } });
+        send({ method: "turn/started", params: { threadId: "child", turn: { id: "child-turn" } } });
+        send({ id: "child-approval", method: "item/commandExecution/requestApproval", params: {
+          threadId: "child", turnId: "child-turn", itemId: "child-tool", command: "echo child", cwd: process.cwd(),
+        } });
+        break;
+      case "deny approval":
+      case "stop approval":
       case "approve":
         notify("item/started", { item: { id: "tool", type: "commandExecution", command: "echo ready", cwd: process.cwd() } });
         send({ id: "approve", method: "item/commandExecution/requestApproval", params: {
@@ -136,7 +209,7 @@ lines.on("line", (line) => {
           ] } });
           notify("item/started", { item: { id: "patch", type: "fileChange", changes: [
             { path: "settings.json", kind: { type: "update" }, diff: text === "oversized patch"
-              ? "x".repeat(17 * 1024) : "-before\n+after" },
+              ? "x".repeat(57 * 1024) : "-before\n+after" },
           ] } });
         }
         send({ id: "patch-approval", method: "item/fileChange/requestApproval", params: { threadId, turnId, itemId: "patch" } });
@@ -209,6 +282,26 @@ lines.on("line", (line) => {
       default: finish(resumed ? "resumed" : "new");
     }
   }
+  if (method === "turn/steer") {
+    if (params?.expectedTurnId !== turnId || params?.threadId !== threadId) {
+      send({ id, error: { code: -32000, message: "wrong turn" } });
+    } else {
+      const input = params?.input as { type?: string; text?: string }[];
+      if (input[0]?.text === "reject native") { send({ id, error: { code: -32600, message: "no active turn to steer" } }); return; }
+      if (input[0]?.text === "uncertain native") { send({ id, error: { code: -32000, message: "fixture uncertain transport" } }); return; }
+      reply(id, { turnId });
+      pendingSteers.push({ item: { type: "userMessage", id: `steered-${String(params?.clientUserMessageId)}`, clientId: params?.clientUserMessageId, content: input }, text: input[0]?.text });
+      if (!batchedSteers || pendingSteers.length >= 2) {
+        for (const steer of pendingSteers) notify("item/completed", { item: steer.item });
+        finish("Steered: " + pendingSteers.map(steer => steer.text).join(", "));
+        pendingSteers = [];
+      }
+    }
+  }
+  if (!method && String(id) === "mcp-form") finish(JSON.stringify(result));
+  if (!method && String(id) === "child-approval") {
+    send({ method: "turn/completed", params: { threadId: "child", turn: { id: "child-turn", status: "completed" } } });
+  }
   if (method === "turn/interrupt") {
     if (interruptCommands) {
       for (const interrupted of ["known", "listed"]) {
@@ -222,8 +315,10 @@ lines.on("line", (line) => {
     }
   }
   if (!method && String(id) === "approve") {
-    notify("item/completed", { item: { id: "tool", type: "commandExecution", exitCode: 0 } });
-    finish(result?.decision ?? "missing decision");
+    const decision = result?.decision ?? "missing decision";
+    notify("item/completed", { item: { id: "tool", type: "commandExecution",
+      ...(decision === "decline" || decision === "cancel" ? { status: "declined" } : { status: "completed", exitCode: 0 }) } });
+    finish(decision, decision === "cancel" ? "interrupted" : "completed");
   }
   if (!method && String(id) === "question") finish(result?.answers?.color?.answers[0] ?? "missing answer");
   if (!method && ["patch-approval", "network-approval", "stale-approval", "unsupported-approval"].includes(String(id))) {

@@ -14,12 +14,12 @@ pub fn create(app: &AppHandle, label: &str, bounds: Option<Bounds>) -> Result<We
         .ok_or("Missing desktop window configuration")?;
     config.label = label.into();
     config.visible = false;
-    let builder =
-        WebviewWindowBuilder::from_config(app, &config).map_err(|error| error.to_string())?;
+    // Dockview owns in-webview drag and drop on every desktop platform.
+    let builder = WebviewWindowBuilder::from_config(app, &config)
+        .map_err(|error| error.to_string())?
+        .disable_drag_drop_handler();
     #[cfg(windows)]
-    let builder = builder
-        .disable_drag_drop_handler()
-        .window_controls_height(32);
+    let builder = builder.window_controls_height(32);
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)

@@ -1,11 +1,11 @@
 import { PanelLeft, PanelLeftClose } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button, IconButton } from "./design/Button";
 import { WorkspaceBoard } from "./WorkspaceBoard";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
-import { appWindows } from "./windows/appWindows";
 import type { OpenWindow, WindowConfiguration } from "./windows/configuration";
-import { OpenWindowContext } from "./windows/openWindow";
+import { bindWindowAttention, WindowAttention } from "./windows/attention";
+import { WindowApiContext } from "./windows/api";
 import type { WorkspaceCommands } from "./workspaceDock";
 import type { DesktopView, DesktopWorkspace, MovePane } from "./workspaceHost";
 import { createLayoutId, createWorkspaceStore } from "./workspaces";
@@ -24,13 +24,15 @@ const nativeWindow = (window as Window & { __TAURI__?: TauriWindowApi }).__TAURI
 const nativeChrome = nativeWindow && isMac ? "macos" :
   nativeWindow && /^Win/.test(navigator.platform) ? "windows" : undefined;
 
-export function App({ windows = appWindows, headerActions, desktop }: {
-  windows?: WindowConfiguration;
+export function App({ windows, headerActions, desktop }: {
+  windows: WindowConfiguration;
   headerActions?: ReactNode;
   desktop?: DesktopWorkspace;
 }) {
   const [store] = useState(() => createWorkspaceStore(desktop));
   const host = desktop?.host;
+  const [attention] = useState(() => new WindowAttention());
+  useLayoutEffect(() => bindWindowAttention(attention, store, windows.registry, !!desktop), [attention, store, windows.registry, desktop]);
   const focused = useWindowFocus(nativeWindow);
   const { workspaces, activeId, sidebarVisible } = useSyncExternalStore(store.subscribe, store.getShell);
   const saveError = useSyncExternalStore(store.subscribe, store.getSaveError);
@@ -129,6 +131,7 @@ export function App({ windows = appWindows, headerActions, desktop }: {
     if (host) setBoardReady(true);
   }, [host]);
   const openWindow = useCallback<OpenWindow>((record, placement) => activeBoard.current?.open(record, placement), []);
+  const windowApi = useMemo(() => ({ open: openWindow, requestAttention: attention.requestAttention }), [openWindow, attention]);
 
   const leaveWorkspace = useCallback(() => {
     activeBoard.current?.capture();
@@ -304,7 +307,7 @@ export function App({ windows = appWindows, headerActions, desktop }: {
 
   const toggleLabel = sidebarVisible ? "Hide sidebar" : "Show sidebar";
   return (
-    <OpenWindowContext value={openWindow}>
+    <WindowApiContext value={windowApi}>
       <div className="app" data-window-focused={focused} data-sidebar={sidebarVisible ? "visible" : "hidden"} data-native-chrome={nativeChrome} inert={moving || exiting}>
         <header className="app-chrome" data-tauri-drag-region="">
           <h1 title={appTitle} data-tauri-drag-region="">{appTitle}</h1>
@@ -339,6 +342,7 @@ export function App({ windows = appWindows, headerActions, desktop }: {
             workspaceId={active.id}
             store={store}
             windows={windows}
+            attention={attention}
             onReady={onBoardReady}
             onCloseLastTab={closeLastTab}
             moving={moving}
@@ -355,6 +359,6 @@ export function App({ windows = appWindows, headerActions, desktop }: {
         )}
         {(actionError ?? saveError) && <p className="workspace-save-error" role="alert">{actionError ?? saveError}</p>}
       </div>
-    </OpenWindowContext>
+    </WindowApiContext>
   );
 }

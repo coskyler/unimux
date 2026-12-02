@@ -7,6 +7,7 @@ import type { DaemonConfig } from "./config.js";
 import { ProviderRegistry } from "./providers/registry.js";
 import type { Provider } from "./providers/types.js";
 import { SessionManager, type SessionTiming } from "./sessions/manager.js";
+import { AttachmentStore } from "./sessions/attachments.js";
 import { SessionStore } from "./sessions/store.js";
 import { makeToken, publishDiscovery, type Discovery } from "./transport/auth.js";
 import { openWebSocket } from "./transport/websocket.js";
@@ -29,7 +30,7 @@ export async function startDaemon(config: DaemonConfig, providers: readonly Prov
     }
     const registry = new ProviderRegistry(providers);
     const activeStore = store = new SessionStore(join(config.dataDir, "sessions.sqlite"));
-    const sessionManager = manager = new SessionManager(registry, activeStore, timing);
+    const sessionManager = manager = new SessionManager(registry, activeStore, timing, new AttachmentStore(join(config.dataDir, "attachments")));
     const token = makeToken();
     const instanceId = randomUUID();
     const socket = transport = await openWebSocket({

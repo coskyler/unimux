@@ -11,7 +11,7 @@ import { ClaudeRuntimeSafety } from "../src/providers/claude/runtime-safety.js";
 import { connect } from "./client.js";
 
 const longCommand = "echo " + "x".repeat(4400) + " full-command-tail";
-const oversizedCommand = "echo " + "x".repeat(32 * 1024);
+const oversizedCommand = "echo " + "x".repeat(64 * 1024);
 
 function claudeFixture(observed: Options[]) {
   return ({ prompt, options }: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => {
@@ -41,6 +41,19 @@ function claudeFixture(observed: Options[]) {
             yield stream({ type: "message_start", message: { id: "message" } });
             yield stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Running" } });
             await wait.promise;
+          } else if (text === "activity fixture") {
+            yield stream({ type: "message_start", message: { id: "activity" } });
+            yield stream({ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } });
+            yield stream({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Checking the code" } });
+            yield stream({ type: "content_block_stop", index: 0 });
+            yield stream({ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "read", name: "Read", input: {} } });
+            yield { type: "assistant", parent_tool_use_id: null, message: { id: "activity", content: [
+              { type: "thinking", thinking: "Checking the code" }, { type: "tool_use", id: "read", name: "Read", input: { file_path: "app.ts" } },
+            ] } } as unknown as SDKMessage;
+            yield { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "read", content: "file contents" }] } } as unknown as SDKMessage;
+            yield { type: "system", subtype: "status", status: "compacting", uuid: "compact" } as unknown as SDKMessage;
+            yield { type: "system", subtype: "compact_boundary", uuid: "boundary", compact_metadata: { trigger: "auto", pre_tokens: 100 } } as unknown as SDKMessage;
+            reply = "Done";
           } else if (text === "ask" || text === "tool" || text === "approve long" || text === "oversized") {
             assert.ok(options.canUseTool);
             assert.ok(options.abortController);
@@ -68,7 +81,13 @@ function claudeFixture(observed: Options[]) {
             yield stream({ type: "message_start", message: { id: "message" } });
             yield stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: reply.slice(0, 2) } });
             yield { type: "assistant", parent_tool_use_id: null,
-              message: { id: "message", content: [{ type: "text", text: reply }] } } as SDKMessage;
+              message: { id: "message", content: [{ type: "text", text: reply, ...(text === "sources" && { citations: [
+                { type: "web_search_result_location", url: "https://example.com/a", title: "Source A" },
+                { type: "search_result_location", source: "https://example.com/b", title: "Source B" },
+                { type: "web_search_result_location", url: "https://example.com/a", title: "Duplicate" },
+                { type: "search_result_location", source: "/local/path", title: "Not a web URL" },
+                { type: "web_search_result_location", url: "javascript:alert(1)", title: "Invalid scheme" },
+              ] }) }] } } as SDKMessage;
           }
           if (text === "auth error") {
             const diagnostic = "Not logged in · Please run /login";
@@ -136,7 +155,7 @@ test("Claude validates per-model controls and restores the selected permissions 
   assert.deepEqual(flags, [{ model: "large", fastMode: true }, { model: "small", fastMode: false }]);
 });
 
-test("Claude keeps autonomous results and permissions away from the foreground prompt", async (t) => {
+test("Claude keeps autonomous results separate, and background permissions wait for user response", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-correlation-"));
   const backgroundStarted = Promise.withResolvers<void>();
   const finishBackground = Promise.withResolvers<void>();
@@ -206,11 +225,18 @@ test("Claude keeps autonomous results and permissions away from the foreground p
 
   const { turnId: next } = await send("next");
   finishBackground.resolve();
-  await settled(next);
-  const { timeline } = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  const backgroundRequest = await client.event(event => event.type === "request.opened" && event.request.turnId === null);
+  assert.ok(backgroundRequest.type === "request.opened");
+  client.close();
+  const revisited = await connect(daemon.discovery);
+  const pending = await revisited.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.equal(pending.pendingRequests[0]?.id, backgroundRequest.request.id);
+  await revisited.rpc("session.respond", { sessionId, requestId: backgroundRequest.request.id, response: { choice: "deny" } });
+  await revisited.event(event => event.type === "session.status" && event.turnId === next && !!event.outcome);
+  const { timeline } = await revisited.rpc<SessionSnapshot>("session.subscribe", { sessionId });
   assert.deepEqual(timeline.flatMap((event) =>
     event.type === "message.assistant" && event.turnId === next ? [event.text] : []), ["actual next answer"]);
-  assert.equal(client.events.some((event) => event.type === "request.opened"), false);
+  assert.equal(pending.pendingRequests[0]?.turnId, null);
 });
 
 test("Claude streams through the WebSocket, answers SDK callbacks and resumes after exit", async (t) => {
@@ -257,7 +283,7 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
   const long = await send("approve long");
   const longApproval = await client.event((event) => event.type === "request.opened" && event.request.turnId === long.turnId);
   assert.ok(longApproval.type === "request.opened" && longApproval.request.kind === "approval");
-  assert.deepEqual(JSON.parse(longApproval.request.detail ?? ""), { command: longCommand });
+  assert.deepEqual(longApproval.request.detail, { kind: "command", command: longCommand });
   await client.rpc("session.respond", { sessionId, requestId: longApproval.request.id, response: { choice: "allow" } });
   const approved = await settled(long.turnId);
   assert.ok(approved.type === "session.status" && approved.outcome === "completed");
@@ -283,6 +309,38 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
   assert.equal(options[1]?.resume, "claude-fixture");
 });
 
+test("Claude native web citations survive completion and history without classifying Markdown links", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-citations-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [{ ...claudeProvider({
+    executable: process.execPath, loadQuery: async () => claudeFixture([]),
+  }), readUsage: async () => [] }]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const send = async (id: string, text: string) => {
+    const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: id, text });
+    await client.event(event => event.type === "session.status" && event.turnId === turnId && event.outcome === "completed");
+    return client.event(event => event.type === "message.assistant" && event.turnId === turnId);
+  };
+  const ordinary = await send("link", "[Example](https://example.com/a)");
+  assert.ok(ordinary.type === "message.assistant");
+  assert.equal(ordinary.citations, undefined);
+  const cited = await send("sources", "sources");
+  assert.ok(cited.type === "message.assistant");
+  assert.equal(cited.text, "sources");
+  assert.deepEqual(cited.citations, [
+    { url: "https://example.com/a", title: "Source A" },
+    { url: "https://example.com/b", title: "Source B" },
+  ]);
+  const restored = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.deepEqual(restored.timeline.find(event => event.type === "message.assistant" && event.turnId === cited.turnId),
+    { ...cited, id: `assistant:${cited.turnId}:${cited.itemId}`, revision:cited.sequence, sequence: cited.startSequence, at: cited.startedAt });
+  const history = await client.rpc<Pick<SessionSnapshot, "timeline">>("session.history", { sessionId });
+  assert.deepEqual(history.timeline.find(event => event.type === "message.assistant" && event.turnId === cited.turnId),
+    { ...cited, id: `assistant:${cited.turnId}:${cited.itemId}`, revision:cited.sequence, sequence: cited.startSequence, at: cited.startedAt });
+});
+
 test("Claude command discovery starts no conversation and sign-in failures preserve genuine output", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-commands-"));
   const options: Options[] = [];
@@ -295,7 +353,7 @@ test("Claude command discovery starts no conversation and sign-in failures prese
   });
   const client = await connect(daemon.discovery);
   assert.deepEqual((await client.rpc<ProviderCommand[]>("provider.commands", { provider: "claude", cwd: dataDir }))
-    .map(({ id, requiresSession }) => [id, requiresSession]), [["compact", true], ["project-check", undefined]]);
+    .map(({ id, requiresSession }) => [id, requiresSession]), [["compact", true], ["project-check", undefined], ["logout", undefined]]);
   assert.equal(options[0]?.persistSession, false);
   assert.deepEqual(await client.rpc("sessions.list"), []);
 
@@ -357,4 +415,24 @@ test("Claude keeps runtimes with active background tasks, pending delivery, or s
   assert.equal(runtime.canRelease(), false);
   runtime.observeSchedules([]);
   assert.equal(runtime.canRelease(), true);
+});
+
+test("Claude streams reasoning and native tool lifecycle independently of assistant prose", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-activity-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [{ ...claudeProvider({
+    executable: process.execPath, loadQuery: async () => claudeFixture([]),
+  }), readUsage: async () => [] }]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: "activity", text: "activity fixture" });
+  await client.event(e => e.type === "session.status" && e.turnId === turnId && e.outcome === "completed");
+  const snapshot = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  const thought = snapshot.timeline.filter(e => e.type === "activity.updated" && e.category === "reasoning");
+  assert.equal(thought.length, 1); // One canonical item for the entire lifecycle.
+  assert.ok(thought.some(e => e.type === "activity.updated" && e.status === "completed" && e.detail === "Checking the code"));
+  assert.ok(snapshot.timeline.some(e => e.type === "tool.updated" && e.status === "completed" && e.category === "read" && e.paths?.[0] === "app.ts" && e.output === "file contents"));
+  assert.ok(snapshot.timeline.some(e => e.type === "activity.updated" && e.category === "compaction" && e.status === "completed"));
+  assert.deepEqual(snapshot.timeline.flatMap(e => e.type === "message.assistant" ? [e.text] : []), ["Done"]);
 });

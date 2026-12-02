@@ -62,7 +62,7 @@ export function WorkspaceSidebar({
 
   return (
     <aside id="workspace-sidebar" className="sidebar" aria-label="Workspace sidebar" hidden={!visible}>
-      <nav aria-label="Workspaces" className="workspace-list">
+      <nav aria-label="Workspaces" className="workspace-list scroll-y scroll-isolated">
         {workspaces.map((workspace) => {
           const selected = workspace.id === activeId;
           const open = selected || workspace.open === true;

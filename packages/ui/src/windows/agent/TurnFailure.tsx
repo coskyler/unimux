@@ -1,5 +1,5 @@
 import { CircleAlert } from "lucide-react";
-import type { TranscriptRow } from "../../agentClient/session";
+import type { ConversationItem } from "@unimux/agent-protocol";
 
 function readableError(text: string): string {
   if (!text.startsWith("{")) return text;
@@ -12,10 +12,10 @@ function readableError(text: string): string {
   }
 }
 
-export function TurnFailure({ row }: { row: TranscriptRow }) {
-  const detail = readableError(row.text.trim());
+export function TurnFailure({ item }: { item: Extract<ConversationItem, {type:"session.status"}> }) {
+  const detail = readableError((item.error ?? "").trim());
   const short = detail.split("\n")[0]?.slice(0, 160) ?? "";
-  const summary = row.errorCode === "rate_limit" ? "The provider reached its rate limit." :
+  const summary = item.errorCode === "rate_limit" ? "The provider reached its rate limit." :
     short || "The provider couldn’t finish this response.";
   return (
     <div className="agent-failure" role="group" aria-label="Response error">

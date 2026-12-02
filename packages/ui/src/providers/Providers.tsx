@@ -55,8 +55,8 @@ function ProviderMonitor({ id, checkAuth, signedIn, refreshAuth, update }: {
 export function Providers({ children }: { children: ReactNode }) {
   const client = useAgentClient();
   const ready = useAgentConnection().phase === "ready";
-  const selected = useSelectedProviders();
   const [entries, setEntries] = useState<Catalog[]>(() => builtInProviders.map(p => ({ ...p, available: false })));
+  const selected = useSelectedProviders(entries.map(entry => entry.id));
   const [dialog, setDialog] = useState<string>();
   const [observed, setObserved] = useState<Record<string, number>>({});
   const focusFallback = useRef<HTMLElement | null>(null);

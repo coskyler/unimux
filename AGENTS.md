@@ -28,12 +28,26 @@ sessions started through unimux and can resume saved conversations.
   transcript and controls using the shared agent client.
 - [Agent daemon](packages/agent-daemon/src/daemon.ts) is a Node and TypeScript process that
   owns provider runtimes and session state. The [session manager](packages/agent-daemon/src/sessions/manager.ts)
-  owns turn admission, permissions, interrupts, and recovery. SQLite stores
-  the application transcript and prompt receipts.
+  owns turn admission, durable follow-up queues, session-scoped interactions, interrupts, and recovery. SQLite stores canonical conversation items, prompt receipts, and queues. The shared
+  conversation reducer owns item identity, anchor and revision semantics; the daemon
+  checkpoints streamed items and commits terminal state before publishing. Clients
+  project the same items into the transcript. Persist interaction resolutions, not
+  live callbacks or secret responses. Message-mode questions survive runtime retirement.
+  Provider output images use the attachment store and conversation-scoped reads.
 - [Providers](packages/agent-daemon/src/providers/types.ts) implement a common
   adapter interface. Claude uses the Agent SDK and Codex uses App Server
   over stdio. Adapters manage process and native conversation lifecycles
-  and translate provider events into shared types.
+  and translate provider events into shared types. Only explicit native citation
+  evidence becomes structured web citations; ordinary Markdown links are never
+  inferred to be citations. Provider capabilities govern
+  steering and supported attachment MIME types. Providers convert staged
+  attachments to native inputs and own native turn/request correlation.
+  The manager owns queue admission and settlement; provider callbacks remain
+  live independently of view subscriptions. Reacquire the authoritative managed
+  session after asynchronous preflight; commit admission synchronously. Bind
+  steering to the client’s expected turn and persist provider delivery evidence
+  separately from admission. Never infer permission decisions
+  from UI presence or convert a native request into a less specific approval.
 - Provider adapters discover models, supported settings, and account quotas without creating a conversation.
   Adapters can implement `readUsage` for direct quota reads and report partial live windows through
   `ProviderConfig.onUsage`. The daemon owns polling, merging, and subscriptions across windows.
@@ -50,7 +64,11 @@ sessions started through unimux and can resume saved conversations.
 - The Tauri [agent client](packages/ui/src-tauri/src/agent_client.rs) authenticates
   locally and forwards frames to one shared client per webview. Agent tabs
   persist their own unsent draft alongside setup or session ID through the Window API. Tab lifetimes
-  control subscriptions, and the agent daemon owns session lifetimes.
+  control transcript subscriptions; the shared window attention controller follows window records
+  so completion signals survive tab and workspace changes. The agent daemon owns session lifetimes.
+  The Agent window projects canonical conversation items into one ordered timeline. A turn
+  disclosure controls visibility, not chronology; unresolved interactions stay visible at their
+  original item positions. Response locks are shared by panes until the daemon closes the request.
 
 ## Repository conventions
 
@@ -90,7 +108,11 @@ sessions started through unimux and can resume saved conversations.
 - Dockview owns pane and tab placement. Each panel ID identifies a window
   record, and the window host renders its registered React component. Keep
   window kinds out of workspace and tab code. App features open registered
-  types through `useOpenWindow`. Window components save small JSON values
+  types through `useWindowApi().open`. Any window type can call
+  `useWindowApi().requestAttention(windowId)`; the shared controller owns unread state and the
+  window host reports focus and renders it. An optional abort signal withdraws a notice when
+  its condition ends; acknowledging attention never resolves the underlying operation.
+  Window components save small JSON values
   through the host. Use `runTask` for async work that writes tab state during a workspace change.
   Its checkpoint flushes state before an external side effect. Native saves write the active
   workspace board. Structural operations commit the whole catalog atomically.
@@ -145,6 +167,10 @@ sessions started through unimux and can resume saved conversations.
   For aligned nested corners, add the padding and border width to the inner
   radius. Use `--surface-pill-padding` when a pill button sits against a
   surface's corner.
+- The document is a fixed dashboard. Opt scrollable content into vertical
+  or horizontal scrolling using [scroll.css](packages/ui/src/design/scroll.css).
+  Keep scrollbar styling there, and isolate independent scroll regions without
+  blocking nested content from scrolling its containing region.
 - Share popup row content through [PopupRow](packages/ui/src/design/PopupRow.tsx).
   [PopupActions](packages/ui/src/design/PopupActions.tsx) provides keyboard handling for
   command rows in workspace and tab context menus. Dockview owns tab overflow

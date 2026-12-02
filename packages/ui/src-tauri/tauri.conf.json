@@ -24,7 +24,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; base-uri 'none'; object-src 'none'; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; base-uri 'none'; object-src 'none'; img-src 'self' blob: https://www.google.com https://t0.gstatic.com; style-src 'self' 'unsafe-inline'"
     }
   },
   "bundle": {

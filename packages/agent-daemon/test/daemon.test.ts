@@ -31,7 +31,7 @@ function fakeProvider(opens: (string | undefined)[]): Provider {
           if (long) turn.update({ type: "message.delta", itemId: "reply", delta: "another dropped chunk" });
           const response = await turn.request({
             kind: "approval", title: "Run a command?",
-            choices: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }],
+            choices: [{ id: "yes", label: "Yes", effect: "allow", scope: "once" }, { id: "no", label: "No", effect: "deny" }],
           });
           if ("cancel" in response) return { outcome: "interrupted" };
           turn.update({ type: "tool.updated", itemId: "tool", name: "command", status: "completed" });
@@ -135,8 +135,8 @@ test("commits an interrupted turn once after SQLite contention clears during clo
     assert.equal(pending.settlementPending, true);
     assert.equal(pending.session.turnId, turnId);
     assert.equal(pending.pendingRequests.length, 0);
-    assert.equal(pending.partialMessages.length, 1);
-    assert.ok(!pending.timeline.some((event) => event.type === "message.assistant"));
+    assert.equal(pending.timeline.filter((item): item is Extract<typeof item,{type:"message.assistant"}> => item.type === "message.assistant" && !!item.streaming).length, 1);
+    assert.ok(!pending.timeline.some((event) => event.type === "message.assistant" && !event.streaming));
     assert.deepEqual(await send("first"), { turnId });
     await assert.rejects(send("second"), /waiting for durable storage/);
     closing = client.rpc<SessionSummary>("session.close", { sessionId });
@@ -239,9 +239,9 @@ test("authenticates, reconnects to pending work, deduplicates prompts, and resum
   const second = await connect(daemon.discovery);
   const snapshot = await second.rpc<SessionSnapshot>("session.subscribe", session);
   assert.equal(snapshot.session.status, "waiting");
-  assert.equal(snapshot.partialMessages[0]?.text, "Before approval. ");
-  assert.equal(snapshot.partialMessages[0]?.startSequence, opening.sequence);
-  assert.equal(snapshot.partialMessages[0]?.startedAt, opening.at);
+  assert.equal(snapshot.timeline.filter((item): item is Extract<typeof item,{type:"message.assistant"}> => item.type === "message.assistant" && !!item.streaming)[0]?.text, "Before approval. ");
+  assert.equal(snapshot.timeline.filter((item): item is Extract<typeof item,{type:"message.assistant"}> => item.type === "message.assistant" && !!item.streaming)[0]?.startSequence, opening.sequence);
+  assert.equal(snapshot.timeline.filter((item): item is Extract<typeof item,{type:"message.assistant"}> => item.type === "message.assistant" && !!item.streaming)[0]?.startedAt, opening.at);
   const requestId = snapshot.pendingRequests[0]?.id;
   assert.ok(requestId);
   assert.deepEqual(await second.rpc("session.send", prompt), turn);
@@ -261,8 +261,12 @@ test("authenticates, reconnects to pending work, deduplicates prompts, and resum
   // Represent an assistant item written by an earlier daemon with the same schema.
   const legacy = new DatabaseSync(join(dataDir, "sessions.sqlite"));
   try {
-    legacy.prepare(`UPDATE timeline SET event = json_remove(event, '$.startSequence', '$.startedAt')
-      WHERE session_id = ? AND sequence = ?`).run(id, opening.sequence);
+    legacy.exec(`BEGIN;
+      CREATE TABLE timeline (session_id TEXT NOT NULL, sequence INTEGER NOT NULL, event TEXT NOT NULL, PRIMARY KEY(session_id,sequence));
+      INSERT INTO timeline SELECT session_id, sequence, json_remove(item, '$.id', '$.revision', '$.startSequence', '$.startedAt') FROM conversation_items;
+      DROP TABLE conversation_items;
+      PRAGMA user_version=1;
+      COMMIT;`);
   } finally {
     legacy.close();
   }
@@ -310,7 +314,7 @@ test("reports output truncation once and retains the marker through reconnect an
   const reconnected = await connect(daemon.discovery);
   const snapshot = await reconnected.rpc<SessionSnapshot>("session.subscribe", { sessionId });
   assert.equal(snapshot.outputTruncated, true);
-  const partial = snapshot.partialMessages[0]?.text;
+  const partial = snapshot.timeline.filter((item): item is Extract<typeof item,{type:"message.assistant"}> => item.type === "message.assistant" && !!item.streaming)[0]?.text;
   assert.equal(partial, "x".repeat(128 * 1024 - 1));
   const request = snapshot.pendingRequests[0];
   assert.ok(request);
@@ -348,7 +352,7 @@ test("idle release rechecks active work and a prompt during shutdown resumes wit
         async run(text, turn) {
           turn.saveSessionId(config.nativeSessionId ?? "saved-idle-thread");
           if (text === "approval") {
-            await turn.request({ kind: "approval", title: "Approve?", choices: [{ id: "ok", label: "OK" }] });
+            await turn.request({ kind: "approval", title: "Approve?", choices: [{ id: "ok", label: "OK", effect: "allow", scope: "once" }] });
           }
           turn.update({ type: "message.delta", itemId: "reply", delta: text });
           return { outcome: "completed" };

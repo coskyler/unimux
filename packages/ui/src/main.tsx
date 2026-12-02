@@ -5,8 +5,10 @@ import { AgentClientContext } from "./agentClient/context";
 import { getAgentTransport } from "./agentClient/transport";
 import { Providers } from "./providers/Providers";
 import { App } from "./App";
+import { createAppWindows } from "./windows/appWindows";
 import { getDesktopHost, type DesktopWorkspace } from "./workspaceHost";
 import "./design/tokens.css";
+import "./design/scroll.css";
 import "./design/controls.css";
 import "./design/dialog.css";
 import "./styles.css";
@@ -19,15 +21,15 @@ if (themeColor) themeColor.content = getComputedStyle(document.documentElement).
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing app root");
 const client = createRoot(root);
-const agentClient = new AgentClient(getAgentTransport());
-function render(desktop?: DesktopWorkspace) {
-  client.render(<AgentClientContext value={agentClient}><Providers><App desktop={desktop} /></Providers></AgentClientContext>);
-}
+const transport = getAgentTransport();
+const agentClient = new AgentClient(transport);
 const desktop = getDesktopHost();
-if (desktop) {
-  void desktop.bootstrap().then((view) => render({ host: desktop, view }), (error: unknown) => {
-    client.render(<p className="pane-content" role="alert">Unable to open unimux. {String(error)}</p>);
-  });
-} else {
-  render();
-}
+
+// Browser-only previews have no agent connection or local filesystem access.
+void Promise.all([transport?.homeDirectory() ?? "~", desktop?.bootstrap()]).then(([homeDirectory, view]) => {
+  const windows = createAppWindows(homeDirectory, agentClient);
+  const workspace: DesktopWorkspace | undefined = desktop && view ? { host: desktop, view } : undefined;
+  client.render(<AgentClientContext value={agentClient}><Providers><App windows={windows} desktop={workspace} /></Providers></AgentClientContext>);
+}, (error: unknown) => {
+  client.render(<p className="pane-content scroll-y scroll-isolated" role="alert">Unable to open unimux. {String(error)}</p>);
+});

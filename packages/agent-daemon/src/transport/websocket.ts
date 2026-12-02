@@ -96,10 +96,14 @@ export async function openWebSocket(options: {
       "session.unsubscribe": route(methods["session.unsubscribe"], ({ sessionId }) => removeSubscription(sessionId)),
       "session.history": route(methods["session.history"], ({ sessionId, before, limit }) =>
         manager.history(sessionId, before, limit)),
-      "session.send": route(methods["session.send"], ({ sessionId, clientMessageId, text, literal }) =>
-        manager.send(sessionId, clientMessageId, text, literal)),
-      "session.command": route(methods["session.command"], ({ sessionId, clientMessageId, commandId, args }) =>
-        manager.command(sessionId, clientMessageId, commandId, args)),
+      "attachment.read": route(methods["attachment.read"], ({sessionId,attachmentId,offset})=>manager.readAttachment(sessionId,attachmentId,offset)),
+      "attachment.stage": route(methods["attachment.stage"], ({ path }) => manager.stageAttachment(path)),
+      "session.send": route(methods["session.send"], ({ sessionId, clientMessageId, text, literal, attachments, delivery, expectedTurnId }) =>
+        manager.send(sessionId, clientMessageId, text, literal, attachments, delivery, expectedTurnId)),
+      "session.command": route(methods["session.command"], ({ sessionId, clientMessageId, commandId, args, delivery, attachments }) =>
+        manager.command(sessionId, clientMessageId, commandId, args, delivery, attachments)),
+      "session.queue.remove": route(methods["session.queue.remove"], ({ sessionId, clientMessageId }) => manager.removeQueued(sessionId, clientMessageId)),
+      "session.queue.start": route(methods["session.queue.start"], ({ sessionId }) => manager.startQueued(sessionId)),
       "session.interrupt": route(methods["session.interrupt"], ({ sessionId, turnId }) =>
         manager.interrupt(sessionId, turnId)),
       "session.respond": route(methods["session.respond"], ({ sessionId, requestId, response }) =>

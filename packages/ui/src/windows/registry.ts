@@ -1,3 +1,4 @@
+import type { WindowAttentionSource } from "./attention";
 import { createElement, type ComponentType, type ReactNode } from "react";
 
 const textEncoder = new TextEncoder();
@@ -32,10 +33,12 @@ interface WindowDefinition<State extends JsonValue> {
   Component: ComponentType<WindowProps<State>>;
   readState(value: JsonValue): State | undefined;
   getTitle?(state: State): string;
+  attention?(state: State): WindowAttentionSource | undefined;
 }
 
 interface ResolvedWindow {
   title: string;
+  attention?: WindowAttentionSource;
   render(view: WindowView, save: (update: StateUpdate<JsonValue>) => boolean): ReactNode;
 }
 
@@ -45,7 +48,7 @@ interface WindowKind {
 }
 
 export function defineWindow<State extends JsonValue>(definition: WindowDefinition<State>) {
-  const { kind, version, title, Component, readState, getTitle, maxStateKiB = 64 } = definition;
+  const { kind, version, title, Component, readState, getTitle, attention, maxStateKiB = 64 } = definition;
 
   function validate(state: State) {
     if (!isJsonValue(state) || readState(state) === undefined) {
@@ -69,6 +72,7 @@ export function defineWindow<State extends JsonValue>(definition: WindowDefiniti
       const label = getTitle?.(state);
       return {
         title: typeof label === "string" ? label : title,
+        attention: attention?.(state),
         render(view, save) {
           return createElement(Component, {
             ...view,

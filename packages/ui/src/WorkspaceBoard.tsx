@@ -16,6 +16,7 @@ import { IconButton } from "./design/Button";
 import { clearTextSelection } from "./selection";
 import { PopupActions } from "./design/PopupActions";
 import { PopupRow } from "./design/PopupRow";
+import type { WindowAttention } from "./windows/attention";
 import type { WindowConfiguration, WindowPlacement } from "./windows/configuration";
 import { WindowHost, WorkspaceWindowsContext, useWindow, useWorkspaceWindows } from "./windows/WindowHost";
 import { WINDOW_HOST_COMPONENT, createWorkspaceDock, type WorkspaceCommands } from "./workspaceDock";
@@ -44,12 +45,13 @@ const directions = {
 } as const;
 
 export function WorkspaceBoard({
-  workspaceId, windowFocused, store, windows, onReady, onCloseLastTab, moving, detachPane, runAction,
+  workspaceId, windowFocused, store, windows, attention, onReady, onCloseLastTab, moving, detachPane, runAction,
 }: {
   workspaceId: string;
   windowFocused: boolean;
   store: WorkspaceStore;
   windows: WindowConfiguration;
+  attention: WindowAttention;
   onReady(commands: WorkspaceCommands): void;
   onCloseLastTab(id: string): void;
   moving: boolean;
@@ -85,11 +87,12 @@ export function WorkspaceBoard({
   const windowContext = useMemo(() => ({
     workspaceId,
     windowFocused,
+    attention,
     store,
     registry: windows.registry,
     openDefault,
     close: (windowId: string) => dock?.close(windowId),
-  }), [dock, openDefault, store, windows.registry, workspaceId, windowFocused]);
+  }), [attention, dock, openDefault, store, windows.registry, workspaceId, windowFocused]);
   const getTabContextMenuItems = useCallback((params: GetTabContextMenuItemsParams) => tabMenu(params, openDefault, movePane), [openDefault, movePane]);
 
   useLayoutEffect(() => {

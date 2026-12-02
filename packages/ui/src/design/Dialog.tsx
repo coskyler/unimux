@@ -53,7 +53,7 @@ export function Dialog({ title, titleAlign = "start", description, children, lea
   }
 
   return createPortal(
-    <dialog ref={dialog} className="dialog" aria-labelledby={titleId}
+    <dialog ref={dialog} className="dialog scroll-y scroll-isolated" aria-labelledby={titleId}
       aria-describedby={typeof description === "string" && description ? descriptionId : undefined}
       onCancel={(event) => { event.preventDefault(); onDismiss(); }}
       onKeyDown={cycleFocus}>
