@@ -105,8 +105,9 @@ sessions started through unimux and can resume saved conversations.
   controls, executable discovery, and local state paths.
 - Use the pnpm version pinned in `package.json` and commit lockfile updates
   with dependency changes.
-- Use Conventional Commits with a scope where helpful. Keep PR descriptions
-  concise with the problem, resulting behavior, and relevant validation.
+- Give each distinct logical change its own commit, including its relevant tests
+  and documentation. Use Conventional Commits with a scope where helpful.
+  Keep PR descriptions concise with the problem, resulting behavior, and relevant validation.
 - Use Playwright for browser automation. Find setup and check commands in
   the [root README](README.md).
 
