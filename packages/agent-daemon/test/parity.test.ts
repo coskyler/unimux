@@ -202,7 +202,7 @@ test("attachment preflight does not retain a stale managed session across idle e
   const active = Promise.withResolvers<void>();
   let opens = 0;
   const provider: Provider = {
-    id: "fixture", name: "Fixture", capabilities: { attachmentMimeTypes: ["image/png"] },
+    id: "fixture", name: "Fixture", capabilities: { attachments:{nativeMimeTypes:["image/png"]} },
     async probe() { return { available: true }; },
     async open() {
       ++opens;
@@ -600,7 +600,9 @@ test("bounded attachment uploads cannot overwrite a concurrent upload, accept su
   await client.rpc("attachment.upload",part);
   await client.rpc("attachment.upload.abort",{uploadId:"one"});
   await assert.rejects(client.rpc("attachment.upload",{...part,offset:128*1024,data:bytes.subarray(128*1024).toString("base64")}),/out of sequence/);
-  await assert.rejects(client.rpc("attachment.upload",{...part,uploadId:"invalid",size:4,data:Buffer.from("text").toString("base64")}),/Unsupported attachment/);
+  const fallback=await client.rpc<Attachment>("attachment.upload",{...part,uploadId:"invalid",size:4,data:Buffer.from("text").toString("base64")});
+  assert.equal(fallback.mimeType,"application/octet-stream");
+  await assert.rejects(client.rpc("attachment.url",{file:fallback}),/no.*inline media preview/);
 });
 
 test("cancelling an asynchronous question during attachment preflight cannot send a stale answer", async t => {
@@ -614,7 +616,7 @@ test("cancelling an asynchronous question during attachment preflight cannot sen
   const attachments=new DeferredAttachments(join(dataDir,"attachments"));
   const attachment=await attachments.draft(await attachments.media({data:png.toString("base64"),mimeType:"image/png"},"answer.png"));
   const provider:Provider={
-    id:"fixture",name:"Fixture",capabilities:{steer:true,attachmentMimeTypes:["image/png"]},
+    id:"fixture",name:"Fixture",capabilities:{steer:true,attachments:{nativeMimeTypes:["image/png"]}},
     probe:async()=>({available:true}),open:async()=>({
       closed:false,interrupt:async()=>{},close:async()=>{},
       run:async(_text,turn)=>{turn.update({type:"question.asked",itemId:"question",questions:[{id:"answer",prompt:"Which?"}]});return {outcome:"completed"};}
@@ -635,4 +637,86 @@ test("cancelling an asynchronous question during attachment preflight cannot sen
   release.resolve();
   await assert.rejects(answer,/no longer pending/);
   assert.equal(manager.snapshot(id).timeline.filter(item=>item.type==="message.user").length,1);
+});
+
+test("mixed Codex attachments use native images and managed references through queued and steered turns without rewriting history",async t=>{
+  const dataDir=await mkdtemp(join(tmpdir(),"unimux-mixed-attachments-"));
+  const daemon=await startDaemon({dataDir,port:0},[codexProvider(process.execPath,[fixture])]);
+  t.after(async()=>{await daemon.close();await rm(dataDir,{recursive:true,force:true});});
+  const client=await connect(daemon.discovery);
+  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{provider:"codex",cwd:dataDir});
+  await client.rpc("session.subscribe",{sessionId});
+  const files:Attachment[]=[];
+  for(const [name,bytes] of [["diagram.png",png],["notes.txt",Buffer.from("fixture text")],["manual.pdf",Buffer.from("%PDF-1.7 fixture")],["clip.mp4",Buffer.from("0000ftypisomfixture")]] as const) {
+    const path=join(dataDir,name);await writeFile(path,bytes);
+    files.push(await client.rpc<Attachment>("attachment.stage",{path}));
+    await writeFile(path,"changed after staging");
+  }
+  assert.deepEqual(files.map(file=>file.mimeType),["image/png","text/plain","application/pdf","video/mp4"]);
+  const send=(clientMessageId:string,text:string,extra={})=>client.rpc<{turnId:string}>("session.send",{sessionId,clientMessageId,text,...extra});
+  const first=await send("first","hold for steer");
+  await client.event(e=>e.type==="message.delta"&&e.turnId===first.turnId);
+  const queued=await send("queued","inspect mixed files",{delivery:"queue",attachments:files});
+  await send("steer","inspect mixed files",{delivery:"steer",expectedTurnId:first.turnId,attachments:files});
+  await client.event(e=>e.type==="session.status"&&e.turnId===queued.turnId&&e.outcome==="completed");
+  for (const turnId of [first.turnId,queued.turnId]) {
+    assert.ok(client.events.some(e=>e.type==="message.assistant"&&e.turnId===turnId&&e.text==="Mixed attachments received"));
+  }
+  const snapshot=await client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
+  for(const key of ["queued","steer"]) {
+    const item=snapshot.timeline.find(i=>i.type==="message.user"&&i.clientMessageId===key);
+    assert.ok(item?.type==="message.user");
+    assert.equal(item.text,"inspect mixed files");
+    assert.deepEqual(item.attachments,files.map(({draftKey:_,...file})=>file));
+  }
+});
+
+test("arbitrary and empty files can be staged without exposing active content through media URLs",async t=>{
+  const dataDir=await mkdtemp(join(tmpdir(),"unimux-file-references-"));
+  const daemon=await startDaemon({dataDir,port:0},[codexProvider(process.execPath,[fixture])]);
+  t.after(async()=>{await daemon.close();await rm(dataDir,{recursive:true,force:true});});
+  const client=await connect(daemon.discovery);
+  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{provider:"codex",cwd:dataDir});
+  const arbitrary=await client.rpc<Attachment>("attachment.upload",{uploadId:"unknown",name:"sample.unknownext",mimeType:"",offset:0,data:Buffer.from("untagged").toString("base64"),size:8});
+  assert.equal(arbitrary.mimeType,"application/octet-stream");
+  const empty=await client.rpc<Attachment>("attachment.upload",{uploadId:"empty",name:"empty.txt",mimeType:"text/plain",offset:0,data:"",size:0});
+  assert.equal(empty.size,0);
+  const html=await client.rpc<Attachment>("attachment.upload",{uploadId:"html",name:"page.html",mimeType:"text/html",offset:0,data:Buffer.from("<html>fixture</html>").toString("base64"),size:20});
+  assert.equal(html.mimeType,"text/html");
+  await assert.rejects(client.rpc("attachment.url",{file:html}),/inline media preview/);
+  const renamed={...arbitrary,name:"sample.txt"};
+  await assert.rejects(client.rpc("session.send",{sessionId,clientMessageId:"unauthorized",text:"read",attachments:[renamed]}),/unavailable/);
+  const store=new AttachmentStore(join(dataDir,"attachments"));
+  const [resolved]=await store.resolve([arbitrary]);
+  assert.ok(resolved?.path.endsWith(".unknownext"));
+  const zeroPath=join(dataDir,"empty.txt");await writeFile(zeroPath,"");
+  assert.equal((await client.rpc<Attachment>("attachment.stage",{path:zeroPath})).id,empty.id);
+  const bad=join(dataDir,"fake.png");await writeFile(bad,"not an image");
+  await assert.rejects(store.stageMedia(bad),/Unsupported media format/);
+  const generic=await client.rpc<Attachment>("attachment.stage",{path:bad});
+  assert.equal(generic.mimeType,"application/octet-stream");
+  // Different names/extensions may share the same digest; both references
+  // remain independently authorized and restart-safe when present in history.
+  const otherPath=join(dataDir,"copy.custom");await writeFile(otherPath,"untagged");
+  const other=await client.rpc<Attachment>("attachment.stage",{path:otherPath});
+  assert.equal(other.id,arbitrary.id);
+  await client.rpc("session.subscribe",{sessionId});
+  const first=await client.rpc<{turnId:string}>("session.send",{sessionId,clientMessageId:"first",text:"files",attachments:[arbitrary,other]});
+  await client.event(e=>e.type==="session.status"&&e.turnId===first.turnId&&e.outcome==="completed");
+  const {draftKey:_,...saved}=other;
+  const second=await client.rpc<{turnId:string}>("session.send",{sessionId,clientMessageId:"second",text:"copy",attachments:[saved]});
+  await client.event(e=>e.type==="session.status"&&e.turnId===second.turnId&&e.outcome==="completed");
+});
+
+test("a native-only future provider cannot receive unsupported reference attachments",async t=>{
+  const dataDir=await mkdtemp(join(tmpdir(),"unimux-native-only-"));
+  const provider:Provider={id:"native-only",name:"Native only",capabilities:{attachments:{nativeMimeTypes:["image/png"]}},
+    probe:async()=>({available:true}),open:async()=>{throw new Error("Unsupported request must not open a provider")}};
+  const daemon=await startDaemon({dataDir,port:0},[provider]);
+  t.after(async()=>{await daemon.close();await rm(dataDir,{recursive:true,force:true});});
+  const client=await connect(daemon.discovery);
+  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{provider:provider.id,cwd:dataDir});
+  const path=join(dataDir,"notes.txt");await writeFile(path,"test");
+  const file=await client.rpc<Attachment>("attachment.stage",{path});
+  await assert.rejects(client.rpc("session.send",{sessionId,clientMessageId:"reference",text:"open",attachments:[file]}),/does not support the selected attachments/);
 });

@@ -1,7 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
-import { attachmentSchema, type Attachment } from "@unimux/agent-protocol";
+import { attachmentSchema, isPreviewMedia, rpcError, type Attachment } from "@unimux/agent-protocol";
+import { RpcError } from "../errors.js";
 import type { SessionManager } from "../sessions/manager.js";
 
 /** The URL authorizes exactly one immutable managed attachment, never a path.
@@ -12,6 +13,7 @@ export class MediaAccess {
   private signature(claim: string) { return createHmac("sha256", this.key).update(claim).digest("hex"); }
 
   url(base: string, file: Attachment) {
+    if (!isPreviewMedia(file.mimeType) || !file.size) throw new RpcError(rpcError.invalidParams,"This file does not have an inline media preview");
     const claim = Buffer.from(JSON.stringify({id:file.id,mimeType:file.mimeType,size:file.size,name:"Media"})).toString("base64url");
     return base + "/media/" + claim + "." + this.signature(claim);
   }
@@ -23,7 +25,7 @@ export class MediaAccess {
     if (!timingSafeEqual(Buffer.from(signature!, "hex"), Buffer.from(this.signature(claim!), "hex"))) return;
     try {
       const parsed = attachmentSchema.safeParse(JSON.parse(Buffer.from(claim!, "base64url").toString("utf8")));
-      return parsed.success ? parsed.data : undefined;
+      return parsed.success && isPreviewMedia(parsed.data.mimeType) && parsed.data.size > 0 ? parsed.data : undefined;
     } catch { return; }
   }
 

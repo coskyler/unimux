@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef } from "react";
 import { MessageSquare } from "lucide-react";
 import { AssistantProse } from "./AssistantProse";
-import { AttachmentPreview } from "./AttachmentPreview";
+import { AttachmentPreview, AttachmentStrip } from "./AttachmentPreview";
 import { useAgentClient } from "../../agentClient/context";
 import { useConversationBody, useNearViewport } from "../../agentClient/content";
 import { Button } from "../../design/Button";
@@ -26,6 +26,7 @@ function Message({item,online,nested}: {item:MessageItem;online:boolean;nested?:
     {nested && <MessageSquare size={16} className="agent-work-icon" aria-hidden="true"/>}
     <div className="agent-message-content">
       {user ? <>
+        <AttachmentStrip files={item.attachments ?? []} sessionId={item.sessionId} online={online}/>
         {item.text && <p>{item.text}</p>}
         {item.steering && <small className="agent-muted" title={item.steering.detail} role="status">{({
           pending:"Sending guidance…",accepted:"Guidance queued by provider",applied:"Guidance accepted into context",
@@ -35,7 +36,7 @@ function Message({item,online,nested}: {item:MessageItem;online:boolean;nested?:
         <AssistantProse text={item.text} citations={item.citations} media={item.media} sessionId={item.sessionId} online={online}/>
         {item.interrupted && <small className="agent-muted">Response incomplete</small>}
       </>}
-      {item.attachments?.filter(file=>user || !item.media?.some(ref=>ref.attachment?.id===file.id)).map(file=><AttachmentPreview key={file.id} file={file} sessionId={item.sessionId} online={online}/>)}
+      {!user && item.attachments?.filter(file=>!item.media?.some(ref=>ref.attachment?.id===file.id)).map(file=><AttachmentPreview key={file.id} file={file} sessionId={item.sessionId} online={online}/>)}
     </div>
   </article>;
 }

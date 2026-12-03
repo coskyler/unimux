@@ -274,32 +274,9 @@ pub async fn agent_choose_directory(
 }
 
 #[tauri::command]
-pub async fn agent_choose_attachments(
-    window: WebviewWindow,
-    mime_types: Vec<String>,
-) -> Vec<PathBuf> {
-    let extensions: Vec<&str> = [
-        ("image/png", "png"),
-        ("image/jpeg", "jpg"),
-        ("image/jpeg", "jpeg"),
-        ("image/gif", "gif"),
-        ("image/webp", "webp"),
-        ("application/pdf", "pdf"),
-    ]
-    .into_iter()
-    .filter_map(|(mime, extension)| {
-        mime_types
-            .iter()
-            .any(|value| value == mime)
-            .then_some(extension)
-    })
-    .collect();
-    if extensions.is_empty() {
-        return Vec::new();
-    }
+pub async fn agent_choose_attachments(window: WebviewWindow) -> Vec<PathBuf> {
     rfd::AsyncFileDialog::new()
         .set_parent(&window)
-        .add_filter("Attachments", &extensions)
         .pick_files()
         .await
         .unwrap_or_default()

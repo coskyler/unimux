@@ -27,7 +27,7 @@ test("large user uploads, native media and local Markdown media use one durable,
   } finally {await handle.close();}
   let delivered = "";
   const provider: Provider = {
-    id:"fixture",name:"Fixture",capabilities:{attachmentMimeTypes:["image/png","video/mp4"]},
+    id:"fixture",name:"Fixture",capabilities:{attachments:{nativeMimeTypes:["image/png","video/mp4"]}},
     probe:async()=>({available:true}),open:async()=>({
       closed:false,interrupt:async()=>{},close:async()=>{},
       run:async(text,turn)=>{
@@ -104,7 +104,7 @@ test("large user uploads, native media and local Markdown media use one durable,
 test("queued follow-ups have no total count cap and keep attachment drafts when returned to the composer",async t=>{
   const dir=await mkdtemp(join(tmpdir(),"unimux-queue-many-"));
   const path=join(dir,"photo.png");await writeFile(path,png);
-  const provider:Provider={id:"fixture",name:"Fixture",capabilities:{attachmentMimeTypes:["image/png"]},probe:async()=>({available:true}),open:async()=>({
+  const provider:Provider={id:"fixture",name:"Fixture",capabilities:{attachments:{nativeMimeTypes:["image/png"]}},probe:async()=>({available:true}),open:async()=>({
     closed:false,interrupt:async()=>{},close:async()=>{},run:async(_text,turn)=>{
       await turn.request({kind:"approval",title:"Confirm",choices:[{id:"allow",label:"Approve",effect:"allow",scope:"once"}]});
       return {outcome:"interrupted"};

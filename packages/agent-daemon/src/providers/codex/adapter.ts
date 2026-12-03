@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { JSONRPCErrorException } from "json-rpc-2.0";
 import { contextWindow, type ContextWindow, IMAGE_ATTACHMENT_MIME_TYPES } from "@unimux/agent-protocol";
+import { attachmentPrompt } from "../attachment-prompt.js";
 import { SteeringRejected, type ResolvedAttachment, type SteeringInput } from "../types.js";
 import { codexApprovalChoices, codexApprovalDescription, codexApprovalItem, type ApprovalItem } from "./approval.js";
 import { codexElicitation } from "./elicitation.js";
@@ -49,6 +50,8 @@ const COMPACT: ProviderCommand = {
   id: "compact", name: "compact", description: "Reduce the conversation’s context usage.", requiresSession: true,
 };
 
+const ATTACHMENT_INPUTS = { nativeMimeTypes: [...IMAGE_ATTACHMENT_MIME_TYPES], fileReferences: true } as const;
+
 export function codexProvider(
   command = process.env.UNIMUX_CODEX_PATH || "codex",
   args: readonly string[] = ["app-server"],
@@ -56,7 +59,7 @@ export function codexProvider(
   return {
     id: "codex",
     name: "Codex",
-    capabilities: { steer: true, attachmentMimeTypes: [...IMAGE_ATTACHMENT_MIME_TYPES] },
+    capabilities: { steer: true, attachments: ATTACHMENT_INPUTS },
     readUsage: readCodexUsage,
     ...codexAccount(command, args, initialize),
     async probe() {
@@ -856,9 +859,10 @@ function codexQuestion(value: unknown): Question[] {
 }
 
 function codexInput(text: string, attachments: readonly ResolvedAttachment[] = []): TurnStartParams["input"] {
+  const prompt = attachmentPrompt(text, attachments, ATTACHMENT_INPUTS);
   return [
-    ...(text ? [{ type: "text" as const, text, text_elements: [] }] : []),
-    ...attachments.map(file => ({ type: "localImage" as const, path: file.path })),
+    ...(prompt.text ? [{ type: "text" as const, text: prompt.text, text_elements: [] }] : []),
+    ...prompt.native.map(file => ({ type: "localImage" as const, path: file.path })),
   ];
 }
 

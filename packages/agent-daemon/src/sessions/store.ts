@@ -265,9 +265,10 @@ export class SessionStore {
       .filter(item => item.type === "background.updated" && isBackgroundActive(item.work) || item.type === "message.assistant" && item.streaming || (item.type === "tool.updated" || item.type === "activity.updated") && item.status === "running" || item.type === "request.opened" && !item.resolution);
   }
 
-  attachment(id:string,attachmentId:string): Attachment | undefined {
+  attachment(id:string,file:Attachment): Attachment | undefined {
     const row = this.db.prepare(`SELECT a.value AS attachment FROM conversation_items, json_each(item,'$.attachments') a
-       WHERE session_id=? AND json_extract(a.value,'$.id')=? LIMIT 1`).get(id,attachmentId);
+       WHERE session_id=? AND json_extract(a.value,'$.id')=? AND json_extract(a.value,'$.name')=?
+       AND json_extract(a.value,'$.mimeType')=? AND json_extract(a.value,'$.size')=? LIMIT 1`).get(id,file.id,file.name,file.mimeType,file.size);
     return row ? JSON.parse(String(row.attachment)) : undefined;
   }
 

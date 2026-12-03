@@ -161,8 +161,8 @@ export class AgentClient {
     return this.transport?.chooseDirectory(current);
   }
 
-  chooseAttachments(mimeTypes: string[]) {
-    return this.transport?.chooseAttachments(mimeTypes);
+  chooseAttachments() {
+    return this.transport?.chooseAttachments();
   }
 
   async openExternalLink(url: string) {

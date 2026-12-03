@@ -3,6 +3,7 @@ import { mcpInteraction, mcpResponse } from "../elicitation.js";
 import { claudeTool, claudeToolOutput } from "./activity.js";
 import { readFile } from "node:fs/promises";
 import { contextWindow, type ContextWindow, IMAGE_ATTACHMENT_MIME_TYPES } from "@unimux/agent-protocol";
+import { attachmentPrompt } from "../attachment-prompt.js";
 import { SteeringRejected, type ResolvedAttachment, type SteeringInput } from "../types.js";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -57,6 +58,8 @@ interface ActiveTurn {
   diagnostic?: { code: string; text: string };
 }
 
+const ATTACHMENT_INPUTS = { nativeMimeTypes: [...IMAGE_ATTACHMENT_MIME_TYPES, "application/pdf"], fileReferences: true } as const;
+
 export function claudeProvider(options: {
   executable?: string;
   loadQuery?: () => Promise<QueryFactory>;
@@ -69,7 +72,7 @@ export function claudeProvider(options: {
   return {
     id: "claude",
     name: "Claude Code",
-    capabilities: { steer: true, attachmentMimeTypes: [...IMAGE_ATTACHMENT_MIME_TYPES, "application/pdf"] },
+    capabilities: { steer: true, attachments: ATTACHMENT_INPUTS },
     ...claudeAuth(executable),
     readUsage: readClaudeUsage,
     async details(cwd = homedir()): Promise<ProviderDetails> {
@@ -781,16 +784,17 @@ function questionsFrom(input: unknown): Question[] {
 }
 
 async function claudeContent(text: string, files: readonly ResolvedAttachment[] = []): Promise<SDKUserMessage["message"]["content"]> {
-  if (!files.length) return text;
+  const prompt = attachmentPrompt(text, files, ATTACHMENT_INPUTS);
+  if (!prompt.native.length) return prompt.text;
   const blocks: Array<{ type: "text"; text: string } |
     { type: "document"; source: { type: "base64"; media_type: "application/pdf"; data: string }; title: string } |
     { type: "image"; source: { type: "base64"; media_type: "image/jpeg" | "image/png" | "image/gif" | "image/webp"; data: string } }> = [];
-  if (text && !text.startsWith("/")) blocks.push({ type: "text", text });
-  for (const file of files) {
+  if (prompt.text && !text.startsWith("/")) blocks.push({ type: "text", text:prompt.text });
+  for (const file of prompt.native) {
     const data = (await readFile(file.path)).toString("base64");
     if (file.mimeType === "application/pdf") blocks.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data }, title: file.name });
     else blocks.push({ type: "image", source: { type: "base64", media_type: file.mimeType as "image/jpeg" | "image/png" | "image/gif" | "image/webp", data } });
   }
-  if (text.startsWith("/")) blocks.push({ type: "text", text });
+  if (text.startsWith("/")) blocks.push({ type: "text", text:prompt.text });
   return blocks as SDKUserMessage["message"]["content"];
 }

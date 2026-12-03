@@ -26,7 +26,7 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
   const client = useAgentClient();
   const windowApi = useWindowApi();
   const chat = useAgentChat({ savedState, setSavedState, runTask }, homeDirectory);
-  useWindowFileIntake({ dropLabel: "Drop files to attach", accept: chat.mimeTypes, onReject: () => chat.setError("This provider does not support that file type."), enabled: chat.canAttach, receive: files => void chat.receiveAttachments(files) });
+  useWindowFileIntake({ dropLabel: "Drop files to attach", accept: chat.attachmentTypes, onReject: () => chat.setError("This provider does not support that file type."), enabled: chat.canAttach, receive: files => void chat.receiveAttachments(files) });
   const input = useRef<HTMLTextAreaElement>(null);
   const messages = useRef<HTMLDivElement>(null);
   const transcript = useRef<TranscriptHandle>(null);
@@ -94,7 +94,7 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
         {!!inlineRequestCount && <div className="agent-request-review">
           <Button variant="ghost" onClick={()=>transcript.current?.reviewRequest()}>{inlineRequestCount === 1 ? "Review request" : `Review requests (${inlineRequestCount})`}</Button>
         </div>}
-        {chat.id && <PendingQuestions sessionId={chat.id} requests={questions} online={live} active={isActive && isVisible} mimeTypes={chat.mimeTypes} attachmentsReady={!!chat.selectedProvider?.details} runTask={runTask} saved={savedState.questionDraft} onSave={draft => setSavedState(current => {
+        {chat.id && <PendingQuestions sessionId={chat.id} requests={questions} online={live} active={isActive && isVisible} attachmentTypes={chat.attachmentTypes} attachmentsReady={!!chat.selectedProvider?.details} runTask={runTask} saved={savedState.questionDraft} onSave={draft => setSavedState(current => {
           if (current.mode !== "session" || current.sessionId !== chat.id || (draft && draft.requestId !== questions[0]?.id)) return current;
           const { questionDraft: _, ...state } = current;
           return draft ? { ...state, questionDraft: draft } : state;

@@ -1,5 +1,5 @@
 import { clientId } from "../../agentClient/ids";
-import { attachmentSchema, modelOptions, mergeSettings, type Attachment, type Delivery, type ChatSettings, type SessionSummary, type QueuedMessage } from "@unimux/agent-protocol";
+import { attachmentKey, acceptsFileType, attachmentFileTypes, attachmentSchema, modelOptions, mergeSettings, type Attachment, type Delivery, type ChatSettings, type SessionSummary, type QueuedMessage } from "@unimux/agent-protocol";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { SavedQuestionDraft } from "./questionDraft";
 import { stageAttachments } from "../../agentClient/upload";
@@ -113,11 +113,11 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const authState = selectedProvider?.auth?.status;
   const signedOut = authState === "signed_out" || authState === "signing_in" || authState === "failed";
   const capabilities = selectedProvider?.details?.capabilities;
-  const mimeTypes = capabilities?.attachmentMimeTypes ?? [];
-  const canAttach = !!mimeTypes.length && ready && !operation && !attaching && !unconfirmed && !withdrawal;
+  const attachmentTypes = attachmentFileTypes(capabilities?.attachments);
+  const canAttach = !!attachmentTypes.length && ready && !operation && !attaching && !unconfirmed && !withdrawal;
   const canSteer = !!capabilities?.steer && !!data?.session.turnId && data.session.status === "running" && !data.settlementPending && data.activeTurn?.phase === "running" && !data.pending.some(request => request.responseMode !== "message" && request.turnId === data.session.turnId) && !operation && !withdrawal && !unconfirmed;
   const canSend = !signedOut && ready && !operation && !attaching && !unconfirmed && !withdrawal && Boolean(draft.trim() || attachments.length) &&
-    attachments.every(file => mimeTypes.includes(file.mimeType)) &&
+    attachments.every(file => acceptsFileType(attachmentTypes,file.mimeType)) &&
     (setup ? available && !!model : session?.phase === "ready" && data?.session.status !== "closed");
   const turnId = data?.session.turnId;
   const busy = data?.session.status === "running" || data?.session.status === "waiting";
@@ -224,7 +224,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
           setSavedState(current => {
             if (current.pending?.clientMessageId !== clientMessageId) return current;
             const { pending: _, ...next } = current;
-            return { ...next, draft: current.draft === text ? "" : current.draft ?? "", attachments: (current.attachments ?? []).filter(file => !attachments?.some(sent => sent.id === file.id)) };
+            return { ...next, draft: current.draft === text ? "" : current.draft ?? "", attachments: (current.attachments ?? []).filter(file => !attachments?.some(sent => attachmentKey(sent) === attachmentKey(file))) };
           });
           if (provider && settings.model) rememberModel(provider, settings.model, reasoning && typeof settings.options?.[reasoning.id] === "string" ? settings.options[reasoning.id] as string : undefined);
         } catch (failure) {
@@ -248,24 +248,24 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   }
 
   async function addAttachments(select: () => Promise<readonly (File | string)[]>) {
-    if (!mimeTypes.length || locked.current || unconfirmed || withdrawal) return;
+    if (!attachmentTypes.length || locked.current || unconfirmed || withdrawal) return;
     locked.current = true;
     setAttaching(true);
     setError(undefined);
     try {
       await runTask(async () => {
         const inputs = await select();
-        await stageAttachments(client, inputs, attachments, mimeTypes, file => {
+        await stageAttachments(client, inputs, attachments, attachmentTypes, file => {
           if (mounted.current) setSavedState(current => {
             const existing = current.attachments ?? [];
-            return existing.some(item => item.id === file.id) ? current : { ...current, attachments: [...existing, file] };
+            return existing.some(item => attachmentKey(item) === attachmentKey(file)) ? current : { ...current, attachments: [...existing, file] };
           });
         });
       });
     } catch (failure) { setError(errorText(failure)); }
     finally { locked.current = false; setAttaching(false); }
   }
-  function chooseAttachments() { return addAttachments(async () => await client.chooseAttachments(mimeTypes) ?? []); }
+  function chooseAttachments() { return addAttachments(async () => await client.chooseAttachments() ?? []); }
   function receiveAttachments(files: File[]) { return addAttachments(async () => files); }
 
   const canRestore = !!id && ready && !attaching && !operation && !unconfirmed && !withdrawal && !draft.length && !attachments.length;
@@ -341,8 +341,8 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
 
   return {
     id, setup, provider, cwd, homeDirectory, data, ready, connection, session,
-    draft, setDraft, attachments, attaching, mimeTypes, canAttach, chooseAttachments, receiveAttachments, canSteer, queueAction, canRestore, restoreQueued, steerQueued, withdrawal,
-    removeAttachment: (id: string) => setSavedState(current => ({ ...current, attachments: (current.attachments ?? []).filter(file => file.id !== id) })),
+    draft, setDraft, attachments, attaching, attachmentTypes, canAttach, chooseAttachments, receiveAttachments, canSteer, queueAction, canRestore, restoreQueued, steerQueued, withdrawal,
+    removeAttachment: (key: string) => setSavedState(current => ({ ...current, attachments: (current.attachments ?? []).filter(file => attachmentKey(file) !== key) })),
     operation, unconfirmed, notice, error, setError, canSend, busy, stopping,
     canSignIn, signedOut, authState, authFailure, rateLimitFailure, canRetryPrompt, models, model, settings, selectedProvider,
     signIn: () => { if (provider) accounts.signIn(provider); },

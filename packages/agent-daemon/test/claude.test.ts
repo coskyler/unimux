@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Options, ResolvedSettings, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { ProviderCommand, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
+import type { Attachment, ProviderCommand, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
 import { startDaemon } from "../src/daemon.js";
 import { claudeProvider } from "../src/providers/claude/adapter.js";
 import { claudeFullAccessAvailable } from "../src/providers/claude/permissions.js";
@@ -14,7 +14,7 @@ import { connect } from "./client.js";
 const longCommand = "echo " + "x".repeat(4400) + " full-command-tail";
 const oversizedCommand = "echo " + "x".repeat(64 * 1024);
 
-function claudeFixture(observed: Options[]) {
+function claudeFixture(observed: Options[], inputs?: SDKUserMessage[]) {
   return ({ prompt, options }: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => {
     observed.push(options);
     const nativeId = options.resume ?? "claude-fixture";
@@ -29,6 +29,7 @@ function claudeFixture(observed: Options[]) {
       },
       async *[Symbol.asyncIterator]() {
         for await (const input of prompt) {
+          inputs?.push(input);
           yield { type: "system", subtype: "init", session_id: nativeId, claude_code_version: "2.1.400" } as SDKMessage;
           const text = input.message.content;
           if (text === "exit") return;
@@ -516,4 +517,44 @@ test("Claude explicitly switches native permission modes within one query, inclu
   const restricted = await turn("restricted", "failed");
   assert.ok(!client.events.some(e => e.type === "message.assistant" && e.turnId === restricted));
   client.close();
+});
+
+test("Claude keeps supported image/PDF blocks native and adds other files as provider-only context",async t=>{
+  const dataDir=await mkdtemp(join(tmpdir(),"unimux-claude-files-"));
+  const inputs:SDKUserMessage[]=[];
+  const daemon=await startDaemon({dataDir,port:0},[{...claudeProvider({executable:process.execPath,loadQuery:async()=>claudeFixture([],inputs)}),readUsage:async()=>[]}]);
+  t.after(async()=>{await daemon.close();await rm(dataDir,{recursive:true,force:true});});
+  const client=await connect(daemon.discovery);
+  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{provider:"claude",cwd:dataDir});
+  await client.rpc("session.subscribe",{sessionId});
+  const image=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDh8AAAAASUVORK5CYII=","base64");
+  const pdf=Buffer.from("%PDF-1.7 fixture");
+  const files:Attachment[]=[];
+  for(const [name,bytes] of [["diagram.png",image],["manual.pdf",pdf],["notes.txt",Buffer.from("fixture notes")]] as const) {
+    const path=join(dataDir,name);await writeFile(path,bytes);
+    files.push(await client.rpc<Attachment>("attachment.stage",{path}));
+  }
+  const text="Inspect these attachments";
+  await client.rpc("session.send",{sessionId,clientMessageId:"mixed",text,attachments:files});
+  await client.event(e=>e.type==="session.status"&&e.outcome==="completed");
+  const content=inputs[0]?.message.content;
+  assert.ok(Array.isArray(content));
+  assert.equal(content.length,3);
+  assert.deepEqual(content.slice(1),[
+    {type:"image",source:{type:"base64",media_type:"image/png",data:image.toString("base64")}},
+    {type:"document",source:{type:"base64",media_type:"application/pdf",data:pdf.toString("base64")},title:"manual.pdf"}
+  ]);
+  const block=content[0];
+  assert.ok(block?.type==="text");
+  const prefix=text+"\n\nAttached files (local file references):\n";
+  assert.ok(block.text.startsWith(prefix));
+  const refs=JSON.parse(block.text.slice(prefix.length)) as {name:string;path:string;mimeType:string}[];
+  assert.equal(refs.length,1);
+  assert.equal(refs[0]?.name,"notes.txt");
+  assert.equal(await readFile(refs[0]!.path,"utf8"),"fixture notes");
+  const snapshot=await client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
+  const user=snapshot.timeline.find(i=>i.type==="message.user");
+  assert.ok(user?.type==="message.user");
+  assert.equal(user.text,text);
+  assert.deepEqual(user.attachments,files.map(({draftKey:_,...file})=>file));
 });

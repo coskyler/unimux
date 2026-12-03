@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { SessionTelemetry } from "@unimux/agent-protocol";
 import { expect, test, type Page } from "@playwright/test";
@@ -188,7 +189,7 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
           mode,
           ...(options.advanced && !small && params.provider === "claude" ? [{ id: "ultracode", type: "toggle", name: "Ultracode", defaultValue: false }] : []),
         ];
-        return respond({ ...(options.parity && { capabilities: { steer: true, attachmentMimeTypes: ["image/png"] } }), models: [{
+        return respond({ ...(options.parity && { capabilities: { steer: true, attachments: {nativeMimeTypes:["image/png"],fileReferences:true} } }), models: [{
           id: params.provider === "claude" ? "sonnet" : "codex-test", name: params.provider === "claude" ? "Sonnet" : "Codex model",
           options: modelOptions(), isDefault: true }, ...(params.provider === "codex" ? [{ id: "codex-mini", name: "Codex mini", options: modelOptions(true) }] : [])] });
       case "provider.usage.watch":
@@ -245,7 +246,7 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
       case "attachment.upload": {
         if (Number(params.offset) + Buffer.from(String(params.data),"base64").length < Number(params.size)) return respond(null);
         const name = String(params.name);
-        return respond({id:(name.startsWith("drop") ? "d" : "e").repeat(64), name, mimeType:params.mimeType, size:params.size});
+        return respond({id:createHash("sha256").update(Buffer.from(String(params.data),"base64")).digest("hex"), name, mimeType:params.mimeType || (name.endsWith(".png") ? "image/png" : "application/octet-stream"), size:params.size});
       }
       case "attachment.upload.abort": return respond(null);
       case "session.media.resolve": return respond(null);
@@ -2310,6 +2311,9 @@ test("window intake handles clipboard images and drag/drop without swallowing or
   await expect(page.getByRole("button",{name:"Remove clipboard.png"})).toBeVisible();
   await expect(page.getByRole("button",{name:"Remove drop.png"})).toBeVisible();
   expect(daemon.calls.filter(c=>c.method==="attachment.upload")).toHaveLength(2);
+  await page.getByRole("button",{name:"Remove drop.png"}).click();
+  await expect(page.getByRole("button",{name:"Remove drop.png"})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Remove clipboard.png"})).toBeVisible();
 });
 
 test("queue restore preserves text-only drafts and native steer promotion stays in the active turn", async ({page})=>{
@@ -2564,4 +2568,59 @@ test("large activity bodies are only read when the folded work becomes visible",
   await output.click();
   await expect(page.locator(".agent-work-block").last()).toHaveText(deferredOutput);
   expect(daemon.calls.filter(c=>c.method==="session.item.read").length).toBeGreaterThan(1);
+});
+
+test("arbitrary file drops use compact durable sent-message cards above the original text",async({page})=>{
+  const daemon=await agentDaemon(page,{parity:true});
+  await page.goto("/");
+  await selectProvider(page,"Codex");
+  await composer(page).fill("Review these files.");
+  await page.locator(".agent-window").evaluate((element,video)=>{
+    const transfer=new DataTransfer();
+    transfer.items.add(new File(["fixture"],"notes.txt",{type:"text/plain"}));
+    transfer.items.add(new File(["%PDF-1.7 fixture"],"manual.pdf",{type:"application/pdf"}));
+    transfer.items.add(new File([Uint8Array.from(atob(video),c=>c.charCodeAt(0))],"recording.webm",{type:"video/webm"}));
+    transfer.items.add(new File(["custom"],"project.customext"));
+    transfer.items.add(new File([],"empty.txt",{type:"text/plain"}));
+    const event=new Event("drop",{bubbles:true,cancelable:true});
+    Object.defineProperty(event,"dataTransfer",{value:transfer});
+    element.dispatchEvent(event);
+  },previewVideo.toString("base64"));
+  await expect(page.getByRole("button",{name:"Remove empty.txt"})).toBeVisible();
+  await page.getByRole("button",{name:"Attach files"}).click();
+  await expect(page.getByRole("button",{name:"Remove diagram.png"})).toBeVisible();
+  await page.getByRole("button",{name:"Remove diagram.png"}).scrollIntoViewIfNeeded();
+  await expect(page.locator(".agent-attachment-thumb img")).toBeVisible();
+  await expect.poll(()=>page.locator(".agent-attachment-thumb video").evaluate((video:HTMLVideoElement)=>video.videoWidth)).toBe(320);
+  if(process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/arbitrary-composer.png`});
+  await sendButton(page).click();
+  const sent=page.getByRole("article",{name:"You"});
+  await expect(sent.locator(".agent-message-attachments .agent-attachment")).toHaveCount(6);
+  await expect(sent.locator(".agent-image")).toHaveCount(0);
+  await expect(sent.locator(".agent-message-content > p")).toHaveText("Review these files.");
+  await expect(sent.getByRole("button",{name:/Remove/})).toHaveCount(0);
+  await expect(sent.locator(".agent-attachment-thumb img")).toBeVisible();
+  await expect(sent.locator(".agent-attachment-thumb video")).toBeVisible();
+  expect(await sent.locator(".agent-message-content").evaluate(el=>el.firstElementChild?.classList.contains("agent-message-attachments"))).toBe(true);
+  expect(await sent.locator(".agent-message-content").evaluate(el=>{
+    const text=el.querySelector("p")!.getBoundingClientRect();
+    const thumbnail=el.querySelector(".agent-attachment-thumb")!.getBoundingClientRect();
+    return Math.abs(thumbnail.left-text.left);
+  })).toBeLessThanOrEqual(1);
+  expect(daemon.calls.find(c=>c.method==="session.send")?.params).toMatchObject({text:"Review these files.",attachments:[
+    {name:"notes.txt",mimeType:"text/plain"},{name:"manual.pdf",mimeType:"application/pdf"},
+    {name:"recording.webm",mimeType:"video/webm"},{name:"project.customext",mimeType:"application/octet-stream"},
+    {name:"empty.txt",size:0},{name:"diagram.png",mimeType:"image/png"}
+  ]});
+  // Only actual image/video attachments request inline media URLs.
+  expect(daemon.calls.filter(c=>c.method==="attachment.url").every(c=>["image/png","video/webm"].includes((c.params.file as Attachment).mimeType))).toBe(true);
+  await page.reload();
+  await expect(sent.locator(".agent-message-attachments .agent-attachment")).toHaveCount(6);
+  await expect(sent.locator(".agent-attachment-thumb img")).toBeVisible();
+  if(process.env.UNIMUX_VISUAL_AUDIT_DIR) {
+    await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/sent-attachments.png`});
+    await page.setViewportSize({width:490,height:680});
+    await page.waitForFunction(()=>document.querySelector(".agent-message--user")!.getBoundingClientRect().right <= innerWidth);
+    await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/sent-attachments-compact.png`});
+  }
 });

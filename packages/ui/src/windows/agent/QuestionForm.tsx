@@ -1,7 +1,7 @@
 import { AttachmentStrip } from "./AttachmentPreview";
 import { ChevronLeft, ChevronRight, MessageSquare, Paperclip, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { type Attachment, type PendingRequest, type Question } from "@unimux/agent-protocol";
+import { attachmentKey, acceptsFileType, type FileTypeFilter, type Attachment, type PendingRequest, type Question } from "@unimux/agent-protocol";
 import { useAgentClient } from "../../agentClient/context";
 import { errorText } from "../../agentClient/client";
 import { stageAttachments } from "../../agentClient/upload";
@@ -28,13 +28,13 @@ function questionAnswers(questions: Question[], drafts: ReadonlyMap<string, Ques
 
 // Only the oldest unresolved question request owns the composer panel. Its
 // identity, not transcript updates or disclosure state, owns the local drafts.
-export function PendingQuestions({ sessionId, requests, online, active, saved, onSave, mimeTypes, attachmentsReady, runTask }: {
+export function PendingQuestions({ sessionId, requests, online, active, saved, onSave, attachmentTypes, attachmentsReady, runTask }: {
   sessionId: string;
   requests: readonly QuestionRequest[];
   online: boolean;
   active: boolean;
   saved?: SavedQuestionDraft;
-  mimeTypes: string[];
+  attachmentTypes: FileTypeFilter;
   attachmentsReady: boolean;
   runTask: WindowProps<never>["runTask"];
   onSave(draft?: SavedQuestionDraft): void;
@@ -43,7 +43,7 @@ export function PendingQuestions({ sessionId, requests, online, active, saved, o
   useEffect(() => { if (online && saved && !requests.some(item => item.id === saved.requestId)) onSave(); }, [online, saved, requests, onSave]);
   if (!request) return null;
   return <QuestionForm key={JSON.stringify([sessionId, request.id])} sessionId={sessionId}
-    request={request} online={online} active={active} pendingCount={requests.length} mimeTypes={request.responseMode === "message" ? mimeTypes : []} attachmentsReady={attachmentsReady} runTask={runTask} saved={saved?.requestId === request.id ? saved : undefined} onSave={onSave}/>;
+    request={request} online={online} active={active} pendingCount={requests.length} attachmentTypes={request.responseMode === "message" ? attachmentTypes : []} attachmentsReady={attachmentsReady} runTask={runTask} saved={saved?.requestId === request.id ? saved : undefined} onSave={onSave}/>;
 }
 
 const CHOICE_INPUT = 'fieldset input:is([type="radio"], [type="checkbox"])';
@@ -54,13 +54,13 @@ function focusQuestionField(form: HTMLFormElement | null) {
   field?.focus();
 }
 
-function QuestionForm({ sessionId, request, online, active, pendingCount, saved, onSave, mimeTypes, attachmentsReady, runTask }: {
+function QuestionForm({ sessionId, request, online, active, pendingCount, saved, onSave, attachmentTypes, attachmentsReady, runTask }: {
   sessionId: string;
   request: QuestionRequest;
   online: boolean;
   active: boolean;
   pendingCount: number;
-  mimeTypes: string[];
+  attachmentTypes: FileTypeFilter;
   attachmentsReady: boolean;
   runTask: WindowProps<never>["runTask"];
   saved?: SavedQuestionDraft;
@@ -79,9 +79,9 @@ function QuestionForm({ sessionId, request, online, active, pendingCount, saved,
   useEffect(() => {
     if (!deferredAnswers || !attachmentsReady || !enabled) return;
     setDeferredAnswers(undefined);
-    if (attachments.some(file => !mimeTypes.includes(file.mimeType))) { setAttachmentError("These attachments are not supported by the current provider."); return; }
+    if (attachments.some(file => !acceptsFileType(attachmentTypes,file.mimeType))) { setAttachmentError("These attachments are not supported by the current provider."); return; }
     void respond({ answers: deferredAnswers, attachments });
-  }, [deferredAnswers,attachmentsReady,enabled,attachments,mimeTypes,respond]);
+  }, [deferredAnswers,attachmentsReady,enabled,attachments,attachmentTypes,respond]);
   const mounted = useRef(false);
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const form = useRef<HTMLFormElement>(null);
@@ -133,7 +133,7 @@ function QuestionForm({ sessionId, request, online, active, pendingCount, saved,
     const nextAnswers = questionAnswers(questions, nextDrafts);
     if (questions.every(q => nextAnswers[q.id]!.length > 0)) {
       if (attachments.length && !attachmentsReady) { setDeferredAnswers(nextAnswers); return; }
-      if (attachments.some(file => !mimeTypes.includes(file.mimeType))) { setAttachmentError("These attachments are not supported by the current provider."); return; }
+      if (attachments.some(file => !acceptsFileType(attachmentTypes,file.mimeType))) { setAttachmentError("These attachments are not supported by the current provider."); return; }
       void respond({ answers: nextAnswers, ...(attachments.length && { attachments }) });
       return;
     }
@@ -149,15 +149,15 @@ function QuestionForm({ sessionId, request, online, active, pendingCount, saved,
   }
 
   async function attachFiles() {
-    if (!enabled || !mimeTypes.length) return;
+    if (!enabled || !attachmentTypes.length) return;
     setAttaching(true);
     setAttachmentError(undefined);
     try {
       await runTask(async () => {
-        const paths = await client.chooseAttachments(mimeTypes) ?? [];
+        const paths = await client.chooseAttachments() ?? [];
         if (!mounted.current) return;
         const files = [...attachments];
-        await stageAttachments(client, paths, files, mimeTypes, file => {
+        await stageAttachments(client, paths, files, attachmentTypes, file => {
           if (!mounted.current) return;
           files.push(file);
           setAttachments([...files]);
@@ -167,9 +167,9 @@ function QuestionForm({ sessionId, request, online, active, pendingCount, saved,
     } catch (error) { setAttachmentError(errorText(error)); }
     finally { setAttaching(false); }
   }
-  function removeFile(id: string) {
+  function removeFile(key: string) {
     setDeferredAnswers(undefined);
-    const files = attachments.filter(file => file.id !== id);
+    const files = attachments.filter(file => attachmentKey(file) !== key);
     setAttachments(files);
     save(activeIndex,drafts,files);
   }
@@ -216,7 +216,7 @@ function QuestionForm({ sessionId, request, online, active, pendingCount, saved,
       <header className="agent-question-header">
         <span>{questions.length === 1 ? "Agent question" : "Agent questions"}</span>
         {pendingCount > 1 && <span aria-live="polite">{pendingCount} pending</span>}
-        {!!mimeTypes.length && <IconButton aria-label="Attach to answers" title="Attach to answers" disabled={!enabled} onClick={()=>void attachFiles()}><Paperclip size={14}/></IconButton>}
+        {!!attachmentTypes.length && <IconButton aria-label="Attach to answers" title="Attach to answers" disabled={!enabled} onClick={()=>void attachFiles()}><Paperclip size={14}/></IconButton>}
         <IconButton aria-label={dismissLabel} title={dismissLabel} disabled={!enabled}
           onClick={() => void respond({ cancel: true })}><X size={14} aria-hidden="true"/></IconButton>
       </header>

@@ -1,15 +1,8 @@
 import { Paperclip } from "lucide-react";
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
-type Intake = { enabled: boolean; dropLabel?: string; accept: readonly string[]; receive(files: File[]): void; onReject?(): void };
+type Intake = { enabled: boolean; dropLabel?: string; accept: "*" | readonly string[]; receive(files: File[]): void; onReject?(): void };
 const Context = createContext<((intake: Intake) => () => void) | null>(null);
-const extensions: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", pdf: "application/pdf" };
-
-function inputFile(file: File) {
-  const mime = file.type || extensions[file.name.split(".").at(-1)?.toLowerCase() ?? ""];
-  return mime && !file.type ? new File([file], file.name, { type: mime, lastModified: file.lastModified }) : file;
-}
-
 /** Window hosts own file event routing; individual windows opt in and declare supported types. */
 export function WindowFileIntake({ children, visible, active }: { children: ReactNode; visible: boolean; active: boolean }) {
   const [dropping, setDropping] = useState(false);
@@ -22,10 +15,9 @@ export function WindowFileIntake({ children, visible, active }: { children: Reac
   function receive(raw: File[]) {
     const intake = handler.current;
     if (!intake?.enabled || !raw.length) return false;
-    const files = raw.map(inputFile);
-    const supported = files.filter(file => intake.accept.includes(file.type));
+    const supported = raw.filter(file => intake.accept === "*" || intake.accept.includes(file.type));
     if (supported.length) intake.receive(supported);
-    if (supported.length !== files.length) intake.onReject?.();
+    if (supported.length !== raw.length) intake.onReject?.();
     return supported.length > 0;
   }
   useLayoutEffect(() => {

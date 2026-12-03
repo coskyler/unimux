@@ -1,5 +1,6 @@
 import type { ChatSettings, ProviderModel } from "./settings.js";
 import type { ApprovalRequest } from "./approval.js";
+import type { AttachmentInputs } from "./attachments.js";
 import type { Attachment } from "./messages.js";
 import type { WebCitation } from "./links.js";
 import type { ActivityUpdate, ActivityDelta, ActiveTurnView } from "./activity.js";
@@ -25,7 +26,7 @@ export interface QuotaWindow {
 
 export interface ProviderCapabilities {
   steer?: true;
-  attachmentMimeTypes?: string[];
+  attachments?: AttachmentInputs;
 }
 
 export interface ProviderDetails {

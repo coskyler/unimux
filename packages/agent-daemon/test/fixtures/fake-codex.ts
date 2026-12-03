@@ -30,6 +30,22 @@ const reply = (id: number | undefined, result: unknown) => send({ id, result });
 const notify = (method: string, params: Record<string, unknown>) =>
   send({ method, params: { threadId, turnId, ...params } });
 
+function inspectMixedAttachments(input: {type?:string;text?:string;path?:string}[]) {
+  try {
+    const prefix = "inspect mixed files\n\nAttached files (local file references):\n";
+    const text = input[0]?.text ?? "";
+    if (!text.startsWith(prefix)) return;
+    const refs = JSON.parse(text.slice(prefix.length)) as {name:string;path:string;mimeType:string;size:number}[];
+    const expected = new Map([["notes.txt","fixture text"],["manual.pdf","%PDF-1.7 fixture"],["clip.mp4","0000ftypisomfixture"]]);
+    const correct = input.length===2 && input[1]?.type==="localImage" && !!input[1].path &&
+      readFileSync(input[1].path).subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])) &&
+      refs.length===expected.size && new Set(refs.map(ref=>ref.name)).size===expected.size &&
+      refs.every(ref=>expected.get(ref.name)===readFileSync(ref.path,"utf8") &&
+        (ref.path.endsWith(ref.name.slice(ref.name.lastIndexOf("."))) || ref.name==="clip.mp4" && ref.path.endsWith(".m4v")));
+    return correct ? "Mixed attachments received" : "Invalid mixed attachments";
+  } catch { return "Invalid mixed attachments"; }
+}
+
 function finish(text: string, status = "completed") {
   const item = { id: "assistant", type: "agentMessage", text };
   notify("item/agentMessage/delta", { itemId: item.id, delta: text });
@@ -144,6 +160,8 @@ lines.on("line", (line) => {
     stallInterrupt = text === "stalled interrupt";
     interruptCommands = text === "interrupt commands" || text === "interrupt cleanup failure";
     terminalCleanupFails = text === "interrupt cleanup failure";
+    const mixed = inspectMixedAttachments(input);
+    if (mixed) { finish(mixed); return; }
     switch (text) {
       case "async questions 40":
         notify("item/completed", { item: { id: "many-questions", type: "agentMessage", phase: "final_answer", delivery: "async",
@@ -338,14 +356,14 @@ lines.on("line", (line) => {
     if (params?.expectedTurnId !== turnId || params?.threadId !== threadId) {
       send({ id, error: { code: -32000, message: "wrong turn" } });
     } else {
-      const input = params?.input as { type?: string; text?: string }[];
+      const input = params?.input as { type?: string; text?: string; path?:string }[];
       if (input[0]?.text === "reject native") { send({ id, error: { code: -32600, message: "no active turn to steer" } }); return; }
       if (input[0]?.text === "uncertain native") { send({ id, error: { code: -32000, message: "fixture uncertain transport" } }); return; }
       reply(id, { turnId });
       pendingSteers.push({ item: { type: "userMessage", id: `steered-${String(params?.clientUserMessageId)}`, clientId: params?.clientUserMessageId, content: input }, text: input[0]?.text });
       if (!batchedSteers || pendingSteers.length >= 2) {
         for (const steer of pendingSteers) notify("item/completed", { item: steer.item });
-        finish("Steered: " + pendingSteers.map(steer => steer.text).join(", "));
+        finish(inspectMixedAttachments(input) ?? ("Steered: " + pendingSteers.map(steer => steer.text).join(", ")));
         pendingSteers = [];
       }
     }

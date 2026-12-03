@@ -12,3 +12,5 @@ export * from "./runtime.js";
 export * from "./background.js";
 export * from "./frames.js";
 export * from "./connections.js";
+
+export * from "./attachments.js";

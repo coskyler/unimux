@@ -180,7 +180,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
               }
             }} />
           <div className="agent-composer-tools">
-            {!!chat.mimeTypes.length && <IconButton aria-label="Attach files" title="Attach images or supported documents"
+            {!!chat.attachmentTypes.length && <IconButton aria-label="Attach files" title="Attach files"
               disabled={!chat.canAttach}
               onClick={() => void chat.chooseAttachments()}><Paperclip size={16} /></IconButton>}
             <ComposerOptions chat={chat} telemetry={telemetry} visible={visible} focus={() => input.current?.focus({ preventScroll: true })}>

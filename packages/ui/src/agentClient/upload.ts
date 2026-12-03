@@ -1,5 +1,5 @@
 import { clientId } from "./ids";
-import { type Attachment } from "@unimux/agent-protocol";
+import { attachmentKey, acceptsFileType, type FileTypeFilter, type Attachment } from "@unimux/agent-protocol";
 import type { AgentClient } from "./client";
 
 const uploads = new WeakMap<AgentClient, Promise<unknown>>();
@@ -12,11 +12,10 @@ export function uploadAttachment(client: AgentClient, file: File): Promise<Attac
 }
 
 async function upload(client: AgentClient, file: File): Promise<Attachment> {
-  if (!file.size) throw new Error("Choose a nonempty file.");
   const uploadId = clientId();
   const name = file.name || "Attachment";
   try {
-  for (let offset = 0; offset < file.size; offset += 128 * 1024) {
+  for (let offset = 0; offset < file.size || (file.size === 0 && offset === 0); offset += 128 * 1024) {
     const bytes = new Uint8Array(await file.slice(offset, offset + 128 * 1024).arrayBuffer());
     // Keep spread calls well below the JavaScript argument limit.
     let binary = "";
@@ -33,14 +32,14 @@ async function upload(client: AgentClient, file: File): Promise<Attachment> {
 
 // All attachment entry points share validation and deduplication before updating a draft.
 export async function stageAttachments(client: AgentClient, inputs: readonly (File | string)[], existing: readonly Attachment[],
-    mimeTypes: readonly string[], add: (attachment: Attachment) => void) {
-  const selected = new Set(existing.map(file => file.id));
+    filter: FileTypeFilter, add: (attachment: Attachment) => void) {
+  const selected = new Set(existing.map(attachmentKey));
   for (const source of inputs) {
-    if (typeof source !== "string" && !mimeTypes.includes(source.type)) throw new Error("This provider does not support that file type.");
     const file = typeof source === "string" ? await client.request("attachment.stage", { path: source }) : await uploadAttachment(client, source);
-    if (!mimeTypes.includes(file.mimeType)) throw new Error("This provider does not support that file type.");
-    if (selected.has(file.id)) continue;
-    selected.add(file.id);
+    if (!acceptsFileType(filter,file.mimeType)) throw new Error("This provider does not support that file type.");
+    const key = attachmentKey(file);
+    if (selected.has(key)) continue;
+    selected.add(key);
     add(file);
   }
 }

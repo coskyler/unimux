@@ -3,7 +3,7 @@ import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  type BackgroundWork, mergeSettings, selectModel, validOption, conversationActivity, mergeConversationItems, normalizeWebCitations, rpcError, mergeActivity, type Attachment, type Delivery, type QueuedMessage, validForm, type ChatSettings, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
+  acceptsAttachmentType, type BackgroundWork, mergeSettings, selectModel, validOption, conversationActivity, mergeConversationItems, normalizeWebCitations, rpcError, mergeActivity, type Attachment, type Delivery, type QueuedMessage, validForm, type ChatSettings, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
   type ProviderCommand, type ProviderDetails, type ProviderUpdate, type SessionEvent, type SessionEventBody, type SessionListCursor,
   type SessionTelemetry, type SessionSnapshot, type SessionSummary, type SteeringDelivery, type ActivityUpdate, type ActiveTurnView, type TurnOutcome, type TurnResult, type InteractionResolution,
 } from "@unimux/agent-protocol";
@@ -316,9 +316,9 @@ export class SessionManager {
 
   async authorizeAttachment(file: Attachment, sessionId?: string) {
     if (!this.attachments) throw new RpcError(rpcError.unavailable, "Attachments unavailable");
-    const attachment = sessionId ? this.store.attachment(sessionId, file.id) :
+    const attachment = sessionId ? this.store.attachment(sessionId, file) :
       await this.attachments.canPreviewDraft(file) ? file : undefined;
-    if (!attachment || attachment.mimeType !== file.mimeType || attachment.size !== file.size)
+    if (!attachment)
       throw new RpcError(rpcError.notFound, "Attachment is unavailable");
     await this.attachments.resolve([attachment]);
     return conversationAttachment(attachment);
@@ -363,8 +363,8 @@ export class SessionManager {
 
   private async resolveAttachments(provider: string, attachments?: Attachment[]): Promise<ResolvedAttachment[]> {
     if (!attachments?.length) return [];
-    const supported = this.registry.get(provider).capabilities?.attachmentMimeTypes ?? [];
-    if (!this.attachments || attachments.some(file => !supported.includes(file.mimeType))) {
+    const supported = this.registry.get(provider).capabilities?.attachments;
+    if (!this.attachments || attachments.some(file => !acceptsAttachmentType(supported,file.mimeType))) {
       throw new RpcError(rpcError.invalidParams, "This provider does not support the selected attachments");
     }
     return this.attachments.resolve(attachments);
@@ -393,8 +393,8 @@ export class SessionManager {
     // Queued inputs retain their draft capability for return-to-composer.
     if (attachments?.length) for (const file of attachments) {
       if (!this.attachments || !await this.attachments.canPreviewDraft(file)) {
-        const known = this.store.attachment(id,file.id);
-        if (!known || known.size !== file.size || known.mimeType !== file.mimeType)
+        const known = this.store.attachment(id,file);
+        if (!known)
           throw new RpcError(rpcError.notFound,"Attachment is unavailable");
       }
     }

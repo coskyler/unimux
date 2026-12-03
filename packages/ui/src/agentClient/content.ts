@@ -2,22 +2,22 @@ import { useEffect, useRef, useState } from "react";
 import type { Attachment, ConversationItem } from "@unimux/agent-protocol";
 import { useAgentClient } from "./context";
 
-export function useNearViewport<T extends HTMLElement>() {
+export function useNearViewport<T extends HTMLElement>(enabled = true) {
   const ref = useRef<T>(null);
   const [near, setNear] = useState(false);
   useEffect(() => {
     const node = ref.current;
-    if (!node) return;
+    if (!enabled || !node) return;
     const observer = new IntersectionObserver(([entry]) => setNear(!!entry?.isIntersecting), { rootMargin: "200px" });
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [enabled]);
   return { ref, near };
 }
 
 export function useAttachmentUrl(file: Attachment, sessionId: string | undefined, enabled: boolean) {
   const client = useAgentClient();
-  const key = JSON.stringify([file.id,file.size,file.mimeType,file.draftKey,sessionId]);
+  const key = JSON.stringify([file.id,file.name,file.size,file.mimeType,file.draftKey,sessionId]);
   const [state, setState] = useState<{ key: string; url?: string; failed?: true }>();
   useEffect(() => {
     if (!enabled) return;

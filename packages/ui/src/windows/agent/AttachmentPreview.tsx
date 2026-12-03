@@ -1,6 +1,6 @@
-import { File, Image as ImageIcon, Play, X } from "lucide-react";
+import { File, FileArchive, FileCode, FileSpreadsheet, FileText, Image as ImageIcon, Music, Play, X } from "lucide-react";
 import { useState, type SyntheticEvent } from "react";
-import { webLinkUrl, type Attachment } from "@unimux/agent-protocol";
+import { attachmentKey, isPreviewMedia, webLinkUrl, type Attachment } from "@unimux/agent-protocol";
 import { WebLink } from "./WebLink";
 import { useAttachmentUrl, useNearViewport } from "../../agentClient/content";
 import { Button, IconButton } from "../../design/Button";
@@ -14,44 +14,65 @@ function prepareVideoPreview(event: SyntheticEvent<HTMLVideoElement>) {
   try { video.currentTime = Math.min(0.1, video.duration / 2); } catch { /* Native Play remains available. */ }
 }
 
-/** One renderer for an immutable attachment, with a compact draft or inline
- * presentation. The daemon-owned URL is range-readable and never a raw path. */
-export function AttachmentPreview({ file, sessionId, online = true, compact, label, inline, onRemove, disabled, removeSuffix }: {
-  file: Attachment; sessionId?: string; online?: boolean; compact?: boolean; label?: string; inline?: boolean;
-  onRemove?(): void; disabled?: boolean; removeSuffix?: string;
-}) {
-  const image = file.mimeType.startsWith("image/");
-  const video = file.mimeType.startsWith("video/");
-  const {ref,near} = useNearViewport<HTMLSpanElement>();
+/** The same lazy, authorized media source powers draft cards, sent cards,
+ * and full assistant media. Reference-only files never request an inline URL. */
+function useMediaPreview(file:Attachment,sessionId:string|undefined,online:boolean) {
+  const image = isPreviewMedia(file.mimeType) && file.mimeType.startsWith("image/");
+  const video = isPreviewMedia(file.mimeType) && file.mimeType.startsWith("video/");
+  const {ref,near} = useNearViewport<HTMLSpanElement>(image || video);
   const source = useAttachmentUrl(file,sessionId,online && near && (image || video));
   const [failedUrl,setFailed] = useState<string>();
   const url = source?.url;
-  const failed = source?.failed || !!url && failedUrl === url;
-  const name = label || file.name;
-  const placeholder = image ? ImageIcon : video ? Play : File;
-  const Placeholder = placeholder;
-  if (compact) return <span className="agent-attachment" ref={ref}>
-    <span className="agent-attachment-thumb" title={file.name}>
-      {url && !failed && image ? <img src={url} alt="" loading="lazy" decoding="async" onError={()=>setFailed(url)}/> :
-        url && !failed && video ? <><video src={url} preload="metadata" onLoadedMetadata={prepareVideoPreview} muted playsInline onError={()=>setFailed(url)}/><Play className="agent-attachment-play" size={13}/></> :
+  return {ref,near,image,video,url,failed:source?.failed || !!url && failedUrl === url,onError:()=>setFailed(url)};
+}
+
+function fileIcon(mimeType:string) {
+  if (mimeType.startsWith("image/")) return ImageIcon;
+  if (mimeType.startsWith("video/")) return Play;
+  if (mimeType.startsWith("audio/")) return Music;
+  if (/spreadsheet|excel|text\/csv/.test(mimeType)) return FileSpreadsheet;
+  if (/zip|compressed|archive|[x-]tar|rar/.test(mimeType)) return FileArchive;
+  if (/json|javascript|xml|typescript|python|text\/x-/.test(mimeType)) return FileCode;
+  if (mimeType.startsWith("text/") || /pdf|document|word|rtf/.test(mimeType)) return FileText;
+  return File;
+}
+
+/** One compact card, with an optional draft-only removal action. */
+export function AttachmentCard({file,sessionId,online=true,onRemove,disabled,removeSuffix}: {
+  file:Attachment;sessionId?:string;online?:boolean;onRemove?():void;disabled?:boolean;removeSuffix?:string;
+}) {
+  const {ref,image,video,url,failed,onError} = useMediaPreview(file,sessionId,online);
+  const Placeholder = fileIcon(file.mimeType);
+  return <span className="agent-attachment" ref={ref}>
+    <span className="agent-attachment-thumb" title={file.mimeType}>
+      {url && !failed && image ? <img src={url} alt="" loading="lazy" decoding="async" onError={onError}/> :
+        url && !failed && video ? <><video src={url} preload="metadata" onLoadedMetadata={prepareVideoPreview} muted playsInline onError={onError}/><Play className="agent-attachment-play" size={13}/></> :
         <Placeholder size={16} aria-hidden="true"/>}
     </span>
-    <span title={file.name}>{file.name}</span>
+    <span className="agent-attachment-name" title={file.name}>{file.name}</span>
     {onRemove && <IconButton aria-label={`Remove ${file.name}${removeSuffix ?? ""}`} disabled={disabled} onClick={onRemove}><X size={12}/></IconButton>}
   </span>;
+}
+
+/** Full-sized assistant media retains its existing inline presentation. */
+export function AttachmentPreview({file,sessionId,online=true,label,inline}: {
+  file:Attachment;sessionId?:string;online?:boolean;label?:string;inline?:boolean;
+}) {
+  const {ref,near,image,video,url,failed,onError} = useMediaPreview(file,sessionId,online);
+  const name = label || file.name;
   return <span ref={ref} className={`agent-image${video ? " agent-media-video" : ""}`}>
-    {url && !failed && image ? <img src={url} alt={name} loading="lazy" decoding="async" onError={()=>setFailed(url)}/> :
-      url && !failed && video ? <video src={url} aria-label={name} controls playsInline preload="metadata" onLoadedMetadata={prepareVideoPreview} onError={()=>setFailed(url)}/> :
+    {url && !failed && image ? <img src={url} alt={name} loading="lazy" decoding="async" onError={onError}/> :
+      url && !failed && video ? <video src={url} aria-label={name} controls playsInline preload="metadata" onLoadedMetadata={prepareVideoPreview} onError={onError}/> :
       <span className="agent-muted">{name}{image || video ? failed ? " — Media unavailable" : online && near ? " — Loading media…" : "" : ""}</span>}
     {(!inline || video) && url && !failed && (image || video) && <span className="agent-media-caption">{name}</span>}
   </span>;
 }
 
-export function AttachmentStrip({files,online,disabled,onRemove,removeSuffix}: {
-  files: readonly Attachment[]; online?: boolean; disabled?: boolean; onRemove(id:string):void; removeSuffix?:string;
+export function AttachmentStrip({files,sessionId,online,disabled,onRemove,removeSuffix}: {
+  files:readonly Attachment[];sessionId?:string;online?:boolean;disabled?:boolean;onRemove?(key:string):void;removeSuffix?:string;
 }) {
-  return files.length ? <div className="agent-attachments scroll-x">
-    {files.map(file=><AttachmentPreview key={file.id} file={file} compact online={online} disabled={disabled} removeSuffix={removeSuffix} onRemove={()=>onRemove(file.id)}/>)}
+  return files.length ? <div className={`agent-attachments ${onRemove ? "scroll-x" : "agent-message-attachments"}`} aria-label="Attachments">
+    {files.map(file=><AttachmentCard key={attachmentKey(file)} file={file} sessionId={sessionId} online={online} disabled={disabled} removeSuffix={removeSuffix} onRemove={onRemove ? ()=>onRemove(attachmentKey(file)) : undefined}/>)}
   </div> : null;
 }
 

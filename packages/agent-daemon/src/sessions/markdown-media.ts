@@ -63,7 +63,7 @@ export async function acquireMarkdownMedia(text: string, cwd: string, store: Att
         output.push({ source, error: "Media is outside the conversation folder" });
         continue;
       }
-      const attachment = await store.stage(resolved, cwd);
+      const attachment = await store.stageMedia(resolved, cwd);
       output.push({ source, attachment });
     } catch {
       output.push({ source, error: "Media file is unavailable" });

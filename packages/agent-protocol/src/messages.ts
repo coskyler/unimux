@@ -6,7 +6,7 @@ const settings = z.object({ model: id.optional(), options: optionSelectionsSchem
 const session = z.object({ sessionId: id }).strict();
 const cwd = z.string().min(1).max(32768);
 const empty = z.object({}).strict().default({});
-export const attachmentSchema = z.object({ id, name: z.string().min(1), mimeType: z.string().max(100), size: z.number().int().positive(), draftKey: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
+export const attachmentSchema = z.object({ id, name: z.string().min(1), mimeType: z.string().max(100), size: z.number().int().nonnegative(), draftKey: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
 const attachments = z.array(attachmentSchema).optional();
 const delivery = z.enum(["queue", "steer"]).optional();
 const response = z.union([
@@ -61,8 +61,8 @@ export const methods = {
   "attachment.upload.abort": z.object({ uploadId: id }).strict(),
   "attachment.upload": z.object({
     uploadId: id, name: z.string().min(1), mimeType: z.string().max(100),
-    size: z.number().int().positive(),
-    offset: z.number().int().min(0), data: z.string().min(1).max(174764).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+    size: z.number().int().nonnegative(),
+    offset: z.number().int().min(0), data: z.string().max(174764).regex(/^[A-Za-z0-9+/]*={0,2}$/),
   }).strict(),
   "session.send": session.extend({
     clientMessageId: id, text: z.string(), literal: z.literal(true).optional(), attachments, delivery, expectedTurnId: id.optional(),

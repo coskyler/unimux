@@ -45,8 +45,11 @@ sessions started through unimux and can resume saved conversations.
   and translate provider events into shared types. Only explicit native citation
   evidence becomes structured web citations; ordinary Markdown links are never
   inferred to be citations. Provider capabilities govern
-  steering and supported attachment MIME types. Providers convert staged
-  attachments to native inputs and own native turn/request correlation.
+  steering, native attachment MIME types, and file-reference support. The shared
+  attachment-prompt builder separates native inputs from managed file references;
+  adapters translate the native blocks. Persist the user’s original message and
+  structured attachments, never provider-only path annotations. Adapters own native
+  turn/request correlation.
   The manager owns queue admission and settlement; provider callbacks remain
   live independently of view subscriptions. Reacquire the authoritative managed
   session after asynchronous preflight; commit admission synchronously. Bind

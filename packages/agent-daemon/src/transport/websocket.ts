@@ -135,7 +135,7 @@ export async function openWebSocket(options: {
       "attachment.upload.abort": route(methods["attachment.upload.abort"], async ({ uploadId }) => { if (upload?.id === uploadId) await abortUpload(); }),
       "attachment.upload": route(methods["attachment.upload"], async ({ uploadId, name, mimeType, size, offset, data }) => {
         const bytes = Buffer.from(data, "base64");
-        if (!bytes.length || bytes.length > 128 * 1024 || bytes.toString("base64") !== data) throw new RpcError(rpcError.invalidParams, "Invalid attachment chunk");
+        if ((!bytes.length && size !== 0) || bytes.length > 128 * 1024 || bytes.toString("base64") !== data) throw new RpcError(rpcError.invalidParams, "Invalid attachment chunk");
         if (offset === 0) {
           if (upload) throw new RpcError(rpcError.conflict, "Another attachment is being uploaded");
           upload = { id: uploadId, name, mimeType, size, writer: manager.beginAttachment(name, mimeType, size) };
