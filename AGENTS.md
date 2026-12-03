@@ -194,7 +194,9 @@ sessions started through unimux and can resume saved conversations.
   backdrop, title, dismissal and focus handling. Use the shared controls inside it.
   Use `--radius-control` for controls and rows, `--radius-surface` for surfaces
   including dialogs, popups, cards, and chat, and `--radius-round` for pill
-  buttons and circular indicators.
+  buttons and circular indicators. Use `--radius-window-overlay` for shared
+  window outlines, including attention rings, file-drop overlays, and Dockview
+  drop previews.
   For aligned nested corners, add the padding and border width to the inner
   radius. Use `--surface-pill-padding` when a pill button sits against a
   surface's corner.

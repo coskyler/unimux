@@ -34,6 +34,7 @@
   --surface-border-width: 1px;
   --radius-control: 8px;
   --radius-surface: calc(var(--button-pill-height) / 2 + var(--surface-pill-padding) + var(--surface-border-width));
+  --radius-window-overlay: 7px;
   --radius-round: 9999px;
   --icon-button-size: 20px;
   --button-height: 27px;

@@ -408,6 +408,8 @@ test("the split preview outlines and fills the half of the pane that will receiv
     const preview = page.locator(".dv-drop-target-selection:visible, .dv-drop-target-anchor:visible").last();
     await expect(preview).toHaveCSS("border-top-color", await tokenColor(page, "--accent"));
     await expect(preview).toHaveCSS("border-top-width", "2px");
+    await expect(preview).toHaveCSS("border-radius", await page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue("--radius-window-overlay").trim()));
     await expect(preview).toHaveCSS("background-color", await tokenColor(page, "--drop-fill"));
     await expect.poll(async () => Math.round((await preview.boundingBox())?.width ?? 0))
       .toBe(Math.round(target.width / 2));

@@ -1142,6 +1142,7 @@ test("successful completion marks only an unfocused pane unread and focus plays 
   await daemon.emit({ type: "session.status", status: "idle", outcome: "completed", turnId: "turn-2" });
   await expect(ring).toBeVisible();
   await expect(ring).toHaveCSS("border-top-width", "2px");
+  await expect(ring).toHaveCSS("border-radius", "7px");
   await expect(ring).toHaveCSS("animation-name", "window-attention-arrival");
   await expect(ring).toHaveCSS("animation-duration", "0.6s");
   // The border touches the actual window content edge on all four sides.
@@ -2297,6 +2298,10 @@ test("window intake handles clipboard images and drag/drop without swallowing or
     element.dispatchEvent(event);
   });
   await expect(page.getByText("Drop files to attach")).toBeVisible();
+  const drop = page.locator(".window-file-drop");
+  await expect(drop).toHaveCSS("border-radius", "7px");
+  await expect(drop).toHaveCSS("border-top-width", "2px");
+  expect(await drop.boundingBox()).toEqual(await page.locator(".window-host").boundingBox());
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/drop.png`});
   await page.locator(".agent-window").evaluate(element => {
     const transfer = new DataTransfer();

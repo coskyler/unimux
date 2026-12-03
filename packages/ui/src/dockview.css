@@ -98,7 +98,7 @@
 .unimux-dock-theme :is(.dv-drop-target-container, .dv-drop-target) { --dv-transition-duration: 95ms; }
 .unimux-dock-theme :is(.dv-drop-target-anchor, .dv-drop-target-selection) {
   box-sizing: border-box;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-window-overlay);
 }
 
 @media (prefers-reduced-motion: reduce) {
