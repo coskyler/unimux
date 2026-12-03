@@ -19,6 +19,11 @@ import { Transcript, type TranscriptHandle } from "./Transcript";
 import { providerName, readAttachments, readPending, readWithdrawal, useAgentChat, type AgentState } from "./useAgentChat";
 import "./agent.css";
 
+function focusDraftEnd(field: HTMLTextAreaElement) {
+  field.focus({ preventScroll: true });
+  field.setSelectionRange(field.value.length, field.value.length);
+}
+
 function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, homeDirectory, sessionRecord }: WindowProps<AgentState> & {
   homeDirectory: string;
   sessionRecord(sessionId: string): WindowRecord;
@@ -40,7 +45,7 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
   useEffect(() => {
     if (!isActive || !isVisible || focused.current || savedState.mode !== "setup") return;
     focused.current = true;
-    input.current?.focus({ preventScroll: true });
+    if (input.current) focusDraftEnd(input.current);
   }, [isActive, isVisible, savedState.mode]);
 
   useEffect(() => {
@@ -48,11 +53,17 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
     const panel = field?.closest('[role="tabpanel"]');
     if (!isActive || !isVisible || !field || !panel) return;
 
-    const onKeyDown = (event: KeyboardEvent) => {
+    const paneTarget = (event: Event) => {
       const target = event.target;
-      if (!(target instanceof HTMLElement) || event.defaultPrevented || target.closest("[role=dialog], [role=menu]")) return;
+      if (!(target instanceof HTMLElement) || event.defaultPrevented || target.closest("dialog, [role=dialog], [role=menu]")) return;
       const onTab = target.matches('[role="tab"][aria-selected="true"]') && target.getAttribute("aria-controls") === panel.id;
-      if (!onTab && target !== document.body && !panel.contains(target)) return;
+      if (onTab || target === document.body || panel.contains(target)) return target;
+    };
+    const acceptsText = (target: HTMLElement) => !isTextField(target) && !target.closest('button, a, summary, [role="button"]');
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = paneTarget(event);
+      if (!target) return;
       if (isSelectAll(event)) {
         if (isTextField(target) && (target !== field || field.value.length > 0)) return;
         event.preventDefault();
@@ -65,14 +76,43 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
         }
         return;
       }
+      if (field.disabled || !acceptsText(target)) return;
+      const onTab = target.matches('[role="tab"]');
+      if (event.key === "Backspace" || event.key === "Delete") {
+        if (!field.value || event.isComposing) return;
+        // A selected tab also uses these keys to close. The active draft owns this edit.
+        if (onTab) event.stopPropagation();
+        focusDraftEnd(field);
+        return;
+      }
+      if (event.key === "Enter") {
+        if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.repeat) return;
+        event.preventDefault();
+        field.form?.requestSubmit();
+        return;
+      }
       if (event.metaKey || ((event.ctrlKey || event.altKey) && !event.getModifierState("AltGraph")) ||
         (Array.from(event.key).length !== 1 && event.key !== "Dead" && event.key !== "Process")) return;
-      if (isTextField(target) || target.closest("button, a, summary") || (onTab && event.key === " ")) return;
+      if (onTab && event.key === " ") return;
       // Move focus before the browser inserts the character, preserving native editing and undo.
-      field.focus({ preventScroll: true });
+      focusDraftEnd(field);
     };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    const onPaste = (event: ClipboardEvent) => {
+      const target = paneTarget(event);
+      const data = event.clipboardData;
+      if (!target || !acceptsText(target) || field.disabled || !data || data.files.length) return;
+      const text = data.getData("text/plain");
+      if (!text) return;
+      focusDraftEnd(field);
+      // Insert as a native edit so selection, React's onChange, and undo work as usual.
+      if (document.activeElement === field && document.execCommand("insertText", false, text)) event.preventDefault();
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("paste", onPaste);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("paste", onPaste);
+    };
   }, [isActive, isVisible]);
 
   return (

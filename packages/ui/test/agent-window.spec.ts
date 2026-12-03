@@ -781,8 +781,8 @@ test("clicking an inactive composer focuses it and its placeholder stays visible
   await expect.poll(showsPlaceholder).toBe(true);
 });
 
-test("the active agent pane routes typing to its composer and keeps its blue border while reading", async ({ page }) => {
-  await agentDaemon(page);
+test("the active agent pane edits the end of its draft and sends without taking reading focus", async ({ page }) => {
+  const daemon = await agentDaemon(page);
   await page.goto("/");
   await page.getByRole("tab", { name: "Agent" }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Split right" }).click();
@@ -807,10 +807,39 @@ test("the active agent pane routes typing to its composer and keeps its blue bor
   await page.keyboard.type("Hello");
   await expect(input).toBeFocused();
   await expect(input).toHaveValue("Hello");
+  await input.evaluate(field => (field as HTMLTextAreaElement).setSelectionRange(0, 0));
+  await transcript.click();
+  await expect(transcript).toBeFocused();
+  await transcript.evaluate(element => {
+    const data = new DataTransfer();
+    data.setData("text/plain", " pasted\ntext");
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", { value: data });
+    element.dispatchEvent(paste);
+  });
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("Hello pasted\ntext");
   await page.getByRole("tab", { name: "Agent" }).last().click();
   await page.keyboard.type("/");
   await expect(right.getByRole("textbox", { name: "Message" })).toHaveValue("/");
-  await expect(input).toHaveValue("Hello");
+  await expect(input).toHaveValue("Hello pasted\ntext");
+  await page.getByRole("tab", { name: "Agent" }).first().click();
+  await page.keyboard.press("Backspace");
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("Hello pasted\ntex");
+  await input.evaluate(field => (field as HTMLTextAreaElement).setSelectionRange(0, 0));
+  await transcript.click();
+  await page.keyboard.press("Delete");
+  await expect(input).toHaveValue("Hello pasted\ntex");
+  await page.keyboard.type("t");
+  await expect(input).toHaveValue("Hello pasted\ntext");
+  await transcript.click();
+  await expect(transcript).toBeFocused();
+  await page.keyboard.press("Shift+Enter");
+  expect(daemon.calls.some(call => call.method === "session.send")).toBe(false);
+  await page.keyboard.press("Enter");
+  await expect(left.getByRole("article", { name: "You" })).toHaveText("Hello pasted\ntext");
+  expect(daemon.calls.filter(call => call.method === "session.send")).toHaveLength(1);
 });
 
 test("text selection stays in the active conversation or the field being edited", async ({ page }) => {
