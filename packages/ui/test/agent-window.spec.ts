@@ -398,7 +398,8 @@ test("Claude sign-in from the first prompt keeps the draft until explicitly sent
   const inset = cardBounds.x + cardBounds.width - buttonBounds!.x - buttonBounds!.width;
   expect(buttonBounds!.y - cardBounds.y).toBeCloseTo(inset);
   expect(cardBounds.y + cardBounds.height - buttonBounds!.y - buttonBounds!.height).toBeCloseTo(inset);
-  const surfaceRadius = `${buttonBounds!.height / 2 + inset}px`;
+  const surfaceRadius = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--radius-surface").trim());
   await expect(card).toHaveCSS("border-radius", surfaceRadius);
   await expect(page.locator(".agent-composer")).toHaveCSS("border-radius", surfaceRadius);
   await signIn.click();

@@ -6,7 +6,7 @@
   color: var(--text);
 }
 
-*, *::before, *::after { box-sizing: border-box; }
+*, *::before, *::after { box-sizing: border-box; corner-shape: var(--corner-shape); }
 /* The document is a fixed dashboard, not a scrollable page. */
 html, body, #root { width: 100%; height: 100%; }
 html, body { overflow: hidden; overscroll-behavior: none; }

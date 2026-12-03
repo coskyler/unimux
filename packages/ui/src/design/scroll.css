@@ -8,7 +8,7 @@
 @supports not (scrollbar-width: thin) {
   ::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); }
   ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: var(--transparent); }
-  ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: var(--radius-round); }
+  ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: var(--radius-round); corner-shape: var(--corner-shape); }
 }
 
 /* Scroll only on the intended axis. Nested content can still hand the wheel
