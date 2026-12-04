@@ -14,3 +14,4 @@ export * from "./frames.js";
 export * from "./connections.js";
 
 export * from "./attachments.js";
+export * from "./commands.js";

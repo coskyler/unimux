@@ -1,5 +1,5 @@
 import type {
-  Attachment, BackgroundWork, ChatSettings, ContextWindow, ConnectionGroup, ConnectionAction, QuotaWindow, ProviderDetails, Interaction, InteractionResponse, ProviderAuthAction, ProviderAuthState, ProviderCommand, ProviderStatus, ProviderUpdate, TurnResult, ProviderCapabilities, SteeringDelivery,
+  AppCommand, Attachment, BackgroundWork, ChatSettings, ContextWindow, ConnectionGroup, ConnectionAction, QuotaWindow, ProviderDetails, Interaction, InteractionResponse, ProviderAuthAction, ProviderAuthState, ProviderCommand, ProviderStatus, ProviderUpdate, TurnResult, ProviderCapabilities, SteeringDelivery,
 } from "@unimux/agent-protocol";
 
 export interface ResolvedAttachment extends Attachment { path: string }
@@ -63,6 +63,11 @@ export interface ProviderSession {
   close(): Promise<void>;
 }
 
+/** Exact adapter-owned native identities, not global name-based overrides. */
+export interface ProviderCommandAction extends AppCommand {
+  replaces?: readonly string[];
+}
+
 export interface Provider {
   id: string;
   name: string;
@@ -71,6 +76,7 @@ export interface Provider {
   details?(cwd?: string): Promise<ProviderDetails>;
   probe(): Promise<Omit<ProviderStatus, "id" | "name">>;
   auth?(input: ProviderAuthAction): Promise<ProviderAuthState>;
+  commandActions?: readonly ProviderCommandAction[];
   commands?(cwd: string): Promise<ProviderCommand[]>;
   shutdown?(): Promise<void>;
   inspectDraft?(cwd: string): Promise<ConnectionLease>;

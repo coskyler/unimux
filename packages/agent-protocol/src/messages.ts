@@ -69,7 +69,7 @@ export const methods = {
   }).refine(value => value.text.length > 0 || !!value.attachments?.length, "Provide a message or attachment")
     .refine(value => (value.delivery === "steer") === (value.expectedTurnId !== undefined), "Steering requires the expected foreground turn ID"),
   "session.command": session.extend({
-    clientMessageId: id, commandId: id, args: z.string(), attachments, delivery: z.literal("queue").optional(),
+    clientMessageId: id, commandId: id, text: z.string(), attachments, delivery: z.literal("queue").optional(),
   }),
   "session.queue.remove": session.extend({ clientMessageId: id }),
   "session.queue.start": session,

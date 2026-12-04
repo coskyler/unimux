@@ -3,12 +3,13 @@ import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  acceptsAttachmentType, type BackgroundWork, mergeSettings, selectModel, validOption, conversationActivity, mergeConversationItems, normalizeWebCitations, rpcError, mergeActivity, type Attachment, type Delivery, type QueuedMessage, validForm, type ChatSettings, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
+  acceptsAttachmentType, parseSlash, type BackgroundWork, mergeSettings, selectModel, validOption, conversationActivity, mergeConversationItems, normalizeWebCitations, rpcError, mergeActivity, type Attachment, type Delivery, type QueuedMessage, validForm, type ChatSettings, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
   type ProviderCommand, type ProviderDetails, type ProviderUpdate, type SessionEvent, type SessionEventBody, type SessionListCursor,
   type SessionTelemetry, type SessionSnapshot, type SessionSummary, type SteeringDelivery, type ActivityUpdate, type ActiveTurnView, type TurnOutcome, type TurnResult, type InteractionResolution,
 } from "@unimux/agent-protocol";
 import { errorMessage, RpcError } from "../errors.js";
 import type { ProviderRegistry } from "../providers/registry.js";
+import { isLocalCommand } from "../providers/commands.js";
 import { conversationAttachment, type AttachmentStore } from "./attachments.js";
 import { SteeringRejected, type ConnectionLease, type ProviderSession, type ResolvedAttachment } from "../providers/types.js";
 import { Telemetry } from "./telemetry.js";
@@ -302,16 +303,14 @@ export class SessionManager {
   }
 
   async commands(scope: { sessionId: string } | { provider: string; cwd: string }): Promise<ProviderCommand[]> {
-    if ("sessionId" in scope) {
-      const session = this.get(scope.sessionId);
-      const { provider, cwd } = session.summary;
-      const runtime = session.runtime;
-      return (runtime && !runtime.closed && !session.releasing ? await runtime.commands?.() : undefined) ??
-        await this.registry.get(provider).commands?.(cwd) ?? [];
-    }
-    const provider = this.registry.get(scope.provider);
-    const cwd = await existingDirectory(scope.cwd);
-    return await provider.commands?.(cwd) ?? [];
+    const session = "sessionId" in scope ? this.get(scope.sessionId) : undefined;
+    const target = "provider" in scope ? scope : session!.summary;
+    const provider = this.registry.get(target.provider);
+    const cwd = session ? target.cwd : await existingDirectory(target.cwd);
+    const runtime = session?.runtime;
+    const commands = (runtime && !runtime.closed && !session?.releasing ? await runtime.commands?.() : undefined) ??
+      await provider.commands?.(cwd) ?? [];
+    return commands.filter(command => !isLocalCommand(provider, command.id));
   }
 
   async authorizeAttachment(file: Attachment, sessionId?: string) {
@@ -353,12 +352,16 @@ export class SessionManager {
     return this.admit(id, clientMessageId, text, literal ? { literal } : undefined, attachments, delivery, expectedTurnId);
   }
 
-  command(id: string, clientMessageId: string, commandId: string, args: string, delivery?: "queue", attachments?: Attachment[]) {
+  command(id: string, clientMessageId: string, commandId: string, text: string, delivery?: "queue", attachments?: Attachment[]) {
     if (!/^[a-z\d][a-z\d_:-]*$/i.test(commandId)) {
       throw new RpcError(rpcError.invalidParams, "Invalid provider command ID");
     }
-    const text = args ? `/${commandId} ${args}` : `/${commandId}`;
-    return this.admit(id, clientMessageId, text, { command: { id: commandId, args } }, attachments, delivery);
+    const slash = parseSlash(text);
+    if (!slash?.name) throw new RpcError(rpcError.invalidParams, "Invalid command invocation");
+    if (isLocalCommand(this.registry.get(this.get(id).summary.provider), commandId)) {
+      throw new RpcError(rpcError.invalidParams, "This command is handled by the app.");
+    }
+    return this.admit(id, clientMessageId, text, { command: { id: commandId, args: slash.args } }, attachments, delivery);
   }
 
   private async resolveAttachments(provider: string, attachments?: Attachment[]): Promise<ResolvedAttachment[]> {
@@ -376,7 +379,7 @@ export class SessionManager {
     const digest = createHash("sha256").update(text);
     if (attachments?.length) digest.update(JSON.stringify(attachments.map(conversationAttachment)));
     const hash = digest.digest("hex");
-    const inputHash = mode ? `${"command" in mode ? "command" : "literal"}:${hash}` : hash;
+    const inputHash = mode ? `${"command" in mode ? `command:${JSON.stringify(mode.command)}` : "literal"}:${hash}` : hash;
     // An automatic answer keeps the same receipt across retries even if the active turn changes.
     // Explicit steering binds its receipt to the requested turn.
     const promptHash = delivery === "steer" ? `steer:${expectedTurnId}:${inputHash}` : delivery ? `${delivery}:${inputHash}` : inputHash;

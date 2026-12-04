@@ -86,24 +86,25 @@ test("Codex lists enabled project skills and dispatches skills and compaction th
   });
   const client = await connect(daemon.discovery);
   const commands = await client.rpc<ProviderCommand[]>("provider.commands", { provider: "codex", cwd: dataDir });
-  assert.deepEqual(commands.map(({ id }) => id), ["fixture-skill", "compact", "usage"]);
+  assert.deepEqual(commands.map(({ id }) => id), ["skill:fixture-skill", "skill:clear", "skill:compact", "skill:usage", "native:compact", "native:usage"]);
+  assert.deepEqual(commands.filter(command => command.kind === "skill").map(command => command.name), ["fixture-skill", "clear", "compact", "usage"]);
   assert.ok(commands.every((entry) => !("path" in entry)));
   assert.deepEqual(await client.rpc("sessions.list"), []);
   const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
-  const command = (id: string, args: string) => client.rpc<{ turnId: string }>("session.command", {
-    sessionId, clientMessageId: id, commandId: id, args,
+  const command = (id: string, text: string) => client.rpc<{ turnId: string }>("session.command", {
+    sessionId, clientMessageId: id, commandId: id, text,
   });
   const settled = (turnId: string) => client.event((event) =>
     event.type === "session.status" && event.turnId === turnId && !!event.outcome);
-  const skill = await settled((await command("fixture-skill", "inspect")).turnId);
+  const skill = await settled((await command("skill:fixture-skill", "/fixture-skill inspect")).turnId);
   assert.ok(skill.type === "session.status" && skill.outcome === "completed");
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "skill received"));
   assert.deepEqual(await client.rpc("provider.commands", { sessionId }), commands);
-  const usage = await settled((await command("usage", "")).turnId);
+  const usage = await settled((await command("native:usage", "/usage")).turnId);
   assert.ok(usage.type === "session.status" && usage.outcome === "completed");
   assert.ok(client.events.some(event => event.type === "message.assistant" && event.text.includes("42% used")));
-  const compact = await settled((await command("compact", "")).turnId);
+  const compact = await settled((await command("native:compact", "/compact")).turnId);
   assert.ok(compact.type === "session.status" && compact.outcome === "completed");
 });
 

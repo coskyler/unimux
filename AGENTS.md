@@ -50,6 +50,12 @@ sessions started through unimux and can resume saved conversations.
   adapters translate the native blocks. Persist the user’s original message and
   structured attachments, never provider-only path annotations. Adapters own native
   turn/request correlation.
+  Provider adapters explicitly opt into shared app command actions and identify
+  the exact native command IDs they replace. Keep native identities distinct
+  from invocation spellings; a single UI catalog allocates collision-free
+  spellings for app actions, provider commands, and skills. Do not infer an
+  override from a matching name. Local `/clear` retargets only the invoking tab
+  to a fresh setup; old sessions and their pending work remain resumable.
   The manager owns queue admission and settlement; provider callbacks remain
   live independently of view subscriptions. Reacquire the authoritative managed
   session after asynchronous preflight; commit admission synchronously. Bind

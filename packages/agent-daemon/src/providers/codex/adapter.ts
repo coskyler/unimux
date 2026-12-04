@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import { JSONRPCErrorException } from "json-rpc-2.0";
 import { contextWindow, type ContextWindow, IMAGE_ATTACHMENT_MIME_TYPES } from "@unimux/agent-protocol";
 import { attachmentPrompt } from "../attachment-prompt.js";
+import { commandAction } from "../commands.js";
 import { SteeringRejected, type ResolvedAttachment, type SteeringInput } from "../types.js";
 import { codexApprovalChoices, codexApprovalDescription, codexApprovalItem, type ApprovalItem } from "./approval.js";
 import { codexElicitation } from "./elicitation.js";
@@ -45,9 +46,9 @@ interface ActiveTurn {
 }
 
 
-const USAGE: ProviderCommand = { id: "usage", name: "usage", description: "Show current account usage limits." };
+const USAGE: ProviderCommand = { kind: "native", id: "native:usage", name: "usage", description: "Show current account usage limits." };
 const COMPACT: ProviderCommand = {
-  id: "compact", name: "compact", description: "Reduce the conversation’s context usage.", requiresSession: true,
+  kind: "native", id: "native:compact", name: "compact", description: "Reduce the conversation’s context usage.", requiresSession: true,
 };
 
 const ATTACHMENT_INPUTS = { nativeMimeTypes: [...IMAGE_ATTACHMENT_MIME_TYPES], fileReferences: true } as const;
@@ -59,6 +60,7 @@ export function codexProvider(
   return {
     id: "codex",
     name: "Codex",
+    commandActions: [commandAction("freshChat"), commandAction("login")],
     capabilities: { steer: true, attachments: ATTACHMENT_INPUTS },
     readUsage: readCodexUsage,
     ...codexAccount(command, args, initialize),
@@ -122,7 +124,7 @@ async function listSkills(rpc: CodexRpc, cwd: string): Promise<(ProviderCommand 
         commands.has(skill.name)) continue;
     const short = record(skill.interface)?.shortDescription ?? skill.description;
     commands.set(skill.name, {
-      id: ["compact", "usage"].includes(skill.name) ? `skill:${skill.name}` : skill.name, name: ["compact", "usage"].includes(skill.name) ? `skill:${skill.name}` : skill.name, description: typeof short === "string" ? short : "",
+      kind: "skill", id: `skill:${skill.name}`, name: skill.name, description: typeof short === "string" ? short : "",
       argumentHint: "[instructions]", path: skill.path,
     });
   }
@@ -302,7 +304,7 @@ class CodexSession implements ProviderSession {
     if (context.signal.aborted) return { outcome: "interrupted" };
     const skill = available?.find((entry) => entry.id === id);
     if (!skill) return { outcome: "failed", error: "This Codex skill is unavailable in this project." };
-    const nativeName = skill.name.replace(/^skill:/, "");
+    const nativeName = skill.name;
     const text = args ? `$${nativeName} ${args}` : `$${nativeName}`;
     return this.runTurn(context, [
       ...codexInput(text, context.attachments),

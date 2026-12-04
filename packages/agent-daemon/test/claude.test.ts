@@ -23,7 +23,9 @@ function claudeFixture(observed: Options[], inputs?: SDKUserMessage[]) {
       async supportedCommands() {
         return [
           { name: "compact", description: "Reduce context", argumentHint: "[instructions]", builtin: true },
-          { name: "project-check", description: "Check the project", argumentHint: "[file]" },
+          { name: "project-check", description: "Check the project", argumentHint: "[file]", aliases: ["pc"] },
+          { name: "clear", description: "Clear native context", argumentHint: "", builtin: true },
+          { name: "login", description: "Sign in natively", argumentHint: "", builtin: true },
           { name: "logout", description: "Sign out", argumentHint: "", builtin: true },
         ];
       },
@@ -369,7 +371,9 @@ test("Claude command discovery starts no conversation and sign-in failures prese
   });
   const client = await connect(daemon.discovery);
   assert.deepEqual((await client.rpc<ProviderCommand[]>("provider.commands", { provider: "claude", cwd: dataDir }))
-    .map(({ id, requiresSession }) => [id, requiresSession]), [["compact", true], ["project-check", undefined], ["logout", undefined]]);
+    .map(({ id, requiresSession }) => [id, requiresSession]), [["native:compact", true], ["skill:project-check", undefined], ["native:logout", undefined]]);
+  const [status] = await client.rpc<import("@unimux/agent-protocol").ProviderStatus[]>("providers.list");
+  assert.deepEqual(status?.commandActions?.map(({ name, action }) => [name, action]), [["clear", "freshChat"], ["login", "login"]]);
   assert.equal(options[0]?.persistSession, false);
   assert.deepEqual(await client.rpc("sessions.list"), []);
 
@@ -377,13 +381,17 @@ test("Claude command discovery starts no conversation and sign-in failures prese
   await client.rpc("session.subscribe", { sessionId });
   const settled = (turnId: string) => client.event((event) =>
     event.type === "session.status" && event.turnId === turnId && !!event.outcome);
-  const request = { sessionId, clientMessageId: "command", commandId: "project-check", args: "file.txt" };
+  await assert.rejects(client.rpc("session.command", { sessionId, clientMessageId: "clear", commandId: "native:clear", text: "/clear" }), /handled by the app/);
+  await assert.rejects(client.rpc("session.command", { sessionId, clientMessageId: "login", commandId: "native:login", text: "/login" }), /handled by the app/);
+  const request = { sessionId, clientMessageId: "command", commandId: "skill:project-check", text: "/pc file.txt" };
   const { turnId: command } = await client.rpc<{ turnId: string }>("session.command", request);
   assert.deepEqual(await client.rpc("session.command", request), { turnId: command });
-  await assert.rejects(client.rpc("session.send", { sessionId, clientMessageId: "command", text: "/project-check file.txt" }),
+  await assert.rejects(client.rpc("session.send", { sessionId, clientMessageId: "command", text: request.text }),
     /already belongs/);
+  await assert.rejects(client.rpc("session.command", { ...request, commandId: "native:logout" }), /already belongs/);
   await settled(command);
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "/project-check file.txt"));
+  assert.ok(client.events.some((event) => event.type === "message.user" && event.text === request.text));
 
   const { turnId: failure } = await client.rpc<{ turnId: string }>("session.send", {
     sessionId, clientMessageId: "auth-error", text: "auth error",

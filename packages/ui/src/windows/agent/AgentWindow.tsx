@@ -16,7 +16,7 @@ import { BackgroundWorkPanel } from "./BackgroundWork";
 import { QueuedFollowups } from "./QueuedFollowups";
 import { SignInCard } from "./ProviderSignIn";
 import { Transcript, type TranscriptHandle } from "./Transcript";
-import { providerName, readAttachments, readPending, readWithdrawal, useAgentChat, type AgentState } from "./useAgentChat";
+import { providerName, readAttachments, readDraftIntent, readPending, readWithdrawal, useAgentChat, type AgentState } from "./useAgentChat";
 import "./agent.css";
 
 function focusDraftEnd(field: HTMLTextAreaElement) {
@@ -165,16 +165,18 @@ export function createAgentWindow(homeDirectory: string, client: AgentClient) {
       if (!attachments) return;
       const draft = value.draft ?? "";
       if (typeof draft !== "string") return;
+      const draftIntent = readDraftIntent(value.draftIntent, draft);
+      const composer = { draft, ...(draftIntent && { draftIntent }), ...(attachments.length && { attachments }), ...(pending && { pending }) };
       if (value.mode === "session" && typeof value.sessionId === "string" &&
         value.sessionId.length > 0 && value.sessionId.length <= 128) {
-        return { mode: "session", sessionId: value.sessionId, ...(questionDraft && { questionDraft }), ...(withdrawal && { withdrawal }), draft, ...(attachments.length && { attachments }), ...(pending && { pending }) };
+        return { mode: "session", sessionId: value.sessionId, ...composer, ...(questionDraft && { questionDraft }), ...(withdrawal && { withdrawal }) };
       }
       if (value.mode === "setup" &&
         (value.provider === undefined || (typeof value.provider === "string" && !!value.provider)) &&
         (value.cwd === undefined || (typeof value.cwd === "string" && value.cwd.length > 0 && value.cwd.length <= 32768))) {
         return {
           mode: "setup",
-          draft, ...(attachments.length && { attachments }), ...(pending && { pending }),
+          ...composer,
           ...(typeof value.model === "string" && !!value.model ? { model: value.model } : {}),
           ...(optionSelectionsSchema.safeParse(value.options).success ? { options: optionSelectionsSchema.parse(value.options) } : {}),
           ...(value.provider !== undefined ? { provider: value.provider } : {}),

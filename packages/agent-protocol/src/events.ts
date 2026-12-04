@@ -6,6 +6,7 @@ import type { WebCitation } from "./links.js";
 import type { ActivityUpdate, ActivityDelta, ActiveTurnView } from "./activity.js";
 import type { BackgroundWork } from "./background.js";
 import type { ConversationItem } from "./conversation.js";
+import type { AppCommand } from "./commands.js";
 
 export type SessionStatus = "idle" | "running" | "waiting" | "closed";
 export type TurnOutcome = "completed" | "interrupted" | "failed";
@@ -143,6 +144,7 @@ export interface ProviderStatus {
   available: boolean;
   detail?: string;
   canSignIn?: boolean;
+  commandActions?: AppCommand[];
 }
 
 export type ProviderAuthState =
@@ -153,11 +155,3 @@ export type ProviderAuthState =
 export type ProviderAuthAction =
   | { action: "status" | "start" | "cancel" }
   | { action: "code"; code: string };
-
-export interface ProviderCommand {
-  id: string;
-  name: string;
-  description: string;
-  argumentHint?: string;
-  requiresSession?: boolean;
-}

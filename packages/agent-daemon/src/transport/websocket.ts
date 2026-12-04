@@ -158,8 +158,8 @@ export async function openWebSocket(options: {
       }),
       "session.send": route(methods["session.send"], ({ sessionId, clientMessageId, text, literal, attachments, delivery, expectedTurnId }) =>
         manager.send(sessionId, clientMessageId, text, literal, attachments, delivery, expectedTurnId)),
-      "session.command": route(methods["session.command"], ({ sessionId, clientMessageId, commandId, args, delivery, attachments }) =>
-        manager.command(sessionId, clientMessageId, commandId, args, delivery, attachments)),
+      "session.command": route(methods["session.command"], ({ sessionId, clientMessageId, commandId, text, delivery, attachments }) =>
+        manager.command(sessionId, clientMessageId, commandId, text, delivery, attachments)),
       "session.queue.remove": route(methods["session.queue.remove"], ({ sessionId, clientMessageId }) => manager.removeQueued(sessionId, clientMessageId)),
       "session.queue.withdraw": route(methods["session.queue.withdraw"], p => manager.withdrawQueued(p.sessionId, p.clientMessageId, p.withdrawalId)),
       "session.queue.steer": route(methods["session.queue.steer"], p => manager.steerQueued(p.sessionId, p.clientMessageId, p.expectedTurnId)),

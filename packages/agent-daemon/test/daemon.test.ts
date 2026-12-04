@@ -442,7 +442,7 @@ test("an idle runtime without a native conversation is released after a rejected
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
   const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "fake", cwd: dataDir });
-  await client.rpc("session.command", { sessionId, clientMessageId: "first", commandId: "missing", args: "" });
+  await client.rpc("session.command", { sessionId, clientMessageId: "first", commandId: "missing", text: "/missing" });
   await retired.promise;
   const snapshot = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
   assert.equal(snapshot.session.status, "idle");

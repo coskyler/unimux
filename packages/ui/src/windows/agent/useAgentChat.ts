@@ -1,5 +1,5 @@
 import { clientId } from "../../agentClient/ids";
-import { attachmentKey, acceptsFileType, attachmentFileTypes, attachmentSchema, modelOptions, mergeSettings, type Attachment, type Delivery, type ChatSettings, type SessionSummary, type QueuedMessage } from "@unimux/agent-protocol";
+import { attachmentKey, acceptsFileType, attachmentFileTypes, attachmentSchema, isBackgroundActive, modelOptions, mergeSettings, parseSlash, type Attachment, type Delivery, type ChatSettings, type SessionSummary, type QueuedMessage } from "@unimux/agent-protocol";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { SavedQuestionDraft } from "./questionDraft";
 import { stageAttachments } from "../../agentClient/upload";
@@ -10,17 +10,24 @@ import { useProviderCatalogs } from "../../providers/catalog";
 import { useAccounts } from "../../providers/Providers";
 import { builtInProviders } from "../../providers/icons";
 import { rememberModel, useLastModel } from "../../providers/preferences";
+import { commandScope, providerCommandKey, type DraftIntent } from "./commandCatalog";
 
 export type AgentSetup = ChatSettings & { mode: "setup"; provider?: string; cwd: string };
-export type AgentState = (AgentSetup | { mode: "session"; sessionId: string }) & { draft?: string; attachments?: Attachment[]; pending?: Prompt; withdrawal?: Withdrawal; questionDraft?: SavedQuestionDraft };
-type Withdrawal = { clientMessageId: string; withdrawalId: string; text: string; attachments?: Attachment[] };
+export type AgentState = (AgentSetup | { mode: "session"; sessionId: string }) & { draft?: string; draftIntent?: DraftIntent; attachments?: Attachment[]; pending?: Prompt; withdrawal?: Withdrawal; questionDraft?: SavedQuestionDraft };
+type Withdrawal = { clientMessageId: string; withdrawalId: string; text: string; attachments?: Attachment[]; mode?: SendMode };
 export function readWithdrawal(value: JsonValue | undefined): Withdrawal | undefined {
   if (!isObject(value) || typeof value.withdrawalId !== "string" || !value.withdrawalId || value.withdrawalId.length > 128) return;
   const prompt = readPending(value);
-  if (prompt) return { clientMessageId: prompt.clientMessageId, withdrawalId: value.withdrawalId, text: prompt.text, ...(prompt.attachments?.length && { attachments: prompt.attachments }) };
+  if (prompt) return { clientMessageId: prompt.clientMessageId, withdrawalId: value.withdrawalId, text: prompt.text, ...(prompt.mode && { mode: prompt.mode }), ...(prompt.attachments?.length && { attachments: prompt.attachments }) };
 }
-type SendMode = { command: { id: string; args: string } } | { literal: true };
+type SendMode = { command: { id: string } } | { literal: true };
 type Prompt = { clientMessageId: string; text: string; mode?: SendMode; attachments?: Attachment[]; delivery?: Delivery; expectedTurnId?: string };
+
+export function readDraftIntent(value: JsonValue | undefined, text: string): DraftIntent | undefined {
+  if (!isObject(value) || typeof value.scope !== "string" || typeof value.name !== "string" || value.name !== parseSlash(text)?.name) return;
+  if (value.literal === true) return { scope: value.scope, name: value.name, literal: true };
+  if (typeof value.key === "string" && value.key.length) return { scope: value.scope, name: value.name, key: value.key };
+}
 
 export function readAttachments(value: JsonValue | undefined): Attachment[] | undefined {
   if (value === undefined) return [];
@@ -42,9 +49,8 @@ export function readPending(value: JsonValue | undefined): Prompt | undefined {
   if (!isObject(mode)) return;
   if (mode.literal === true) return { ...base, mode: { literal: true } };
   const command = mode.command;
-  if (isObject(command) && typeof command.id === "string" && command.id.length > 0 &&
-      typeof command.args === "string") {
-    return { ...base, mode: { command: { id: command.id, args: command.args } } };
+  if (isObject(command) && typeof command.id === "string" && command.id.length > 0 && parseSlash(text)?.name) {
+    return { ...base, mode: { command: { id: command.id } } };
   }
 }
 
@@ -71,14 +77,20 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const draft = savedState.draft ?? "";
   const attachments = savedState.attachments ?? [];
   const [attaching, setAttaching] = useState(false);
-  function setDraft(text: string) {
-    setSavedState(current => ({ ...current, draft: text }));
+  function setDraft(text: string, intent?: DraftIntent) {
+    setSavedState(current => {
+      const { draftIntent: previous, ...state } = current;
+      const selection = intent ?? previous;
+      return { ...state, draft: text, ...(selection && selection.scope === scope && selection.name === parseSlash(text)?.name && { draftIntent: selection }) };
+    });
   }
   const accounts = useAccounts();
   const last = useLastModel();
-  const providers = useProviderCatalogs(accounts.entries, savedState.mode === "setup" ? accounts.selected :
+  const setupProviders = savedState.mode === "setup" && savedState.provider ? [...new Set([...accounts.selected, savedState.provider])] : accounts.selected;
+  const providers = useProviderCatalogs(accounts.entries, savedState.mode === "setup" ? setupProviders :
     session?.data ? [session.data.session.provider] : [], dataDirectory(savedState, session?.data?.session.cwd), connection.phase === "ready");
   const [error, setError] = useState<string>();
+  const [detachedWork, setDetachedWork] = useState(false);
   const [operation, setOperation] = useState<"sending" | "choosing" | "resuming">();
   const unconfirmed = savedState.pending;
   const withdrawal = savedState.withdrawal;
@@ -90,7 +102,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const setup = savedState.mode === "setup" ? savedState : undefined;
   const fixedProvider = data?.session.provider;
   useEffect(() => fixedProvider ? accounts.watch(fixedProvider) : undefined, [accounts.watch, fixedProvider]);
-  const eligible = providers.filter(p => setup ? accounts.selected.includes(p.id) : p.id === fixedProvider);
+  const eligible = providers.filter(p => setup ? setupProviders.includes(p.id) : p.id === fixedProvider);
   const models = eligible.flatMap(p => (p.details?.models ?? []).map(model => ({ ...model, provider: p.id, group: p.name })));
   const wanted = setup ?? data?.session;
   const wantedProvider = fixedProvider ?? (eligible.some(p => p.id === setup?.provider) ? setup?.provider : undefined);
@@ -110,6 +122,8 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const available = selectedProvider?.available === true;
   const canSignIn = selectedProvider?.canSignIn === true;
   const cwd = data?.session.cwd ?? setup?.cwd;
+  const scope = commandScope(provider, cwd);
+  const draftIntent = savedState.draftIntent?.scope === scope ? savedState.draftIntent : undefined;
   const authState = selectedProvider?.auth?.status;
   const signedOut = authState === "signed_out" || authState === "signing_in" || authState === "failed";
   const capabilities = selectedProvider?.details?.capabilities;
@@ -123,6 +137,8 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const busy = data?.session.status === "running" || data?.session.status === "waiting";
   const stopping = !!turnId && (stoppingTurn === turnId || data?.activeTurn?.phase === "stopping");
   const items = data?.items;
+  const canFreshChat = ready && !!provider && !!cwd && !operation && !attaching && !unconfirmed && !withdrawal &&
+    (!!setup || session?.phase === "ready");
   const lastPrompt = useMemo(() => items?.findLast(item => item.type === "message.user"), [items]);
   const retryableFailure = useMemo(() => {
     const failure = lastPrompt && items?.findLast(item => item.type === "session.status" && item.turnId === lastPrompt.turnId &&
@@ -156,6 +172,20 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   function attach(sessionId: string) {
     setSavedState(current => ({ mode: "session", sessionId, draft: current.draft ?? "", attachments: current.attachments ?? [] }));
     setError(undefined);
+    setDetachedWork(false);
+  }
+
+  function freshChat() {
+    if (!canFreshChat || locked.current || !provider || !cwd || attachments.length) return false;
+    const retained = !!id && (busy || !!data?.queued.length || !!data?.pending.length ||
+      !!items?.some(item => item.type === "background.updated" && isBackgroundActive(item.work)));
+    // Like Paseo, retarget the tab; never mutate a conversation shared by other views.
+    // The next send creates a new daemon session and therefore a new native context.
+    if (!setSavedState(() => ({ mode: "setup", provider, cwd, ...settings, draft: "" }))) return false;
+    setError(undefined);
+    setStoppingTurn(undefined);
+    setDetachedWork(retained || (!id && detachedWork));
+    return true;
   }
 
   async function chooseFolder() {
@@ -181,6 +211,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     locked.current = true;
     setOperation("sending");
     setError(undefined);
+    setDetachedWork(false);
     try {
       await runTask(async checkpoint => {
         let targetId = id;
@@ -205,7 +236,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
             });
             targetId = created.id;
             if (!mounted.current || !setSavedState(current => ({
-              mode: "session", sessionId: created.id, draft: current.draft ?? "", attachments: current.attachments ?? [], pending: prompt,
+              mode: "session", sessionId: created.id, draft: current.draft ?? "", ...(current.draftIntent && {draftIntent: current.draftIntent}), attachments: current.attachments ?? [], pending: prompt,
             }))) return;
           } else {
             if (!unconfirmed && !setSavedState(current => ({ ...current, pending: prompt }))) return;
@@ -217,14 +248,15 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
           if (!mounted.current) return;
           const { clientMessageId, mode, text, delivery, attachments, expectedTurnId } = prompt;
           if (mode && "command" in mode) {
-            await client.request("session.command", { sessionId: targetId, clientMessageId, commandId: mode.command.id, args: mode.command.args, ...(delivery === "queue" && { delivery }), ...(attachments?.length && { attachments }) });
+            await client.request("session.command", { sessionId: targetId, clientMessageId, commandId: mode.command.id, text, ...(delivery === "queue" && { delivery }), ...(attachments?.length && { attachments }) });
           } else {
             await client.request("session.send", { sessionId: targetId, clientMessageId, text, ...mode, ...(delivery && { delivery }), ...(expectedTurnId && { expectedTurnId }), ...(attachments?.length && { attachments }) });
           }
           setSavedState(current => {
             if (current.pending?.clientMessageId !== clientMessageId) return current;
-            const { pending: _, ...next } = current;
-            return { ...next, draft: current.draft === text ? "" : current.draft ?? "", attachments: (current.attachments ?? []).filter(file => !attachments?.some(sent => attachmentKey(sent) === attachmentKey(file))) };
+            const { pending: _, draftIntent, ...next } = current;
+            const keepDraft = current.draft !== text;
+            return { ...next, draft: keepDraft ? current.draft ?? "" : "", ...(keepDraft && draftIntent && { draftIntent }), attachments: (current.attachments ?? []).filter(file => !attachments?.some(sent => attachmentKey(sent) === attachmentKey(file))) };
           });
           if (provider && settings.model) rememberModel(provider, settings.model, reasoning && typeof settings.options?.[reasoning.id] === "string" ? settings.options[reasoning.id] as string : undefined);
         } catch (failure) {
@@ -271,7 +303,9 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const canRestore = !!id && ready && !attaching && !operation && !unconfirmed && !withdrawal && !draft.length && !attachments.length;
   async function restoreQueued(item?: QueuedMessage) {
     if (!id || locked.current || !ready || (!withdrawal && (!item || !canRestore))) return;
-    const pending = withdrawal ?? { clientMessageId: item!.clientMessageId, withdrawalId: clientId(), text: item!.text, ...(item!.attachments?.length && { attachments: item!.attachments }) };
+    const pending: Withdrawal = withdrawal ?? { clientMessageId: item!.clientMessageId, withdrawalId: clientId(), text: item!.text,
+      ...(item!.command ? {mode:{command:{id:item!.command.id}}} : item!.literal ? {mode:{literal:true}} : {}),
+      ...(item!.attachments?.length && { attachments: item!.attachments }) };
     locked.current = true;
     setOperation("sending");
     setError(undefined);
@@ -282,8 +316,11 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
         await client.request("session.queue.withdraw", { sessionId: id, clientMessageId: pending.clientMessageId, withdrawalId: pending.withdrawalId });
         setSavedState(current => {
           if (current.withdrawal?.withdrawalId !== pending.withdrawalId) return current;
-          const { withdrawal: _, ...next } = current;
-          return { ...next, draft: pending.text, attachments: pending.attachments ?? [] };
+          const { withdrawal: _, draftIntent: __, ...next } = current;
+          const name = parseSlash(pending.text)?.name;
+          const intent: DraftIntent | undefined = scope && name && pending.mode ? { scope, name,
+            ...("command" in pending.mode ? {key:providerCommandKey(pending.mode.command.id)} : {literal:true}) } : undefined;
+          return { ...next, draft: pending.text, ...(intent && {draftIntent:intent}), attachments: pending.attachments ?? [] };
         });
       });
     } catch (error) {
@@ -337,16 +374,17 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     !ready ? connection.error ?? "Connecting to the agent daemon…" :
     session?.phase === "error" ? session.error :
     setup && accounts.selected.length === 0 ? "Select a provider to start a chat." :
-    setup && eligible.length && eligible.every(p => p.error) ? "Model catalog unavailable." : undefined;
+    setup && eligible.length && eligible.every(p => p.error) ? "Model catalog unavailable." :
+    setup && detachedWork ? "Previous conversation was left active. Use /resume to return." : undefined;
 
   return {
     id, setup, provider, cwd, homeDirectory, data, ready, connection, session,
-    draft, setDraft, attachments, attaching, attachmentTypes, canAttach, chooseAttachments, receiveAttachments, canSteer, queueAction, canRestore, restoreQueued, steerQueued, withdrawal,
+    draft, draftIntent, scope, setDraft, attachments, attaching, attachmentTypes, canAttach, chooseAttachments, receiveAttachments, canSteer, queueAction, canRestore, restoreQueued, steerQueued, withdrawal,
     removeAttachment: (key: string) => setSavedState(current => ({ ...current, attachments: (current.attachments ?? []).filter(file => attachmentKey(file) !== key) })),
     operation, unconfirmed, notice, error, setError, canSend, busy, stopping,
     canSignIn, signedOut, authState, authFailure, rateLimitFailure, canRetryPrompt, models, model, settings, selectedProvider,
     signIn: () => { if (provider) accounts.signIn(provider); },
-    chooseFolder, stop, resume, attach,
+    chooseFolder, stop, resume, attach, canFreshChat, freshChat,
     configure: async (patch: ChatSettings, nextProvider = provider) => {
       if (!nextProvider || unconfirmed) return;
       setError(undefined);

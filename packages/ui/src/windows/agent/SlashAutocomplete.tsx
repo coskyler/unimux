@@ -1,31 +1,14 @@
-import type { ProviderCommand } from "@unimux/agent-protocol";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { AppCommand, ProviderCommand } from "@unimux/agent-protocol";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAgentClient } from "../../agentClient/context";
+import { commandAvailable, resolveCommands, type SlashCommand } from "./commandCatalog";
 
-type AppCommand = { id: "login" | "help" | "resume" | "folder"; name: string; description: string };
-export type SlashCommand =
-  | (AppCommand & { source: "app"; argumentHint?: undefined })
-  | (ProviderCommand & { source: "provider" });
-
-const APP_COMMANDS: readonly (SlashCommand & { source: "app" })[] = [
-  { source: "app", id: "help", name: "help", description: "Show available slash commands." },
-  { source: "app", id: "resume", name: "resume", description: "Open a saved conversation." },
-  { source: "app", id: "folder", name: "folder", description: "Choose the working folder for this chat." },
-  { source: "app", id: "login", name: "login", description: "Sign in to the selected provider." },
-];
-const RESERVED_NAMES = new Set<string>(APP_COMMANDS.map(({ name }) => name));
-
-export function parseSlash(text: string) {
-  const match = /^\/([a-z\d_:-]*)(?:\s+([\s\S]*))?$/i.exec(text);
-  if (!match || (!match[1] && text !== "/")) return;
-  return { name: match[1]!.toLowerCase(), args: match[2]?.trim() ?? "", picking: match[2] === undefined };
-}
-
-export function useSlashCommands({ provider, sessionId, cwd, canSignIn, enabled }: {
+export function useSlashCommands({ provider, sessionId, cwd, canSignIn, actions, enabled }: {
   provider?: string;
   sessionId?: string;
   cwd?: string;
   canSignIn: boolean;
+  actions?: readonly AppCommand[];
   enabled: boolean;
 }) {
   const client = useAgentClient();
@@ -45,11 +28,9 @@ export function useSlashCommands({ provider, sessionId, cwd, canSignIn, enabled 
   }, [client, cwd, enabled, provider, scope, sessionId]);
 
   const result = catalog?.scope === scope ? catalog : undefined;
-  const app = APP_COMMANDS.filter(({ id }) => (id !== "login" || canSignIn) && (id !== "folder" || !sessionId));
-  const native: SlashCommand[] = (result?.commands ?? [])
-    .filter((command) => sessionId || !command.requiresSession)
-    .map((command) => ({ ...command, name: RESERVED_NAMES.has(command.name.toLowerCase()) ? `provider:${command.name}` : command.name, source: "provider" }));
-  return { commands: [...app, ...native], loading: enabled && !!scope && !result, unavailable: !!result?.unavailable };
+  const resolved = useMemo(() => resolveCommands(actions ?? [], result?.commands ?? []), [actions, result?.commands]);
+  const commands = useMemo(() => resolved.filter(command => commandAvailable(command, sessionId, canSignIn)), [resolved, sessionId, canSignIn]);
+  return { commands, loading: enabled && !!scope && !result, unavailable: !!result?.unavailable };
 }
 
 export function SlashAutocomplete({ id, options, active, provider, empty, onSelect }: {
@@ -69,12 +50,12 @@ export function SlashAutocomplete({ id, options, active, provider, empty, onSele
     <div className="popup-surface agent-slash-popup scroll-y scroll-isolated" onMouseDown={(event) => event.preventDefault()}>
       <ul id={id} role="listbox" aria-label="Slash commands">
         {options.map((command, index) => (
-          <li key={`${command.source}:${command.id}`} id={`${id}-${index}`} role="option"
+          <li key={command.key} id={`${id}-${index}`} role="option"
             aria-selected={index === active} ref={index === active ? selected : undefined}
             onClick={() => onSelect(command)}>
             <span className="agent-slash-line">
-              <span className="agent-slash-name">/{command.name}{command.argumentHint && <small> {command.argumentHint}</small>}</span>
-              <small>{command.source === "app" ? "Unimux" : provider}</small>
+              <span className="agent-slash-name">/{command.invocation}{command.argumentHint && <small> {command.argumentHint}</small>}</span>
+              <small>{command.kind === "action" ? "Unimux" : command.kind === "skill" ? `${provider} · Skill` : provider}</small>
             </span>
             {command.description && <span className="agent-slash-description">{command.description}</span>}
           </li>

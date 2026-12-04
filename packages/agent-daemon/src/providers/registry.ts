@@ -2,6 +2,7 @@ import { rpcError, type ProviderAuthAction, type ProviderAuthState, type Provide
 import { errorMessage, RpcError } from "../errors.js";
 import type { Provider } from "./types.js";
 import { ProviderUsage } from "./usage.js";
+import { advertisedCommandActions } from "./commands.js";
 
 export class ProviderRegistry {
   private readonly providers = new Map<string, Provider>();
@@ -33,10 +34,11 @@ export class ProviderRegistry {
 
   list(): Promise<ProviderStatus[]> {
     return Promise.all([...this.providers.values()].map(async (provider) => {
+      const base = { id: provider.id, name: provider.name, canSignIn: !!provider.auth, commandActions: advertisedCommandActions(provider) };
       try {
-        return { id: provider.id, name: provider.name, canSignIn: !!provider.auth, ...await provider.probe() };
+        return { ...await provider.probe(), ...base };
       } catch (error) {
-        return { id: provider.id, name: provider.name, available: false, detail: errorMessage(error) };
+        return { ...base, available: false, detail: errorMessage(error) };
       }
     }));
   }

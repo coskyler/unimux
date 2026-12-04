@@ -1,5 +1,5 @@
 import { AttachmentStrip } from "./AttachmentPreview";
-import type { Delivery, SessionSummary } from "@unimux/agent-protocol";
+import { parseSlash, type AppCommandAction, type Delivery, type SessionSummary } from "@unimux/agent-protocol";
 import { ArrowUp, Folder, Paperclip, Play, Square, X } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
 import { useAgentClient } from "../../agentClient/context";
@@ -10,7 +10,8 @@ import { ComposerOptions } from "./ComposerOptions";
 import { above } from "../../design/ChoicePicker";
 import type { PopupAnchor } from "../../design/PopupMenu";
 import { RecentSessions } from "./RecentSessions";
-import { parseSlash, SlashAutocomplete, useSlashCommands, type SlashCommand } from "./SlashAutocomplete";
+import { SlashAutocomplete, useSlashCommands } from "./SlashAutocomplete";
+import { lookupCommand, searchCommands, type DraftIntent, type SlashCommand } from "./commandCatalog";
 import { directoryName, providerName, type useAgentChat } from "./useAgentChat";
 
 type Chat = ReturnType<typeof useAgentChat>;
@@ -33,7 +34,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
   const [popup, setPopup] = useState<PopupAnchor>();
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState<string>();
-  const [selected, setSelected] = useState<number>();
+  const [selected, setSelected] = useState<string>();
   const [commandError, setCommandError] = useState<string>();
   const slashId = useId();
   const closePopup = useCallback(() => setPopup(undefined), []);
@@ -41,18 +42,32 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
   const live = chat.ready && chat.session?.phase === "ready";
   const folderName = chat.cwd === chat.homeDirectory ? "~" : chat.cwd ? directoryName(chat.cwd) : undefined;
   const provider = chat.provider ? providerName(chat.provider) : "Provider";
-  const slash = parseSlash(chat.draft);
+  const slash = chat.draftIntent && "literal" in chat.draftIntent ? undefined : parseSlash(chat.draft);
   const catalog = useSlashCommands({
     provider: chat.provider, sessionId: chat.id, cwd: chat.cwd, canSignIn: chat.canSignIn,
+    actions: chat.selectedProvider?.commandActions,
     enabled: visible && chat.ready && !!slash,
   });
-  const options = catalog.commands.filter(({ name }) => name.toLowerCase().startsWith(slash?.name ?? ""));
-  const command = catalog.commands.find(({ name }) => name.toLowerCase() === slash?.name);
+  const options = slash ? searchCommands(catalog.commands, slash.name) : [];
+  const remembered = chat.draftIntent && "key" in chat.draftIntent ? chat.draftIntent.key : undefined;
+  const command = remembered ? catalog.commands.find(candidate => candidate.key === remembered) : lookupCommand(catalog.commands, slash?.name);
   const showSlash = visible && focused && !popup && !!slash?.picking && dismissed !== chat.draft;
-  const active = selected === undefined || !options.length ? undefined : selected % options.length;
-  const canSubmit = command?.source === "app"
-    ? !chat.operation && (!chat.unconfirmed || command.id !== "folder") && (command.id === "help" || chat.ready)
-    : !closed && chat.canSend;
+  const selectedIndex = options.findIndex(option => option.key === selected);
+  const active = selectedIndex < 0 ? undefined : selectedIndex;
+  const localReady = chat.ready && !chat.operation && !chat.attaching && !chat.withdrawal;
+  const focus = () => input.current?.focus({ preventScroll: true });
+  const actions: Record<AppCommandAction, { enabled: boolean; run(): void }> = {
+    help: { enabled: !chat.operation, run: () => { edit("/"); focus(); } },
+    resume: { enabled: localReady && !chat.unconfirmed, run: () => { edit(""); if (input.current) setPopup(above(input.current)); } },
+    folder: { enabled: localReady && !chat.unconfirmed && !!chat.setup, run: () => { edit(""); void chat.chooseFolder(); } },
+    login: { enabled: localReady && chat.canSignIn, run: () => { edit(""); onSignIn(); } },
+    freshChat: { enabled: chat.canFreshChat, run: () => {
+      if (chat.attachments.length) { setCommandError("Remove attachments before clearing the conversation."); return; }
+      if (chat.freshChat()) { setDismissed(undefined); setSelected(undefined); setCommandError(undefined); closePopup(); focus(); }
+    } },
+  };
+  const canSubmit = command?.kind === "action" ? actions[command.action].enabled : !closed && chat.canSend && (!slash || !!command || !catalog.loading);
+  const sendLabel = command?.kind === "action" ? "Run command" : chat.busy || chat.data?.queued.length ? "Queue follow-up" : "Send";
   const noOptions = catalog.loading ? "Loading provider commands…" :
     catalog.unavailable ? "Provider commands are unavailable." : "No matching commands.";
 
@@ -79,16 +94,16 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
     return () => resize.disconnect();
   }, [input, visible]);
 
-  function edit(text: string) {
+  function edit(text: string, intent?: DraftIntent) {
     setSelected(undefined);
     setDismissed(undefined);
     setCommandError(undefined);
-    chat.setDraft(text);
+    chat.setDraft(text, intent);
   }
 
   function pick(option: SlashCommand) {
-    const text = `/${option.name}${option.argumentHint ? " " : ""}`;
-    edit(text);
+    const text = `/${option.invocation}${option.argumentHint ? " " : ""}`;
+    edit(text, chat.scope ? { scope: chat.scope, key: option.key, name: option.invocation.toLowerCase() } : undefined);
     setDismissed(text);
     input.current?.focus({ preventScroll: true });
   }
@@ -105,26 +120,14 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
       setCommandError(slash.name ? `/${slash.name} is unavailable for ${provider} here.` : "Enter a command name.");
       return;
     }
-    if (command.source === "app") {
+    if (command.kind === "action") {
       if (slash.args) {
-        setCommandError(`/${command.name} takes no arguments.`);
-      } else if (command.id === "help") {
-        edit("/");
-        input.current?.focus({ preventScroll: true });
-      } else if (command.id === "resume") {
-        edit("");
-        if (input.current) setPopup(above(input.current));
-      } else if (command.id === "folder") {
-        edit("");
-        void chat.chooseFolder();
-      } else {
-        edit("");
-        onSignIn();
-      }
+        setCommandError(`/${command.invocation} takes no arguments.`);
+      } else actions[command.action].run();
       return;
     }
     setDismissed(chat.draft);
-    chat.sendDraft({ command: { id: command.id, args: slash.args } }, delivery === "steer" ? "queue" : delivery);
+    chat.sendDraft({ command: { id: command.id } }, delivery === "steer" ? "queue" : delivery);
   }
 
   return (
@@ -168,8 +171,8 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
               } else if (showSlash && options.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
                 event.preventDefault();
                 const step = event.key === "ArrowDown" ? 1 : -1;
-                setSelected((active === undefined ? (step === 1 ? 0 : options.length - 1) :
-                  (active + step + options.length) % options.length));
+                setSelected(options[active === undefined ? (step === 1 ? 0 : options.length - 1) :
+                  (active + step + options.length) % options.length]!.key);
               } else if (showSlash && options.length && (event.key === "Tab" && !event.shiftKey ||
                   event.key === "Enter" && !event.shiftKey && (active !== undefined || !command))) {
                 event.preventDefault();
@@ -204,12 +207,12 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
               <Folder size={14} aria-hidden="true" />
               <span className="agent-control-label">{folderName}</span>
             </Button>}
-            {closed ? (
+            {closed && command?.kind !== "action" ? (
               <IconButton variant="primary" className="agent-turn-button" title="Resume session" aria-label="Resume session"
                 disabled={!live || !!chat.operation} onClick={() => void chat.resume()}><Play size={14} aria-hidden="true" /></IconButton>
             ) : (!chat.busy || canSubmit) && (
-              <IconButton variant="primary" type="submit" className="agent-turn-button agent-send-button" title={chat.busy || chat.data?.queued.length ? "Queue follow-up" : "Send"}
-                aria-label={chat.busy || chat.data?.queued.length ? "Queue follow-up" : "Send"} disabled={!canSubmit}>
+              <IconButton variant="primary" type="submit" className="agent-turn-button agent-send-button" title={sendLabel}
+                aria-label={sendLabel} disabled={!canSubmit}>
                 <ArrowUp size={16} aria-hidden="true" />
               </IconButton>
             )}

@@ -99,6 +99,7 @@ lines.on("line", (line) => {
   if (method === "skills/list") {
     reply(id, { data: [{ cwd: process.cwd(), skills: [
       { name: "fixture-skill", path: "fixture/SKILL.md", description: "Fixture skill", enabled: true },
+      ...["clear", "compact", "usage"].map(name => ({ name, path: `${name}/SKILL.md`, description: "Conflicting skill", enabled: true })),
       { name: "disabled", path: "disabled/SKILL.md", enabled: false },
     ] }] });
   }

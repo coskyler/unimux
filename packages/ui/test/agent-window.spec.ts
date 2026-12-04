@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import type { SessionTelemetry } from "@unimux/agent-protocol";
+import type { AppCommand, ProviderCommand, SessionTelemetry } from "@unimux/agent-protocol";
 import { expect, test, type Page } from "@playwright/test";
-import { projectConversation } from "@unimux/agent-protocol";
+import { parseSlash, projectConversation } from "@unimux/agent-protocol";
 import type { Attachment, InteractionResponse, QueuedMessage, PendingRequest, QuotaWindow, ProviderAuthState, SessionEvent, SessionEventBody, SessionSummary } from "@unimux/agent-protocol";
 
 import type { WorkspaceBoardState } from "../src/workspaces";
 import { fromSnapshot, withEvent, withHistory } from "../src/agentClient/session";
 import { projectTimeline, isActivity } from "../src/windows/agent/timelineModel";
+import { lookupCommand, resolveCommands, searchCommands } from "../src/windows/agent/commandCatalog";
 
 const previewImage = readFileSync(new URL("./fixtures/preview.png",import.meta.url));
 const previewVideo = readFileSync(new URL("./fixtures/preview.webm",import.meta.url));
@@ -15,6 +16,10 @@ const deferredOutput = "full command output ".repeat(15000);
 const startAt = "2026-01-01T00:00:00.000Z";
 const directory = "C:/checkout";
 const homeDirectory = "C:/Users/unimux";
+const fixtureActions: AppCommand[] = [
+  { kind: "action", id: "app:freshChat", name: "clear", action: "freshChat", description: "Start a fresh conversation in this tab." },
+  { kind: "action", id: "app:login", name: "login", action: "login", description: "Sign in to the selected provider." },
+];
 
 test("streaming deltas preserve history until the assistant message settles", () => {
   const base = { at: startAt, sessionId: "session", turnId: "turn" };
@@ -90,11 +95,9 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
   let activeConnection = "";
   let telemetryWatched = false;
   let telemetry: SessionTelemetry = options.telemetry ?? { revision: 0, context: { status: "unknown" } };
-  let session: SessionSummary | undefined;
-  let sequence = 0;
-  let timeline: SessionEvent[] = [];
-  let pendingRequests: PendingRequest[] = [];
-  let queued: QueuedMessage[] = [];
+  type FixtureSession = { summary: SessionSummary; sequence: number; timeline: SessionEvent[]; pendingRequests: PendingRequest[]; queued: QueuedMessage[] };
+  const sessions = new Map<string, FixtureSession>();
+  let latest: FixtureSession | undefined;
   const attachment: Attachment = { id: "a".repeat(64), name: "diagram.png", mimeType: "image/png", size: 80 };
   let loseNextReceipt = false;
   let loseCreateReceipt = false;
@@ -102,6 +105,7 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
   let folderPicks = 0;
   let auth: ProviderAuthState = { status: "signed_in" };
   const receipts = new Map<string, string>();
+  const commandOverrides = new Map<string, ProviderCommand[]>();
 
   function send(packet: unknown) {
     return page.evaluate(({ id, packet }) => {
@@ -115,16 +119,16 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
       params: { provider, windows } }) });
   }
 
-  async function emit(body: SessionEventBody, at = fixtureAt) {
-    if (!session) throw new Error("Missing fixture session");
-    const event: SessionEvent = { ...body, sessionId: session.id, sequence: ++sequence, at };
+  async function emit(body: SessionEventBody, at = fixtureAt, target = latest) {
+    if (!target) throw new Error("Missing fixture session");
+    const event: SessionEvent = { ...body, sessionId: target.summary.id, sequence: ++target.sequence, at };
     if (body.type === "session.status") {
-      session = { ...session, status: body.status, turnId: body.status === "idle" || body.status === "closed" ? null : body.turnId };
+      target.summary = { ...target.summary, status: body.status, turnId: body.status === "idle" || body.status === "closed" ? null : body.turnId };
     }
-    if (body.type === "queue.changed") queued = body.queued;
-    if (body.type === "request.opened") pendingRequests = [...pendingRequests, body.request];
-    if (body.type === "request.closed") pendingRequests = pendingRequests.filter((item) => item.id !== body.requestId);
-    timeline = [...timeline, event];
+    if (body.type === "queue.changed") target.queued = body.queued;
+    if (body.type === "request.opened") target.pendingRequests = [...target.pendingRequests, body.request];
+    if (body.type === "request.closed") target.pendingRequests = target.pendingRequests.filter((item) => item.id !== body.requestId);
+    target.timeline = [...target.timeline, event];
     await send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", method: "session.event", params: event }) });
   }
 
@@ -168,10 +172,15 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
     const { id, method, params } = JSON.parse(args.frame) as { id: number; method: string; params: Record<string, unknown> };
     calls.push({ method, params });
     const respond = (result: unknown) => send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", id, result }) });
+    const target = params.sessionId ? sessions.get(String(params.sessionId)) : latest;
+    const session = target?.summary;
+    const queued = target?.queued ?? [];
+    const pendingRequests = target?.pendingRequests ?? [];
+    const publish = (body: SessionEventBody) => emit(body, fixtureAt, target);
     switch (method) {
       case "providers.list":
-        return respond([{ id: "claude", name: "Claude Code", available: true, canSignIn: true },
-          { id: "codex", name: "Codex", available: true }]);
+        return respond([{ id: "claude", name: "Claude Code", available: true, canSignIn: true, commandActions: fixtureActions },
+          { id: "codex", name: "Codex", available: true, commandActions: fixtureActions }]);
       case "provider.details":
         await options.detailsReady;
         const mode = { id: "agentMode", name: "Mode", role: "mode", type: "select", defaultValue: "agent",
@@ -202,9 +211,9 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
       case "session.configure": {
         const patch = params.settings as {model?:string;options?:Record<string, string|boolean>};
         const settings = { ...patch, options: patch.model && patch.options ? patch.options : { ...session?.options as object, ...patch.options } };
-        session = { ...session!, ...settings };
-        await emit({ type: "session.settings", settings });
-        return respond(session);
+        target!.summary = { ...session!, ...settings };
+        await publish({ type: "session.settings", settings });
+        return respond(target!.summary);
       }
       case "session.telemetry.watch":
         telemetryWatched = !!params.enabled;
@@ -223,24 +232,28 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
         if (params.action === "code" && params.code === "fixture-code") auth = { status: "signed_in" };
         return respond(auth);
       case "provider.commands":
-        return respond((params.provider ?? session?.provider) === "claude" ? [
-          { id: "compact", name: "compact", description: "Reduce context", requiresSession: true },
-          { id: "code-check", name: "code-check", description: "Check your project", argumentHint: "[file]" },
-          { id: "login", name: "login", description: "Conflicting provider command" },
+        return respond(commandOverrides.get(String(params.provider ?? session?.provider)) ?? ((params.provider ?? session?.provider) === "claude" ? [
+          { kind: "native", id: "native:compact", name: "compact", description: "Reduce context", requiresSession: true },
+          { kind: "skill", id: "skill:code-check", name: "code-check", description: "Check your project", argumentHint: "[file]" },
+          { kind: "skill", id: "skill:login", name: "login", description: "Conflicting provider skill" },
         ] : [
-          { id: "codex-skill", name: "codex-skill", description: "Use a Codex skill", argumentHint: "[task]" },
-        ]);
-      case "sessions.list": return respond(session && !params.before ? [session] : []);
-      case "session.create":
-        session ??= { ...params, id: String(params.sessionId), provider: String(params.provider), cwd: String(params.cwd),
-          status: "idle", turnId: null, createdAt: fixtureAt, updatedAt: fixtureAt };
+          { kind: "skill", id: "skill:codex-skill", name: "codex-skill", description: "Use a Codex skill", argumentHint: "[task]" },
+          { kind: "skill", id: "skill:clear", name: "clear", description: "A skill, not a new conversation" },
+        ]));
+      case "sessions.list": return respond(!params.before ? [...sessions.values()].reverse().map(value => value.summary) : []);
+      case "session.create": {
+        const sessionId = String(params.sessionId);
+        latest = sessions.get(sessionId) ?? { summary: { ...params, id: sessionId, provider: String(params.provider), cwd: String(params.cwd),
+          status: "idle", turnId: null, createdAt: fixtureAt, updatedAt: fixtureAt }, sequence: 0, timeline: [], pendingRequests: [], queued: [] };
+        sessions.set(sessionId, latest);
         if (loseCreateReceipt) {
           loseCreateReceipt = false;
           return send({ type: "closed" });
         }
-        return respond(session);
+        return respond(latest.summary);
+      }
       case "session.subscribe":
-        return respond({ session, sequence, timeline: projectConversation(timeline), historyBefore: null, pendingRequests, queued,
+        return respond({ session, sequence: target!.sequence, timeline: projectConversation(target!.timeline), historyBefore: null, pendingRequests, queued,
           activeTurn: session?.turnId ? {id:session.turnId,startedAt: fixtureAt,phase:"running"} : undefined });
       case "attachment.stage": return respond(attachment);
       case "attachment.upload": {
@@ -262,13 +275,13 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
       }
       case "session.queue.withdraw":
       case "session.queue.remove":
-        await emit({ type: "queue.changed", queued: queued.filter(item => item.clientMessageId !== params.clientMessageId) });
+        await publish({ type: "queue.changed", queued: queued.filter(item => item.clientMessageId !== params.clientMessageId) });
         return respond(null);
       case "session.queue.steer": {
         const item = queued.find(item=>item.clientMessageId===params.clientMessageId)!;
-        await emit({type:"message.user",turnId:String(params.expectedTurnId),clientMessageId:item.clientMessageId,text:item.text,attachments:item.attachments,steering:{status:"pending"}});
-        await emit({type:"message.delivery",turnId:String(params.expectedTurnId),clientMessageId:item.clientMessageId,steering:{status:"accepted"}});
-        await emit({type:"queue.changed",queued:queued.filter(value=>value!==item)});
+        await publish({type:"message.user",turnId:String(params.expectedTurnId),clientMessageId:item.clientMessageId,text:item.text,attachments:item.attachments,steering:{status:"pending"}});
+        await publish({type:"message.delivery",turnId:String(params.expectedTurnId),clientMessageId:item.clientMessageId,steering:{status:"accepted"}});
+        await publish({type:"queue.changed",queued:queued.filter(value=>value!==item)});
         return respond({turnId:params.expectedTurnId});
       }
       case "session.send":
@@ -279,18 +292,19 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
         const turnId = params.delivery === "steer" && session?.turnId ? session.turnId : `turn-${receipts.size + 1}`;
         receipts.set(clientMessageId, turnId);
         if (params.delivery === "queue" && session?.turnId) {
-          await emit({ type: "queue.changed", queued: [...queued, { clientMessageId, turnId, text: String(params.text), attachments: params.attachments as Attachment[] | undefined }] });
+          await publish({ type: "queue.changed", queued: [...queued, { clientMessageId, turnId, text: String(params.text), attachments: params.attachments as Attachment[] | undefined,
+            ...(method === "session.command" && {command:{id:String(params.commandId),args:parseSlash(String(params.text))!.args}}), ...(params.literal === true && {literal: true as const}) }] });
           return respond({ turnId });
         }
         if (params.delivery === "steer") {
-          await emit({ type: "message.user", turnId, text: String(params.text), clientMessageId, steering: { status: "pending" } });
-          await emit({ type: "message.delivery", turnId, clientMessageId, steering: { status: "accepted" } });
+          await publish({ type: "message.user", turnId, text: String(params.text), clientMessageId, steering: { status: "pending" } });
+          await publish({ type: "message.delivery", turnId, clientMessageId, steering: { status: "accepted" } });
           return respond({ turnId });
         }
-        await emit({ type: "session.status", status: "running", turnId });
-        await emit({ type: "turn.phase", phase: "running", turnId, startedAt: fixtureAt });
-        const text = method === "session.command" ? `/${params.commandId} ${params.args}`.trim() : String(params.text);
-        await emit({ type: "message.user", turnId, text, ...(options.parity && { clientMessageId, attachments: params.attachments as Attachment[] | undefined }) });
+        await publish({ type: "session.status", status: "running", turnId });
+        await publish({ type: "turn.phase", phase: "running", turnId, startedAt: fixtureAt });
+        const text = String(params.text);
+        await publish({ type: "message.user", turnId, text, ...(options.parity && { clientMessageId, attachments: params.attachments as Attachment[] | undefined }) });
         if (loseNextReceipt) {
           loseNextReceipt = false;
           return send({ type: "closed" });
@@ -302,19 +316,19 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
         const request = pendingRequests.find(request=>request.id===params.requestId);
         const response = params.response as InteractionResponse;
         await options.responseReady;
-        await emit({ type: "request.closed", requestId: String(params.requestId), resolution:"cancel" in response ? {status:"cancelled"} : {status:"answered",response} });
-        if (request?.responseMode !== "message") await emit({ type: "session.status", status: "running", turnId: session!.turnId });
+        await publish({ type: "request.closed", requestId: String(params.requestId), resolution:"cancel" in response ? {status:"cancelled"} : {status:"answered",response} });
+        if (request?.responseMode !== "message") await publish({ type: "session.status", status: "running", turnId: session!.turnId });
         return respond(null);
       }
       case "session.interrupt":
         for (const request of pendingRequests.filter(request => request.turnId === String(params.turnId))) {
-          await emit({ type: "request.closed", requestId: request.id });
+          await publish({ type: "request.closed", requestId: request.id });
         }
-        await emit({ type: "session.status", status: "idle", outcome: "interrupted", turnId: String(params.turnId) });
+        await publish({ type: "session.status", status: "idle", outcome: "interrupted", turnId: String(params.turnId) });
         return respond({ accepted: true });
       case "session.reopen":
-        await emit({ type: "session.status", status: "idle", turnId: null });
-        return respond(session);
+        await publish({ type: "session.status", status: "idle", turnId: null });
+        return respond(target!.summary);
       default:
         return respond(null);
     }
@@ -349,13 +363,14 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
     calls, emit, usage, openedSignInPages, openedLinks, folderPicks: () => folderPicks,
     async telemetry(patch: Partial<SessionTelemetry>) {
       telemetry = { ...telemetry, ...patch, revision: telemetry.revision + 1 };
-      if (telemetryWatched && session) await send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", method: "session.telemetry.changed", params: { sessionId: session.id, state: telemetry } }) });
+      if (telemetryWatched && latest) await send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", method: "session.telemetry.changed", params: { sessionId: latest.summary.id, state: telemetry } }) });
     },
     disconnect: () => send({ type: "closed" }),
     pickFolder: (value: string | null) => { pickedDirectory = value; },
     dropReceipt: () => { loseNextReceipt = true; },
     dropCreateReceipt: () => { loseCreateReceipt = true; },
     setAuth: (value: ProviderAuthState) => { auth = value; },
+    setCommands: (provider: string, entries: ProviderCommand[]) => { commandOverrides.set(provider, entries); },
   };
 }
 
@@ -522,7 +537,8 @@ test("slash autocomplete switches providers, inserts options and dispatches comm
   await expect(page.getByRole("option", { name: /code-check/ })).toBeVisible();
   await expect(page.getByRole("option", { name: /compact/ })).toHaveCount(0);
   await message.fill("/log");
-  await expect(page.getByRole("option", { name: /login/ })).toHaveCount(1);
+  await expect(page.getByRole("option", { name: /login/ })).toHaveCount(2);
+  await expect(page.getByRole("option", { name: /\/skill:login/ })).toBeVisible();
   await message.press("Tab");
   await expect(message).toHaveValue("/login");
   await message.press("Enter");
@@ -548,8 +564,129 @@ test("slash autocomplete switches providers, inserts options and dispatches comm
   await message.press("Enter");
   await expect(page.getByRole("article", { name: "You" })).toHaveText("/codex-skill triage tests");
   expect(daemon.calls.find(({ method }) => method === "session.command")?.params)
-    .toMatchObject({ sessionId: daemon.calls.find(c => c.method === "session.create")?.params.sessionId, commandId: "codex-skill", args: "triage tests" });
+    .toMatchObject({ sessionId: daemon.calls.find(c => c.method === "session.create")?.params.sessionId, commandId: "skill:codex-skill", text: "/codex-skill triage tests" });
   expect(daemon.calls.some(({ method }) => method === "session.send")).toBe(false);
+});
+
+test("command catalog reserves real names, resolves aliases deterministically and searches original names", () => {
+  const native: ProviderCommand[] = [
+    { kind: "native", id: "native:help", name: "help", description: "Native help", aliases: ["h", "folder"] },
+    { kind: "native", id: "native:qualified", name: "provider:help", description: "Real qualified name" },
+    { kind: "native", id: "native:suffix", name: "provider:help:2", description: "Real suffixed name" },
+    { kind: "skill", id: "skill:HeLp", name: "HeLp", description: "Same name, different case" },
+    { kind: "skill", id: "skill:clear", name: "clear", description: "User skill" },
+  ];
+  const catalog = resolveCommands(fixtureActions, native);
+  const lookup = (name: string) => lookupCommand(catalog, name);
+  expect(lookup("help")?.id).toBe("app:help");
+  expect(lookup("provider:help")?.id).toBe("native:qualified");
+  expect(lookup("provider:help:2")?.id).toBe("native:suffix");
+  expect(lookup("provider:help:3")?.id).toBe("native:help");
+  expect(lookup("h")?.id).toBe("native:help");
+  expect(lookup("folder")?.id).toBe("app:folder");
+  expect(lookup("skill:help")?.id).toBe("skill:HeLp");
+  expect(lookup("clear")?.id).toBe("app:freshChat");
+  expect(lookup("skill:clear")?.id).toBe("skill:clear");
+  expect(searchCommands(catalog, "cle").map(command => command.id)).toEqual(["app:freshChat", "skill:clear"]);
+  expect(searchCommands(catalog, "hel").map(command => command.id)).toContain("native:help");
+  const aliases = catalog.flatMap(command => command.spellings);
+  expect(new Set(aliases).size).toBe(aliases.length);
+  const spellings = (items: ReturnType<typeof resolveCommands>) => Object.fromEntries(items.map(command => [command.key, command.spellings]));
+  expect(spellings(resolveCommands(fixtureActions, [...native].reverse()))).toEqual(spellings(catalog));
+  // A provider opting out of the action keeps its original command.
+  expect(lookupCommand(resolveCommands([], [{ kind: "native", id: "native:clear", name: "clear", description: "Native reset" }]), "clear")?.id).toBe("native:clear");
+});
+
+test("selected and restored queued commands retain their native identity across catalog changes and reload", async ({ page }) => {
+  const daemon = await agentDaemon(page, { parity: true });
+  const skill: ProviderCommand = { kind: "skill", id: "skill:clear", name: "clear", description: "User skill", argumentHint: "[task]" };
+  daemon.setCommands("codex", [skill]);
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  const message = composer(page);
+  await message.fill("Keep working");
+  await sendButton(page).click();
+  await expect(message).toHaveValue("");
+  await message.fill("/cl");
+  await page.getByRole("option", { name: /^\/skill:clear/ }).click();
+  await expect(message).toHaveValue("/skill:clear ");
+  await message.pressSequentially("task");
+  // A newly discovered command claims the old spelling; the saved selection must not change identity.
+  daemon.setCommands("codex", [skill, { kind: "native", id: "native:literal", name: "skill:clear", description: "Another command" }]);
+  await page.reload();
+  await expect(message).toHaveValue("/skill:clear task");
+  await expect(page.getByRole("button", { name: "Queue follow-up", exact: true })).toBeEnabled();
+  await message.press("Enter");
+  await expect(page.getByRole("region", { name: "Queued follow-ups" })).toContainText("/skill:clear task");
+  expect(daemon.calls.find(call => call.method === "session.command")?.params).toMatchObject({ commandId: "skill:clear", text: "/skill:clear task" });
+  await page.getByRole("button", { name: "Return to composer" }).click();
+  await expect(message).toHaveValue("/skill:clear task");
+  await page.reload();
+  await expect(message).toHaveValue("/skill:clear task");
+  await expect(page.getByRole("button", { name: "Queue follow-up", exact: true })).toBeEnabled();
+  await message.press("Enter");
+  await expect(page.getByRole("region", { name: "Queued follow-ups" })).toContainText("/skill:clear task");
+  const commands = daemon.calls.filter(call => call.method === "session.command");
+  expect(commands.map(call => call.params.commandId)).toEqual(["skill:clear", "skill:clear"]);
+});
+
+test("clear leaves a shared conversation and its work intact, and the next prompt creates a fresh session", async ({ page }) => {
+  const daemon = await agentDaemon(page, { parity: true });
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  await composer(page).fill("/folder");
+  await composer(page).press("Enter");
+  await expect(page.getByRole("button", { name: "Folder: checkout" })).toBeVisible();
+  await composer(page).fill("Original conversation");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toHaveText("Original conversation");
+  const original = daemon.calls.find(call => call.method === "session.create")!.params;
+  await expect(composer(page)).toHaveValue("");
+  await page.getByRole("tab", { name: "Agent" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Split right" }).click();
+  await composer(page).last().fill("/resume");
+  await composer(page).last().press("Enter");
+  await page.getByRole("dialog", { name: "Recent sessions" }).getByRole("button", { name: /Codex · running/ }).click();
+  const left = page.locator(".agent-window").first();
+  const right = page.locator(".agent-window").last();
+  await expect(right.getByRole("article", { name: "You" })).toHaveText("Original conversation");
+  await daemon.emit({ type: "queue.changed", queued: [{ clientMessageId: "queued", turnId: "queued-turn", text: "Queued work" }] });
+  await daemon.emit({ type: "session.status", status: "waiting", turnId: "turn-1" });
+  await daemon.emit({ type: "request.opened", request: { kind: "approval", id: "pending", turnId: "turn-1", title: "Review work",
+    choices: [{ id: "allow", label: "Approve once", effect: "allow", scope: "once" }] } });
+  await expect(right.getByRole("region", { name: "Approval request" })).toBeVisible();
+  const message = left.getByRole("textbox", { name: "Message" });
+  await message.fill("/cl");
+  await expect(left.getByRole("option", { name: /\/skill:clear/ })).toBeVisible();
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ scale: "css", path: `${process.env.UNIMUX_VISUAL_AUDIT_DIR}/slash-conflicts-${test.info().project.name}.png` });
+  await left.getByRole("option", { name: /^\/clear Unimux/ }).click();
+  await expect(message).toHaveValue("/clear");
+  await message.press("Enter");
+  await expect(message).toHaveValue("");
+  await expect(left.getByRole("article", { name: "You" })).toHaveCount(0);
+  await expect(left.getByText("Previous conversation was left active. Use /resume to return.")).toBeVisible();
+  await expect(right.getByRole("article", { name: "You" })).toHaveText("Original conversation");
+  await expect(right.getByRole("region", { name: "Approval request" })).toBeVisible();
+  await expect(right.getByText("Queued work", { exact: true })).toBeVisible();
+  await expect(left.getByRole("button", { name: "Folder: checkout" })).toBeVisible();
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ scale: "css", path: `${process.env.UNIMUX_VISUAL_AUDIT_DIR}/cleared-pane-${test.info().project.name}.png` });
+  await message.fill("/clear");
+  await message.press("Enter");
+  await expect(message).toHaveValue("");
+  expect(daemon.calls.filter(call => call.method === "session.create")).toHaveLength(1);
+  await page.reload();
+  await expect(left.getByRole("article", { name: "You" })).toHaveCount(0);
+  await expect(right.getByRole("region", { name: "Approval request" })).toBeVisible();
+  await message.fill("Fresh prompt");
+  await left.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(left.getByRole("article", { name: "You" })).toHaveText("Fresh prompt");
+  const creates = daemon.calls.filter(call => call.method === "session.create");
+  expect(creates).toHaveLength(2);
+  expect(creates[1]!.params.sessionId).not.toBe(original.sessionId);
+  expect(creates[1]!.params).toMatchObject({ provider: original.provider, cwd: original.cwd, model: original.model, options: original.options });
+  await expect(right.getByRole("article", { name: "You" })).toHaveText("Original conversation");
+  await expect(right.getByRole("region", { name: "Approval request" })).toBeVisible();
+  expect(daemon.calls.filter(call => ["session.command", "session.close", "session.interrupt", "session.respond", "session.queue.remove"].includes(call.method))).toHaveLength(0);
 });
 
 test("provider selection filters drafts, while an existing chat keeps its provider and shares settings", async ({ page }) => {

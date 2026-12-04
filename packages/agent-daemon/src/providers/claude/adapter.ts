@@ -4,6 +4,7 @@ import { claudeTool, claudeToolOutput } from "./activity.js";
 import { readFile } from "node:fs/promises";
 import { contextWindow, type ContextWindow, IMAGE_ATTACHMENT_MIME_TYPES } from "@unimux/agent-protocol";
 import { attachmentPrompt } from "../attachment-prompt.js";
+import { commandAction } from "../commands.js";
 import { SteeringRejected, type ResolvedAttachment, type SteeringInput } from "../types.js";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -72,6 +73,7 @@ export function claudeProvider(options: {
   return {
     id: "claude",
     name: "Claude Code",
+    commandActions: [commandAction("freshChat", "native:clear"), commandAction("login", "native:login")],
     capabilities: { steer: true, attachments: ATTACHMENT_INPUTS },
     ...claudeAuth(executable),
     readUsage: readClaudeUsage,
@@ -727,12 +729,14 @@ async function claudeCommands(query: ClaudeQuery, signal: AbortSignal): Promise<
       const commands = new Map<string, ProviderCommand>();
       // The live SDK is authoritative for its command catalog.
       for (const entry of entries) {
-        if (!/^[a-z\d][a-z\d_:-]{0,79}$/i.test(entry.name)) continue;
+        if (!/^[a-z\d][a-z\d_:-]*$/i.test(entry.name)) continue;
         if (commands.has(entry.name) && !entry.builtin) continue;
         commands.set(entry.name, {
-          id: entry.name, name: entry.name, description: entry.description,
+          kind: entry.builtin ? "native" : "skill",
+          id: `${entry.builtin ? "native" : "skill"}:${entry.name}`, name: entry.name, description: entry.description,
+          ...(entry.aliases?.length && { aliases: entry.aliases.filter(name => /^[a-z\d][a-z\d_:-]*$/i.test(name)) }),
           ...(entry.argumentHint ? { argumentHint: entry.argumentHint } : {}),
-          ...(entry.name === "compact" ? { requiresSession: true } : {}),
+          ...(entry.builtin && entry.name === "compact" ? { requiresSession: true } : {}),
         });
       }
       return [...commands.values()];
