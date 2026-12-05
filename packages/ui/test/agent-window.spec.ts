@@ -86,7 +86,7 @@ test("work duration uses the first final response start, excludes partial answer
   expect(projectTimeline(stopped,new Set(),{live:true,stopping:false,sending:false}).entries.find(entry=>entry.kind === "work")?.label).toBe("Stopped after 40s");
 });
 
-async function agentDaemon(page: Page, options: { desktop?: boolean; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { desktop?: boolean; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -266,9 +266,18 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
         }
         return respond(latest.summary);
       }
-      case "session.subscribe":
-        return respond({ session, sequence: target!.sequence, timeline: projectConversation(target!.timeline), historyBefore: null, pendingRequests, queued,
+      case "session.history":
+      case "session.subscribe": {
+        const items = projectConversation(target!.timeline).filter(item => params.before == null || item.sequence < Number(params.before));
+        const timeline = options.history ? items.slice(-options.history.pageSize) : items;
+        const historyBefore = timeline.length < items.length ? timeline[0]!.sequence : null;
+        if (method === "session.history") {
+          await options.history?.ready;
+          return respond({timeline, historyBefore});
+        }
+        return respond({ session, sequence: target!.sequence, timeline, historyBefore, pendingRequests, queued,
           activeTurn: session?.turnId ? {id:session.turnId,startedAt: fixtureAt,phase:"running"} : undefined });
+      }
       case "attachment.stage": return respond(attachment);
       case "attachment.upload": {
         if (Number(params.offset) + Buffer.from(String(params.data),"base64").length < Number(params.size)) return respond(null);
@@ -1712,6 +1721,43 @@ test("live activity shows deterministic summaries, reasoning, plans, waiting and
   expect(await labelX()).toBe(initialX);
   await work.click();
   await expect(page.getByText("Inspecting the layout.", { exact: true })).toBeVisible();
+});
+
+test("scrolling near the top loads earlier messages and preserves the reading position", async ({page}) => {
+  const pending = Promise.withResolvers<void>();
+  const daemon = await agentDaemon(page, {history: {pageSize: 16, ready: pending.promise}});
+  await page.setViewportSize({width: 650, height: 440});
+  await page.goto("/");
+  await composer(page).fill("Oldest message");
+  await sendButton(page).click();
+  await expect(page.locator('[data-chat-row="user:turn-1"]')).toHaveText("Oldest message");
+  for (let i = 1; i <= 36; i++) {
+    await daemon.emit({type: "message.user", turnId: `history-turn-${i}`, text: `Message ${i}`});
+  }
+  await page.reload();
+  const list = page.getByRole("region", {name: "Conversation"});
+  const requests = () => daemon.calls.filter(call => call.method === "session.history").length;
+  await expect(list.getByText("Message 36", {exact: true})).toBeInViewport();
+  await expect(list.getByText("Message 20", {exact: true})).toHaveCount(0);
+  expect(requests()).toBe(0);
+  await list.evaluate(el => { el.scrollTop = 250; });
+  await expect.poll(requests).toBe(1);
+  await list.evaluate(el => { el.scrollTop = 120; });
+  const anchor = await list.evaluate(el => {
+    const top = el.getBoundingClientRect().top;
+    const row = Array.from(el.querySelectorAll<HTMLElement>("[data-chat-row]")).find(row => row.getBoundingClientRect().bottom > top)!;
+    return {id: row.dataset.chatRow!, y: row.getBoundingClientRect().top};
+  });
+  pending.resolve();
+  await expect(list.getByText("Message 20", {exact: true})).toBeAttached();
+  const anchorRow = list.locator(`[data-chat-row="${anchor.id}"]`);
+  await expect.poll(() => anchorRow.evaluate((el, y) => Math.abs(el.getBoundingClientRect().top - y), anchor.y)).toBeLessThan(2);
+  expect(requests()).toBe(1);
+  await list.evaluate(el => { el.scrollTop = 0; });
+  await expect(list.getByText("Oldest message", {exact: true})).toBeAttached();
+  await list.evaluate(el => { el.scrollTop = 0; });
+  await expect.poll(() => list.evaluate(el => [el.scrollTop, el.querySelector("[data-chat-row]")?.textContent])).toEqual([0, "Oldest message"]);
+  expect(requests()).toBe(2);
 });
 
 test("scrolling stays inside explicit regions and nested code scrolls only horizontally", async ({ page }) => {

@@ -16,7 +16,7 @@ export function Transcript({ ref, messages, data, live, stopping, sending, visib
 }) {
   const [expanded,setExpanded] = useState<Set<string>>(()=>new Set());
   const timeline = useMemo(()=>projectTimeline(data,expanded,{live,stopping,sending}),[data,expanded,live,stopping,sending]);
-  const historyBefore=data?.historyBefore ?? null;
+  const historyBefore=visible && live ? data?.historyBefore ?? null : null;
   const scroll=useTimelineScroll(timeline,historyBefore,onOlder,onError);
   useImperativeHandle(ref,()=>({reviewRequest:scroll.reviewRequest}),[scroll.reviewRequest]);
   const preserveLayout=usePreservedLayoutChange(scroll.prepareLayoutChange);
@@ -32,7 +32,7 @@ export function Transcript({ ref, messages, data, live, stopping, sending, visib
     <div className="agent-transcript scroll-y scroll-isolated" role="region" aria-label="Conversation" tabIndex={timeline.entries.length ? 0 : -1}
       ref={scroll.viewport} onScroll={event=>scroll.track(event.currentTarget)}>
       <div className="agent-lane agent-transcript-content" ref={scroll.content}>
-        {historyBefore!==null && <Button disabled={!live || scroll.loading} onClick={()=>void scroll.older()}>{scroll.loading ? "Loading…" : "Load earlier messages"}</Button>}
+        {historyBefore!==null && <div className="agent-history-start" ref={scroll.historyStart} aria-hidden="true" />}
         {!!timeline.entries.length && <div className="agent-transcript-messages" ref={messages} data-selectable tabIndex={-1}>
           {timeline.entries.map(entry=>{
             if (entry.kind==="work") return <WorkDisclosure key={entry.id} header={entry} visible={visible && live} onToggle={toggle}/>;

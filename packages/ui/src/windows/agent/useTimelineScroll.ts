@@ -1,9 +1,10 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { errorText } from "../../agentClient/client";
 import type { Timeline } from "./timelineModel";
 
 const FOLLOW_DISTANCE = 32;
-type Anchor = { id:string; offset:number };
+const HISTORY_PREFETCH_DISTANCE = 300;
+type Anchor = { id:string; contentTop:number };
 type PrepareLayoutChange = (element:HTMLElement) => (()=>void)|undefined;
 
 /** Complete a deliberate layout change after its own React commit, even when
@@ -34,7 +35,7 @@ function capture(element:HTMLElement,target?:HTMLElement): Anchor|undefined {
   const top = element.getBoundingClientRect().top;
   const row = target ?? Array.from(element.querySelectorAll<HTMLElement>("[data-chat-row]"))
     .find(candidate=>candidate.getBoundingClientRect().bottom > top);
-  if (row?.dataset.chatRow) return {id:row.dataset.chatRow,offset:row.getBoundingClientRect().top-top};
+  if (row?.dataset.chatRow) return {id:row.dataset.chatRow,contentTop:row.getBoundingClientRect().top-top+element.scrollTop};
 }
 
 function restore(element:HTMLElement,anchor:Anchor|undefined,hiddenHosts:ReadonlyMap<string,string>) {
@@ -44,26 +45,30 @@ function restore(element:HTMLElement,anchor:Anchor|undefined,hiddenHosts:Readonl
   if (!row) return;
   const viewport = element.getBoundingClientRect();
   const bounds = row.getBoundingClientRect();
-  const offset = bounds.top - viewport.top;
-  if (Math.abs(offset-anchor.offset)>1) element.scrollTop+=offset-anchor.offset;
+  // Compensate for the row moving in the content, including scroll input still awaiting its event.
+  const contentTop = bounds.top - viewport.top + element.scrollTop;
+  const shift = contentTop - anchor.contentTop;
+  if (Math.abs(shift)>1) {
+    element.scrollTop += shift;
+    anchor.contentTop = contentTop;
+  }
 }
 
 export function useTimelineScroll(timeline:Timeline,historyBefore:number|null,onOlder:()=>Promise<void>,onError:(message:string|undefined)=>void) {
   const viewport = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  const historyStart = useRef<HTMLDivElement>(null);
+  const loadingHistory = useRef(false);
   const following = useRef(true);
   const reading = useRef<Anchor>(undefined);
-  const pageAnchor = useRef<{before:number;position?:Anchor}>(undefined);
   const layoutChange = useRef<Anchor>(undefined);
   const hosts = useRef(timeline.hiddenHosts);
   const reviewed = useRef<string>(undefined);
   const [detached,setDetached] = useState(false);
-  const [loading,setLoading] = useState(false);
 
   const rebase=useCallback((list:HTMLElement)=>{
     following.current=nearEnd(list);
-    if (!following.current || pageAnchor.current) reading.current=capture(list);
-    if (pageAnchor.current) pageAnchor.current.position=reading.current;
+    if (!following.current) reading.current=capture(list);
     setDetached(!following.current);
   },[]);
 
@@ -86,15 +91,10 @@ export function useTimelineScroll(timeline:Timeline,historyBefore:number|null,on
     const list = viewport.current;
     hosts.current = timeline.hiddenHosts;
     if (!list) return;
-    const loadedPage=pageAnchor.current && pageAnchor.current.before !== historyBefore ? pageAnchor.current : undefined;
-    if (loadedPage) pageAnchor.current=undefined;
     if (layoutChange.current) return;
-    if (loadedPage) {
-      restore(list,loadedPage.position,hosts.current);
-      rebase(list);
-    } else if (following.current) list.scrollTop=list.scrollHeight;
+    if (following.current) list.scrollTop=list.scrollHeight;
     else restore(list,reading.current,hosts.current);
-  },[timeline,historyBefore,rebase]);
+  },[timeline]);
 
   useLayoutEffect(()=>{
     const list=viewport.current, body=content.current;
@@ -136,15 +136,22 @@ export function useTimelineScroll(timeline:Timeline,historyBefore:number|null,on
     setDetached(!nearEnd(list));
   }
 
-  async function older() {
-    const list=viewport.current;
-    if (!list || historyBefore===null || loading) return;
-    pageAnchor.current={before:historyBefore,position:capture(list)};
-    following.current=false;setDetached(true);setLoading(true);onError(undefined);
+  const loadHistory = useEffectEvent(async (before: number) => {
+    if (before !== historyBefore || loadingHistory.current) return;
+    loadingHistory.current = true;
     try { await onOlder(); }
-    catch (failure) { pageAnchor.current=undefined;onError(errorText(failure)); }
-    finally { setLoading(false); }
-  }
+    catch (failure) { onError(errorText(failure)); }
+    finally { loadingHistory.current = false; }
+  });
 
-  return {viewport,content,detached,loading,track,jumpToEnd,prepareLayoutChange,reviewRequest,older};
+  useEffect(() => {
+    if (historyBefore === null || !viewport.current || !historyStart.current) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.at(-1)?.isIntersecting) void loadHistory(historyBefore);
+    }, { root: viewport.current, rootMargin: `${HISTORY_PREFETCH_DISTANCE}px 0px 0px` });
+    observer.observe(historyStart.current);
+    return () => observer.disconnect();
+  }, [historyBefore]);
+
+  return {viewport,content,historyStart,detached,track,jumpToEnd,prepareLayoutChange,reviewRequest};
 }

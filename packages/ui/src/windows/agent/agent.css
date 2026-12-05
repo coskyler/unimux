@@ -13,8 +13,8 @@
 .agent-muted { color: var(--text-muted); }
 .agent-transcript-region { position: relative; flex: 1; min-height: 0; }
 .agent-transcript { height: 100%; overflow-anchor: none; padding-inline: 14px; }
-.agent-transcript-content { display: grid; gap: 13px; padding-block: 17px 10px; }
-.agent-transcript-content > .button { justify-self: start; }
+.agent-transcript-content { position: relative; display: grid; gap: 13px; padding-block: 17px 10px; }
+.agent-history-start { position: absolute; top: 0; inset-inline: 0; height: 1px; pointer-events: none; }
 .agent-transcript-messages { display: grid; gap: inherit; min-width: 0; }
 .agent-transcript-messages:focus { outline: none; }
 .agent-transcript:focus-visible { outline: none; }
