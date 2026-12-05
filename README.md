@@ -55,7 +55,7 @@ Run `pnpm smoke codex` or `pnpm smoke claude` in a second terminal to check a li
 Read `discovery.json` in the data directory as the current user. It contains the loopback URL, protocol version, and per-process daemon token. Send one JSON-RPC 2.0 object per text frame. Authenticate with the first request.
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"version":12,"token":"<token from discovery.json>"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"version":13,"token":"<token from discovery.json>"}}
 ```
 
 | Method | Parameters |
