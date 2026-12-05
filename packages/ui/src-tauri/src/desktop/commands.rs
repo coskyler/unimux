@@ -326,7 +326,8 @@ pub async fn desktop_open_workspace(
         catalog.window(label)?;
         catalog.workspace(&id)?;
         match catalog.open_window(&id) {
-            Some(target) => target.to_owned(),
+            Some(target) if state.ready.contains(target) => target.to_owned(),
+            Some(_) => return Ok(None), // desktop_ready will show the window.
             None => {
                 let result = state.store.commit(|catalog| {
                     catalog.select(label, &id)?;
