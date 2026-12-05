@@ -79,7 +79,7 @@ test("Codex discovery respects older servers, unknown versions and explicitly ad
 
 test("Codex lists enabled project skills and dispatches skills and compaction through App Server", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-commands-"));
-  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
+  const daemon = await startDaemon({ dataDir, port: 0 }, [{ ...codexProvider(process.execPath, [fixture]), readUsage: async () => [] }]);
   t.after(async () => {
     await daemon.close();
     await rm(dataDir, { recursive: true, force: true });
@@ -101,9 +101,17 @@ test("Codex lists enabled project skills and dispatches skills and compaction th
   assert.ok(skill.type === "session.status" && skill.outcome === "completed");
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "skill received"));
   assert.deepEqual(await client.rpc("provider.commands", { sessionId }), commands);
+  await client.rpc("provider.usage.watch", { provider: "codex", enabled: true });
   const usage = await settled((await command("native:usage", "/usage")).turnId);
   assert.ok(usage.type === "session.status" && usage.outcome === "completed");
-  assert.ok(client.events.some(event => event.type === "message.assistant" && event.text.includes("42% used")));
+  assert.deepEqual(client.quotas.get("codex"), [{ label: "Session", used: 42 },
+    { label: "Session", bucket: { id: "special", name: "Special model" }, used: 15 }]);
+  const response = client.events.find(event => event.type === "message.assistant" && event.turnId === usage.turnId);
+  assert.ok(response?.type === "message.assistant");
+  const lines = response.text.split("\n");
+  assert.equal(lines.length, 2);
+  assert.match(lines[0]!, /Session.*42% used/);
+  assert.match(lines[1]!, /Special model.*Session.*15% used/);
   const compact = await settled((await command("native:compact", "/compact")).turnId);
   assert.ok(compact.type === "session.status" && compact.outcome === "completed");
 });

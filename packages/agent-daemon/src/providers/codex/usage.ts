@@ -40,7 +40,17 @@ function codexWindow(slot: "Session" | "Weekly", used: unknown, seconds: unknown
 
 export function codexUsageEvent(payload: unknown) {
   const limits = fields(fields(payload).rateLimits);
-  const bucket = typeof limits.limitId === "string" && limits.limitId !== "codex" ? { id: limits.limitId, name: typeof limits.limitName === "string" ? limits.limitName : limits.limitId } : undefined;
+  return appServerWindows(limits, limits.limitId);
+}
+
+export function codexUsageSnapshot(payload: unknown) {
+  const buckets = Object.entries(fields(fields(payload).rateLimitsByLimitId));
+  if (!buckets.length) return codexUsageEvent(payload);
+  return buckets.flatMap(([id, value]) => appServerWindows(fields(value), id));
+}
+
+function appServerWindows(limits: Record<string, unknown>, id: unknown) {
+  const bucket = typeof id === "string" && id !== "codex" ? { id, name: typeof limits.limitName === "string" ? limits.limitName : id } : undefined;
   return (["primary", "secondary"] as const).flatMap(slot => {
     const window = fields(limits[slot]);
     return codexWindow(slot === "primary" ? "Session" : "Weekly", window.usedPercent,

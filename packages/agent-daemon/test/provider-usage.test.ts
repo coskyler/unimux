@@ -6,7 +6,7 @@ import test from "node:test";
 import { setImmediate as flush } from "node:timers/promises";
 import type { QuotaWindow } from "@unimux/agent-protocol";
 import { readClaudeUsage } from "../src/providers/claude/usage.js";
-import { codexUsageEvent, readCodexUsage } from "../src/providers/codex/usage.js";
+import { codexUsageEvent, codexUsageSnapshot, readCodexUsage } from "../src/providers/codex/usage.js";
 import { ProviderUsage, USAGE_POLL_MS } from "../src/providers/usage.js";
 
 test("watchers share the five-minute poll, and a live window wins over a pending snapshot", async t => {
@@ -106,4 +106,12 @@ test("native model-specific quota buckets are independent and legacy model limit
   usage.observer()([{label:"Session",used:65,bucket:{id:"model",name:"Special model"}}]);
   assert.deepEqual(snapshots.at(-1)?.map(w=>w.used),[12,65]);
   stop();
+});
+
+test("Codex quota snapshots use the native bucket map and fall back to a single reported limit", () => {
+  const rateLimits = { primary: { usedPercent: 7 } };
+  assert.deepEqual(codexUsageSnapshot({ rateLimits, rateLimitsByLimitId: null }), [{ label: "Session", used: 7 }]);
+  assert.deepEqual(codexUsageSnapshot({ rateLimits, rateLimitsByLimitId: { special: rateLimits } }), [
+    { label: "Session", bucket: { id: "special", name: "special" }, used: 7 },
+  ]);
 });

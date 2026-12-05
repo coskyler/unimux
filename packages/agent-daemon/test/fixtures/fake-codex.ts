@@ -98,7 +98,12 @@ lines.on("line", (line) => {
       ...(process.argv.includes("--flex") ? [{ id: "flex", name: "Catalog Flex" }] : [])] }], nextCursor: null });
   if (method === "account/read") reply(id, { account: null, requiresOpenaiAuth: true });
   if (method === "account/login/start") reply(id, { loginId: "fixture-login", authUrl: "https://auth.openai.com/oauth/authorize" });
-  if (method === "account/rateLimits/read") reply(id, { rateLimits: { limitId: "codex", primary: { usedPercent: 42, windowDurationMins: 300 } } });
+  if (method === "account/rateLimits/read") {
+    const account = { limitId: "codex", primary: { usedPercent: 42, windowDurationMins: 300 } };
+    reply(id, { rateLimits: account, rateLimitsByLimitId: { codex: account,
+      special: { limitId: null, limitName: "Special model", primary: { usedPercent: 15, windowDurationMins: 300 } },
+    } });
+  }
   if (method === "account/login/cancel") reply(id, {});
   if (method === "skills/list") {
     reply(id, { data: [{ cwd: process.cwd(), skills: [

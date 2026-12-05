@@ -18,7 +18,7 @@ import type { ThreadResumeParams } from "./generated/v2/ThreadResumeParams.js";
 import type { ThreadStartParams } from "./generated/v2/ThreadStartParams.js";
 import type { TurnInterruptParams } from "./generated/v2/TurnInterruptParams.js";
 import type { TurnStartParams } from "./generated/v2/TurnStartParams.js";
-import { codexUsageEvent, readCodexUsage } from "./usage.js";
+import { codexUsageEvent, codexUsageSnapshot, readCodexUsage } from "./usage.js";
 import { codexAccount } from "./account.js";
 import { codexPages } from "./pages.js";
 import { CodexConnections } from "./connections.js";
@@ -276,11 +276,11 @@ class CodexSession implements ProviderSession {
     if (id === USAGE.id) {
       if (args || context.attachments?.length) return { outcome: "failed", error: "Codex /usage takes no arguments or attachments." };
       const result = await this.rpc.request("account/rateLimits/read", {});
-      const windows = codexUsageEvent(result);
+      const windows = codexUsageSnapshot(result);
       this.onUsage?.(windows);
       const itemId = "usage";
       context.update({ type: "message.delta", itemId, delta: windows.length
-        ? windows.map(window => `${window.label}: ${window.used}% used${window.resetsAt ? `, resets ${window.resetsAt}` : ""}`).join("\n")
+        ? windows.map(window => `${window.bucket ? window.bucket.name + " " : ""}${window.label}: ${window.used}% used${window.resetsAt ? `, resets ${window.resetsAt}` : ""}`).join("\n")
         : "The provider did not report subscription usage limits." });
       context.update({ type: "message.completed", itemId });
       return { outcome: "completed" };
