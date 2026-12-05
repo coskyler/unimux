@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { AgentClient } from "../../agentClient/client";
 import { AgentClientContext } from "../../agentClient/context";
-import { readItemFields } from "../../agentClient/content";
+import { readCompleteItem } from "../../agentClient/content";
 import type { SessionState } from "../../agentClient/session";
 import { TimelineItem } from "./TimelineItem";
 import { itemTurn, projectTimeline } from "./timelineModel";
@@ -43,9 +43,7 @@ export async function copyRevealedText(
         if (text !== undefined || entry.kind === "work")
           nodes.push(<div key={entry.id}>{text ?? (entry.kind === "work" && entry.label)}</div>);
         else {
-          const item = entry.item.deferred
-            ? { ...entry.item, ...(await readItemFields(client, entry.item)), deferred: undefined }
-            : entry.item;
+          const item = await readCompleteItem(client, entry.item);
           nodes.push(
             <TimelineItem
               key={entry.id}

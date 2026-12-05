@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Attachment, ConversationItem } from "@unimux/agent-protocol";
-import type { AgentClient } from "./client";
+import { rpcError } from "@unimux/agent-protocol/constants";
+import { AgentRpcError, type AgentClient } from "./client";
 import { useAgentClient } from "./context";
 
 export function useNearViewport<T extends HTMLElement>(enabled = true) {
@@ -48,6 +49,31 @@ export async function readItemFields(client: AgentClient, item: ConversationItem
   return JSON.parse(parts.join("")) as Record<string,unknown>;
 }
 
+async function readTextPage(client: AgentClient, item: ConversationItem, offset: number) {
+  const page = await client.request("session.item.text", {sessionId:item.sessionId, itemId:item.id, revision:item.revision, offset});
+  if (!page.text.length || offset + page.text.length > page.length) throw new Error("Incomplete streaming text");
+  return page.text;
+}
+
+/** A one-off read takes the observed prefix even if more tokens arrive. If the
+ * provider settles first, read its authoritative replacement at the same anchor. */
+export async function readCompleteItem(client: AgentClient, item: ConversationItem): Promise<ConversationItem> {
+  if (item.type === "message.assistant" && item.streaming && item.deferred && item.textLength !== undefined) {
+    let text = item.text;
+    try {
+      while (text.length < item.textLength) text += (await readTextPage(client, item, text.length)).slice(0, item.textLength - text.length);
+      return { ...item, text, deferred: undefined };
+    } catch (error) {
+      if (!(error instanceof AgentRpcError) || error.code !== rpcError.conflict) throw error;
+      const { timeline } = await client.request("session.history", {sessionId:item.sessionId, after:item.sequence - 1, before:item.sequence + 1, limit:1});
+      const settled = timeline[0];
+      if (settled?.id !== item.id || settled.type !== "message.assistant" || settled.streaming) throw error;
+      item = settled;
+    }
+  }
+  return item.deferred ? { ...item, ...(await readItemFields(client, item)), deferred: undefined } : item;
+}
+
 type LoadedBody = { key: string; revision: number; fields: Record<string, unknown>; streaming: boolean };
 
 /** A mounted row owns its growing prefix. Completion can correct any character,
@@ -85,12 +111,8 @@ export function useConversationBody(item: ConversationItem, enabled: boolean) {
       try {
         let fields: Record<string, unknown>;
         if (stream) {
-          const page = await client.request("session.item.text", {
-            sessionId: item.sessionId, itemId: item.id, revision: item.revision, offset,
-          });
-          controller.signal.throwIfAborted();
-          if (!page.text.length || offset + page.text.length > page.length) throw new Error("Incomplete streaming text");
-          fields = { text: prefix + page.text };
+          const suffix = await readTextPage(client, item, offset);
+          fields = { text: prefix + suffix };
         } else {
           fields = await readItemFields(client, item, controller.signal);
         }

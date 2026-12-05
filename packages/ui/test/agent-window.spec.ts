@@ -88,7 +88,7 @@ test("work duration uses the first final response start, excludes partial answer
   expect(projectTimeline(stopped,new Set(),{live:true,stopping:false,sending:false}).entries.find(entry=>entry.kind === "work")?.label).toBe("Stopped after 40s");
 });
 
-async function agentDaemon(page: Page, options: { desktop?: boolean; streamingPage?: (offset: number) => Promise<{ text: string; length: number }>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { desktop?: boolean; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -301,7 +301,11 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; streamingPa
         return respond({url:file.mimeType.startsWith("video/") ?
           "data:video/webm;base64,"+previewVideo.toString("base64") : "data:image/png;base64,"+previewImage.toString("base64")});
       }
-      case "session.item.text": return respond(await options.streamingPage!(Number(params.offset)));
+      case "session.item.text": {
+        void options.streamingPage!(Number(params.offset)).then(result => result ? respond(result) :
+          send({type:"frame", frame:JSON.stringify({jsonrpc:"2.0", id, error:{code:-32009, message:"No longer streaming"}})}));
+        return;
+      }
       case "session.item.read": {
         const bytes=Buffer.from(JSON.stringify(options.itemFields ?? {output:deferredOutput}));
         const offset=Number(params.offset);
@@ -1902,16 +1906,25 @@ test("virtualized rows keep text selection and copy the entire revealed transcri
   expect(copied).toContain("Copy row 40");
 });
 
-test("copying all mounted rows reads complete deferred text", async ({page}) => {
+for (const mode of ["settled", "streaming", "settles during copy"] as const) test(`copying all mounted rows reads complete deferred text (${mode})`, async ({page}) => {
   const text = "a deferred reply ".repeat(1300) + "complete ending";
   const ready = Promise.withResolvers<void>();
-  const daemon = await agentDaemon(page, {itemFields: {text}, itemReadReady:ready.promise});
+  const daemon = await agentDaemon(page, {
+    itemFields: {text}, itemReadReady:ready.promise,
+    streamingPage: async offset => {
+      await ready.promise;
+      const newer = text + " appended after selection";
+      if (mode === "streaming") return {text:newer.slice(offset, offset + 4096), length:newer.length};
+    },
+  });
   await page.goto("/");
   await composer(page).fill("Show reply");
   await sendButton(page).click();
   await expect(composer(page)).toHaveValue("");
-  await daemon.emit({type:"conversation.item",item:{type:"message.assistant",sessionId:"session",sequence:5,
-    at:startAt,startSequence:5,startedAt:startAt,revision:5,id:"assistant:turn-1:long",turnId:"turn-1",itemId:"long",text:text.slice(0,2048),deferred:true}});
+  const sessionId = String(daemon.calls.find(call => call.method === "session.send")!.params.sessionId);
+  const item = {type:"message.assistant" as const,sessionId,sequence:4,at:startAt,startSequence:4,startedAt:startAt,
+    revision:4,id:"assistant:turn-1:long",turnId:"turn-1",itemId:"long",text:text.slice(0,2048),deferred:true as const};
+  await daemon.emit({type:"conversation.item",item: mode === "settled" ? item : {...item,streaming:true,textLength:text.length}});
   const list = page.getByRole("region",{name:"Conversation"});
   await list.press(await page.evaluate(()=>/Mac/.test(navigator.platform)?"Meta+a":"Control+a"));
   const copied = list.evaluate(el => {
@@ -1923,9 +1936,13 @@ test("copying all mounted rows reads complete deferred text", async ({page}) => 
     return result;
   });
   try {
-    await expect.poll(() => daemon.calls.filter(c => c.method === "session.item.read").length).toBe(2);
+    const method = mode === "settled" ? "session.item.read" : "session.item.text";
+    await expect.poll(() => daemon.calls.filter(c => c.method === method).length).toBe(2);
+    if (mode === "settles during copy") await daemon.emit({type:"conversation.item",item:{...item, revision:5, text:"Corrected final answer", deferred:undefined}});
   } finally { ready.resolve(); }
-  expect((await copied)?.includes("complete ending")).toBe(true);
+  const result = await copied;
+  expect(result?.includes(mode === "settles during copy" ? "Corrected final answer" : "complete ending")).toBe(true);
+  expect(result?.includes("appended after selection")).toBe(false);
 });
 
 test("scrolling stays inside explicit regions and nested code scrolls only horizontally", async ({ page }) => {
