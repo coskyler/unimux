@@ -79,8 +79,13 @@
 .agent-citation-more { min-height: 0; padding: 2px 7px; border-radius: var(--radius-round); }
 .agent-link-error { margin-inline-start: 5px; }
 .agent-table { max-width: 100%; }
-.agent-table table { border-collapse: collapse; width: max-content; min-width: 100%; }
-.agent-table :is(th, td) { border: 1px solid var(--border); padding: 4px 8px; }
+.agent-table table { border-collapse: collapse; }
+.agent-table :is(th, td) {
+  overflow-wrap: break-word;
+  vertical-align: top;
+  border: 1px solid var(--border);
+  padding: 4px 8px;
+}
 .agent-table th { text-align: start; background: var(--surface); }
 .agent-code { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; background: var(--surface); }
 .agent-code-header {
