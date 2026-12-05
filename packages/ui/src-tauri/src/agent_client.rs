@@ -221,27 +221,30 @@ pub async fn agent_connect(
 }
 
 #[tauri::command]
-pub fn agent_send(
+pub async fn agent_send(
     window: WebviewWindow,
     connections: State<'_, AgentConnections>,
-    connection_id: &str,
+    connection_id: String,
     frame: String,
 ) -> Result<(), String> {
     if frame.len() > MAX_REQUEST_BYTES {
         return Err("Agent request is too large".into());
     }
-    let active = connections
-        .0
-        .lock()
-        .map_err(|_| "Agent connection is unavailable")?;
-    let connection = active
-        .get(window.label())
-        .filter(|connection| connection.id == connection_id)
-        .ok_or("Agent connection is unavailable")?;
-    connection
-        .send
-        .try_send(frame)
-        .map_err(|_| "Agent connection cannot accept requests right now".into())
+    let send = {
+        let active = connections
+            .0
+            .lock()
+            .map_err(|_| "Agent connection is unavailable")?;
+        active
+            .get(window.label())
+            .filter(|connection| connection.id == connection_id)
+            .ok_or("Agent connection is unavailable")?
+            .send
+            .clone()
+    };
+    send.send(frame)
+        .await
+        .map_err(|_| "Agent connection closed".into())
 }
 
 #[tauri::command]

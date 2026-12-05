@@ -46,11 +46,16 @@ export function getAgentTransport(): AgentTransport | undefined {
       let outbound = Promise.resolve();
       return {
         send(frame) {
-          const next = outbound.then(async () => {
-            for (const part of messageFrames(frame)) await core.invoke<void>("agent_send", { connectionId, frame: part });
+          outbound = outbound.then(async () => {
+            try {
+              for (const part of messageFrames(frame)) await core.invoke<void>("agent_send", { connectionId, frame: part });
+            } catch (error) {
+              // A partial message cannot be resumed on the same ordered stream.
+              closed();
+              throw error;
+            }
           });
-          outbound = next.catch(() => {});
-          return next;
+          return outbound;
         },
         close() {
           void core.invoke("agent_disconnect", { connectionId }).catch(() => {});
