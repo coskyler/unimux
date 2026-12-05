@@ -290,7 +290,8 @@ pub async fn agent_choose_attachments(window: WebviewWindow) -> Vec<PathBuf> {
 
 #[tauri::command]
 pub async fn agent_open_external_link(url: String) -> Result<(), &'static str> {
-    let url = external_web_url(&url).ok_or("Only HTTP and HTTPS links without credentials can be opened")?;
+    let url = external_web_url(&url)
+        .ok_or("Only HTTP and HTTPS links without credentials can be opened")?;
     tauri::async_runtime::spawn_blocking(move || {
         open::that_detached(url.as_str()).map_err(|_| "Could not open link in your browser")
     })
@@ -314,8 +315,11 @@ fn external_web_url(raw: &str) -> Option<Url> {
         return None;
     }
     let url = Url::parse(raw).ok()?;
-    (matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
-        && url.username().is_empty() && url.password().is_none()).then_some(url)
+    (matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then_some(url)
 }
 
 fn sign_in_url(raw: &str) -> Option<Url> {
@@ -338,11 +342,20 @@ mod tests {
 
     #[test]
     fn only_credential_free_web_links_can_open() {
-        for url in ["https://example.com/path?q=1#fragment", "http://localhost:1420/"] {
+        for url in [
+            "https://example.com/path?q=1#fragment",
+            "http://localhost:1420/",
+        ] {
             assert!(external_web_url(url).is_some());
         }
-        for url in ["file:///tmp/example", "javascript:alert(1)", "data:text/html,x",
-            "https://user:pass@example.com", "https://example.com/\nfoo", "/relative/path"] {
+        for url in [
+            "file:///tmp/example",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "https://user:pass@example.com",
+            "https://example.com/\nfoo",
+            "/relative/path",
+        ] {
             assert!(external_web_url(url).is_none());
         }
     }
