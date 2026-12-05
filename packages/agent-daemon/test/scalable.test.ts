@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, open, rm, symlink, writeFile } from "node:fs/promises";
+import { get, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -148,6 +149,13 @@ test("uploads and native media are durable while authorized Markdown references 
   const {url}=await client.rpc<{url:string}>("attachment.url",{sessionId,file:withoutProof});
   assert.equal(await (await fetch(url,{headers:{Range:"bytes=-7"}})).text(),"payload");
   await assert.rejects(client.rpc("attachment.url",{sessionId:other,file:withoutProof}),/unavailable/);
+  const stalled = await new Promise<IncomingMessage>((resolve, reject) => get(url, resolve).on("error", reject));
+  assert.equal(stalled.statusCode, 200);
+  let shutdownTimedOut = false;
+  const timeout = setTimeout(() => { shutdownTimedOut = true; stalled.destroy(); }, 1500);
+  try { await daemon.close(); }
+  finally { clearTimeout(timeout); stalled.destroy(); }
+  assert.equal(shutdownTimedOut, false, "daemon shutdown waited for the stalled download");
 });
 
 test("queued follow-ups have no total count cap and keep attachment drafts when returned to the composer",async t=>{

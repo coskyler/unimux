@@ -250,7 +250,10 @@ export async function openWebSocket(options: {
       unlisten();
       for (const socket of wss.clients) socket.terminate();
       wss.close();
-      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      await new Promise<void>((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve());
+        server.closeAllConnections();
+      });
       await inspections.shutdown();
     },
   };
