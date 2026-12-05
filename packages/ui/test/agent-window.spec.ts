@@ -1906,11 +1906,12 @@ test("virtualized rows keep text selection and copy the entire revealed transcri
   expect(copied).toContain("Copy row 40");
 });
 
-for (const mode of ["settled", "streaming", "settles during copy"] as const) test(`copying all mounted rows reads complete deferred text (${mode})`, async ({page}) => {
+for (const mode of ["settled", "streaming", "settles during copy", "settles deferred", "becomes a question"] as const) test(`copying all mounted rows reads complete deferred text (${mode})`, async ({page}) => {
   const text = "a deferred reply ".repeat(1300) + "complete ending";
+  const corrected = "Corrected opening. " + text + " Corrected final answer";
   const ready = Promise.withResolvers<void>();
   const daemon = await agentDaemon(page, {
-    itemFields: {text}, itemReadReady:ready.promise,
+    itemFields: {text:mode === "settles deferred" ? corrected : text}, itemReadReady:ready.promise,
     streamingPage: async offset => {
       await ready.promise;
       const newer = text + " appended after selection";
@@ -1939,9 +1940,21 @@ for (const mode of ["settled", "streaming", "settles during copy"] as const) tes
     const method = mode === "settled" ? "session.item.read" : "session.item.text";
     await expect.poll(() => daemon.calls.filter(c => c.method === method).length).toBe(2);
     if (mode === "settles during copy") await daemon.emit({type:"conversation.item",item:{...item, revision:5, text:"Corrected final answer", deferred:undefined}});
+    if (mode === "settles deferred") await daemon.emit({type:"conversation.item",item:{...item, revision:5, text:corrected.slice(0,2048)}});
+    if (mode === "becomes a question") await daemon.emit({type:"request.opened",request:{id:"async:turn-1:long",turnId:"turn-1",
+      kind:"question",responseMode:"message",questions:[{id:"question", prompt:"Choose a color", allowOther:true}]}});
   } finally { ready.resolve(); }
   const result = await copied;
-  expect(result?.includes(mode === "settles during copy" ? "Corrected final answer" : "complete ending")).toBe(true);
+  if (mode === "becomes a question") {
+    expect(result).toContain("Show reply");
+    expect(result).not.toContain("a deferred reply");
+    expect(result).not.toContain("Choose a color");
+  } else if (mode === "settles deferred") {
+    expect(result?.includes(corrected)).toBe(true);
+    expect(daemon.calls.filter(c => c.method === "session.item.read").every(c => c.params.revision === 5)).toBe(true);
+  } else {
+    expect(result?.includes(mode === "settles during copy" ? "Corrected final answer" : "complete ending")).toBe(true);
+  }
   expect(result?.includes("appended after selection")).toBe(false);
 });
 

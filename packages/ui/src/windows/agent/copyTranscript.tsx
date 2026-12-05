@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { ConversationItem } from "@unimux/agent-protocol";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { AgentClient } from "../../agentClient/client";
@@ -26,12 +27,24 @@ export async function copyRevealedText(
   const parts: BlobPart[] = [];
   const headers = new Set<string>();
   try {
-    for await (const items of history.revealedItems()) {
-      const timeline = projectTimeline({ ...data, items }, expanded, {
-        live: true,
-        sending: false,
-        stopping: false,
-      });
+    const project = (items: readonly ConversationItem[]) => projectTimeline({ ...data, items }, expanded,
+      { live: true, sending: false, stopping: false });
+    for await (const page of history.revealedItems()) {
+      let items = page;
+      let timeline = project(items);
+      // A provisional reply can become a question. Reapply the same visibility
+      // rules as the live transcript after resolving the currently visible bodies.
+      for (;;) {
+        const loaded = new Map<string, ConversationItem>();
+        for (const entry of timeline.entries) {
+          if (entry.kind === "item" && entry.item.deferred && !rendered.has(entry.id)) {
+            loaded.set(entry.id, await readCompleteItem(client, entry.item));
+          }
+        }
+        if (!loaded.size) break;
+        items = items.map(item => loaded.get(item.id) ?? item);
+        timeline = project(items);
+      }
       const nodes: ReactNode[] = [];
       for (const entry of timeline.entries) {
         if (entry.kind === "work" && headers.has(entry.id)) continue;
@@ -43,11 +56,10 @@ export async function copyRevealedText(
         if (text !== undefined || entry.kind === "work")
           nodes.push(<div key={entry.id}>{text ?? (entry.kind === "work" && entry.label)}</div>);
         else {
-          const item = await readCompleteItem(client, entry.item);
           nodes.push(
             <TimelineItem
               key={entry.id}
-              item={item}
+              item={entry.item}
               nested={entry.nested}
               blocked={entry.blocked}
               online={false}

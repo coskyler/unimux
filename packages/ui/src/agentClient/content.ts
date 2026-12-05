@@ -67,7 +67,7 @@ export async function readCompleteItem(client: AgentClient, item: ConversationIt
       if (!(error instanceof AgentRpcError) || error.code !== rpcError.conflict) throw error;
       const { timeline } = await client.request("session.history", {sessionId:item.sessionId, after:item.sequence - 1, before:item.sequence + 1, limit:1});
       const settled = timeline[0];
-      if (settled?.id !== item.id || settled.type !== "message.assistant" || settled.streaming) throw error;
+      if (settled?.id !== item.id || settled.revision <= item.revision || (settled.type === "message.assistant" && settled.streaming)) throw error;
       item = settled;
     }
   }
