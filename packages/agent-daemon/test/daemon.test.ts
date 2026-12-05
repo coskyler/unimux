@@ -10,6 +10,7 @@ import { WebSocket } from "ws";
 import type { ConversationItem, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
 import { startDaemon } from "../src/daemon.js";
 import { ProviderRegistry } from "../src/providers/registry.js";
+import { AttachmentStore } from "../src/sessions/attachments.js";
 import type { Provider } from "../src/providers/types.js";
 import { connect } from "./client.js";
 
@@ -151,6 +152,51 @@ test("commits an interrupted turn once after SQLite contention clears during clo
   assert.equal(reopened.timeline.filter((event) => event.type === "message.assistant" && event.turnId === turnId).length, 1);
   assert.equal(reopened.timeline.filter((event) => event.type === "session.status" && event.outcome === "interrupted").length, 1);
   await send("second");
+});
+
+test("accepting Stop while saving native media holds queued prompts", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-stop-media-"));
+  const saving = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  t.mock.method(AttachmentStore.prototype, "media", async () => {
+    saving.resolve();
+    await release.promise;
+    return { id: "saved", name: "native.png", mimeType: "image/png", size: 1 };
+  });
+  const runs: string[] = [];
+  const provider: Provider = {
+    ...fakeProvider([]),
+    async open() {
+      return {
+        closed: false, async close() {}, async interrupt() {},
+        async run(text, turn) {
+          runs.push(text);
+          turn.update({ type: "media.output", itemId: "native", source: { data: "AA==", mimeType: "image/png" } });
+          return { outcome: "completed" };
+        },
+      };
+    },
+  };
+  const daemon = await startDaemon({ dataDir, port: 0 }, [provider]);
+  t.after(async () => {
+    release.resolve();
+    await daemon.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "fake", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: "first", text: "first" });
+  await saving.promise;
+  await client.rpc("session.send", { sessionId, clientMessageId: "next", text: "next", delivery: "queue" });
+  assert.deepEqual(await client.rpc("session.interrupt", { sessionId, turnId }), { accepted: true });
+  release.resolve();
+  const settled = await client.event(e => e.type === "session.status" && e.turnId === turnId && !!e.outcome);
+  assert.ok(settled.type === "session.status" && settled.outcome === "interrupted");
+  const snapshot = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.deepEqual(runs, ["first"]);
+  assert.equal(snapshot.queued?.[0]?.clientMessageId, "next");
+  assert.ok(snapshot.timeline.some(e => e.type === "tool.updated" && e.status === "completed" && e.attachments?.length === 1));
 });
 
 test("a new prompt retries the previous settlement after the automatic retry window", async (t) => {

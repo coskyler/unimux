@@ -854,7 +854,7 @@ export class SessionManager {
 
   private async finish(session: ManagedSession, turn: ActiveTurn, result: TurnResult): Promise<void> {
     clearTimeout(turn.interruptTimer);
-    const terminal = turn.cancelled && !turn.retirement ? { outcome: "interrupted" as const } : result;
+    turn.runtime = undefined;
     // Local persistence of already-emitted output is independent of whether
     // the provider succeeded or was stopped. Drain before terminal settlement.
     while (turn.mediaTail) {
@@ -862,6 +862,7 @@ export class SessionManager {
       await pending;
       if (turn.mediaTail === pending) break;
     }
+    const terminal = turn.cancelled && !turn.retirement ? { outcome: "interrupted" as const } : result;
     turn.settlement = terminal;
     turn.controller.abort();
     const deadline = performance.now() + (this.timing.settlementRetryMs ?? SETTLEMENT_RETRY_MS);
