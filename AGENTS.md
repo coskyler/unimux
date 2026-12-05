@@ -117,6 +117,8 @@ sessions started through unimux and can resume saved conversations.
 - Give each distinct logical change its own commit, including its relevant tests
   and documentation. Use Conventional Commits with a scope where helpful.
   Keep PR descriptions concise with the problem, resulting behavior, and relevant validation.
+- When restarting a running desktop app for verification, preserve its window bounds,
+  display, and macOS Space. Use an isolated preview if the original placement cannot be restored.
 - Use Playwright for browser automation. Find setup and check commands in
   the [root README](README.md).
 
