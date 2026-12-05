@@ -1102,33 +1102,36 @@ test("text selection stays in the active conversation or the field being edited"
   expect(await dragStarted.jsonValue()).toEqual({ count: 0 });
 });
 
-test("a full-length unsent draft survives reload before the first send", async ({ page }) => {
-  const daemon = await agentDaemon(page);
+test("a draft over 2 MiB survives desktop save and restore before the first send", async ({ page }) => {
+  const daemon = await agentDaemon(page, { desktop: true });
+  // Keep text layout out of this persistence check, including after reload.
+  await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => {
+    const style = document.createElement("style");
+    style.textContent = "textarea { display: none !important }";
+    document.head.append(style);
+  }));
   await page.goto("/");
-  const message = composer(page);
-  const limit = await message.evaluate(el => (el as HTMLTextAreaElement).maxLength);
-  const draft = "  First line\n".padEnd(limit, "éclair ");
-  await message.fill(draft);
+  const draft = "  First line\n" + "éclair ".repeat(270_000);
+  const message = page.locator('textarea[aria-label="Message"]');
+  await message.evaluate((el, text) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, text);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }, draft);
+  await expect.poll(() => Object.values(daemon.boards.get("unimux")?.windows ?? {}).some(tab =>
+    typeof tab.state === "object" && tab.state !== null && "draft" in tab.state && tab.state.draft === draft)).toBe(true);
   await selectProvider(page, "Codex");
+  await expect.poll(() => Object.values(daemon.boards.get("unimux")!.windows).some(tab =>
+    typeof tab.state === "object" && tab.state !== null && "provider" in tab.state && tab.state.provider === "codex")).toBe(true);
   await page.reload();
-  await expect(message).toHaveValue(draft);
+  expect(await message.evaluate((el, expected) => (el as HTMLTextAreaElement).value === expected, draft)).toBe(true);
   await expect(page.getByRole("button", { name: "Model: Codex model Low" })).toBeVisible();
   expect(daemon.calls.some(c => c.method === "session.create")).toBe(false);
 });
 
-test("agent drafts can exceed 2 MiB and sends checkpoint one copy of the prompt", async ({ page }) => {
+test("sends checkpoint one copy of the prompt and preserve an empty edit", async ({ page }) => {
   const receipt = Promise.withResolvers<void>();
   const daemon = await agentDaemon(page, { desktop: true, sendReceipt: receipt.promise });
   await page.goto("/");
-  // Exercise the same state validator used for every draft edit, independently
-  // of the browser's cost of laying out a multi-megabyte textarea.
-  const acceptedBytes = await page.evaluate(async () => {
-    const agentModule = "/src/windows/agent/AgentWindow.tsx";
-    const { createAgentWindow } = await import(agentModule);
-    const draft = "x".repeat(2 ** 21 + 1);
-    return createAgentWindow("/", null).create({ mode: "setup", cwd: "/", draft }).state.draft.length;
-  });
-  expect(acceptedBytes).toBe(2 ** 21 + 1);
   const text = "original pending prompt";
   try {
     await composer(page).fill(text);
