@@ -136,11 +136,25 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
   const boards = new Map<string, WorkspaceBoardState>();
   let activeId = "unimux";
   let revision = 0;
+  const notices = new Map<string, import("../src/windows/attentionLedger").NoticeRecord>();
+  const workspaceList = () => workspaces.map(workspace => ({
+    ...workspace, tabIds: Object.keys(boards.get(workspace.id)?.windows ?? {}),
+    observedWindows: workspace.id === activeId ? undefined : boards.get(workspace.id)?.windows ?? {},
+  }));
   await page.exposeBinding("agentFixtureInvoke", async (_, command: string, args?: {
-    frame?: string; url?: string; id?: string; patch?: { workspace?: { id: string; board: WorkspaceBoardState } };
+    frame?: string; url?: string; id?: string; revision?: number; value?: import("../src/windows/attentionLedger").NoticeState | null; patch?: { workspace?: { id: string; board: WorkspaceBoardState } };
   }) => {
     if (options.desktop && command.startsWith("desktop_")) {
-      if (command === "desktop_workspaces") return workspaces;
+      if (command === "desktop_workspaces") return workspaceList();
+      if (command === "desktop_attention_snapshot") return [...notices.values()];
+      if (command === "desktop_attention_write") {
+        const id = args!.id!;
+        const before = notices.get(id) ?? { id, revision: 0, state: null };
+        if (before.revision !== args!.revision) return { ...before, outcome: "conflict" };
+        const next = { id, revision: before.revision + 1, state: args!.value ?? null };
+        notices.set(id, next);
+        return { ...next, outcome: "saved" };
+      }
       if (command === "desktop_save") {
         const board = args?.patch?.workspace;
         if (board) boards.set(board.id, board.board);
@@ -148,7 +162,7 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
       }
       if (command === "desktop_open_workspace") activeId = args!.id!;
       if (command === "desktop_bootstrap" || command === "desktop_open_workspace") return {
-        shell: { activeId, workspaces, sidebarVisible: true }, board: boards.get(activeId) ?? { windows: {} },
+        shell: { activeId, workspaces: workspaceList(), sidebarVisible: true }, board: boards.get(activeId) ?? { windows: {} },
         revision, stagedGroup: null, staged: false,
       };
       return;

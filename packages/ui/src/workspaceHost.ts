@@ -1,4 +1,5 @@
 import type { SerializedDockview, SerializedDockviewGroup } from "dockview-react";
+import type { NoticeRecord, NoticeTransport } from "./windows/attentionLedger";
 import type { Workspace, WorkspaceBoardState, WorkspaceShell } from "./workspaces";
 
 export interface DesktopView {
@@ -7,6 +8,7 @@ export interface DesktopView {
   revision: number;
   stagedGroup: SerializedDockviewGroup | null;
   staged: boolean;
+  notices?: NoticeRecord[];
 }
 
 interface SavePatch {
@@ -47,6 +49,11 @@ export function getDesktopHost() {
   const { invoke } = bridge.core;
   const target = bridge.window.getCurrentWindow().label;
   return {
+    attention: {
+      snapshot: () => invoke<NoticeRecord[]>("desktop_attention_snapshot"),
+      listen: receive => bridge.event.listen<NoticeRecord>("desktop-attention-changed", event => receive(event.payload), { target }),
+      write: (id, revision, state, owner) => invoke("desktop_attention_write", { id, revision, value: state, owner }),
+    } satisfies NoticeTransport,
     bootstrap: () => invoke<DesktopView>("desktop_bootstrap"),
     workspaces: () => invoke<Workspace[]>("desktop_workspaces"),
     save: (patch: SavePatch) => invoke<number>("desktop_save", { patch }),

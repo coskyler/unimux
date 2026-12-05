@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { WindowAttention } from "../src/windows/attention";
+import type { NoticeRecord, NoticeTransport } from "../src/windows/attentionLedger";
 import { createWindowRegistry, defineWindow, isObject } from "../src/windows/registry";
 
 test("window attention is independent of window kind, uses stable sources, and ignores retired notifications", () => {
@@ -12,7 +13,12 @@ test("window attention is independent of window kind, uses stable sources, and i
     attention: state => ({
       key: state.source,
       subscribe(notify) {
-        const event = { key: state.source, notify, released: false };
+        let sequence = 0;
+        notify({ sequence, active: [] });
+        const event = { key: state.source, notify: () => {
+          sequence++;
+          notify({ sequence, latestNotice: sequence, active: [] });
+        }, released: false };
         events.push(event);
         return () => { event.released = true; };
       },
@@ -26,23 +32,23 @@ test("window attention is independent of window kind, uses stable sources, and i
   expect(events).toHaveLength(1);
   attention.focus("a", true);
   events[0]!.notify();
-  expect(attention.get("a")).toEqual({ unread: false });
+  expect(attention.get("a")).toEqual({ count: 0 });
   attention.focus("a", false);
   events[0]!.notify();
-  expect(attention.get("a")).toEqual({ unread: true });
+  expect(attention.get("a")).toEqual({ count: 1 });
   attention.focus("a", true);
   const first = attention.get("a").flash!;
   expect(first).toBeGreaterThan(0);
   attention.finishFlash("a", first);
-  expect(attention.get("a")).toEqual({ unread: false });
+  expect(attention.get("a")).toEqual({ count: 0 });
 
   attention.focus("a", false);
   events[0]!.notify();
   attention.reconcile("workspace", { a: kind.create({ source: "two", draft: "" }) }, registry);
   expect(events[0]!.released).toBe(true);
-  expect(attention.get("a")).toEqual({ unread: false });
+  expect(attention.get("a")).toEqual({ count: 0 });
   events[0]!.notify();
-  expect(attention.get("a")).toEqual({ unread: false });
+  expect(attention.get("a")).toEqual({ count: 0 });
   events[1]!.notify();
   attention.focus("a", true);
   const second = attention.get("a").flash!;
@@ -51,7 +57,7 @@ test("window attention is independent of window kind, uses stable sources, and i
   expect(attention.get("a").flash).toBe(second);
   attention.retainWorkspaces(new Set());
   expect(events[1]!.released).toBe(true);
-  expect(attention.get("a")).toEqual({ unread: false });
+  expect(attention.get("a")).toEqual({ count: 0 });
 });
 
 
@@ -66,26 +72,120 @@ test("independent attention lifetimes coalesce, withdraw safely, and acknowledge
   attention.requestAttention("a", first.signal);
   attention.requestAttention("a", first.signal);
   attention.requestAttention("a", second.signal);
+  expect(attention.get("a").count).toBe(2);
+  expect(attention.workspaceCount("workspace")).toBe(2);
   first.abort();
-  expect(attention.get("a")).toEqual({ unread: true });
+  expect(attention.get("a")).toEqual({ count: 1 });
   second.abort();
-  expect(attention.get("a")).toEqual({ unread: false });
+  expect(attention.get("a")).toEqual({ count: 0 });
 
   const pending = new AbortController();
   attention.requestAttention("a", pending.signal);
   attention.requestAttention("a");
   pending.abort();
-  expect(attention.get("a")).toEqual({ unread: true });
+  expect(attention.get("a")).toEqual({ count: 1 });
   const later = new AbortController();
   attention.requestAttention("a", later.signal);
   attention.focus("a", true);
   const flash = attention.get("a").flash!;
   expect(later.signal.aborted).toBe(false);
   later.abort();
-  expect(attention.get("a")).toEqual({ unread: false, flash });
+  expect(attention.get("a")).toEqual({ count: 0, flash });
   attention.finishFlash("a", flash);
   attention.requestAttention("a");
-  expect(attention.get("a")).toEqual({ unread: false });
+  expect(attention.get("a")).toEqual({ count: 0 });
   attention.requestAttention("missing");
-  expect(attention.get("missing")).toEqual({ unread: false });
+  expect(attention.get("missing")).toEqual({ count: 0 });
+});
+
+test("native windows share counts, transfer unread conditions, and preserve acknowledgment across owners", async () => {
+  type Record = import("../src/windows/attentionLedger").NoticeRecord;
+  type Transport = import("../src/windows/attentionLedger").NoticeTransport;
+  const records = new Map<string, Record>();
+  const listeners = new Set<(record: Record) => void>();
+  const transport: Transport = {
+    snapshot: async () => [...records.values()],
+    listen: async listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    async write(id, revision, state) {
+      // Deliver the event before the invoke response, as the desktop host can.
+      await Promise.resolve();
+      const old = records.get(id) ?? { id, revision: 0, state: null };
+      if (revision !== old.revision) return { ...old, outcome: "conflict" };
+      const record = { id, revision: revision + 1, state };
+      records.set(id, record);
+      for (const listener of listeners) listener(record);
+      return { ...record, outcome: "saved" };
+    },
+  };
+  const source = new WindowAttention(transport);
+  const target = new WindowAttention(transport);
+  const kind = defineWindow({
+    kind: "task", title: "Task", version: 1, Component: () => null, readState: () => ({}),
+    attention: () => ({ key: "task:1", subscribe(notify) {
+      notify({ sequence: 5, active: ["question"] });
+      return () => {};
+    } }),
+  });
+  const registry = createWindowRegistry(kind);
+  const tabs = { tab: kind.create({}) };
+  const membership = (workspace: string) => {
+    for (const ui of [source, target]) ui.setMembership(new Map([["tab", workspace]]));
+  };
+  try {
+    membership("original");
+    source.reconcile("original", tabs, registry);
+    source.start();
+    target.start();
+    await expect.poll(() => target.workspaceCount("original")).toBe(1);
+    const lifetime = new AbortController();
+    source.requestAttention("tab", lifetime.signal);
+    target.requestAttention("tab");
+    await expect.poll(() => source.workspaceCount("original")).toBe(3);
+    await expect.poll(() => target.workspaceCount("original")).toBe(3);
+
+    membership("destination");
+    source.retainWorkspaces(new Set());
+    target.reconcile("destination", tabs, registry);
+    lifetime.abort();
+    await expect.poll(() => target.workspaceCount("destination")).toBe(2);
+    expect(source.workspaceCount("original")).toBe(0);
+    target.focus("tab", true);
+    await expect.poll(() => source.workspaceCount("destination")).toBe(0);
+
+    target.retainWorkspaces(new Set());
+    membership("original");
+    source.reconcile("original", tabs, registry);
+    expect(source.get("tab").count).toBe(0);
+  } finally { source.dispose(); target.dispose(); }
+});
+
+test("a visit during startup acknowledges only the completion present at focus", async () => {
+  const initial = { id: "tab", revision: 1, state: { workspaceId: "ws", unread: ["notice:session:1"] } };
+  let stored: NoticeRecord = initial;
+  let resume!: () => void;
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  const transport: NoticeTransport = {
+    listen: async () => () => {},
+    snapshot: async () => { await gate; return [initial]; },
+    async write(id, revision, state) {
+      if (revision !== stored.revision) return { ...stored, outcome: "conflict" };
+      stored = { id, revision: revision + 1, state };
+      return { ...stored, outcome: "saved" };
+    },
+  };
+  for (const newer of [false, true]) {
+    stored = initial;
+    const ui = new WindowAttention(transport, undefined, [initial]);
+    ui.start();
+    ui.focus("tab", true);
+    expect(ui.workspaceCount("ws")).toBe(0);
+    ui.focus("tab", false);
+    expect(ui.get("tab").count).toBe(0);
+    expect(ui.workspaceCount("ws")).toBe(0);
+    if (newer) stored = { ...initial, revision: 2, state: { ...initial.state, unread: ["notice:session:2"] } };
+    resume();
+    expect(await ui.settle()).toBe(true);
+    expect(stored.state?.unread).toEqual(newer ? ["notice:session:2"] : []);
+    ui.dispose();
+  }
 });

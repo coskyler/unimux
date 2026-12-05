@@ -1,9 +1,10 @@
 use super::{
-    catalog::{Board, Catalog, DesktopWindow, Result, Store, Workspace},
+    attention::{observer, NoticeRecord, NoticeWrite},
+    catalog::{Board, Bounds, Catalog, DesktopWindow, Result, Store, Workspace},
     windows,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Mutex, MutexGuard},
@@ -23,6 +24,7 @@ pub struct Desktop(Mutex<DesktopState>);
 
 struct DesktopState {
     store: Store,
+    bounds_save_scheduled: bool,
     opening: BTreeMap<String, watch::Receiver<()>>,
     pending_detaches: BTreeMap<String, PendingDetach>,
     ready: BTreeSet<String>,
@@ -46,6 +48,7 @@ impl Desktop {
     pub fn new(store: Store) -> Self {
         Self(Mutex::new(DesktopState {
             store,
+            bounds_save_scheduled: false,
             opening: BTreeMap::new(),
             pending_detaches: BTreeMap::new(),
             ready: BTreeSet::new(),
@@ -63,10 +66,14 @@ impl Desktop {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkspaceInfo {
     id: String,
     name: String,
     open: bool,
+    tab_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    observed_windows: Option<BTreeMap<String, Value>>,
 }
 
 #[derive(Serialize)]
@@ -85,9 +92,11 @@ pub struct View {
     revision: u64,
     staged_group: Option<Value>,
     staged: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notices: Vec<NoticeRecord>,
 }
 
-fn workspace_list(catalog: &Catalog) -> Vec<WorkspaceInfo> {
+fn workspace_list(catalog: &Catalog, label: &str) -> Vec<WorkspaceInfo> {
     catalog
         .workspaces
         .iter()
@@ -95,6 +104,11 @@ fn workspace_list(catalog: &Catalog) -> Vec<WorkspaceInfo> {
             id: workspace.id.clone(),
             name: workspace.name.clone(),
             open: catalog.open_window(&workspace.id).is_some(),
+            tab_ids: workspace.board.windows.keys().cloned().collect(),
+            // The first native window observes unopened workspaces, even before a visit.
+            observed_windows: (catalog.open_window(&workspace.id).is_none()
+                && observer(catalog, &workspace.id) == Some(label))
+            .then(|| workspace.board.windows.clone()),
         })
         .collect()
 }
@@ -122,6 +136,7 @@ fn view(
             .unwrap_or_default(),
         staged_group,
         staged,
+        notices: Vec::new(),
     }
 }
 
@@ -134,7 +149,7 @@ fn current_view(catalog: &Catalog, label: &str) -> Result<View> {
         .transpose()?;
     Ok(view(
         active,
-        workspace_list(catalog),
+        workspace_list(catalog, label),
         window.sidebar_visible,
         None,
         false,
@@ -152,11 +167,13 @@ pub async fn desktop_bootstrap(window: WebviewWindow, desktop: State<'_, Desktop
     let state = desktop.state()?;
     let catalog = &state.store.catalog;
     if let Some(pending) = state.pending_detaches.get(label) {
-        let mut workspaces = workspace_list(catalog);
+        let mut workspaces = workspace_list(catalog, label);
         workspaces.push(WorkspaceInfo {
             id: pending.workspace.id.clone(),
             name: pending.workspace.name.clone(),
             open: true,
+            tab_ids: pending.workspace.board.windows.keys().cloned().collect(),
+            observed_windows: None,
         });
         return Ok(view(
             Some(&pending.workspace),
@@ -166,7 +183,9 @@ pub async fn desktop_bootstrap(window: WebviewWindow, desktop: State<'_, Desktop
             true,
         ));
     }
-    current_view(catalog, label)
+    let mut view = current_view(catalog, label)?;
+    view.notices = catalog.notice_snapshot();
+    Ok(view)
 }
 
 #[tauri::command]
@@ -176,7 +195,36 @@ pub fn desktop_workspaces(
 ) -> Result<Vec<WorkspaceInfo>> {
     let state = desktop.state()?;
     state.store.catalog.window(window.label())?;
-    Ok(workspace_list(&state.store.catalog))
+    Ok(workspace_list(&state.store.catalog, window.label()))
+}
+
+#[tauri::command]
+pub fn desktop_attention_snapshot(desktop: State<'_, Desktop>) -> Result<Vec<NoticeRecord>> {
+    Ok(desktop.state()?.store.catalog.notice_snapshot())
+}
+
+#[tauri::command]
+pub fn desktop_attention_write(
+    window: WebviewWindow,
+    desktop: State<'_, Desktop>,
+    id: String,
+    revision: u64,
+    value: Option<Map<String, Value>>,
+    owner: Option<String>,
+) -> Result<NoticeWrite> {
+    let write = desktop.state()?.store.write_notice(
+        window.label(),
+        id,
+        revision,
+        value,
+        owner.as_deref(),
+    )?;
+    if write.outcome == "saved" {
+        let _ = window
+            .app_handle()
+            .emit("desktop-attention-changed", &write.record);
+    }
+    Ok(write)
 }
 
 #[derive(Deserialize)]
@@ -213,11 +261,19 @@ impl WorkspaceUpdate {
     }
 }
 
-fn apply_patch(catalog: &mut Catalog, label: &str, patch: SavePatch) -> Result<u64> {
+fn apply_patch(
+    catalog: &mut Catalog,
+    label: &str,
+    patch: SavePatch,
+) -> Result<(u64, Vec<NoticeRecord>, bool)> {
+    let mut removed = Vec::new();
+    let mut membership_changed = false;
     let active_id = catalog.window(label)?.active_id.clone();
     if let Some(update) = patch.workspace {
         update.validate(catalog, label)?;
         let entry = catalog.workspace_mut(&update.id)?;
+        membership_changed = entry.board.windows.keys().ne(update.board.windows.keys());
+        removed = entry.retain_notices(|id| update.board.windows.contains_key(id));
         entry.board = update.board;
         entry.revision += 1;
     }
@@ -226,11 +282,18 @@ fn apply_patch(catalog: &mut Catalog, label: &str, patch: SavePatch) -> Result<u
         .get_mut(label)
         .expect("window validated")
         .sidebar_visible = patch.sidebar_visible;
-    Ok(active_id
+    let revision = active_id
         .as_deref()
         .map(|id| catalog.workspace(id).map(|entry| entry.revision))
         .transpose()?
-        .unwrap_or_default())
+        .unwrap_or_default();
+    Ok((revision, removed, membership_changed))
+}
+
+fn publish_removed(app: &AppHandle, removed: Vec<NoticeRecord>) {
+    for record in removed {
+        let _ = app.emit("desktop-attention-changed", &record);
+    }
 }
 
 #[tauri::command]
@@ -239,24 +302,15 @@ pub async fn desktop_save(
     desktop: State<'_, Desktop>,
     patch: SavePatch,
 ) -> Result<u64> {
-    let mut state = desktop.state()?;
-    let store = &mut state.store;
-    let label = window.label();
-    if patch.sidebar_visible == store.catalog.window(label)?.sidebar_visible {
-        if let Some(update) = patch.workspace {
-            update.validate(&store.catalog, label)?;
-            return store.save_board(&update.id, update.board);
-        }
-        return Ok(store
-            .catalog
-            .window(label)?
-            .active_id
-            .as_deref()
-            .map(|id| store.catalog.workspace(id).map(|w| w.revision))
-            .transpose()?
-            .unwrap_or_default());
+    let (revision, removed, membership_changed) = desktop
+        .state()?
+        .store
+        .commit(|catalog| apply_patch(catalog, window.label(), patch))?;
+    publish_removed(window.app_handle(), removed);
+    if membership_changed {
+        let _ = window.app_handle().emit(CATALOG_CHANGED, ());
     }
-    store.commit(|catalog| apply_patch(catalog, label, patch))
+    Ok(revision)
 }
 
 #[tauri::command]
@@ -365,12 +419,14 @@ pub async fn desktop_delete_workspace(
     if state.quitting.is_some() {
         return Err("The desktop app is quitting".into());
     }
-    let replacement = state.store.commit(|catalog| {
+    let (replacement, removed) = state.store.commit(|catalog| {
         check_active(catalog, label, &id, revision)?;
+        let removed = catalog.workspace_mut(&id)?.retain_notices(|_| false);
         catalog.delete_active(label, &id)?;
-        current_view(catalog, label)
+        Ok((current_view(catalog, label)?, removed))
     })?;
     drop(state);
+    publish_removed(window.app_handle(), removed);
     let _ = window.app_handle().emit(CATALOG_CHANGED, ());
     Ok(replacement)
 }
@@ -458,6 +514,44 @@ pub enum DetachResult {
     Replacement(View),
 }
 
+fn commit_detach(
+    catalog: &mut Catalog,
+    source_label: &str,
+    target_label: &str,
+    mut destination: Workspace,
+    bounds: Option<Bounds>,
+    request: &Detach,
+) -> Result<DetachResult> {
+    check_active(
+        catalog,
+        source_label,
+        &request.workspace_id,
+        request.revision,
+    )?;
+    let source = catalog.workspace_mut(&request.workspace_id)?;
+    let remaining = partition(source, request)?.0;
+    let closed_source = remaining.panel_ids()?.is_empty();
+    source.move_notices_to(&mut destination);
+    source.board = remaining;
+    source.revision += 1;
+    let revision = source.revision;
+
+    let mut window = DesktopWindow::new(Some(destination.id.clone()));
+    window.bounds = bounds;
+    catalog.windows.insert(target_label.into(), window);
+    catalog.workspaces.push(destination);
+
+    if closed_source {
+        catalog.delete_active(source_label, &request.workspace_id)?;
+        Ok(DetachResult::Replacement(current_view(
+            catalog,
+            source_label,
+        )?))
+    } else {
+        Ok(DetachResult::Revision(revision))
+    }
+}
+
 #[tauri::command]
 pub async fn desktop_detach_pane(
     source_window: WebviewWindow,
@@ -524,29 +618,14 @@ pub async fn desktop_detach_pane(
             .clone();
         workspace.board.layout = board.layout;
         let transfer = state.store.commit(|catalog| {
-            check_active(
+            commit_detach(
                 catalog,
                 source_window.label(),
-                &request.workspace_id,
-                request.revision,
-            )?;
-            let mut entry = DesktopWindow::new(Some(workspace_id));
-            entry.bounds = bounds;
-            catalog.windows.insert(label.clone(), entry);
-            catalog.workspaces.push(workspace);
-            let source = catalog.workspace_mut(&request.workspace_id)?;
-            let remaining = partition(source, &request)?.0;
-            if remaining.panel_ids()?.is_empty() {
-                catalog.delete_active(source_window.label(), &request.workspace_id)?;
-                Ok(DetachResult::Replacement(current_view(
-                    catalog,
-                    source_window.label(),
-                )?))
-            } else {
-                source.board = remaining;
-                source.revision += 1;
-                Ok(DetachResult::Revision(source.revision))
-            }
+                &label,
+                workspace,
+                bounds,
+                &request,
+            )
         })?;
         state.ready.insert(label.clone());
         Ok(transfer)
@@ -635,11 +714,32 @@ pub fn record_bounds(window: &WebviewWindow) {
         return;
     };
     let desktop = window.state::<Desktop>();
-    if let Ok(mut state) = desktop.state() {
-        if let Some(record) = state.store.catalog.windows.get_mut(window.label()) {
-            record.bounds = Some(bounds);
-        }
+    let Ok(mut state) = desktop.state() else {
+        return;
     };
+    let Some(record) = state.store.catalog.windows.get_mut(window.label()) else {
+        return;
+    };
+    if record.bounds == Some(bounds) {
+        return;
+    }
+    record.bounds = Some(bounds);
+    if state.bounds_save_scheduled {
+        return;
+    }
+    state.bounds_save_scheduled = true;
+    let app = window.app_handle().clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(180)).await;
+        let desktop = app.state::<Desktop>();
+        let Ok(mut state) = desktop.state() else {
+            return;
+        };
+        state.bounds_save_scheduled = false;
+        if let Err(error) = state.store.checkpoint() {
+            eprintln!("Unable to save window placement: {error}");
+        }
+    });
 }
 
 pub fn request_close(window: &tauri::Window, api: &tauri::CloseRequestApi) {
@@ -732,7 +832,7 @@ pub async fn desktop_quit_ready(
         return Ok(());
     }
     state.quitting = None;
-    if let Err(error) = state.store.commit(|_| Ok(())) {
+    if let Err(error) = state.store.checkpoint() {
         drop(state);
         let _ = window.app_handle().emit(QUIT_CANCELLED, &error);
         return Err(error);
@@ -788,6 +888,152 @@ mod tests {
     use super::*;
     use crate::desktop::catalog::FIRST_WINDOW;
     use serde_json::json;
+
+    fn board(tabs: &[&str]) -> Board {
+        let panels: Map<_, _> = tabs.iter().map(|id| (id.to_string(), json!({}))).collect();
+        Board {
+            layout: Some(json!({ "panels": panels })),
+            windows: tabs
+                .iter()
+                .map(|id| (id.to_string(), json!({"draft": id})))
+                .collect(),
+        }
+    }
+
+    fn save_tabs(
+        store: &mut Store,
+        revision: u64,
+        tabs: &[&str],
+    ) -> Result<(u64, Vec<NoticeRecord>, bool)> {
+        let patch = SavePatch {
+            sidebar_visible: true,
+            workspace: Some(WorkspaceUpdate {
+                id: "unimux".into(),
+                revision,
+                board: board(tabs),
+            }),
+        };
+        store.commit(|catalog| apply_patch(catalog, FIRST_WINDOW, patch))
+    }
+
+    #[test]
+    fn separate_layout_and_notice_writes_restore_from_one_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("catalog.json");
+        let mut store = Store::open(path.clone()).unwrap();
+        assert!(save_tabs(&mut store, 0, &["one", "two"]).unwrap().2);
+
+        let unread = json!({ "unread": ["notice"], "cursor": 5 });
+        let write = |store: &mut Store, revision, data: &Value| {
+            store
+                .write_notice(
+                    FIRST_WINDOW,
+                    "one".into(),
+                    revision,
+                    data.as_object().cloned(),
+                    Some("unimux"),
+                )
+                .unwrap()
+                .outcome
+        };
+        assert_eq!(write(&mut store, 0, &unread), "saved");
+        assert_eq!(write(&mut store, 0, &Value::Null), "conflict");
+        // A pending board save still carries its original revision and tab state.
+        assert!(!save_tabs(&mut store, 1, &["one", "two"]).unwrap().2);
+
+        let mut restored = Store::open(path.clone()).unwrap();
+        let notices =
+            |store: &Store| serde_json::to_value(store.catalog.notice_snapshot()).unwrap();
+        assert_eq!(notices(&restored)[0]["state"]["unread"], json!(["notice"]));
+        let workspace = restored.catalog.workspace("unimux").unwrap();
+        assert_eq!(workspace.board.windows["one"]["draft"], "one");
+        assert_eq!(workspace.board.panel_ids().unwrap().len(), 2);
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+
+        assert_eq!(
+            write(&mut restored, 1, &json!({ "unread": [], "cursor": 5 })),
+            "saved"
+        );
+        let mut restored = Store::open(path.clone()).unwrap();
+        assert_eq!(
+            notices(&restored)[0]["state"],
+            json!({ "workspaceId": "unimux", "unread": [], "cursor": 5 })
+        );
+        let (_, removed, membership_changed) = save_tabs(&mut restored, 2, &["two"]).unwrap();
+        assert!(membership_changed);
+        assert_eq!(
+            serde_json::to_value(removed).unwrap(),
+            json!([{"id":"one","revision":3,"state":null}])
+        );
+        assert_eq!(write(&mut restored, 2, &unread), "retired");
+        assert_eq!(notices(&Store::open(path).unwrap()), json!([]));
+    }
+
+    #[test]
+    fn detach_checkpoints_latest_notices_with_transferred_tabs() {
+        for remaining_tabs in [vec!["stays"], Vec::new()] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("catalog.json");
+            let mut store = Store::open(path.clone()).unwrap();
+            let mut tabs = remaining_tabs.clone();
+            tabs.push("moves");
+            save_tabs(&mut store, 0, &tabs).unwrap();
+            let request = Detach {
+                workspace_id: "unimux".into(),
+                revision: 1,
+                remaining_layout: board(&remaining_tabs).layout,
+                group: json!({"group":{"views":["moves"]}, "panels":{"moves":{}}}),
+            };
+            let mut destination = Workspace::new("dest".into(), "Destination".into());
+            destination.board = board(&["moves"]);
+            // The new window is ready; a notice arrived after its board was staged.
+            for id in &tabs {
+                store
+                    .write_notice(
+                        FIRST_WINDOW,
+                        id.to_string(),
+                        0,
+                        json!({"unread":[id], "cursor":6}).as_object().cloned(),
+                        Some("unimux"),
+                    )
+                    .unwrap();
+            }
+            store
+                .commit(|catalog| {
+                    commit_detach(
+                        catalog,
+                        FIRST_WINDOW,
+                        "desktop-other",
+                        destination,
+                        None,
+                        &request,
+                    )
+                })
+                .unwrap();
+            let mut restored = Store::open(path).unwrap();
+            let stale = restored
+                .write_notice(FIRST_WINDOW, "moves".into(), 1, None, Some("unimux"))
+                .unwrap();
+            assert_eq!(stale.outcome, "retired");
+            let record = serde_json::to_value(stale.record).unwrap();
+            assert_eq!(record["state"]["workspaceId"], "dest");
+            assert_eq!(record["state"]["unread"], json!(["moves"]));
+            assert_eq!(
+                restored.catalog.workspace("dest").unwrap().board.windows["moves"]["draft"],
+                "moves"
+            );
+            if remaining_tabs.is_empty() {
+                assert!(restored.catalog.workspace("unimux").is_err());
+            } else {
+                assert!(restored
+                    .catalog
+                    .workspace("unimux")
+                    .unwrap()
+                    .notices
+                    .contains_key("stays"));
+            }
+        }
+    }
 
     #[test]
     fn reject_save_from_another_window_or_an_old_revision() {
@@ -861,7 +1107,18 @@ mod tests {
         assert_eq!(second.shell.active_id, "unimux");
         let first_list = serde_json::to_value(first.shell.workspaces).unwrap();
         let second_list = serde_json::to_value(second.shell.workspaces).unwrap();
-        assert_eq!(first_list, second_list);
+        assert_eq!(first_list[1]["observedWindows"], serde_json::json!({}));
+        assert!(second_list[1].get("observedWindows").is_none());
+        for (first, second) in first_list
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(second_list.as_array().unwrap())
+        {
+            for field in ["id", "name", "open", "tabIds"] {
+                assert_eq!(first[field], second[field]);
+            }
+        }
         assert_eq!(first_list[0]["open"], true);
         assert_eq!(first_list[1]["open"], false);
         assert_eq!(first_list[2]["open"], true);

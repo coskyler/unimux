@@ -31,7 +31,7 @@ export function App({ windows, headerActions, desktop }: {
 }) {
   const [store] = useState(() => createWorkspaceStore(desktop));
   const host = desktop?.host;
-  const [attention] = useState(() => new WindowAttention());
+  const [attention] = useState(() => new WindowAttention(store.noticeTransport, store.previewNotices, desktop?.view.notices));
   useLayoutEffect(() => bindWindowAttention(attention, store, windows.registry, !!desktop), [attention, store, windows.registry, desktop]);
   const focused = useWindowFocus(nativeWindow);
   const { workspaces, activeId, sidebarVisible } = useSyncExternalStore(store.subscribe, store.getShell);
@@ -160,7 +160,10 @@ export function App({ windows, headerActions, desktop }: {
   function switchDesktop(action: () => Promise<DesktopView | null>, afterSwitch?: (id: string) => void) {
     runAction(async () => {
       activeBoard.current?.capture();
-      const view = await store.switchDesktop(action, () => { activeBoard.current = undefined; });
+      const view = await store.switchDesktop(async () => {
+        if (!await attention.settle()) throw new Error("Unable to save unread notices.");
+        return action();
+      }, () => { activeBoard.current = undefined; });
       if (view) afterSwitch?.(view.shell.activeId);
       await refreshWorkspaces();
     });
@@ -186,12 +189,13 @@ export function App({ windows, headerActions, desktop }: {
 
   const movePane = useCallback<MovePane>(async (request) => {
     if (!host) throw new Error("Moving panes to new windows requires the desktop app.");
+    if (!await attention.settle()) throw new Error("Unable to save unread notices.");
     const result = await host.detachPane(request);
     if (typeof result === "number") return result;
     activeBoard.current = undefined;
     store.applyDesktopView(result);
     return result.revision;
-  }, [host, store]);
+  }, [attention, host, store]);
 
   function selectWorkspace(id: string) {
     if (id === activeId) return;
@@ -218,7 +222,10 @@ export function App({ windows, headerActions, desktop }: {
       await activeAction.current;
       await pendingRename.current;
       activeBoard.current?.capture();
-      return store.settle();
+      if (!await store.settle()) return false;
+      const saved = await attention.settle();
+      if (!saved) report("Unable to save unread notices.");
+      return saved;
     }
 
     const subscriptions = [
@@ -253,7 +260,7 @@ export function App({ windows, headerActions, desktop }: {
       workspaceRefresh.current++;
       for (const unlisten of cleanups) unlisten();
     };
-  }, [boardReady, host, refreshWorkspaces, store]);
+  }, [attention, boardReady, host, refreshWorkspaces, store]);
 
   useEffect(() => {
     if (!host) return;

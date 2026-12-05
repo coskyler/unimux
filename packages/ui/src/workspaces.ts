@@ -1,6 +1,7 @@
 import type { SerializedDockview } from "dockview-react";
 import { isObject, isWindowRecord, type WindowRecord } from "./windows/registry";
 import type { DesktopView, DesktopWorkspace } from "./workspaceHost";
+import type { NoticeState, NoticeTransport } from "./windows/attentionLedger";
 
 const STORAGE_KEY = "unimux.workspaces.v3";
 const SAVE_FAILED = "Unable to save workspaces. Changes may be lost when you close this window.";
@@ -11,6 +12,8 @@ export interface Workspace {
   id: string;
   name: string;
   open?: boolean;
+  tabIds?: string[];
+  observedWindows?: Record<string, WindowRecord>;
 }
 
 export interface WorkspaceShell {
@@ -27,6 +30,7 @@ export interface WorkspaceBoardState {
 interface WorkspaceCatalog {
   shell: WorkspaceShell;
   boards: Record<string, WorkspaceBoardState>;
+  notices?: Record<string, NoticeState>;
 }
 
 const defaultShell: WorkspaceShell = {
@@ -39,6 +43,14 @@ const defaultShell: WorkspaceShell = {
   sidebarVisible: true,
 };
 const emptyBoard: WorkspaceBoardState = { windows: {} };
+
+function isNoticeState(value: unknown): value is NoticeState {
+  const strings = (keys: unknown) => Array.isArray(keys) && keys.every(key => typeof key === "string");
+  return isObject(value) && typeof value.workspaceId === "string" && strings(value.unread) &&
+    (value.active === undefined || strings(value.active)) &&
+    (value.cursor === undefined || Number.isSafeInteger(value.cursor)) &&
+    (value.source === undefined || typeof value.source === "string");
+}
 
 export function createLayoutId(): string {
   // getRandomValues also works in webviews that treat an app protocol as non-secure.
@@ -66,7 +78,11 @@ function readCatalog(raw: string | null | undefined): WorkspaceCatalog {
         )) : {},
       };
     }
-    return { shell: { workspaces, activeId: active?.id ?? "", sidebarVisible: sidebarVisible !== false }, boards };
+    const notices: Record<string, NoticeState> = Object.create(null);
+    if (isObject(saved.notices)) for (const [id, state] of Object.entries(saved.notices)) {
+      if (isNoticeState(state) && Object.hasOwn(boards[state.workspaceId]?.windows ?? {}, id)) notices[id] = state;
+    }
+    return { shell: { workspaces, activeId: active?.id ?? "", sidebarVisible: sidebarVisible !== false }, boards, notices };
   } catch {
     return fallback;
   }
@@ -87,7 +103,7 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
   const listeners = new Set<() => void>();
   const locks = desktop ? undefined : navigator.locks;
   let revision = desktop?.view.revision ?? 0;
-  let boardDirty = false;
+  let savedBoard = desktop?.view.board;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let writer = !locks;
   let dirty = false;
@@ -138,16 +154,16 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
     if (inFlight) return inFlight.then((saved) => saved ? flushDesktop(connection) : false);
     if (!dirty) return Promise.resolve(true);
     const { activeId, sidebarVisible } = catalog.shell;
-    const workspace = boardDirty ? { id: activeId, revision, board: getBoard(activeId) } : undefined;
+    const board = getBoard(activeId);
+    const workspace = activeId && board !== savedBoard ? { id: activeId, revision, board } : undefined;
     dirty = false;
-    boardDirty = false;
     inFlight = connection.host.save({ sidebarVisible, workspace }).then((saved) => {
       revision = saved;
+      if (workspace) savedBoard = workspace.board;
       setSaveError(undefined);
       return true;
     }, () => {
       dirty = true;
-      boardDirty ||= workspace !== undefined;
       setSaveError(SAVE_FAILED);
       return false;
     }).finally(() => { inFlight = undefined; });
@@ -185,15 +201,14 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
     if (localStorage.getItem(STORAGE_KEY) !== lastSaved) setSaveError(SAVE_CONFLICT);
   }
 
-  function scheduleSave(workspaceId?: string) {
-    if (desktop && workspaceId === catalog.shell.activeId) boardDirty = true;
+  function scheduleSave() {
     dirty = true;
     clearTimeout(timer);
     timer = setTimeout(flush, 180);
   }
 
-  function changed(workspaceId?: string) {
-    scheduleSave(workspaceId);
+  function changed() {
+    scheduleSave();
     notify();
   }
 
@@ -214,18 +229,32 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
     if (record) windows[windowId] = record;
     else delete windows[windowId];
     catalog.boards[workspaceId] = { ...board, windows };
-    changed(workspaceId);
+    changed();
   }
 
   function applyDesktopView(view: DesktopView) {
     catalog.shell = view.shell;
     catalog.boards = view.shell.activeId ? { [view.shell.activeId]: view.board } : {};
     revision = view.revision;
-    dirty = boardDirty = false;
+    savedBoard = view.board;
+    dirty = false;
     notify();
   }
 
+  const hostNotices = desktop?.host.attention;
+  const noticeTransport: NoticeTransport | undefined = hostNotices && {
+    ...hostNotices,
+    async write(id, revision, state, owner) {
+      // The host accepts notices only for committed tabs. A tab can raise one on creation.
+      if (getWindow(catalog.shell.activeId, id) && !Object.hasOwn(savedBoard?.windows ?? {}, id)) {
+        if (!await flush()) throw new Error("Could not save the tab before its notice");
+      }
+      return hostNotices.write(id, revision, state, owner);
+    },
+  };
   return {
+    noticeTransport,
+    previewNotices: desktop ? undefined : { states: catalog.notices ??= Object.create(null), scheduleSave },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -311,11 +340,11 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
         const remaining = { ...windows };
         for (const windowId of removed) delete remaining[windowId];
         catalog.boards[id] = { layout, windows: remaining };
-        changed(id);
+        changed();
         return;
       }
       catalog.boards[id] = { layout, windows };
-      scheduleSave(id);
+      scheduleSave();
     },
     startSaving,
     checkOutsideSave,

@@ -1,3 +1,4 @@
+use super::attention::Notice;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -40,6 +41,8 @@ pub struct Workspace {
     pub revision: u64,
     #[serde(default)]
     pub board: Board,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub notices: BTreeMap<String, Notice>,
 }
 
 impl Workspace {
@@ -49,11 +52,12 @@ impl Workspace {
             name,
             revision: 0,
             board: Board::default(),
+            notices: BTreeMap::new(),
         }
     }
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bounds {
     pub x: i32,
     pub y: i32,
@@ -238,13 +242,6 @@ fn write_atomic(path: &Path, value: &impl Serialize) -> Result<()> {
     save().map_err(|error| format!("Unable to save workspaces: {error}"))
 }
 
-fn board_path(catalog: &Path, id: &str) -> Result<PathBuf> {
-    if id.is_empty() || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
-        return Err("Invalid workspace ID".into());
-    }
-    Ok(catalog.with_extension("boards").join(format!("{id}.json")))
-}
-
 impl Store {
     pub fn open(path: PathBuf) -> Result<Self> {
         let mut catalog: Catalog = match fs::read(&path) {
@@ -253,49 +250,18 @@ impl Store {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Catalog::default(),
             Err(error) => return Err(format!("Cannot read workspace catalog: {error}")),
         };
-        for workspace in &mut catalog.workspaces {
-            match fs::read(board_path(&path, &workspace.id)?) {
-                Ok(bytes) => {
-                    let saved: Workspace =
-                        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-                    if saved.id == workspace.id && saved.revision > workspace.revision {
-                        workspace.board = saved.board;
-                        workspace.revision = saved.revision;
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.to_string()),
-            }
-        }
         catalog.ensure_window();
         Ok(Self { path, catalog })
     }
 
-    pub fn save_board(&mut self, id: &str, board: Board) -> Result<u64> {
-        let path = board_path(&self.path, id)?;
-        let current = self.catalog.workspace_mut(id)?;
-        let next = Workspace {
-            id: current.id.clone(),
-            name: current.name.clone(),
-            revision: current.revision + 1,
-            board,
-        };
-        write_atomic(&path, &next)?;
-        *current = next;
-        Ok(current.revision)
+    pub fn checkpoint(&self) -> Result<()> {
+        write_atomic(&self.path, &self.catalog)
     }
 
     pub fn commit<T>(&mut self, update: impl FnOnce(&mut Catalog) -> Result<T>) -> Result<T> {
         let mut next = self.catalog.clone();
         let result = update(&mut next)?;
-        // Structural operations checkpoint both sides of a transfer together. An older
-        // per-board save is harmless if the process exits before cleanup.
         write_atomic(&self.path, &next)?;
-        for workspace in &self.catalog.workspaces {
-            if let Ok(path) = board_path(&self.path, &workspace.id) {
-                let _ = fs::remove_file(path);
-            }
-        }
         self.catalog = next;
         Ok(result)
     }
@@ -322,55 +288,6 @@ mod tests {
         assert_eq!(catalog.open_window("experiments"), Some("desktop-other"));
         catalog.delete_active(FIRST_WINDOW, "scratch").unwrap();
         assert!(catalog.window(FIRST_WINDOW).unwrap().active_id.is_none());
-    }
-
-    #[test]
-    fn board_saves_survive_restart_without_rewriting_the_catalog() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("catalog.json");
-        let mut store = Store::open(path.clone()).unwrap();
-        store.commit(|_| Ok(())).unwrap();
-        let baseline = fs::read(&path).unwrap();
-        let mut board = Board::default();
-        board
-            .windows
-            .insert("draft".into(), serde_json::json!("hello"));
-        assert_eq!(store.save_board("unimux", board).unwrap(), 1);
-        assert_eq!(fs::read(&path).unwrap(), baseline);
-        let mut restored = Store::open(path.clone()).unwrap();
-        assert_eq!(
-            restored.catalog.workspace("unimux").unwrap().board.windows["draft"],
-            "hello"
-        );
-        let side = board_path(&path, "unimux").unwrap();
-        let stale = fs::read(&side).unwrap();
-        restored
-            .commit(|c| {
-                let w = c.workspace_mut("unimux")?;
-                w.revision += 1;
-                w.board.windows.clear();
-                Ok(())
-            })
-            .unwrap();
-        fs::write(&side, stale).unwrap();
-        let restored = Store::open(path).unwrap();
-        assert!(restored
-            .catalog
-            .workspace("unimux")
-            .unwrap()
-            .board
-            .windows
-            .is_empty());
-    }
-
-    #[test]
-    fn failed_board_save_keeps_its_previous_revision() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("catalog.json");
-        let mut store = Store::open(path.clone()).unwrap();
-        fs::write(path.with_extension("boards"), b"blocked").unwrap();
-        assert!(store.save_board("unimux", Board::default()).is_err());
-        assert_eq!(store.catalog.workspace("unimux").unwrap().revision, 0);
     }
 
     #[test]

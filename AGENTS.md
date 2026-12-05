@@ -147,12 +147,16 @@ sessions started through unimux and can resume saved conversations.
   window kinds out of workspace and tab code. App features open registered
   types through `useWindowApi().open`. Any window type can call
   `useWindowApi().requestAttention(windowId)`; the shared controller owns unread state and the
-  window host reports focus and renders it. An optional abort signal withdraws a notice when
+  window host reports focus. Tabs and workspace badges project the same unread notices.
+  The desktop host saves unread notices and observation cursors by tab ID in the workspace
+  catalog. Notice and board revisions are independent so a layout save cannot undo an acknowledgment.
+  Each open workspace observes its own sources. One native window observes the unopened workspaces.
+  An optional abort signal withdraws a notice when
   its condition ends; acknowledging attention never resolves the underlying operation.
   Window components save small JSON values
   through the host. Use `runTask` for async work that writes tab state during a workspace change.
-  Its checkpoint flushes state before an external side effect. Native saves write the active
-  workspace board. Structural operations commit the whole catalog atomically.
+  Its checkpoint flushes state before an external side effect. The desktop host applies each
+  authorized change to the latest catalog and replaces the single state file atomically.
 - Each workspace can be displayed in at most one native window. Move an entire Dockview group
   through the desktop host so both workspace updates commit together.
 - Closing or transferring the last tab deletes its workspace. Deletion and

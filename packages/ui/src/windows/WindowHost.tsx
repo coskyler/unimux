@@ -54,8 +54,7 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
   }, [api, containerApi]);
   const selected = useSyncExternalStore(subscribeToActivation, () => api.isActive && api.isGroupActive);
   const isActive = windowFocused && selected;
-  const subscribeAttention = useCallback((listener: () => void) => attention.subscribe(api.id, listener), [attention, api.id]);
-  const attentionView = useSyncExternalStore(subscribeAttention, () => attention.get(api.id));
+  const attentionView = useSyncExternalStore(attention.subscribe, () => attention.get(api.id));
   useLayoutEffect(() => {
     attention.focus(api.id, !staged && isVisible && isActive);
     return () => attention.focus(api.id, false);
@@ -89,7 +88,7 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
           </div>
         )}
       </WindowBoundary>
-      {isVisible && attentionView.unread && <div className="window-attention-ring" data-attention="unread" aria-hidden="true" />}
+      {isVisible && attentionView.count > 0 && <div className="window-attention-ring" data-attention="unread" aria-hidden="true" />}
       {isVisible && attentionView.flash !== undefined && <div key={attentionView.flash} className="window-attention-ring" data-attention="flash" aria-hidden="true"
         onAnimationEnd={() => attention.finishFlash(api.id, attentionView.flash!)} />}
     </div>
