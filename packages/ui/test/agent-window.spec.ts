@@ -88,7 +88,7 @@ test("work duration uses the first final response start, excludes partial answer
   expect(projectTimeline(stopped,new Set(),{live:true,stopping:false,sending:false}).entries.find(entry=>entry.kind === "work")?.label).toBe("Stopped after 40s");
 });
 
-async function agentDaemon(page: Page, options: { desktop?: boolean; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { desktop?: boolean; fileReady?: Promise<void>; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -288,6 +288,7 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
       }
       case "attachment.upload.abort": return respond(null);
       case "session.file.url": {
+        await options.fileReady;
         const name = String(params.source).split("/").at(-1)!;
         const mimeType = name === "clip" ? "video/webm" : name === "report.bin" ? "application/octet-stream" : "image/png";
         return respond({url:"http://127.0.0.1:1420/fixture-media/" + name, mimeType});
@@ -2874,6 +2875,44 @@ test("Markdown images and video use the same media presentation; external images
   expect(remoteLoads).toBe(1);
   await page.reload();
   await expect(page.getByRole("img",{name:"Local illustration"})).toBeVisible();
+});
+
+test("a remounted Markdown image reserves its height at the current table-cell width", async ({ page }) => {
+  const options: { fileReady?: Promise<void> } = {};
+  const daemon = await agentDaemon(page, options);
+  await page.route("**/fixture-media/chart.png", route => route.fulfill({ contentType: "image/png", body: previewImage }));
+  await page.goto("/");
+  await composer(page).fill("Show the charts");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  await daemon.emit({ type: "message.assistant", itemId: "charts", turnId: "turn-1", startSequence: 5,
+    startedAt: startAt, text: "| First | Second |\n|---|---|\n| ![First chart](chart.png) | ![Second chart](chart.png) |" });
+  const image = page.getByRole("img", { name: "First chart" });
+  const frame = page.getByRole("cell").first().locator(".agent-image");
+  await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(320);
+  const wide = (await frame.boundingBox())!;
+
+  for (let i = 0; i < 40; i++) {
+    await daemon.emit({ type: "message.user", turnId: "later-" + i, text: "Later message " + i });
+  }
+  const scroll = page.getByRole("region", { name: "Conversation" });
+  await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(frame).toHaveCount(0);
+  await page.setViewportSize({ width: 480, height: 680 });
+  const pending = Promise.withResolvers<void>();
+  options.fileReady = pending.promise;
+  await scroll.evaluate(el => { el.scrollTop = 0; });
+  try {
+    await expect(frame).toBeVisible();
+    const reserved = (await frame.boundingBox())!;
+    expect(reserved.width).toBeLessThan(wide.width);
+    expect(reserved.height).toBeGreaterThan(30);
+    pending.resolve();
+    await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(320);
+    expect(Math.abs((await frame.boundingBox())!.height - reserved.height)).toBeLessThan(1);
+  } finally {
+    pending.resolve();
+  }
 });
 
 test("large activity bodies are only read when the folded work becomes visible",async({page})=>{

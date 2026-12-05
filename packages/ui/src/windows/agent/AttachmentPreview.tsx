@@ -1,6 +1,7 @@
 import { File, FileArchive, FileCode, FileSpreadsheet, FileText, Image as ImageIcon, Music, Play, X } from "lucide-react";
 import { useState, type SyntheticEvent } from "react";
 import { attachmentKey, isPreviewMedia, webLinkUrl, type Attachment } from "@unimux/agent-protocol";
+import { TranscriptImage } from "./TranscriptImage";
 import { WebLink } from "./WebLink";
 import { useAttachmentUrl, useNearViewport } from "../../agentClient/content";
 import { Button, IconButton } from "../../design/Button";
@@ -54,15 +55,16 @@ export function AttachmentCard({file,sessionId,online=true,onRemove,disabled,rem
   </span>;
 }
 
-export function MediaPreviewContent({name, video, url, failed, loading, caption, onError}: {
-  name:string; video:boolean; url?:string; failed?:boolean; loading:boolean; caption:boolean; onError():void;
+export function MediaPreviewContent({name, imageKey, video, url, failed, loading, caption, onError}: {
+  name:string; imageKey:string; video:boolean; url?:string; failed?:boolean; loading:boolean; caption:boolean; onError():void;
 }) {
+  const placeholder = <span className="agent-muted">{name}{failed ? " — Media unavailable" : loading ? " — Loading media…" : ""}</span>;
+  if (failed) return placeholder;
+  if (!video) return <TranscriptImage imageKey={imageKey} url={url} alt={name} placeholder={placeholder} caption={caption} onError={onError}/>;
+  if (!url) return placeholder;
   return <>
-    {url && !failed ? video ?
-      <video src={url} aria-label={name} controls playsInline preload="metadata" onLoadedMetadata={prepareVideoPreview} onError={onError}/> :
-      <img src={url} alt={name} loading="lazy" decoding="async" onError={onError}/> :
-      <span className="agent-muted">{name}{failed ? " — Media unavailable" : loading ? " — Loading media…" : ""}</span>}
-    {caption && url && !failed && <span className="agent-media-caption">{name}</span>}
+    <video src={url} aria-label={name} controls playsInline preload="metadata" onLoadedMetadata={prepareVideoPreview} onError={onError}/>
+    {caption && <span className="agent-media-caption">{name}</span>}
   </>;
 }
 
@@ -71,7 +73,7 @@ export function AttachmentPreview({file,sessionId,online=true}: {
 }) {
   const {ref,near,image,video,url,failed,onError} = useMediaPreview(file,sessionId,online);
   return <span ref={ref} className={`agent-image${video ? " agent-media-video" : ""}`}>
-    <MediaPreviewContent name={file.name} video={video} url={url} failed={failed} loading={online && near && (image || video)} caption onError={onError}/>
+    <MediaPreviewContent name={file.name} imageKey={attachmentKey(file)} video={video} url={url} failed={failed} loading={online && near && (image || video)} caption onError={onError}/>
   </span>;
 }
 
@@ -93,7 +95,7 @@ export function ExternalImage({src,alt}:{src:string;alt:string}) {
   if (!url) return <span>{label} — Media unavailable</span>;
   if (url.protocol !== "https:" || failed) return <WebLink href={src}>{label}</WebLink>;
   return <span className="agent-image">
-    {requested ? <img src={url.href} alt={label} referrerPolicy="no-referrer" loading="lazy" decoding="async" onError={()=>setFailed(true)}/> :
-      <Button variant="ghost" className="agent-external-media" onClick={()=>setRequested(true)}><ImageIcon size={16}/><span>{label}</span><small>Load image · {url.hostname}</small></Button>}
+    <TranscriptImage imageKey={url.href} url={requested ? url.href : undefined} alt={label} referrerPolicy="no-referrer" onError={()=>setFailed(true)}
+      placeholder={<Button variant="ghost" className="agent-external-media" onClick={()=>setRequested(true)}><ImageIcon size={16}/><span>{label}</span><small>Load image · {url.hostname}</small></Button>}/>
   </span>;
 }

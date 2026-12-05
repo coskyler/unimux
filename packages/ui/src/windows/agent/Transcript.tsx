@@ -14,6 +14,7 @@ import { useAgentClient } from "../../agentClient/context";
 import { errorText } from "../../agentClient/client";
 import { Button } from "../../design/Button";
 import { projectTranscriptWindow } from "./transcriptWindow";
+import { createTranscriptImageSizes, ItemImageSizesContext } from "./TranscriptImage";
 import { TimelineItem } from "./TimelineItem";
 import { WorkDisclosure } from "./WorkDisclosure";
 import { TranscriptHistory } from "./transcriptHistory";
@@ -49,6 +50,7 @@ export function Transcript({
   activeSignInFailure?: string;
 }) {
   const client = useAgentClient();
+  const [imageSizesFor] = useState(createTranscriptImageSizes);
   const history = useMemo(
     () => data && new TranscriptHistory(client, data),
     [client, data?.session.id, data?.snapshotSequence],
@@ -182,15 +184,17 @@ export function Transcript({
                     <WorkDisclosure header={entry} visible={visible && live} onToggle={toggle} />
                   ) : (
                     entry && (
-                      <TimelineItem
-                        item={entry.item}
-                        nested={entry.nested}
-                        blocked={entry.blocked}
-                        online={live}
-                        stopping={!!activeRequest && stopping}
-                        stopTurn={activeRequest ? stopTurn : undefined}
-                        activeSignInFailure={activeSignInFailure}
-                      />
+                      <ItemImageSizesContext value={imageSizesFor(entry.item)}>
+                        <TimelineItem
+                          item={entry.item}
+                          nested={entry.nested}
+                          blocked={entry.blocked}
+                          online={live}
+                          stopping={!!activeRequest && stopping}
+                          stopTurn={activeRequest ? stopTurn : undefined}
+                          activeSignInFailure={activeSignInFailure}
+                        />
+                      </ItemImageSizesContext>
                     )
                   )}
                 </div>
