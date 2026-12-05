@@ -29,7 +29,7 @@ interface WindowDefinition<State extends JsonValue> {
   kind: string;
   version: number;
   title: string;
-  maxStateKiB?: number;
+  maxStateKiB?: number | null;
   Component: ComponentType<WindowProps<State>>;
   readState(value: JsonValue): State | undefined;
   getTitle?(state: State): string;
@@ -54,7 +54,7 @@ export function defineWindow<State extends JsonValue>(definition: WindowDefiniti
     if (!isJsonValue(state) || readState(state) === undefined) {
       throw new WindowStateError("Unable to save this tab. Its state is invalid.");
     }
-    if (textEncoder.encode(JSON.stringify(state)).byteLength > maxStateKiB * 1024) {
+    if (maxStateKiB !== null && textEncoder.encode(JSON.stringify(state)).byteLength > maxStateKiB * 1024) {
       throw new WindowStateError(`Unable to save this tab. Its state exceeds ${maxStateKiB} KiB.`);
     }
     return state;

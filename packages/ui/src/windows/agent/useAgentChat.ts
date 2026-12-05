@@ -58,6 +58,13 @@ function newPrompt(text: string, mode?: SendMode, attachments?: Attachment[], de
   return { clientMessageId: clientId(), text, ...(mode && { mode }), ...(attachments?.length ? { attachments } : {}), ...(delivery && { delivery }), ...(expectedTurnId && { expectedTurnId }) };
 }
 
+// An absent draft borrows the pending text. An explicit draft, even an empty one,
+// belongs to the user and survives acknowledgment.
+function checkpointPrompt(current: AgentState, pending: Prompt): AgentState {
+  const { draft = "", ...rest } = current;
+  return { ...rest, pending, ...(draft !== pending.text && { draft }) };
+}
+
 export function providerName(id: string) {
   return builtInProviders.find(p => p.id === id)?.name ?? id;
 }
@@ -74,7 +81,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     useCallback((listener: () => void) => id ? client.follow(id, listener) : () => {}, [client, id]),
     useCallback(() => id ? client.getSession(id) : undefined, [client, id]),
   );
-  const draft = savedState.draft ?? "";
+  const draft = savedState.draft ?? savedState.pending?.text ?? "";
   const attachments = savedState.attachments ?? [];
   const [attaching, setAttaching] = useState(false);
   function setDraft(text: string, intent?: DraftIntent) {
@@ -226,9 +233,8 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
             const { model, options } = initial;
             const controls = { model, options };
             if (!unconfirmed && !setSavedState(current => ({
-              ...current, mode: "setup", provider: chosen, cwd: directory,
+              ...checkpointPrompt(current, prompt), mode: "setup", provider: chosen, cwd: directory,
               ...Object.fromEntries(Object.entries(controls).filter(([, value]) => value !== undefined)),
-              pending: prompt,
             }))) return;
             await checkpoint();
             const created = await client.request("session.create", {
@@ -236,10 +242,10 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
             });
             targetId = created.id;
             if (!mounted.current || !setSavedState(current => ({
-              mode: "session", sessionId: created.id, draft: current.draft ?? "", ...(current.draftIntent && {draftIntent: current.draftIntent}), attachments: current.attachments ?? [], pending: prompt,
+              mode: "session", sessionId: created.id, ...(current.draft !== undefined && { draft: current.draft }), ...(current.draftIntent && {draftIntent: current.draftIntent}), attachments: current.attachments ?? [], pending: prompt,
             }))) return;
           } else {
-            if (!unconfirmed && !setSavedState(current => ({ ...current, pending: prompt }))) return;
+            if (!unconfirmed && !setSavedState(current => checkpointPrompt(current, prompt))) return;
             await checkpoint();
           }
           if (!targetId) return;
@@ -255,7 +261,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
           setSavedState(current => {
             if (current.pending?.clientMessageId !== clientMessageId) return current;
             const { pending: _, draftIntent, ...next } = current;
-            const keepDraft = current.draft !== text;
+            const keepDraft = current.draft !== undefined;
             return { ...next, draft: keepDraft ? current.draft ?? "" : "", ...(keepDraft && draftIntent && { draftIntent }), attachments: (current.attachments ?? []).filter(file => !attachments?.some(sent => attachmentKey(sent) === attachmentKey(file))) };
           });
           if (provider && settings.model) rememberModel(provider, settings.model, reasoning && typeof settings.options?.[reasoning.id] === "string" ? settings.options[reasoning.id] as string : undefined);
@@ -264,8 +270,8 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
           if (failure instanceof AgentRpcError) {
             setSavedState(current => {
               if (current.pending?.clientMessageId !== prompt.clientMessageId) return current;
-              const { pending: _, ...next } = current;
-              return next;
+              const { pending, ...next } = current;
+              return { ...next, draft: current.draft ?? pending.text };
             });
           }
           throw failure;
@@ -404,7 +410,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
       return false;
     },
     resetMissing: () => {
-      setSavedState(current => ({ mode: "setup", cwd: homeDirectory, draft: current.draft ?? "", attachments: current.attachments ?? [] }));
+      setSavedState(current => ({ mode: "setup", cwd: homeDirectory, draft: current.draft ?? current.pending?.text ?? "", attachments: current.attachments ?? [] }));
       setError(undefined);
     },
     sendDraft: (mode?: SendMode, delivery?: Delivery) => {

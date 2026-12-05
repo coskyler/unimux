@@ -150,8 +150,7 @@ export function createAgentWindow(homeDirectory: string, client: AgentClient) {
     version: 1,
     title: "Agent",
     attention: state => state.mode === "session" ? agentAttention(client, state.sessionId) : undefined,
-    // Allow a full draft and pending slash command, including JSON escaping.
-    maxStateKiB: 2048,
+    maxStateKiB: null,
     Component: props => <AgentWindow {...props} homeDirectory={homeDirectory}
       sessionRecord={(sessionId): WindowRecord => definition.create({ mode: "session", sessionId })} />,
     readState(value) {
@@ -163,10 +162,10 @@ export function createAgentWindow(homeDirectory: string, client: AgentClient) {
       if (value.withdrawal !== undefined && !withdrawal) return;
       const attachments = readAttachments(value.attachments);
       if (!attachments) return;
-      const draft = value.draft ?? "";
-      if (typeof draft !== "string") return;
-      const draftIntent = readDraftIntent(value.draftIntent, draft);
-      const composer = { draft, ...(draftIntent && { draftIntent }), ...(attachments.length && { attachments }), ...(pending && { pending }) };
+      const draft = value.draft;
+      if (draft !== undefined && typeof draft !== "string") return;
+      const draftIntent = readDraftIntent(value.draftIntent, draft ?? pending?.text ?? "");
+      const composer = { ...(draft !== undefined && { draft }), ...(draftIntent && { draftIntent }), ...(attachments.length && { attachments }), ...(pending && { pending }) };
       if (value.mode === "session" && typeof value.sessionId === "string" &&
         value.sessionId.length > 0 && value.sessionId.length <= 128) {
         return { mode: "session", sessionId: value.sessionId, ...composer, ...(questionDraft && { questionDraft }), ...(withdrawal && { withdrawal }) };

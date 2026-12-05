@@ -393,7 +393,7 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; fileReady?:
   }, !!options.desktop);
 
   return {
-    calls, emit, usage, openedSignInPages, openedLinks, folderPicks: () => folderPicks,
+    calls, emit, usage, boards, openedSignInPages, openedLinks, folderPicks: () => folderPicks,
     async telemetry(patch: Partial<SessionTelemetry>) {
       telemetry = { ...telemetry, ...patch, revision: telemetry.revision + 1 };
       if (telemetryWatched && latest) await send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", method: "session.telemetry.changed", params: { sessionId: latest.summary.id, state: telemetry } }) });
@@ -1111,6 +1111,36 @@ test("a full-length unsent draft survives reload before the first send", async (
   await expect(message).toHaveValue(draft);
   await expect(page.getByRole("button", { name: "Model: Codex model Low" })).toBeVisible();
   expect(daemon.calls.some(c => c.method === "session.create")).toBe(false);
+});
+
+test("agent drafts can exceed 2 MiB and sends checkpoint one copy of the prompt", async ({ page }) => {
+  const receipt = Promise.withResolvers<void>();
+  const daemon = await agentDaemon(page, { desktop: true, sendReceipt: receipt.promise });
+  await page.goto("/");
+  // Exercise the same state validator used for every draft edit, independently
+  // of the browser's cost of laying out a multi-megabyte textarea.
+  const acceptedBytes = await page.evaluate(async () => {
+    const agentModule = "/src/windows/agent/AgentWindow.tsx";
+    const { createAgentWindow } = await import(agentModule);
+    const draft = "x".repeat(2 ** 21 + 1);
+    return createAgentWindow("/", null).create({ mode: "setup", cwd: "/", draft }).state.draft.length;
+  });
+  expect(acceptedBytes).toBe(2 ** 21 + 1);
+  const text = "original pending prompt";
+  try {
+    await composer(page).fill(text);
+    await sendButton(page).click();
+    await expect.poll(() => daemon.calls.filter(c => c.method === "session.send").length).toBe(1);
+    const board = daemon.boards.get("unimux")!;
+    const state = Object.values(board.windows)[0]!.state;
+    expect(state).toMatchObject({pending: {text}});
+    expect(state).not.toHaveProperty("draft");
+    await composer(page).fill("");
+  } finally { receipt.resolve(); }
+  await expect.poll(() => Object.values(daemon.boards.get("unimux")!.windows)[0]!.state).toMatchObject({mode: "session", draft: ""});
+  await expect.poll(() => Object.values(daemon.boards.get("unimux")!.windows)[0]!.state).not.toHaveProperty("pending");
+  await page.reload();
+  await expect(composer(page)).toHaveValue("");
 });
 
 test("a late send receipt preserves a newer draft across reload", async ({ page }) => {
