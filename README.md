@@ -20,7 +20,7 @@ While an agent is working, Send queues a follow-up in the daemon; use **Steer** 
 
 Start the agent daemon with the commands below before sending a message. If you override `UNIMUX_DATA_DIR`, use the same absolute path for both processes.
 
-Run `pnpm --filter @unimux/ui exec playwright install chromium webkit` once to install the test browsers. Run `pnpm --filter @unimux/ui test` for the workspace UI tests and `pnpm --filter @unimux/ui build` for type checking and the web build.
+Run `pnpm --filter @unimux/ui exec playwright install chromium webkit` once to install the test browsers. Run `pnpm --filter @unimux/ui test` for the workspace UI tests and `pnpm --filter @unimux/ui build` for type checking and the web build. After building the daemon and UI, run `node packages/ui/scripts/bench-transcript.mjs` from the root to benchmark the Agent transcript on isolated 100,000- and 1,000,000-item SQLite sessions in both browsers.
 
 Run `pnpm --filter @unimux/ui check:colors` to check UI color usage. After editing the icon source or its color tokens, run `pnpm --filter @unimux/ui icons:generate` and commit the generated desktop icons.
 
