@@ -3,7 +3,7 @@ import type {
 } from "@unimux/agent-protocol";
 import { MessageFrames } from "@unimux/agent-protocol";
 import { rpcError } from "@unimux/agent-protocol/constants";
-import { fromSnapshot, withEvent, withHistory, type HistoryPage, type SessionState } from "./session";
+import { fromSnapshot, withEvent, type HistoryPage, type SessionState } from "./session";
 import type { AgentConnection, AgentTransport } from "./transport";
 
 interface Results {
@@ -319,18 +319,6 @@ export class AgentClient {
       throw error;
     } finally {
       unlisten?.();
-    }
-  }
-
-  async older(id: string) {
-    const entry = this.sessions.get(id);
-    const before = entry?.view.data?.historyBefore;
-    if (!entry || entry.view.phase !== "ready" || before == null) return;
-    const refresh = entry.refresh;
-    const page = await this.request("session.history", { sessionId: id, before });
-    const state = entry.view.data;
-    if (this.sessions.get(id) === entry && entry.refresh === refresh && state?.historyBefore === before) {
-      this.setSession(entry, { phase: "ready", data: withHistory(state, page) });
     }
   }
 

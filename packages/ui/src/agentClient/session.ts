@@ -1,7 +1,10 @@
-import { applyConversationEvent, conversationItemId, mergeConversationItems, type ConversationItem, type ActiveTurnView, type QueuedMessage, type PendingRequest, type SessionEvent, type SessionSnapshot, type SessionSummary } from "@unimux/agent-protocol";
+import { isConversationItemActive, applyConversationEvent, conversationItemId, mergeConversationItems, type ConversationItem, type ActiveTurnView, type QueuedMessage, type PendingRequest, type SessionEvent, type SessionSnapshot, type SessionSummary } from "@unimux/agent-protocol";
 
 export type HistoryPage = Pick<SessionSnapshot, "timeline" | "historyBefore">;
 
+// Keep the live subscription small even when a window stays open for days. Each
+// transcript owns its historical pages; unfinished operations survive rollover.
+const LIVE_PAGE = 100;
 type FinishedTurn = { turnId: string; sequence: number; outcome: "completed" | "failed" };
 
 function finishedTurn(event: SessionEvent): FinishedTurn | undefined {
@@ -15,6 +18,10 @@ export interface SessionState {
   sequence: number;
   items: readonly ConversationItem[];
   historyBefore: number | null;
+  snapshotSequence: number;
+  lastChange?: ConversationItem;
+  lastPrompt?: Extract<ConversationItem, {type:"message.user"}>;
+  lastPromptUsedTool: boolean;
   pending: readonly PendingRequest[];
   queued: readonly QueuedMessage[];
   settlementPending: boolean;
@@ -26,16 +33,16 @@ function projection(items: readonly ConversationItem[]) {
   return { items, pending: items.flatMap(item => item.type === "request.opened" && !item.resolution ? [item.request] : []) };
 }
 export function fromSnapshot(snapshot: SessionSnapshot): SessionState {
+  const lastPrompt = snapshot.timeline.findLast(item=>item.type==="message.user");
   const finished = snapshot.timeline.findLast(event => finishedTurn(event));
   return {
     latestFinishedTurn: finished && finishedTurn(finished),
     session:snapshot.session, sequence:snapshot.sequence, ...projection(snapshot.timeline),
+    snapshotSequence:snapshot.sequence, lastPrompt,
+    lastPromptUsedTool: snapshot.timeline.some(item=>item.type==="tool.updated" && item.turnId===lastPrompt?.turnId),
     historyBefore:snapshot.historyBefore, queued:snapshot.queued ?? [], settlementPending:snapshot.settlementPending === true,
     activeTurn:snapshot.activeTurn,
   };
-}
-export function withHistory(state: SessionState,page: HistoryPage): SessionState {
-  return {...state,...projection(mergeConversationItems(state.items,page.timeline)),historyBefore:page.historyBefore};
 }
 export function withEvent(state: SessionState,event: SessionEvent): SessionState {
   const next = {...state,sequence:event.sequence};
@@ -43,7 +50,19 @@ export function withEvent(state: SessionState,event: SessionEvent): SessionState
   if (id) {
     const previous = state.items.find(item=>item.id === id);
     const item = applyConversationEvent(previous,event);
-    if (item && item !== previous) Object.assign(next,projection(mergeConversationItems(state.items,[item])));
+    if (item && item !== previous) {
+      let items = mergeConversationItems(state.items, [item]);
+      const recent = items.filter(row => row.sequence >= (state.historyBefore ?? 0));
+      if (recent.length >= LIVE_PAGE * 2) next.historyBefore = recent.at(-LIVE_PAGE)!.sequence;
+      if (next.historyBefore !== null) items = items.filter(row => row.sequence >= next.historyBefore! || isConversationItemActive(row));
+      next.lastChange = item;
+      Object.assign(next, projection(items));
+      if (item.type === "message.user" && item.sequence >= (state.lastPrompt?.sequence ?? 0)) {
+        next.lastPrompt = item;
+        if (item.id !== state.lastPrompt?.id) next.lastPromptUsedTool = false;
+      }
+      if (item.type === "tool.updated" && item.turnId === next.lastPrompt?.turnId) next.lastPromptUsedTool = true;
+    }
   }
   if (event.type === "session.status") {
     const finished = finishedTurn(event);

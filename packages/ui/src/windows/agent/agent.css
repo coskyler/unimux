@@ -13,9 +13,8 @@
 .agent-muted { color: var(--text-muted); }
 .agent-transcript-region { position: relative; flex: 1; min-height: 0; }
 .agent-transcript { height: 100%; overflow-anchor: none; padding-inline: 14px; }
-.agent-transcript-content { position: relative; display: grid; gap: 13px; padding-block: 17px 10px; }
-.agent-history-start { position: absolute; top: 0; inset-inline: 0; height: 1px; pointer-events: none; }
-.agent-transcript-messages { display: grid; gap: inherit; min-width: 0; }
+.agent-transcript-messages { position: relative; min-width: 0; }
+.agent-transcript-row { position: absolute; inset: 0 0 auto; display: grid; min-width: 0; }
 .agent-transcript-messages:focus { outline: none; }
 .agent-transcript:focus-visible { outline: none; }
 .agent-table:focus-visible, .agent-work-block:focus-visible {
@@ -555,7 +554,7 @@
 .agent-background-row .agent-work-block { max-height: 90px; margin: 0; font-size: var(--font-size-compact); }
 .agent-background-row p { margin: 0; overflow-wrap: anywhere; }
 
-.agent-deferred-item { min-width: 0; }
+.agent-transcript-copy { position: fixed; inset-inline-start: -200vw; white-space: pre-wrap; }
 .agent-media-video video { background: var(--canvas); border: 1px solid var(--border); }
 
 .agent-external-media { max-width: 100%; gap: 6px; flex-wrap: wrap; border: 1px solid var(--border); }

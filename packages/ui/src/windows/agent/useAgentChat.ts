@@ -139,7 +139,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const items = data?.items;
   const canFreshChat = ready && !!provider && !!cwd && !operation && !attaching && !unconfirmed && !withdrawal &&
     (!!setup || session?.phase === "ready");
-  const lastPrompt = useMemo(() => items?.findLast(item => item.type === "message.user"), [items]);
+  const lastPrompt = data?.lastPrompt;
   const retryableFailure = useMemo(() => {
     const failure = lastPrompt && items?.findLast(item => item.type === "session.status" && item.turnId === lastPrompt.turnId &&
       item.outcome === "failed" && (item.errorCode === "authentication_required" || item.errorCode === "rate_limit"));
@@ -152,7 +152,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     if (authFailure && canSignIn && provider && ready) void refreshAuth(provider).catch(() => {});
   }, [authFailure, canSignIn, provider, ready, refreshAuth]);
   const canRetryPrompt = !!lastPrompt && !lastPrompt.steering && !!retryableFailure && !busy && liveIdle() && !operation && !unconfirmed && !draft.trim() && !attachments.length && !withdrawal && !data?.queued.length &&
-    !items?.some(item => item.type === "tool.updated" && item.turnId === retryableFailure.turnId) &&
+    !data?.lastPromptUsedTool &&
     !/^\s*\/[a-z\d][a-z\d_:-]*(?=\s|$)/i.test(lastPrompt.text);
 
   function liveIdle() {

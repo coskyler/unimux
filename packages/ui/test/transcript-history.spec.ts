@@ -1,0 +1,113 @@
+import { expect, test } from "@playwright/test";
+import type { SessionSnapshot } from "@unimux/agent-protocol";
+import { AgentClient } from "../src/agentClient/client";
+import { fromSnapshot, withEvent } from "../src/agentClient/session";
+import { TranscriptHistory } from "../src/windows/agent/transcriptHistory";
+import { projectTranscriptWindow } from "../src/windows/agent/transcriptWindow";
+
+test("a hidden transcript releases rolled pages while live requests remain actionable", () => {
+  const at = "2026-01-01T00:00:00Z";
+  const snapshot: SessionSnapshot = {
+    session: { id: "s", cwd: "/", provider: "codex", status: "idle", turnId: null, createdAt: at, updatedAt: at },
+    sequence: 0,
+    historyBefore: null,
+    timeline: [],
+    pendingRequests: [],
+  };
+  let data = fromSnapshot(snapshot);
+  const client = new AgentClient(undefined);
+  let update: () => void = () => {};
+  client.follow = (_, listener) => {
+    update = listener;
+    return () => {};
+  };
+  client.getSession = () => ({ phase: "ready", data });
+  const history = new TranscriptHistory(client, data);
+  const stop = history.follow();
+  data = withEvent(data, {
+    sessionId: "s",
+    at,
+    sequence: 1,
+    type: "request.opened",
+    request: {
+      id: "approval",
+      kind: "approval",
+      turnId: null,
+      title: "Approve?",
+      choices: [{ id: "deny", label: "Deny", effect: "deny" }],
+    },
+  });
+  update();
+  data = withEvent(data, {
+    type: "message.user",
+    sessionId: "s",
+    sequence: 2,
+    at,
+    turnId: "2",
+    clientMessageId: "steer",
+    steering: { status: "accepted" },
+    text: "guidance",
+  });
+  update();
+  for (let sequence = 3; sequence <= 3000; sequence++) {
+    data = withEvent(data, {
+      type: "message.user",
+      sessionId: "s",
+      sequence,
+      at,
+      turnId: String(sequence),
+      text: String(sequence),
+    });
+    update();
+  }
+  expect(data.items.length).toBeLessThanOrEqual(202);
+  expect(data.items.find((item) => item.id === "user:steer")?.sequence).toBe(2);
+  expect(data.pending.map((r) => r.id)).toEqual(["approval"]);
+  expect(history.pages.length).toBeGreaterThan(20);
+  expect(history.pages.filter((page) => page.items)).toHaveLength(1);
+  expect(history.pages[0]!.first).toBe(1);
+  data = withEvent(data, {
+    type: "request.closed",
+    at,
+    sessionId: "s",
+    sequence: 3001,
+    requestId: "approval",
+    resolution: { status: "expired" },
+  });
+  update();
+  expect(data.pending).toEqual([]);
+  data = withEvent(data, {
+    type: "message.delivery",
+    sessionId: "s",
+    sequence: 3002,
+    at,
+    turnId: "2",
+    clientMessageId: "steer",
+    steering: { status: "applied" },
+  });
+  update();
+  expect(data.lastChange).toMatchObject({
+    id: "user:steer",
+    sequence: 2,
+    revision: 3002,
+    steering: { status: "applied" },
+  });
+  expect(data.items.some((item) => item.id === "user:steer")).toBe(false);
+  stop();
+});
+
+test("very deep revealed histories keep spacer geometry within browser scroll limits", () => {
+  const pages = Array.from({ length: 10_000 }, (_, i) => ({
+    first: 100 * i + 1,
+    before: 100 * i + 101,
+    height: 7000,
+  }));
+  const { rows, retainedItems } = projectTranscriptWindow(undefined, pages, new Set(), {
+    live: false,
+    stopping: false,
+    sending: false,
+  });
+  expect(retainedItems).toBe(0);
+  expect(rows).toHaveLength(10_000);
+  expect(rows.reduce((sum, row) => sum + row.spacerHeight!, 0)).toBeCloseTo(4_000_000);
+});

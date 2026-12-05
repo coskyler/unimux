@@ -118,7 +118,7 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
   return (
     <section className="agent-window" aria-label="Agent" data-active={isActive && isVisible}>
       <Transcript key={chat.id ?? "draft"} ref={transcript} messages={messages} data={chat.data} live={live} stopping={chat.stopping} sending={chat.operation === "sending"} visible={isVisible} stopTurn={()=>void chat.stop()}
-        onOlder={async () => { if (chat.id) await client.older(chat.id); }} onError={chat.setError}
+        onError={chat.setError}
         activeSignInFailure={chat.authFailure || undefined} />
       <ChatComposer chat={chat} telemetry={telemetry} input={input} visible={isVisible} onSignIn={chat.signIn} onRecent={(session) => {
         if (chat.selectRecent(session)) return true;

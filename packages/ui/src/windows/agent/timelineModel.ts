@@ -11,6 +11,7 @@ export interface WorkHeader {
   kind: "work";
   id: string;
   label: string;
+  sequence: number;
   startedAt?: string;
   ticking?: boolean;
   working?: boolean;
@@ -163,7 +164,7 @@ export function projectTimeline(data: SessionState | undefined, expanded: Readon
       !turn.items.some(item=>item.type === "message.assistant" || isActivity(item))) continue;
     const id = `work:${turnId}`;
     const answer = finalResponse(turn.items);
-    const header: WorkHeader = {kind:"work", id, expandable:turn.work.length > 0, expanded:expanded.has(id),
+    const header: WorkHeader = {kind:"work", id, sequence:(turn.work[0] ?? answer ?? turn.outcome)?.sequence ?? Number.MAX_SAFE_INTEGER, expandable:turn.work.length > 0, expanded:expanded.has(id),
       ...turnHeader(data,turnId,turn,answer,flags)};
     const anchor = turn.work[0] ?? answer ?? turn.outcome;
     if (anchor) headers.set(anchor.id,header);
@@ -184,6 +185,6 @@ export function projectTimeline(data: SessionState | undefined, expanded: Readon
     entries.push({kind:"item",id:item.id,item,nested:nestedIds.has(item.id),blocked:blockedIds.has(item.id)});
   }
   entries.push(...trailing);
-  if (!data?.session.turnId && flags.sending) entries.push({kind:"work",id:"sending",label:"Sending",working:true,expandable:false,expanded:false});
+  if (!data?.session.turnId && flags.sending) entries.push({kind:"work",id:"sending",sequence:Number.MAX_SAFE_INTEGER,label:"Sending",working:true,expandable:false,expanded:false});
   return {entries,hiddenHosts,pendingIds};
 }

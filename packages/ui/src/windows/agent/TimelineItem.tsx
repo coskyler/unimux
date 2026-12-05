@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef } from "react";
+import { memo, useEffect } from "react";
 import { attachmentKey } from "@unimux/agent-protocol";
 import { MessageSquare } from "lucide-react";
 import { AssistantProse } from "./AssistantProse";
@@ -46,30 +46,13 @@ type RowProps = Omit<ItemEntry,"kind"|"id"> & {
   online:boolean;stopping:boolean;stopTurn?:()=>void;activeSignInFailure?:string;
 };
 export const TimelineItem = memo(function TimelineItem(props: RowProps) {
-  return props.item.deferred ? <DeferredRow {...props}/> : <ItemRow {...props}/>;
-});
-function DeferredRow(props: RowProps) {
-  const {ref,near} = useNearViewport<HTMLDivElement>();
-  const body = useConversationBody(props.item, near && props.online);
-  const measured = useRef(0);
-  const hydrated = !body.item.deferred;
-  useLayoutEffect(()=>{
-    if (!near || !hydrated || !ref.current) return;
-    const node = ref.current;
-    const measure = () => { measured.current = node.getBoundingClientRect().height; };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return ()=>observer.disconnect();
-  },[near,hydrated,ref]);
-  // Keep the previous size when a distant body is evicted or reloaded; the
-  // transcript's anchor does not move as loaded pages enter/leave the viewport.
-  return <div ref={ref} className="agent-deferred-item" style={!near || !hydrated ? {minHeight:measured.current || undefined} : undefined}>
-    {(near || !measured.current) && <ItemRow {...props} item={body.item}/>}
-    {body.loading && near && <p className="agent-muted">Loading full content…</p>}
+  const body = useConversationBody(props.item,props.online);
+  return <>
+    <ItemRow {...props} item={body.item}/>
+    {props.item.deferred && body.loading && <p className="agent-muted">Loading full content…</p>}
     {body.failed && <Button variant="ghost" onClick={body.retry}>Retry loading content</Button>}
-  </div>;
-}
+  </>;
+});
 const ItemRow = memo(function ItemRow({item,nested,blocked,online,stopping,stopTurn,activeSignInFailure}: RowProps) {
   switch (item.type) {
     case "message.user":

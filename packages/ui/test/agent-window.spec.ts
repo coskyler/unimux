@@ -6,7 +6,8 @@ import { parseSlash, projectConversation } from "@unimux/agent-protocol";
 import type { Attachment, InteractionResponse, QueuedMessage, PendingRequest, QuotaWindow, ProviderAuthState, SessionEvent, SessionEventBody, SessionSummary } from "@unimux/agent-protocol";
 
 import type { WorkspaceBoardState } from "../src/workspaces";
-import { fromSnapshot, withEvent, withHistory } from "../src/agentClient/session";
+import { fromSnapshot, withEvent } from "../src/agentClient/session";
+import { projectTranscriptWindow } from "../src/windows/agent/transcriptWindow";
 import { projectTimeline, isActivity } from "../src/windows/agent/timelineModel";
 import { lookupCommand, resolveCommands, searchCommands } from "../src/windows/agent/commandCatalog";
 
@@ -25,11 +26,11 @@ test("streaming deltas preserve history until the assistant message settles", ()
   const base = { at: startAt, sessionId: "session", turnId: "turn" };
   let state = fromSnapshot({
     session: { id: "session", provider: "codex", cwd: directory, status: "running", turnId: "turn", createdAt: startAt, updatedAt: startAt },
-    timeline: [], sequence: 1, pendingRequests: [], historyBefore: null,
+    timeline: [], sequence: 0, pendingRequests: [], historyBefore: null,
   });
   const delta = { ...base, type: "message.delta" as const, itemId: "reply", delta: "x" };
-  state = withEvent(state, { ...delta, sequence: 2 });
-  state = withHistory(state, { timeline: projectConversation([{ ...base, type: "message.user", text: "hello", sequence: 1 }]), historyBefore: null });
+  state = withEvent(state, { ...base, type: "message.user", text:"hello", sequence:1 });
+  state = withEvent(state, { ...delta, sequence:2 });
   const items = state.items;
   for (let sequence = 3; sequence <= 100; sequence++) state = withEvent(state, { ...delta, sequence });
   expect(state.items[0]).toBe(items[0]);
@@ -48,9 +49,10 @@ test("activity snapshots merge with paginated history and preserve authoritative
     paths: ["app.ts"], status: "running" as const, startSequence: 2, sequence: 2 };
   let state = fromSnapshot({ session, sequence: 5, timeline: projectConversation([{ ...activity, sequence: 5, output: "latest output" }]), historyBefore: 2, pendingRequests: [],
     activeTurn: { id: "turn", startedAt: startAt, phase: "running" } });
-  state = withHistory(state, { timeline: projectConversation([activity]), historyBefore: null });
-  expect(state.items).toHaveLength(1);
-  expect(state.items[0]).toMatchObject({output:"latest output"});
+  const history = [{first:2,before:3,height:60,items:projectConversation([activity])}];
+  const projected = projectTranscriptWindow(state,history,new Set(["work:turn"]),{live:true,stopping:false,sending:false});
+  expect(projected.retainedItems).toBe(1);
+  expect(projected.rows.find(row=>row.entry?.kind==="item")?.entry).toMatchObject({item:{output:"latest output"}});
   expect(projectTimeline(state,new Set(),{live:true,stopping:false,sending:false}).entries.find(entry=>entry.kind === "work")?.label).toBe("Reading app.ts");
   state = withEvent(state, { ...base, type: "request.opened", sequence: 6, request: {
     id: "background", turnId: null, kind: "approval", title: "Background request", choices: [{ id: "allow", label: "Approve once", effect: "allow" as const, scope: "once" as const }],
@@ -268,8 +270,8 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
       }
       case "session.history":
       case "session.subscribe": {
-        const items = projectConversation(target!.timeline).filter(item => params.before == null || item.sequence < Number(params.before));
-        const timeline = options.history ? items.slice(-options.history.pageSize) : items;
+        const items = projectConversation(target!.timeline).filter(item => (params.before == null || item.sequence < Number(params.before)) && (params.after == null || item.sequence > Number(params.after)));
+        const timeline = !options.history ? items : params.after == null ? items.slice(-options.history.pageSize) : items.slice(0, options.history.pageSize);
         const historyBefore = timeline.length < items.length ? timeline[0]!.sequence : null;
         if (method === "session.history") {
           await options.history?.ready;
@@ -1758,6 +1760,85 @@ test("scrolling near the top loads earlier messages and preserves the reading po
   await list.evaluate(el => { el.scrollTop = 0; });
   await expect.poll(() => list.evaluate(el => [el.scrollTop, el.querySelector("[data-chat-row]")?.textContent])).toEqual([0, "Oldest message"]);
   expect(requests()).toBe(2);
+});
+
+test("a folded latest page waits for an upward scroll before fetching older work", async ({page}) => {
+  const daemon = await agentDaemon(page, {history:{pageSize:4, ready:Promise.resolve()}});
+  await page.goto("/");
+  await composer(page).fill("Earlier prompt");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+  for (let i=0; i<5; i++) {
+    await daemon.emit({type:"tool.updated", itemId:"read-"+i, name:"Read", category:"read", status:"completed", turnId:"turn-1"});
+  }
+  await page.reload();
+  const list = page.getByRole("region", {name:"Conversation"});
+  await expect(list.locator('[data-chat-row="work:turn-1"]')).toBeInViewport();
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  expect(daemon.calls.filter(call => call.method === "session.history")).toHaveLength(0);
+  await list.evaluate(el => { el.scrollTop = 0; });
+  await expect(list.getByText("Earlier prompt")).toBeInViewport();
+});
+
+test("an inline form retains unsent fields while its row is offscreen", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.setViewportSize({width:650, height:440});
+  await page.goto("/");
+  await composer(page).fill("Connect");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+  await daemon.emit({ type:"request.opened", request:{
+    id:"connection", turnId:null, kind:"form", title:"Connect", description:"Enter account",
+    fields:[{id:"account", label:"Account", type:"string"}],
+  }});
+  const account = page.getByRole("textbox", {name:"Account"});
+  await account.fill("unsent account");
+  await account.blur();
+  for (let i=0; i<40; i++) await daemon.emit({type:"message.user", turnId:"form-"+i, text:"Later "+i});
+  const list = page.getByRole("region", {name:"Conversation"});
+  await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(list.getByText("Later 39")).toBeInViewport();
+  await expect(account).not.toBeInViewport();
+  await list.evaluate(el => { el.scrollTop = 0; });
+  await expect(account).toBeInViewport();
+  await expect(account).toHaveValue("unsent account");
+});
+
+test("virtualized rows keep text selection and copy the entire revealed transcript", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.setViewportSize({width:650,height:440});
+  await page.goto("/");
+  await composer(page).fill("First copy row");
+  await sendButton(page).click();
+  await expect(page.locator('[data-chat-row="user:turn-1"]')).toHaveText("First copy row");
+  for (let i=1;i<=40;i++) {
+    await daemon.emit({type:"message.user",turnId:"copy-"+i,text:"Copy row "+i});
+  }
+  const list=page.getByRole("region",{name:"Conversation"});
+  const last=list.getByText("Copy row 40",{exact:true});
+  await expect(last).toBeInViewport();
+  await last.evaluate(el=>{
+    const range=document.createRange();
+    range.selectNodeContents(el);
+    document.getSelection()!.removeAllRanges();
+    document.getSelection()!.addRange(range);
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+  await list.evaluate(el=>{el.scrollTop=0;});
+  await expect(list.getByText("First copy row",{exact:true})).toBeInViewport();
+  expect(await page.evaluate(()=>document.getSelection()?.toString())).toBe("Copy row 40");
+  await list.press(await page.evaluate(()=>/Mac/.test(navigator.platform)?"Meta+a":"Control+a"));
+  const copied=await list.evaluate(async el=>{
+    let result: Promise<string> | undefined;
+    Object.defineProperty(navigator.clipboard,"write",{configurable:true,value:async (items:ClipboardItem[])=>{
+      result=items[0]!.getType("text/plain").then(blob=>blob.text());
+    }});
+    el.querySelector("[data-selectable]")!.dispatchEvent(new Event("copy",{bubbles:true,cancelable:true}));
+    return result;
+  });
+  expect(copied).toContain("First copy row");
+  expect(copied).toContain("Copy row 20");
+  expect(copied).toContain("Copy row 40");
 });
 
 test("scrolling stays inside explicit regions and nested code scrolls only horizontally", async ({ page }) => {

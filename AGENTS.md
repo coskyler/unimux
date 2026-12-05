@@ -89,7 +89,9 @@ sessions started through unimux and can resume saved conversations.
   control transcript subscriptions; the shared window attention controller follows window records
   so completion signals survive tab and workspace changes. The agent daemon owns session lifetimes.
   The Agent window projects canonical conversation items into one ordered timeline. A turn
-  disclosure controls visibility, not chronology. Pending questions are presented one request at
+  disclosure controls visibility, not chronology. Each Agent tab owns its virtualized reading
+  window and historical page cursors. The shared session subscription retains recent items and
+  unfinished operations independently of readers. Pending questions are presented one request at
   a time above the composer; resolved questions appear at their original timeline positions. Other
   unresolved interactions remain inline. Response locks are shared by panes until the daemon
   closes the request.
