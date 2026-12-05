@@ -27,6 +27,27 @@ struct Connection {
 }
 
 impl AgentConnections {
+    async fn send(&self, label: &str, connection_id: &str, frame: String) -> Result<(), String> {
+        if frame.len() > MAX_REQUEST_BYTES {
+            return Err("Agent request is too large".into());
+        }
+        let send = {
+            let active = self
+                .0
+                .lock()
+                .map_err(|_| "Agent connection is unavailable")?;
+            active
+                .get(label)
+                .filter(|connection| connection.id == connection_id)
+                .ok_or("Agent connection is unavailable")?
+                .send
+                .clone()
+        };
+        send.send(frame)
+            .await
+            .map_err(|_| "Agent connection closed".into())
+    }
+
     fn remove(&self, label: &str, id: Option<&str>) {
         if let Ok(mut active) = self.0.lock() {
             if id.is_none()
@@ -227,24 +248,9 @@ pub async fn agent_send(
     connection_id: String,
     frame: String,
 ) -> Result<(), String> {
-    if frame.len() > MAX_REQUEST_BYTES {
-        return Err("Agent request is too large".into());
-    }
-    let send = {
-        let active = connections
-            .0
-            .lock()
-            .map_err(|_| "Agent connection is unavailable")?;
-        active
-            .get(window.label())
-            .filter(|connection| connection.id == connection_id)
-            .ok_or("Agent connection is unavailable")?
-            .send
-            .clone()
-    };
-    send.send(frame)
+    connections
+        .send(window.label(), &connection_id, frame)
         .await
-        .map_err(|_| "Agent connection closed".into())
 }
 
 #[tauri::command]
@@ -404,6 +410,34 @@ mod tests {
             write(url);
             assert!(read_discovery(path.clone(), 1).is_err());
         }
+    }
+
+    #[tokio::test]
+    async fn send_waits_for_capacity_and_reports_receiver_closure() {
+        let connections = AgentConnections::default();
+        let (send, mut receive) = mpsc::channel(1);
+        connections.0.lock().unwrap().insert(
+            "window".into(),
+            Connection {
+                id: "id".into(),
+                send,
+            },
+        );
+        connections
+            .send("window", "id", "first".into())
+            .await
+            .unwrap();
+        let next = connections.send("window", "id", "second".into());
+        tokio::pin!(next);
+        assert!(futures_util::poll!(&mut next).is_pending());
+        assert_eq!(receive.recv().await.as_deref(), Some("first"));
+        next.await.unwrap();
+        let last = connections.send("window", "id", "third".into());
+        tokio::pin!(last);
+        assert!(futures_util::poll!(&mut last).is_pending());
+        receive.close();
+        assert!(last.await.is_err());
+        assert_eq!(receive.recv().await.as_deref(), Some("second"));
     }
 
     #[tokio::test]
