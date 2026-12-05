@@ -554,12 +554,10 @@ test("Claude keeps supported image/PDF blocks native and adds other files as pro
   ]);
   const block=content[0];
   assert.ok(block?.type==="text");
-  const prefix=text+"\n\nAttached files (local file references):\n";
-  assert.ok(block.text.startsWith(prefix));
-  const refs=JSON.parse(block.text.slice(prefix.length)) as {name:string;path:string;mimeType:string}[];
-  assert.equal(refs.length,1);
-  assert.equal(refs[0]?.name,"notes.txt");
-  assert.equal(await readFile(refs[0]!.path,"utf8"),"fixture notes");
+  const notes = files[2]!;
+  const expectedPath = join(dataDir, "attachments", notes.id, "notes.txt");
+  assert.equal(block.text, text + "\n\nAttached file: " + expectedPath);
+  assert.equal(await readFile(expectedPath, "utf8"), "fixture notes");
   const snapshot=await client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
   const user=snapshot.timeline.find(i=>i.type==="message.user");
   assert.ok(user?.type==="message.user");

@@ -1,4 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef } from "react";
+import { attachmentKey } from "@unimux/agent-protocol";
 import { MessageSquare } from "lucide-react";
 import { AssistantProse } from "./AssistantProse";
 import { AttachmentPreview, AttachmentStrip } from "./AttachmentPreview";
@@ -36,7 +37,7 @@ function Message({item,online,nested}: {item:MessageItem;online:boolean;nested?:
         <AssistantProse text={item.text} citations={item.citations} media={item.media} sessionId={item.sessionId} online={online}/>
         {item.interrupted && <small className="agent-muted">Response incomplete</small>}
       </>}
-      {!user && item.attachments?.filter(file=>!item.media?.some(ref=>ref.attachment?.id===file.id)).map(file=><AttachmentPreview key={file.id} file={file} sessionId={item.sessionId} online={online}/>)}
+      {!user && item.attachments?.filter(file=>!item.media?.some(ref=>ref.attachment && attachmentKey(ref.attachment)===attachmentKey(file))).map(file=><AttachmentPreview key={attachmentKey(file)} file={file} sessionId={item.sessionId} online={online}/>)}
     </div>
   </article>;
 }
@@ -77,7 +78,7 @@ const ItemRow = memo(function ItemRow({item,nested,blocked,online,stopping,stopT
     case "tool.updated":
     case "activity.updated":
       if ((item.category === "image" || item.category === "media")) return <div data-chat-row={item.id}>
-        {item.attachments?.length ? item.attachments.map(file=><AttachmentPreview key={file.id} sessionId={item.sessionId} file={file} online={online}/>) :
+        {item.attachments?.length ? item.attachments.map(file=><AttachmentPreview key={attachmentKey(file)} sessionId={item.sessionId} file={file} online={online}/>) :
           <p className="agent-muted">{item.status === "running" ? "Saving media…" : item.detail ?? "Media unavailable"}</p>}
       </div>;
       return <ActivityRow item={item} nested={nested} blocked={blocked}/>;

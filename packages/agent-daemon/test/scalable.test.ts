@@ -67,9 +67,11 @@ test("large user uploads, native media and local Markdown media use one durable,
     const bytes=Buffer.alloc(Math.min(chunkSize,clipSize-offset));
     if (offset===0) Buffer.from("0000ftypisom0000").copy(bytes);
     if (offset+bytes.length===clipSize) Buffer.from("payload").copy(bytes,bytes.length-7);
-    uploaded=await client.rpc<Attachment|null>("attachment.upload",{uploadId:"large-video",name:"large.mp4",mimeType:"video/mp4",size:clipSize,offset,data:bytes.toString("base64")});
+    uploaded=await client.rpc<Attachment|null>("attachment.upload",{uploadId:"large-video",name:"長".repeat(80) + ".mp4",mimeType:"video/mp4",size:clipSize,offset,data:bytes.toString("base64")});
   }
   assert.equal(uploaded?.id,staged.id);
+  const { url: unicodeUrl } = await client.rpc<{url:string}>("attachment.url", {file: uploaded});
+  assert.equal(await (await fetch(unicodeUrl, {headers:{Range:"bytes=-7"}})).text(), "payload");
   const prompt="large prompt "+"🟢".repeat(300000);
   await client.rpc("session.send",{sessionId,clientMessageId:"media",text:prompt,attachments:[staged]});
   await client.event(e=>e.type==="session.status" && e.outcome==="completed");

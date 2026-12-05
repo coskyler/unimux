@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Attachment, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
+import { attachmentKey, type Attachment, type SessionSnapshot, type SessionSummary } from "@unimux/agent-protocol";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { startDaemon } from "../src/daemon.js";
 import { codexProvider } from "../src/providers/codex/adapter.js";
@@ -706,6 +707,54 @@ test("arbitrary and empty files can be staged without exposing active content th
   const {draftKey:_,...saved}=other;
   const second=await client.rpc<{turnId:string}>("session.send",{sessionId,clientMessageId:"second",text:"copy",attachments:[saved]});
   await client.event(e=>e.type==="session.status"&&e.turnId===second.turnId&&e.outcome==="completed");
+});
+
+test("concurrent uploads with a real hash prefix collision retain readable, stable paths", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "unimux-attachment-collision-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+
+  // These two byte sequences have the same first eight SHA-256 hex characters.
+  const contents = ["unimux-collision-2292", "unimux-collision-31890"];
+  const digests = contents.map(text => createHash("sha256").update(text).digest("hex"));
+  const prefix = digests[0]!.slice(0, 8);
+  assert.equal(digests[1]!.slice(0, 8), prefix);
+  const name = "Release notes α.txt";
+  async function upload(store: AttachmentStore, text: string, filename = name, hint = "text/plain") {
+    const bytes = Buffer.from(text);
+    const upload = await store.begin(filename, hint, bytes.length);
+    const file = await upload.append(bytes, 0);
+    assert.ok(file);
+    return file;
+  }
+
+  const first = new AttachmentStore(directory);
+  const files = await Promise.all([...contents, ...contents].map(text => upload(first, text)));
+  assert.deepEqual(files.slice(0, 2), files.slice(2));
+  const short = files.slice(0, 2).findIndex(file => file.id === prefix);
+  assert.notEqual(short, -1);
+  const collision = 1 - short;
+  assert.equal(files[collision]!.id, digests[collision]);
+
+  const restored = new AttachmentStore(directory);
+  for (const [index, file] of files.slice(0, 2).entries()) {
+    const [resolved] = await restored.resolve([file]);
+    assert.equal(resolved!.path, join(directory, file.id, name));
+    assert.equal(await readFile(resolved!.path, "utf8"), contents[index]);
+  }
+  const renamed = await upload(restored, contents[short]!, "Another name.txt");
+  assert.equal(renamed.id, prefix);
+  assert.equal(await readFile(join(directory, renamed.id, renamed.name), "utf8"), contents[short]);
+  const hinted = await upload(restored, contents[short]!, "data.custom");
+  const generic = await upload(restored, contents[short]!, "data.custom", "");
+  assert.notEqual(hinted.mimeType, generic.mimeType);
+  assert.equal(attachmentKey(hinted), attachmentKey(generic));
+  const signed = await restored.draft(hinted);
+  assert.equal(await restored.canPreviewDraft({ ...signed, mimeType: generic.mimeType }), false);
+  await assert.rejects(restored.resolve([{ ...renamed, name: "../outside.txt" }]), /Invalid attachment filename/);
+
+  await rm(join(directory, prefix), { recursive: true });
+  await rm(join(directory, prefix + ".sha256"));
+  assert.deepEqual(await upload(restored, contents[collision]!), files[collision]);
 });
 
 test("a native-only future provider cannot receive unsupported reference attachments",async t=>{

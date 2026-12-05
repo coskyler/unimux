@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 import { createInterface } from "node:readline";
 
 interface Message {
@@ -32,16 +33,19 @@ const notify = (method: string, params: Record<string, unknown>) =>
 
 function inspectMixedAttachments(input: {type?:string;text?:string;path?:string}[]) {
   try {
-    const prefix = "inspect mixed files\n\nAttached files (local file references):\n";
+    const prefix = "inspect mixed files\n\n";
     const text = input[0]?.text ?? "";
     if (!text.startsWith(prefix)) return;
-    const refs = JSON.parse(text.slice(prefix.length)) as {name:string;path:string;mimeType:string;size:number}[];
+    const paths = text.slice(prefix.length).split("\n").map(line => {
+      if (!line.startsWith("Attached file: ")) throw new Error("Expected an attachment path");
+      return line.slice("Attached file: ".length);
+    });
     const expected = new Map([["notes.txt","fixture text"],["manual.pdf","%PDF-1.7 fixture"],["clip.mp4","0000ftypisomfixture"]]);
-    const correct = input.length===2 && input[1]?.type==="localImage" && !!input[1].path &&
+    const correct = input.length === 2 && input[1]?.type === "localImage" && !!input[1].path &&
+      basename(input[1].path) === "diagram.png" &&
       readFileSync(input[1].path).subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])) &&
-      refs.length===expected.size && new Set(refs.map(ref=>ref.name)).size===expected.size &&
-      refs.every(ref=>expected.get(ref.name)===readFileSync(ref.path,"utf8") &&
-        (ref.path.endsWith(ref.name.slice(ref.name.lastIndexOf("."))) || ref.name==="clip.mp4" && ref.path.endsWith(".m4v")));
+      paths.length === expected.size && new Set(paths).size === expected.size &&
+      paths.every(path => expected.get(basename(path)) === readFileSync(path,"utf8"));
     return correct ? "Mixed attachments received" : "Invalid mixed attachments";
   } catch { return "Invalid mixed attachments"; }
 }

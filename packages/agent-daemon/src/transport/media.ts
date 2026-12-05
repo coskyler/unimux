@@ -14,7 +14,7 @@ export class MediaAccess {
 
   url(base: string, file: Attachment) {
     if (!isPreviewMedia(file.mimeType) || !file.size) throw new RpcError(rpcError.invalidParams,"This file does not have an inline media preview");
-    const claim = Buffer.from(JSON.stringify({id:file.id,mimeType:file.mimeType,size:file.size,name:"Media"})).toString("base64url");
+    const claim = Buffer.from(JSON.stringify({id:file.id,mimeType:file.mimeType,size:file.size,name:file.name})).toString("base64url");
     return base + "/media/" + claim + "." + this.signature(claim);
   }
 

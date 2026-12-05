@@ -13,11 +13,16 @@ const EXTENSIONS: Record<string, string> = {
   ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
 };
 const SUFFIXES = Object.fromEntries(Object.entries(EXTENSIONS).map(([ext, mime]) => [mime, ext]));
-function storageSuffix(mimeType: string, name: string): string {
-  if (Object.hasOwn(SUFFIXES,mimeType)) return SUFFIXES[mimeType]!;
-  const extension = extname(name).toLowerCase();
-  // Use the original extension when safe, without making the filename a path.
-  return /^\.[a-z0-9]{1,16}$/.test(extension) && extension !== ".tmp" ? extension : ".bin";
+function validateFilename(name: string) {
+  if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\0"))
+    throw new RpcError(rpcError.invalidParams, "Invalid attachment filename");
+  if (process.platform === "win32" && (/[<>:"\\|?*\x00-\x1f]|[. ]$/.test(name) ||
+    /^(con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(?:\.|$)/i.test(name)))
+    throw new RpcError(rpcError.invalidParams, "Invalid Windows attachment filename");
+}
+
+function missing(error: NodeJS.ErrnoException): undefined {
+  if (error.code !== "ENOENT") throw error;
 }
 
 function fileMime(name:string, hint:string, header:Buffer): string {
@@ -55,6 +60,7 @@ export function conversationAttachment({draftKey: _, ...file}: Attachment): Atta
 
 export class AttachmentStore {
   private draftSecret?: Promise<Buffer>;
+  private publications = Promise.resolve();
   constructor(private readonly directory: string) {}
 
   stage(source: string): Promise<Attachment> { return this.stageFile(source); }
@@ -119,11 +125,8 @@ export class AttachmentStore {
   }
 
   private async draftSignature(file: Attachment) {
-    const identity = [file.id,file.mimeType,file.size];
-    // Generic file names select a safe extension; bind that extension into
-    // the draft capability. Existing immutable native-media IDs are unchanged.
-    if (!Object.hasOwn(SUFFIXES,file.mimeType)) identity.push(storageSuffix(file.mimeType,file.name));
-    return createHmac("sha256",await this.secret()).update(JSON.stringify(identity)).digest("hex");
+    const claim = JSON.stringify([file.id, file.name, file.mimeType, file.size]);
+    return createHmac("sha256", await this.secret()).update(claim).digest("hex");
   }
 
   async draft(file: Attachment): Promise<Attachment> { return {...file,draftKey:await this.draftSignature(file)}; }
@@ -160,7 +163,7 @@ export class AttachmentStore {
   async begin(name: string, mimeHint: string, size: number, options?: {requiredMime?:string; validate?:()=>Promise<void>}): Promise<AttachmentUpload> {
     if (!Number.isSafeInteger(size) || size < 0)
       throw new RpcError(rpcError.invalidParams, "Unsupported attachment format");
-    name = basename(name.replaceAll("\\", "/")) || "Attachment";
+    validateFilename(name);
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     const temporary = join(this.directory, randomUUID() + ".tmp");
     const file = await open(temporary, "wx+", 0o600);
@@ -189,19 +192,49 @@ export class AttachmentStore {
         if (options?.requiredMime && mimeType !== options.requiredMime) throw new RpcError(rpcError.invalidParams,"Unsupported media format");
         await options?.validate?.();
         if (aborted) throw new RpcError(rpcError.conflict, "Attachment upload cancelled");
-        const id = hash.digest("hex");
         await close();
-        const path = join(this.directory, id + storageSuffix(mimeType,name));
-        const existing = await lstat(path).catch(() => undefined);
-        if (existing?.isFile() && existing.size === size) await rm(temporary, { force: true });
-        else await rename(temporary, path);
-        return { id, name, mimeType, size };
+        const digest = hash.digest("hex");
+        // The daemon owns the data-directory lock. Serialize only final publication;
+        // reads, uploads, and hashing stay concurrent.
+        const publication = this.publications.then(() => this.publish(temporary, digest, name, size));
+        this.publications = publication.then(() => {}, () => {});
+        return { id: await publication, name, mimeType, size };
       })();
       try { return await writing; }
       catch (error) { aborted = true; await cleanup(); throw error; }
       finally { busy = false; }
     };
     return { get active() { return !aborted && !closed; }, append, abort: async () => { aborted = true; await writing?.catch(() => {}); await cleanup(); } };
+  }
+
+  private async folderId(digest: string): Promise<string> {
+    const prefix = digest.slice(0, 8);
+    // Keep ownership outside the folder so every valid filename is available.
+    const marker = join(this.directory, prefix + ".sha256");
+    const owner = await readFile(marker, "utf8").catch(missing);
+    if (owner !== undefined) return owner === digest ? prefix : digest;
+    // Reuse a full-length fallback even if the short folder has since disappeared.
+    // An existing short folder without an owner cannot be safely claimed either.
+    if (await lstat(join(this.directory, digest)).catch(missing) ||
+        await lstat(join(this.directory, prefix)).catch(missing)) return digest;
+    await writeFile(marker, digest, { flag: "wx", mode: 0o600 });
+    return prefix;
+  }
+
+  private async publish(temporary: string, digest: string, name: string, size: number): Promise<string> {
+    const id = await this.folderId(digest);
+    const folder = join(this.directory, id);
+    await mkdir(folder, { recursive: true, mode: 0o700 });
+    if (!(await lstat(folder)).isDirectory()) throw new Error("Invalid attachment directory");
+    const path = join(folder, name);
+    const existing = await lstat(path).catch(missing);
+    if (existing) {
+      if (!existing.isFile() || existing.size !== size) throw new Error("Invalid stored attachment");
+      await rm(temporary);
+    } else {
+      await rename(temporary, path);
+    }
+    return id;
   }
 
   async open(attachment: Attachment): Promise<FileHandle> {
@@ -219,9 +252,12 @@ export class AttachmentStore {
     // Sequential descriptor checks keep the working set bounded independently of count.
     const resolved: ResolvedAttachment[] = [];
     for (const attachment of attachments) {
-      if (!/^[a-f0-9]{64}$/.test(attachment.id)) throw new RpcError(rpcError.invalidParams, "Invalid attachment reference");
-      const path = join(this.directory, attachment.id + storageSuffix(attachment.mimeType,attachment.name));
-      const info = await lstat(path).catch(() => undefined);
+      if (!/^(?:[a-f0-9]{8}|[a-f0-9]{64})$/.test(attachment.id)) throw new RpcError(rpcError.invalidParams, "Invalid attachment reference");
+      validateFilename(attachment.name);
+      const folder = join(this.directory, attachment.id);
+      if (!(await lstat(folder).catch(missing))?.isDirectory()) throw new RpcError(rpcError.notFound, "Attachment directory is unavailable");
+      const path = join(folder, attachment.name);
+      const info = await lstat(path).catch(missing);
       if (!info?.isFile() || info.size !== attachment.size) throw new RpcError(rpcError.notFound, "Attachment content is unavailable");
       resolved.push({ ...attachment, path });
     }

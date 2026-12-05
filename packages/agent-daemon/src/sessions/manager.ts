@@ -3,7 +3,7 @@ import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  acceptsAttachmentType, parseSlash, type BackgroundWork, mergeSettings, selectModel, validOption, conversationActivity, mergeConversationItems, normalizeWebCitations, rpcError, mergeActivity, type Attachment, type Delivery, type QueuedMessage, validForm, type ChatSettings, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
+  acceptsAttachmentType, attachmentKey, parseSlash, type BackgroundWork, mergeSettings, selectModel, validOption, conversationActivity, mergeConversationItems, normalizeWebCitations, rpcError, mergeActivity, type Attachment, type Delivery, type QueuedMessage, validForm, type ChatSettings, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
   type ProviderCommand, type ProviderDetails, type ProviderUpdate, type SessionEvent, type SessionEventBody, type SessionListCursor,
   type SessionTelemetry, type SessionSnapshot, type SessionSummary, type SteeringDelivery, type ActivityUpdate, type ActiveTurnView, type TurnOutcome, type TurnResult, type InteractionResolution,
 } from "@unimux/agent-protocol";
@@ -1019,7 +1019,7 @@ export class SessionManager {
       const session = this.get(sessionId);
       const { id: _id, revision: _revision, sequence: _sequence, at: _at, sessionId: _session, type: _type, ...message } = current;
       const files = [...(current.attachments ?? []), ...media.flatMap(ref => ref.attachment ? [ref.attachment] : [])];
-      const unique = [...new Map(files.map(file => [file.id,file])).values()];
+      const unique = [...new Map(files.map(file => [attachmentKey(file),file])).values()];
       const event = this.assistantEvent(session,{...message,media,...(unique.length&&{attachments:unique})});
       this.store.record(session.summary,[event],event.sequence);
       this.publish(session,event);

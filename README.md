@@ -117,7 +117,7 @@ Claude and Codex keep control over their configured sandbox and permission polic
 
 The provider registry supplies the model and capability catalog. A provider implements the session contract, advertises native attachment MIME types, file-reference support, and steering, and translates input through a shared attachment-prompt builder. The original message and attachments are persisted independently of provider-only file context. The daemon owns admission, receipt deduplication, SQLite FIFO queue transactions, attachment storage, and session-scoped interaction lifetimes. The UI renders the provider catalog and generic interaction types. Only provider adapters handle native IDs or provider-specific command execution.
 
-Content-addressed attachment copies live under the local data directory's `attachments/` folder. Uploads and previews transfer bounded chunks or byte ranges; the app does not impose a total attachment, prompt, output, queue, or interaction quota. Native capability restrictions and file-access authorization still apply.
+Managed attachment references store the chosen folder ID and original filename under the daemon's `attachments/` directory. New content normally claims the first eight hex characters of its SHA-256 digest. A prefix collision uses the full digest. Drafts, previews, and queued messages reuse the saved path. Uploads and previews transfer bounded chunks or byte ranges; the app does not impose a total attachment, prompt, output, queue, or interaction quota. Native capability restrictions and file-access authorization still apply.
 
 ## Implementation references
 

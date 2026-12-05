@@ -29,8 +29,7 @@ export function isPreviewMedia(mimeType: string): boolean {
   return PREVIEW_MEDIA_MIME_TYPES.includes(mimeType);
 }
 
-// A digest identifies bytes, not the user's selected file name. Preserve
-// distinct names even when files have identical contents (including empty files).
+// The managed folder ID and the original filename together locate an immutable attachment.
 export function attachmentKey(file: Attachment): string {
-  return JSON.stringify([file.id,file.name,file.mimeType,file.size]);
+  return JSON.stringify([file.id, file.name]);
 }
