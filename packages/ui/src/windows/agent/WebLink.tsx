@@ -1,4 +1,4 @@
-import { Globe } from "lucide-react";
+import { File, Globe } from "lucide-react";
 import { useCallback, useState, type MouseEvent, type ReactNode } from "react";
 import { webLinkUrl, type WebCitation } from "@unimux/agent-protocol";
 import { errorText } from "../../agentClient/client";
@@ -21,7 +21,7 @@ function rememberIcon(host: string, state: "requested" | "missing") {
 }
 
 /** One presentation and action owner for both links and positively identified web citations. */
-export function WebLink({ href, children, kind = "link" }: { href: string; children: ReactNode; kind?: "link" | "citation" }) {
+export function WebLink({ href, children, source, kind = "link" }: { href: string; children: ReactNode; source?: string; kind?: "link" | "citation" }) {
   const client = useAgentClient();
   const url = webLinkUrl(href);
   const host = url?.hostname ?? "";
@@ -46,7 +46,7 @@ export function WebLink({ href, children, kind = "link" }: { href: string; child
   }
   async function copy() {
     setError(undefined);
-    try { await navigator.clipboard.writeText(url!.href); } catch (failure) { setError(errorText(failure)); }
+    try { await navigator.clipboard.writeText(source ?? url!.href); } catch (failure) { setError(errorText(failure)); }
   }
   function activate(event: MouseEvent<HTMLAnchorElement>) {
     event.preventDefault();
@@ -55,7 +55,7 @@ export function WebLink({ href, children, kind = "link" }: { href: string; child
 
   return <>
     <a className={kind === "citation" ? "agent-link agent-citation" : "agent-link"}
-      href={url.href} title={url.href} rel="noopener noreferrer"
+      href={url.href} title={source ?? url.href} rel="noopener noreferrer"
       onClick={activate} onAuxClick={event => { if (event.button === 1) activate(event); }}
       onPointerEnter={requestIcon} onFocus={requestIcon}
       onContextMenu={event => {
@@ -69,7 +69,7 @@ export function WebLink({ href, children, kind = "link" }: { href: string; child
         const rect = event.currentTarget.getBoundingClientRect();
         setMenu({ element: event.currentTarget, x: rect.left, y: rect.bottom });
       }}>
-      {icon ? <img className="agent-link-icon" src={icon} alt="" referrerPolicy="no-referrer" draggable={false}
+      {source ? <File className="agent-link-icon" size={12} aria-hidden="true" /> : icon ? <img className="agent-link-icon" src={icon} alt="" referrerPolicy="no-referrer" draggable={false}
         onError={() => { rememberIcon(host, "missing"); setFailedHost(host); }} />
         : <Globe className="agent-link-icon" size={12} aria-hidden="true" />}
       <span className="agent-link-label">{children}</span>

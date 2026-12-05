@@ -1,10 +1,11 @@
-import { type WebCitation, type MediaReference } from "@unimux/agent-protocol";
+import { localMediaReference, type WebCitation } from "@unimux/agent-protocol";
 import { Check, Copy } from "lucide-react";
 import { isValidElement, lazy, Suspense, memo, useRef, useMemo, useState, type ReactNode, type ComponentProps } from "react";
 import Markdown, { defaultUrlTransform, type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { IconButton } from "../../design/Button";
-import { AttachmentPreview, ExternalImage } from "./AttachmentPreview";
+import { ExternalImage } from "./AttachmentPreview";
+import { MarkdownFileMedia } from "./MarkdownFileMedia";
 import { CitationGroup, WebLink } from "./WebLink";
 
 const CodeHighlight = lazy(() => import("./CodeHighlight"));
@@ -61,30 +62,32 @@ const renderLink = ({ children, href, node: _node, ...props }: ComponentProps<"a
 const components: Components = {
   pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
   table: ({ children }) => <div className="agent-table scroll-x" role="region" aria-label="Table" tabIndex={0}><table>{children}</table></div>,
-  a: renderLink,
-  img: ({ alt }) => <span className="agent-muted">{alt || "Image"} — Media unavailable</span>,
 };
 const extensions = [remarkGfm];
 
-type MarkdownMedia = { media?: readonly MediaReference[]; sessionId: string; online: boolean };
-const MarkdownBlock = memo(function MarkdownBlock({text, media, sessionId, online}:{text:string}&MarkdownMedia) {
-  const { renderers, transform } = useMemo(() => {
-    const refs = new Map(media?.map(ref=>[ref.source,ref]));
-    const render = (source: string, alt: string) => {
-      const ref = refs.get(source);
-      if (!ref) return;
-      return ref.attachment ? <AttachmentPreview file={ref.attachment} sessionId={sessionId} online={online} inline label={alt}/> :
-        <span className="agent-muted">{alt || "Media"} — {ref.error}</span>;
-    };
-    const renderers: Components = {
-      ...components,
-      img: ({src,alt}) => (src && render(src,alt??"")) || (src && /^https?:\//i.test(src) ?
-        <ExternalImage key={src} src={src} alt={alt ?? ""}/> : <span className="agent-muted">{alt || "Image"} — Media unavailable</span>),
-      a: props => (props.href && render(props.href,typeof props.children === "string" ? props.children : "")) || renderLink(props),
-    };
-    return { renderers, transform: (url:string) => refs.has(url) ? url : defaultUrlTransform(url) };
-  },[media,sessionId,online]);
-  return <Markdown skipHtml remarkPlugins={extensions} components={renderers} urlTransform={transform}>{text}</Markdown>;
+type MarkdownMedia = { sessionId: string; itemId?: string; online: boolean };
+
+function markdownUrl(url: string) {
+  return defaultUrlTransform(url) || (localMediaReference(url) ? url : "");
+}
+
+const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, itemId, online}:{text:string}&MarkdownMedia) {
+  const renderers = useMemo<Components>(() => ({
+    ...components,
+    img: ({src, alt}) => {
+      const local = src && localMediaReference(src);
+      if (local && itemId) return <MarkdownFileMedia key={src} sessionId={sessionId} itemId={itemId}
+        source={src} mimeType={local.mimeType} alt={alt ?? ""} online={online}/>;
+      return src && /^https?:\/\//i.test(src) ? <ExternalImage key={src} src={src} alt={alt ?? ""}/> :
+        <span className="agent-muted">{alt || "Image"} — Media unavailable</span>;
+    },
+    a: props => {
+      const local = props.href && localMediaReference(props.href);
+      return local && itemId ? <MarkdownFileMedia key={props.href} sessionId={sessionId} itemId={itemId}
+        source={props.href!} mimeType={local.mimeType} online={online}>{props.children}</MarkdownFileMedia> : renderLink(props);
+    },
+  }), [sessionId, itemId, online]);
+  return <Markdown skipHtml remarkPlugins={extensions} components={renderers} urlTransform={markdownUrl}>{text}</Markdown>;
 });
 
 // Only split unambiguous top-level blocks. Complex CommonMark constructs retain
@@ -108,8 +111,8 @@ function markdownBlocks(text:string): string[] {
   blocks.push(text.slice(start));
   return blocks;
 }
-export default memo(function AssistantMarkdown({ text, citations, media, sessionId, online }: { text: string; citations?: readonly WebCitation[] }&MarkdownMedia) {
-  return <div className="agent-markdown">{markdownBlocks(text).map((block,index)=><MarkdownBlock key={index} text={block} media={media} sessionId={sessionId} online={online}/>)}
+export default memo(function AssistantMarkdown({ text, citations, itemId, sessionId, online }: { text: string; citations?: readonly WebCitation[] }&MarkdownMedia) {
+  return <div className="agent-markdown">{markdownBlocks(text).map((block,index)=><MarkdownBlock key={index} text={block} itemId={itemId} sessionId={sessionId} online={online}/>)}
     {citations && <CitationGroup citations={citations} />}
   </div>;
 });

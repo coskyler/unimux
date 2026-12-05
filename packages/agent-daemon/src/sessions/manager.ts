@@ -13,7 +13,7 @@ import { isLocalCommand } from "../providers/commands.js";
 import { conversationAttachment, type AttachmentStore } from "./attachments.js";
 import { SteeringRejected, type ConnectionLease, type ProviderSession, type ResolvedAttachment } from "../providers/types.js";
 import { Telemetry } from "./telemetry.js";
-import { acquireMarkdownMedia } from "./markdown-media.js";
+import { messageMediaPath } from "./markdown-media.js";
 import { isDatabaseBusy, type HistoryQuery, type SessionStore, type StoredSession } from "./store.js";
 
 function validateControls(details: ProviderDetails, patch: ChatSettings, current: ChatSettings = {}): ChatSettings {
@@ -83,7 +83,6 @@ interface ManagedSession extends StoredSession {
 
 export class SessionManager {
   private readonly sessions = new Map<string, ManagedSession>();
-  private readonly mediaResolutions = new Map<string, Promise<void>>();
   private readonly listeners = new Set<(event: SessionEvent) => void>();
   private stopping = false;
   private telemetryRevision = 0;
@@ -997,36 +996,14 @@ export class SessionManager {
       phase:phase ?? partial?.phase,delivery:delivery ?? partial?.delivery,...(citations?.length && {citations}),...(attachments?.length && {attachments})});
     this.store.record(session.summary,[event],event.sequence);
     this.publish(session, event);
-    if (this.attachments && (text.includes("![") || /\.(?:mp4|m4v|mov|webm)\b/i.test(text))) {
-      turn.mediaTail = (turn.mediaTail ?? Promise.resolve()).then(()=>this.resolveMessageMedia(session.summary.id,id)).catch(error =>
-        console.warn("Unable to resolve Markdown media:",errorMessage(error)));
-    }
   }
 
-  resolveMessageMedia(sessionId: string, itemId: string): Promise<void> {
-    const key = JSON.stringify([sessionId,itemId]);
-    const existing = this.mediaResolutions.get(key);
-    if (existing) return existing;
-    const store = this.attachments;
-    if (!store) return Promise.resolve();
-    const item = this.store.item(sessionId,itemId);
+  referencedMediaPath(sessionId: string, itemId: string, source: string): string {
     const cwd = this.get(sessionId).summary.cwd;
-    if (item?.type !== "message.assistant" || item.streaming || item.media !== undefined) return Promise.resolve();
-    const task = (async () => {
-      const media = await acquireMarkdownMedia(item.text,cwd,store);
-      if (this.stopping) return;
-      const current = this.store.item(sessionId,itemId);
-      if (current?.type !== "message.assistant" || current.revision !== item.revision) return;
-      const session = this.get(sessionId);
-      const { id: _id, revision: _revision, sequence: _sequence, at: _at, sessionId: _session, type: _type, ...message } = current;
-      const files = [...(current.attachments ?? []), ...media.flatMap(ref => ref.attachment ? [ref.attachment] : [])];
-      const unique = [...new Map(files.map(file => [attachmentKey(file),file])).values()];
-      const event = this.assistantEvent(session,{...message,media,...(unique.length&&{attachments:unique})});
-      this.store.record(session.summary,[event],event.sequence);
-      this.publish(session,event);
-    })().finally(()=>this.mediaResolutions.delete(key));
-    this.mediaResolutions.set(key,task);
-    return task;
+    const item = this.store.item(sessionId, itemId);
+    const path = item?.type === "message.assistant" && messageMediaPath(item.text, cwd, source);
+    if (!path) throw new RpcError(rpcError.notFound, "Media reference unavailable");
+    return path;
   }
 
   private assistantEvent(session: ManagedSession, message: AssistantMessage, sequence?: number) {

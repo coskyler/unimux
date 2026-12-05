@@ -1,18 +1,12 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, open, rename, rm, realpath, lstat, readFile, writeFile, type FileHandle } from "node:fs/promises";
-import { basename, extname, isAbsolute, join, relative, sep } from "node:path";
-import { lookup } from "mime-types";
-import { isPreviewMedia, rpcError, type Attachment } from "@unimux/agent-protocol";
+import { mkdir, open, rename, rm, lstat, readFile, writeFile, type FileHandle } from "node:fs/promises";
+import { basename, isAbsolute, join } from "node:path";
+import { previewMediaExtension, previewMediaMime, rpcError, type Attachment } from "@unimux/agent-protocol";
 import { RpcError } from "../errors.js";
 import type { ResolvedAttachment } from "../providers/types.js";
+import { detectFileMime } from "./file-format.js";
 
-const EXTENSIONS: Record<string, string> = {
-  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
-  ".gif": "image/gif", ".webp": "image/webp", ".pdf": "application/pdf",
-  ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
-};
-const SUFFIXES = Object.fromEntries(Object.entries(EXTENSIONS).map(([ext, mime]) => [mime, ext]));
 function validateFilename(name: string) {
   if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\0"))
     throw new RpcError(rpcError.invalidParams, "Invalid attachment filename");
@@ -25,29 +19,7 @@ function missing(error: NodeJS.ErrnoException): undefined {
   if (error.code !== "ENOENT") throw error;
 }
 
-function fileMime(name:string, hint:string, header:Buffer): string {
-  const detected = mimeOf(header);
-  const guessed = lookup(name) || hint.toLowerCase();
-  // Container audio is not a video preview. Native-media claims must come
-  // from inspected bytes, never a browser MIME hint or filename alone.
-  if (detected && !(detected === "video/mp4" && guessed.startsWith("audio/"))) return detected;
-  if (Object.hasOwn(SUFFIXES,guessed)) return "application/octet-stream";
-  return /^[a-z0-9!#$&^_.+\-]+\/[a-z0-9!#$&^_.+\-]+$/.test(guessed) && guessed.length <= 100 ? guessed : "application/octet-stream";
-}
-
 const CHUNK_BYTES = 128 * 1024;
-
-function mimeOf(data: Buffer): string | undefined {
-  if (data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "image/png";
-  if (data.subarray(0, 3).equals(Buffer.from([255, 216, 255]))) return "image/jpeg";
-  if (["GIF87a", "GIF89a"].includes(data.toString("ascii", 0, 6))) return "image/gif";
-  if (data.toString("ascii", 0, 4) === "RIFF" && data.toString("ascii", 8, 12) === "WEBP") return "image/webp";
-  if (data.toString("ascii", 0, 5) === "%PDF-") return "application/pdf";
-  if (data.toString("ascii", 4, 8) === "ftyp") return data.toString("ascii", 8, 12) === "qt  " ? "video/quicktime" : "video/mp4";
-  if (data.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) && data.includes(Buffer.from("webm"))) return "video/webm";
-}
-
-export function attachmentMime(path: string) { return EXTENSIONS[extname(path).toLowerCase()]; }
 
 export interface AttachmentUpload {
   readonly active: boolean;
@@ -65,28 +37,19 @@ export class AttachmentStore {
 
   stage(source: string): Promise<Attachment> { return this.stageFile(source); }
 
-  stageMedia(source: string, authorizedRoot?: string): Promise<Attachment> {
-    const expected = attachmentMime(source);
-    if (!expected || !isPreviewMedia(expected)) throw new RpcError(rpcError.invalidParams, "Unsupported media format");
-    return this.stageFile(source,{requiredMime:expected,authorizedRoot});
+  stageMedia(source: string): Promise<Attachment> {
+    const expected = previewMediaMime(source);
+    if (!expected) throw new RpcError(rpcError.invalidParams, "Unsupported media format");
+    return this.stageFile(source,expected);
   }
 
-  private async stageFile(source: string, options?: {requiredMime:string; authorizedRoot?:string}): Promise<Attachment> {
-    const authorizedRoot = options?.authorizedRoot;
+  private async stageFile(source: string, requiredMime?: string): Promise<Attachment> {
     if (!isAbsolute(source)) throw new RpcError(rpcError.invalidParams, "Choose a local attachment");
-    const scoped = authorizedRoot !== undefined;
-    const identity = scoped ? await lstat(source) : undefined;
-    const file = await open(source, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (scoped ? constants.O_NOFOLLOW ?? 0 : 0));
+    const file = await open(source, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
     try {
       const before = await file.stat();
-      if (scoped) {
-        const canonical = await realpath(source);
-        const rel = relative(authorizedRoot!, canonical);
-        if (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel) || !identity?.isFile() || before.dev !== identity.dev || before.ino !== identity.ino)
-          throw new RpcError(rpcError.invalidParams, "Attachment is outside the conversation folder");
-      }
       if (!before.isFile()) throw new RpcError(rpcError.invalidParams, "Choose a regular file");
-      const upload = await this.begin(basename(source), "", before.size, {requiredMime:options?.requiredMime,validate: async () => {
+      const upload = await this.begin(basename(source), "", before.size, {requiredMime,validate: async () => {
         const after = await file.stat();
         if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs)
           throw new RpcError(rpcError.invalidParams, "Attachment changed while being read; select it again");
@@ -140,12 +103,13 @@ export class AttachmentStore {
     if ("path" in source) {
       return this.stageMedia(source.path);
     }
-    if (!isPreviewMedia(source.mimeType)) throw new RpcError(rpcError.invalidParams,"Unsupported media format");
+    const extension = previewMediaExtension(source.mimeType);
+    if (!extension) throw new RpcError(rpcError.invalidParams,"Unsupported media format");
     // Decode aligned groups rather than allocating the full decoded image/video.
     const length = source.data.length;
     if (!length || length % 4 !== 0) throw new RpcError(rpcError.invalidParams, "Invalid media content");
     const size = length / 4 * 3 - (source.data.endsWith("==") ? 2 : source.data.endsWith("=") ? 1 : 0);
-    const writer = await this.begin(name ?? "Media"+SUFFIXES[source.mimeType], source.mimeType, size, {requiredMime:source.mimeType});
+    const writer = await this.begin(name ?? "Media." + extension, source.mimeType, size, {requiredMime:source.mimeType});
     try {
       let offset = 0;
       for (let start = 0; start < length; start += CHUNK_BYTES) {
@@ -188,7 +152,7 @@ export class AttachmentStore {
         if (position < size) return null;
         const head = Buffer.alloc(Math.min(size, 4096));
         const { bytesRead } = await file.read(head, 0, head.length, 0);
-        const mimeType = fileMime(name,mimeHint,head.subarray(0,bytesRead));
+        const mimeType = detectFileMime(name,mimeHint,head.subarray(0,bytesRead));
         if (options?.requiredMime && mimeType !== options.requiredMime) throw new RpcError(rpcError.invalidParams,"Unsupported media format");
         await options?.validate?.();
         if (aborted) throw new RpcError(rpcError.conflict, "Attachment upload cancelled");

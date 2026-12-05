@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, open, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import type { Attachment, ConversationItem, SessionEvent, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
 import { SessionStore } from "../src/sessions/store.js";
@@ -12,13 +13,14 @@ import { connect } from "./client.js";
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDh8AAAAASUVORK5CYII=","base64");
 const chunkSize = 128 * 1024;
 
-test("large user uploads, native media and local Markdown media use one durable, scoped and seekable store", async t => {
+test("uploads and native media are durable while authorized Markdown references serve live file bytes", async t => {
   const dir = await mkdtemp(join(tmpdir(),"unimux-media-"));
   const cwd = join(dir,"workspace");
   await mkdir(cwd);
   await writeFile(join(cwd,"local image.png"),png);
   await writeFile(join(dir,"outside.png"),png);
   if (process.platform !== "win32") await symlink(join(dir,"outside.png"),join(cwd,"outside-link.png"));
+  const fileUrl = pathToFileURL(join(cwd, "local image.png")).href;
   const clip = join(cwd,"clip.mp4");
   const clipSize = 24 * 1024 * 1024;
   const handle = await open(clip,"w");
@@ -38,7 +40,8 @@ test("large user uploads, native media and local Markdown media use one durable,
         turn.update({type:"message.completed",itemId:"reply",text:
           "![Local one](local%20image.png)\n\n![Local two][img]\n\n[img]: local%20image.png\n\n[Clip](clip.mp4)\n\n"+
           "![Outside](../outside.png)\n\n"+(process.platform !== "win32" ? "![Symlink](outside-link.png)\n\n" : "")+
-          "```md\n![Not media](ignored.png)\n```"});
+          `[Original](${fileUrl})\n\n[Hosted](file://example.test/share.png)\n\n[Network](//example.test/share.png)\n\n`+
+          "[unused]: unused.png\n\n```md\n![Not media](ignored.png)\n```"});
         return {outcome:"completed"};
       }
     })
@@ -85,11 +88,31 @@ test("large user uploads, native media and local Markdown media use one durable,
   assert.equal(native.length,13);
   assert.ok(native.every(e=>e.type==="tool.updated" && e.status==="completed" && e.attachments?.length===1));
   const message=snapshot.timeline.find(e=>e.type==="message.assistant");
-  assert.ok(message?.type==="message.assistant" && message.media);
-  assert.equal(message.media.filter(ref=>!!ref.attachment).length,2);
-  assert.ok(message.media.some(ref=>ref.source==="../outside.png" && ref.error));
-  assert.ok(!message.media.some(ref=>ref.source==="ignored.png"));
-  if (process.platform!=="win32") assert.ok(message.media.some(ref=>ref.source==="outside-link.png" && ref.error));
+  assert.ok(message?.type==="message.assistant");
+  assert.equal(message.attachments, undefined);
+  assert.equal("media" in message, false);
+  const reference = async (source: string) => (await client.rpc<{url:string}>("session.media.url", {
+    sessionId, itemId:message.id, source,
+  })).url;
+  assert.deepEqual(Buffer.from(await (await fetch(await reference("local%20image.png"))).arrayBuffer()), png);
+  if (process.platform !== "win32") assert.equal((await fetch(await reference("outside-link.png"))).status, 200);
+  const outsideUrl = await reference("../outside.png");
+  assert.equal((await fetch(outsideUrl)).headers.get("cache-control"), "no-store");
+  await writeFile(join(dir,"outside.png"), Buffer.concat([png, Buffer.from("new bytes")]));
+  const replaced = await fetch(outsideUrl, {headers:{Range:"bytes=-9"}});
+  assert.equal(replaced.status, 206);
+  assert.equal(await replaced.text(), "new bytes");
+  await writeFile(join(dir,"outside.png"), "This is no longer an image.");
+  assert.equal((await fetch(outsideUrl)).status, 404);
+  await rm(join(dir,"outside.png"));
+  assert.equal((await fetch(outsideUrl)).status, 404);
+  assert.equal(await (await fetch(await reference("clip.mp4"),{headers:{Range:"bytes=-7"}})).text(),"payload");
+  assert.deepEqual(Buffer.from(await (await fetch(await reference(fileUrl))).arrayBuffer()), png);
+  for (const source of ["ignored.png", "unused.png", "file://example.test/share.png", "//example.test/share.png"]) {
+    await assert.rejects(reference(source), /reference unavailable/);
+  }
+  await assert.rejects(reference("unmentioned.png"), /reference unavailable/);
+  await assert.rejects(client.rpc("session.media.url",{sessionId:other,itemId:message.id,source:"clip.mp4"}), /unavailable/);
   const user=snapshot.timeline.find(e=>e.type==="message.user");
   assert.ok(user?.type==="message.user" && user.deferred && !user.attachments?.[0]?.draftKey);
   const parts:Buffer[]=[];

@@ -79,6 +79,11 @@ export async function openWebSocket(options: {
       upload = undefined;
       if (current) await (await current.writer).abort();
     };
+    function mediaBase() {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Media server unavailable");
+      return `http://127.0.0.1:${address.port}`;
+    }
     const handlers: Record<Exclude<keyof typeof methods, "hello">, Handler> = {
       "providers.list": route(methods["providers.list"], () => registry.list()),
       "provider.usage.watch": route(methods["provider.usage.watch"], ({ provider, enabled }) => {
@@ -126,11 +131,12 @@ export async function openWebSocket(options: {
       "attachment.stage": route(methods["attachment.stage"], ({ path }) => manager.stageAttachment(path)),
       "attachment.url": route(methods["attachment.url"], async ({ sessionId, file }) => {
         const attachment = await manager.authorizeAttachment(file, sessionId);
-        const address = server.address();
-        if (!address || typeof address === "string") throw new Error("Media server unavailable");
-        return { url: media.url(`http://127.0.0.1:${address.port}`, attachment) };
+        return { url: media.url(mediaBase(), {attachment}) };
       }),
-      "session.media.resolve": route(methods["session.media.resolve"], ({sessionId,itemId}) => manager.resolveMessageMedia(sessionId,itemId)),
+      "session.media.url": route(methods["session.media.url"], ({sessionId, itemId, source}) => {
+        const path = manager.referencedMediaPath(sessionId, itemId, source);
+        return { url: media.url(mediaBase(), {path}) };
+      }),
       "session.item.read": route(methods["session.item.read"], ({sessionId,itemId,revision,offset}) => manager.readItem(sessionId,itemId,revision,offset)),
       "attachment.upload.abort": route(methods["attachment.upload.abort"], async ({ uploadId }) => { if (upload?.id === uploadId) await abortUpload(); }),
       "attachment.upload": route(methods["attachment.upload"], async ({ uploadId, name, mimeType, size, offset, data }) => {

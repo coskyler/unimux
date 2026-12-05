@@ -34,8 +34,8 @@ sessions started through unimux and can resume saved conversations.
   project the same items into the transcript. Persist interaction resolutions, not
   live callbacks or secret responses. Message-mode questions survive runtime retirement.
   Large conversation bodies are separated from timeline metadata and retrieved by revision.
-  Native media output, draft uploads, and authorized local Markdown media use one immutable
-  attachment store; conversation-scoped or draft-authorized previews use range-readable URLs.
+  Native media output and user uploads use the immutable attachment store. Markdown media references
+  live in the original message text. The daemon resolves local files on demand and serves range reads.
   Background work is a canonical conversation item independent of foreground settlement;
   adapters own native task identity, lifecycle and scoped stop. The composer indicator
   projects active items from the same history rather than maintaining a second task store.

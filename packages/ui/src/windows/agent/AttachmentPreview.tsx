@@ -54,17 +54,24 @@ export function AttachmentCard({file,sessionId,online=true,onRemove,disabled,rem
   </span>;
 }
 
-/** Full-sized assistant media retains its existing inline presentation. */
-export function AttachmentPreview({file,sessionId,online=true,label,inline}: {
-  file:Attachment;sessionId?:string;online?:boolean;label?:string;inline?:boolean;
+export function MediaPreviewContent({name, video, url, failed, loading, caption, onError}: {
+  name:string; video:boolean; url?:string; failed?:boolean; loading:boolean; caption:boolean; onError():void;
+}) {
+  return <>
+    {url && !failed ? video ?
+      <video src={url} aria-label={name} controls playsInline preload="metadata" onLoadedMetadata={prepareVideoPreview} onError={onError}/> :
+      <img src={url} alt={name} loading="lazy" decoding="async" onError={onError}/> :
+      <span className="agent-muted">{name}{failed ? " — Media unavailable" : loading ? " — Loading media…" : ""}</span>}
+    {caption && url && !failed && <span className="agent-media-caption">{name}</span>}
+  </>;
+}
+
+export function AttachmentPreview({file,sessionId,online=true}: {
+  file:Attachment;sessionId?:string;online?:boolean;
 }) {
   const {ref,near,image,video,url,failed,onError} = useMediaPreview(file,sessionId,online);
-  const name = label || file.name;
   return <span ref={ref} className={`agent-image${video ? " agent-media-video" : ""}`}>
-    {url && !failed && image ? <img src={url} alt={name} loading="lazy" decoding="async" onError={onError}/> :
-      url && !failed && video ? <video src={url} aria-label={name} controls playsInline preload="metadata" onLoadedMetadata={prepareVideoPreview} onError={onError}/> :
-      <span className="agent-muted">{name}{image || video ? failed ? " — Media unavailable" : online && near ? " — Loading media…" : "" : ""}</span>}
-    {(!inline || video) && url && !failed && (image || video) && <span className="agent-media-caption">{name}</span>}
+    <MediaPreviewContent name={file.name} video={video} url={url} failed={failed} loading={online && near && (image || video)} caption onError={onError}/>
   </span>;
 }
 

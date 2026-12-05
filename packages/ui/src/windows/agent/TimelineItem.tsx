@@ -1,10 +1,9 @@
-import { memo, useEffect } from "react";
+import { memo } from "react";
 import { attachmentKey } from "@unimux/agent-protocol";
 import { MessageSquare } from "lucide-react";
 import { AssistantProse } from "./AssistantProse";
 import { AttachmentPreview, AttachmentStrip } from "./AttachmentPreview";
-import { useAgentClient } from "../../agentClient/context";
-import { useConversationBody, useNearViewport } from "../../agentClient/content";
+import { useConversationBody } from "../../agentClient/content";
 import { Button } from "../../design/Button";
 import { TurnFailure } from "./TurnFailure";
 import { BackgroundHistoryRow } from "./BackgroundWork";
@@ -14,14 +13,7 @@ import type { MessageItem, ItemEntry } from "./timelineModel";
 function Message({item,online,nested}: {item:MessageItem;online:boolean;nested?:boolean}) {
   const user = item.type === "message.user";
   const commentary = !user && item.phase === "commentary";
-  const client = useAgentClient();
-  const {ref,near} = useNearViewport<HTMLElement>();
-  const resolveMedia = !user && !item.streaming && item.media === undefined &&
-    (item.text.includes("![") || /\.(?:mp4|m4v|mov|webm)\b/i.test(item.text));
-  useEffect(()=>{
-    if (resolveMedia && online && near) void client.request("session.media.resolve",{sessionId:item.sessionId,itemId:item.id}).catch(()=>{});
-  },[client,item.sessionId,item.id,resolveMedia,online,near]);
-  return <article ref={ref} className={`agent-message agent-message--${user ? "user" : "assistant"}${commentary ? " agent-message--commentary" : ""}`}
+  return <article className={`agent-message agent-message--${user ? "user" : "assistant"}${commentary ? " agent-message--commentary" : ""}`}
     data-chat-row={item.id} data-nested={nested || undefined}
     aria-label={user ? "You" : "Assistant"}>
     {nested && <MessageSquare size={16} className="agent-work-icon" aria-hidden="true"/>}
@@ -34,10 +26,10 @@ function Message({item,online,nested}: {item:MessageItem;online:boolean;nested?:
           rejected:"Guidance was not delivered",uncertain:"Guidance delivery unconfirmed",
         } as const)[item.steering.status]}{item.steering.detail && ` — ${item.steering.detail}`}</small>}
       </> : <>
-        <AssistantProse text={item.text} citations={item.citations} media={item.media} sessionId={item.sessionId} online={online}/>
+        <AssistantProse text={item.text} citations={item.citations} itemId={item.id} sessionId={item.sessionId} online={online}/>
         {item.interrupted && <small className="agent-muted">Response incomplete</small>}
       </>}
-      {!user && item.attachments?.filter(file=>!item.media?.some(ref=>ref.attachment && attachmentKey(ref.attachment)===attachmentKey(file))).map(file=><AttachmentPreview key={attachmentKey(file)} file={file} sessionId={item.sessionId} online={online}/>)}
+      {!user && item.attachments?.map(file=><AttachmentPreview key={attachmentKey(file)} file={file} sessionId={item.sessionId} online={online}/>)}
     </div>
   </article>;
 }

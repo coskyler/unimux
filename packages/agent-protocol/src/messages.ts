@@ -55,7 +55,7 @@ export const methods = {
     after: z.number().int().nonnegative().optional(),
     limit: z.number().int().min(1).max(200).default(100),
   }),
-  "session.media.resolve": session.extend({ itemId: id }),
+  "session.media.url": session.extend({ itemId: id, source: id }),
   "session.item.read": session.extend({ itemId: id, revision: z.number().int().nonnegative(), offset: z.number().int().nonnegative() }),
   "attachment.url": z.object({ sessionId: id.optional(), file: attachmentSchema }).strict(),
   "attachment.stage": z.object({ path: cwd }).strict(),

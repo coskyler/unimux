@@ -1,5 +1,4 @@
 import type { Attachment } from "./messages.js";
-import { IMAGE_ATTACHMENT_MIME_TYPES } from "./constants.js";
 
 /** Native prompt formats and file-reference delivery are independent capabilities.
  * A provider must opt in to references if its runtime can inspect local files. */
@@ -20,13 +19,6 @@ export function acceptsFileType(filter: FileTypeFilter, mimeType: string): boole
 
 export function acceptsAttachmentType(inputs: AttachmentInputs | undefined, mimeType: string): boolean {
   return acceptsFileType(attachmentFileTypes(inputs), mimeType);
-}
-
-const PREVIEW_MEDIA_MIME_TYPES: readonly string[] = [...IMAGE_ATTACHMENT_MIME_TYPES, "video/mp4", "video/quicktime", "video/webm"];
-
-/** Only verified raster images and supported video containers are served inline. */
-export function isPreviewMedia(mimeType: string): boolean {
-  return PREVIEW_MEDIA_MIME_TYPES.includes(mimeType);
 }
 
 // The managed folder ID and the original filename together locate an immutable attachment.

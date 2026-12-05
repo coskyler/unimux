@@ -25,7 +25,7 @@ interface Results {
   "session.unsubscribe": null;
   "session.history": HistoryPage;
   "attachment.url": {url:string};
-  "session.media.resolve": null;
+  "session.media.url": { url: string };
   "session.item.read": {size:number;data:string};
   "attachment.stage": Attachment;
   "attachment.upload.abort": null;
@@ -339,7 +339,7 @@ export class AgentClient {
       void connection.send(JSON.stringify({ jsonrpc: "2.0", id, method, params })).then(() => {
         // Transmission time is not provider/daemon response time. Disk-backed
         // media acquisition can run as long as needed; disconnect still fails it.
-        if (!this.pending.has(id) || method === "connections.open" || method === "attachment.stage" || method === "session.media.resolve") return;
+        if (!this.pending.has(id) || method === "connections.open" || method === "attachment.stage") return;
         timeout = setTimeout(() => {
           this.pending.get(id)?.fail(new AgentConnectionError("The agent daemon did not reply."));
         }, method === "connections.read" ? 35_000 : 15_000);

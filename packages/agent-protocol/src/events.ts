@@ -113,7 +113,6 @@ export type SessionEventBody =
 
 export type SessionEvent = SessionEventBody & { sessionId: string; sequence: number; at: string };
 
-export type MediaReference = { source: string; attachment: Attachment; error?: never } | { source: string; error: string; attachment?: never };
 export interface AssistantMessage extends MessageClassification {
   turnId: string;
   itemId: string;
@@ -122,7 +121,6 @@ export interface AssistantMessage extends MessageClassification {
   startedAt: string;
   citations?: WebCitation[];
   attachments?: Attachment[];
-  media?: MediaReference[];
   interrupted?: true;
 }
 
