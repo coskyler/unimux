@@ -238,6 +238,7 @@ class ClaudeSession implements ProviderSession {
       this.submit(active);
       return await active.done.promise;
     } finally {
+      this.finishMessage(active);
       clearTimeout(active.correlationTimer);
       if (this.owner === active) this.owner = undefined;
       this.active = undefined;

@@ -140,6 +140,11 @@ test("Claude preserves each native text block, its citations and its position am
       async *[Symbol.asyncIterator]() {
         for await (const input of prompt) {
           yield started(input);
+          if (input.message.content === "early exit") {
+            yield assistant([first]);
+            yield stream({ type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Partial" } });
+            return;
+          }
           if (input.message.content !== "aggregate") {
             yield stream({ type: "message_start", message: { id } });
             for (const [index, block] of [first, thought, last].entries()) {
@@ -174,6 +179,12 @@ test("Claude preserves each native text block, its citations and its position am
       item.type === "activity.updated" ? [item.detail, item.status] : undefined).filter(Boolean);
     assert.deepEqual(contents, [[first.text, "final", ["First"]], [thought.thinking, "completed"], [last.text, "final", undefined]]);
   }
+  const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: "early exit", text: "early exit" });
+  await client.event(e => e.type === "session.status" && e.turnId === turnId && e.outcome === "failed");
+  const { timeline } = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.deepEqual(timeline.flatMap(item => item.type === "message.assistant" && item.turnId === turnId
+    ? [[item.text, item.interrupted, item.citations?.map(c => c.title)]] : []),
+    [[first.text, undefined, ["First"]], ["Partial", true, undefined]]);
 });
 
 test("Claude validates per-model controls and restores the selected permissions after Plan", async t => {
