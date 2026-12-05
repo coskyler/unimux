@@ -5,7 +5,6 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import type { SessionSummary } from "@unimux/agent-protocol";
 import { startDaemon } from "../src/daemon.js";
 import { claudeProvider } from "../src/providers/claude/adapter.js";
@@ -85,6 +84,8 @@ test("the official Claude executable releases an idle process and resumes throug
   });
 
   const real = claudeProvider();
+  let allowIdleRelease = false;
+  const released = Promise.withResolvers<void>();
   let closedRuntimes = 0;
   daemon = await startDaemon({ dataDir, port: 0 }, [{
     ...real,
@@ -94,10 +95,11 @@ test("the official Claude executable releases an idle process and resumes throug
         get closed() { return runtime.closed; },
         run: (text, turn) => runtime.run(text, turn),
         interrupt: () => runtime.interrupt(),
-        canReleaseIdle: () => runtime.canReleaseIdle?.() ?? false,
+        canReleaseIdle: () => allowIdleRelease && (runtime.canReleaseIdle?.() ?? false),
         async close() {
           await runtime.close();
           closedRuntimes++;
+          released.resolve();
         },
       };
     },
@@ -121,7 +123,8 @@ test("the official Claude executable releases an idle process and resumes throug
     agentMode: "plan", speed: "normal", permissions: "acceptEdits" } } });
   await checkTurn("second", "Reply to the second fixture prompt.");
   assert.equal(closedRuntimes, 0);
-  for (let attempt = 0; attempt < 100 && closedRuntimes === 0; attempt++) await delay(10);
+  allowIdleRelease = true;
+  await released.promise;
   assert.equal(closedRuntimes, 1, "the idle Claude runtime should be released");
   const idle = await client.rpc<{ session: SessionSummary }>("session.subscribe", { sessionId });
   assert.equal(idle.session.status, "idle");
