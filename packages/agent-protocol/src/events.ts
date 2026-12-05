@@ -124,7 +124,14 @@ export interface AssistantMessage extends MessageClassification {
   interrupted?: true;
 }
 
+export interface FinishedTurn {
+  turnId: string;
+  sequence: number;
+  outcome: "completed" | "failed";
+}
+
 export interface SessionSnapshot {
+  latestFinishedTurn?: FinishedTurn;
   session: SessionSummary;
   sequence: number;
   timeline: ConversationItem[];

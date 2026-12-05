@@ -281,6 +281,7 @@ export class SessionManager {
     return {
       session: session.summary,
       sequence: session.sequence,
+      latestFinishedTurn: this.store.latestFinishedTurn(id),
       ...page,
       timeline: mergeConversationItems(page.timeline, activeItems),
       pendingRequests: activeItems.flatMap(item => item.type === "request.opened" ? [item.request] : []),

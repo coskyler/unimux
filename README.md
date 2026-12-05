@@ -73,7 +73,7 @@ Read `discovery.json` in the data directory as the current user. It contains the
 | `connections.read` | `handle`. Set `refresh: true` on open or manual refresh. Each group reports discovery progress (`discovering`, `ready`, or `incomplete`) independently of the rows and their connection status. Refresh after a `connections.changed` notification for the handle. |
 | `connections.action` | `handle`, `connectionId`, and advertised `action`. May return an authorization URL. |
 | `connections.close` | `handle`. Releases the inspection. Disconnect releases all handles. |
-| `session.subscribe` | `sessionId`. Returns a snapshot and starts live `session.event` notifications. |
+| `session.subscribe` | `sessionId`. Returns a snapshot and starts live `session.event` notifications. The snapshot includes the latest completed or failed turn even when its item falls outside the timeline page. |
 | `session.unsubscribe` | `sessionId`. |
 | `session.history` | `sessionId`, optional exclusive `before` and `after` sequences and `limit`. Reads backward by default, or forward from `after`. Results are chronological. Use `historyBefore` to continue backward. |
 | `attachment.stage` | Absolute local `path` selected by the user. Returns immutable attachment metadata (ID, name, MIME type, size). |

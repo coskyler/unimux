@@ -277,7 +277,10 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; fileReady?:
           await options.history?.ready;
           return respond({timeline, historyBefore});
         }
-        return respond({ session, sequence: target!.sequence, timeline, historyBefore, pendingRequests, queued,
+        const finished = items.findLast(item => item.type === "session.status" && (item.outcome === "completed" || item.outcome === "failed"));
+        const latestFinishedTurn = finished?.type === "session.status" && finished.turnId
+          ? { turnId: finished.turnId, sequence: finished.sequence, outcome: finished.outcome } : undefined;
+        return respond({ session, sequence: target!.sequence, timeline, historyBefore, pendingRequests, queued, latestFinishedTurn,
           activeTurn: session?.turnId ? {id:session.turnId,startedAt: fixtureAt,phase:"running"} : undefined });
       }
       case "attachment.stage": return respond(attachment);
@@ -1594,7 +1597,7 @@ for (const desktop of [false, true]) {
 }
 
 test("a hidden tab receives completion through reconnect and acknowledges it only on focus", async ({ page }) => {
-  const daemon = await agentDaemon(page);
+  const daemon = await agentDaemon(page, { history: { pageSize: 1, ready: Promise.resolve() } });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/");
   await composer(page).fill("Hidden work");
@@ -1604,10 +1607,12 @@ test("a hidden tab receives completion through reconnect and acknowledges it onl
   await expect(page.getByRole("article", { name: "You" })).toHaveCount(0);
   await daemon.disconnect();
   await daemon.emit({ type: "session.status", status: "idle", outcome: "completed", turnId: "turn-1" });
+  await daemon.emit({ type: "session.status", status: "running", turnId: "turn-2" });
+  await daemon.emit({ type: "message.user", turnId: "turn-2", text: "Later update" });
   await expect.poll(() => daemon.calls.filter(({ method }) => method === "session.subscribe").length).toBe(2);
   await expect(page.locator(".window-attention-ring")).toHaveCount(0);
   await page.getByRole("tab", { name: "Agent" }).first().click();
-  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  await expect(page.getByText("Later update", { exact: true })).toBeVisible();
   await expect(page.locator('[data-attention="flash"]')).toBeVisible();
   await expect(page.locator('[data-attention="flash"]')).toHaveCount(0);
 });

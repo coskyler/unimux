@@ -1,11 +1,12 @@
 import { splitItem, itemMetadata, hydrateItem, ConversationBodies } from "./content.js";
 import { DatabaseSync } from "node:sqlite";
 import { isConversationItemActive, applyConversationEvent, conversationActivity, conversationItemId, mergeConversationItems, type ConversationItem, type PendingRequest, type Attachment } from "@unimux/agent-protocol";
-import type { ContextWindow, Observation, QueuedMessage, SessionEvent, SessionListCursor, SessionSummary, SteeringDelivery, ActivityUpdate } from "@unimux/agent-protocol";
+import type { ContextWindow, FinishedTurn, Observation, QueuedMessage, SessionEvent, SessionListCursor, SessionSummary, SteeringDelivery, ActivityUpdate } from "@unimux/agent-protocol";
 
 const SESSION_ROWS = "SELECT sessions.*, options FROM sessions LEFT JOIN session_options ON session_id = id";
 const BUSY_TIMEOUT_MS = 1000;
 const CHECKPOINT_MS = 250;
+const FINISHED_TURN = "json_extract(item,'$.type')='session.status' AND json_extract(item,'$.outcome') IN ('completed','failed')";
 const ACTIVE_ITEM = `
   (json_extract(item,'$.type')='background.updated' AND json_extract(item,'$.work.status') IN ('running','finishing'))
   OR json_extract(item,'$.streaming')=1
@@ -126,6 +127,7 @@ export class SessionStore {
       this.db.exec("CREATE TABLE IF NOT EXISTS session_context (session_id TEXT PRIMARY KEY REFERENCES sessions(id), observation TEXT NOT NULL)");
       this.db.exec("CREATE INDEX IF NOT EXISTS sessions_created ON sessions (created_at DESC, id DESC)");
       this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_active ON conversation_items(session_id) WHERE ${ACTIVE_ITEM}`);
+      this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_finished ON conversation_items(session_id,sequence) WHERE ${FINISHED_TURN}`);
       this.checkpoint = setInterval(() => {
         for (const id of this.staged.keys()) {
           const stored = this.get(id);
@@ -288,6 +290,13 @@ export class SessionStore {
 
   pendingRequests(id: string): PendingRequest[] {
     return this.activeItems(id,true).flatMap(item => item.type === "request.opened" ? [item.request] : []);
+  }
+
+  latestFinishedTurn(id: string): FinishedTurn | undefined {
+    const row = this.db.prepare(`SELECT sequence, json_extract(item,'$.turnId') AS turnId,
+      json_extract(item,'$.outcome') AS outcome FROM conversation_items
+      WHERE session_id=? AND ${FINISHED_TURN} ORDER BY sequence DESC LIMIT 1`).get(id) as unknown as FinishedTurn | undefined;
+    return row && { ...row };
   }
 
   recoverBackgroundWork() {

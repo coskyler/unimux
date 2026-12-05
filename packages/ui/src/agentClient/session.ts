@@ -1,11 +1,10 @@
-import { isConversationItemActive, applyConversationEvent, conversationItemId, mergeConversationItems, type ConversationItem, type ActiveTurnView, type QueuedMessage, type PendingRequest, type SessionEvent, type SessionSnapshot, type SessionSummary } from "@unimux/agent-protocol";
+import { isConversationItemActive, applyConversationEvent, conversationItemId, mergeConversationItems, type ConversationItem, type FinishedTurn, type ActiveTurnView, type QueuedMessage, type PendingRequest, type SessionEvent, type SessionSnapshot, type SessionSummary } from "@unimux/agent-protocol";
 
 export type HistoryPage = Pick<SessionSnapshot, "timeline" | "historyBefore">;
 
 // Keep the live subscription small even when a window stays open for days. Each
 // transcript owns its historical pages; unfinished operations survive rollover.
 const LIVE_PAGE = 100;
-type FinishedTurn = { turnId: string; sequence: number; outcome: "completed" | "failed" };
 
 function finishedTurn(event: SessionEvent): FinishedTurn | undefined {
   if (event.type === "session.status" && event.turnId && (event.outcome === "completed" || event.outcome === "failed")) {
@@ -34,9 +33,8 @@ function projection(items: readonly ConversationItem[]) {
 }
 export function fromSnapshot(snapshot: SessionSnapshot): SessionState {
   const lastPrompt = snapshot.timeline.findLast(item=>item.type==="message.user");
-  const finished = snapshot.timeline.findLast(event => finishedTurn(event));
   return {
-    latestFinishedTurn: finished && finishedTurn(finished),
+    latestFinishedTurn: snapshot.latestFinishedTurn,
     session:snapshot.session, sequence:snapshot.sequence, ...projection(snapshot.timeline),
     snapshotSequence:snapshot.sequence, lastPrompt,
     lastPromptUsedTool: snapshot.timeline.some(item=>item.type==="tool.updated" && item.turnId===lastPrompt?.turnId),
