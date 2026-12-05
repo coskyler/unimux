@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { SavedQuestionDraft } from "./questionDraft";
 import { stageAttachments } from "../../agentClient/upload";
 import { AgentRpcError, errorText } from "../../agentClient/client";
+import { readItemFields } from "../../agentClient/content";
 import { useAgentClient, useAgentConnection } from "../../agentClient/context";
 import { isObject, type JsonValue, type WindowProps } from "../registry";
 import { useProviderCatalogs } from "../../providers/catalog";
@@ -158,9 +159,10 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   useEffect(() => {
     if (authFailure && canSignIn && provider && ready) void refreshAuth(provider).catch(() => {});
   }, [authFailure, canSignIn, provider, ready, refreshAuth]);
+  const isCommandText = (text: string) => /^\s*\/[a-z\d][a-z\d_:-]*(?=\s|$)/i.test(text);
   const canRetryPrompt = !!lastPrompt && !lastPrompt.steering && !!retryableFailure && !busy && liveIdle() && !operation && !unconfirmed && !draft.trim() && !attachments.length && !withdrawal && !data?.queued.length &&
     !data?.lastPromptUsedTool &&
-    !/^\s*\/[a-z\d][a-z\d_:-]*(?=\s|$)/i.test(lastPrompt.text);
+    !isCommandText(lastPrompt.text);
 
   function liveIdle() {
     return ready && session?.phase === "ready" && data?.session.status === "idle";
@@ -213,7 +215,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     }
   }
 
-  async function send(prompt: Prompt) {
+  async function send(input: Prompt | (() => Promise<Prompt>)) {
     if (locked.current || !ready) return;
     locked.current = true;
     setOperation("sending");
@@ -221,6 +223,8 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     setDetachedWork(false);
     try {
       await runTask(async checkpoint => {
+        const prompt = typeof input === "function" ? await input() : input;
+        if (!mounted.current) return;
         let targetId = id;
         let release: (() => void) | undefined;
         try {
@@ -418,7 +422,18 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
       const chosenDelivery = delivery ?? (busy || data?.queued.length ? "queue" : undefined);
       void send(newPrompt(draft, mode, attachments, chosenDelivery, chosenDelivery === "steer" ? turnId! : undefined));
     },
-    retryPrompt: () => { if (canRetryPrompt && lastPrompt) void send(newPrompt(lastPrompt.text, undefined, lastPrompt.attachments)); },
+    retryPrompt: () => {
+      if (!canRetryPrompt || !lastPrompt || !id) return;
+      void send(async () => {
+        const text = lastPrompt.deferred ? (await readItemFields(client, lastPrompt)).text : lastPrompt.text;
+        const latest = client.getSession(id).data;
+        if (typeof text !== "string" || isCommandText(text) || latest?.lastPrompt?.revision !== lastPrompt.revision ||
+            latest.session.status !== "idle" || latest.queued.length || latest.lastPromptUsedTool) {
+          throw new Error("This prompt is no longer available to retry.");
+        }
+        return newPrompt(text, undefined, lastPrompt.attachments);
+      });
+    },
     retrySend: () => { if (unconfirmed) void send(unconfirmed); },
   };
 }

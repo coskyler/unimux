@@ -88,7 +88,7 @@ test("work duration uses the first final response start, excludes partial answer
   expect(projectTimeline(stopped,new Set(),{live:true,stopping:false,sending:false}).entries.find(entry=>entry.kind === "work")?.label).toBe("Stopped after 40s");
 });
 
-async function agentDaemon(page: Page, options: { desktop?: boolean; fileReady?: Promise<void>; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { desktop?: boolean; itemFields?: Record<string, unknown>; fileReady?: Promise<void>; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -302,7 +302,7 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; fileReady?:
           "data:video/webm;base64,"+previewVideo.toString("base64") : "data:image/png;base64,"+previewImage.toString("base64")});
       }
       case "session.item.read": {
-        const bytes=Buffer.from(JSON.stringify({output:deferredOutput}));
+        const bytes=Buffer.from(JSON.stringify(options.itemFields ?? {output:deferredOutput}));
         const offset=Number(params.offset);
         return respond({size:bytes.length,data:bytes.subarray(offset,offset+128*1024).toString("base64")});
       }
@@ -1141,6 +1141,21 @@ test("agent drafts can exceed 2 MiB and sends checkpoint one copy of the prompt"
   await expect.poll(() => Object.values(daemon.boards.get("unimux")!.windows)[0]!.state).not.toHaveProperty("pending");
   await page.reload();
   await expect(composer(page)).toHaveValue("");
+});
+
+test("retry sends the complete text of a deferred failed prompt", async ({page}) => {
+  const text = "the complete prompt ".repeat(1000);
+  const daemon = await agentDaemon(page, {itemFields: {text}});
+  await page.goto("/");
+  await composer(page).fill("start");
+  await sendButton(page).click();
+  await expect(composer(page)).toHaveValue("");
+  await daemon.emit({type:"conversation.item", item:{type:"message.user",id:"user:long",sessionId:"session",
+    turnId:"turn-1",at:startAt,sequence:5,revision:5,deferred:true,text:text.slice(0,2048)}});
+  await daemon.emit({type:"session.status",status:"idle",outcome:"failed",turnId:"turn-1",errorCode:"rate_limit",error:"Usage limit reached"});
+  await page.getByRole("button",{name:"Retry",exact:true}).click();
+  await expect.poll(()=>daemon.calls.filter(c=>c.method==="session.send").length).toBe(2);
+  expect(daemon.calls.filter(c=>c.method==="session.send")[1]!.params.text === text).toBe(true);
 });
 
 test("a late send receipt preserves a newer draft across reload", async ({ page }) => {
