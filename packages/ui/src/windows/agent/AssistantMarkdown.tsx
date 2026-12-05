@@ -76,14 +76,14 @@ const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, itemId, onli
     ...components,
     img: ({src, alt}) => {
       const local = src && localFilePath(src);
-      if (local && itemId) return <MarkdownFile key={src} sessionId={sessionId} itemId={itemId}
+      if (local && sessionId && itemId) return <MarkdownFile key={src} sessionId={sessionId} itemId={itemId}
         source={src} alt={alt ?? ""} online={online}/>;
-      return src && /^https?:\/\//i.test(src) ? <ExternalImage key={src} src={src} alt={alt ?? ""}/> :
+      return itemId && src && /^https?:\/\//i.test(src) ? <ExternalImage key={src} itemId={itemId} src={src} alt={alt ?? ""}/> :
         <span className="agent-muted">{alt || "Image"} — Media unavailable</span>;
     },
     a: props => {
       const local = props.href && localFilePath(props.href);
-      return local && itemId ? <MarkdownFile key={props.href} sessionId={sessionId} itemId={itemId}
+      return local && sessionId && itemId ? <MarkdownFile key={props.href} sessionId={sessionId} itemId={itemId}
         source={props.href!} online={online}>{props.children}</MarkdownFile> : renderLink(props);
     },
   }), [sessionId, itemId, online]);

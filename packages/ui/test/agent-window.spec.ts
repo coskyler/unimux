@@ -293,7 +293,7 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; itemFields?
       case "session.file.url": {
         await options.fileReady;
         const name = String(params.source).split("/").at(-1)!;
-        const mimeType = name === "clip" ? "video/webm" : name === "report.bin" ? "application/octet-stream" : "image/png";
+        const mimeType = name === "clip" ? "video/webm" : name === "sound.wav" ? "audio/wav" : name === "report.bin" ? "application/octet-stream" : "image/png";
         return respond({url:"http://127.0.0.1:1420/fixture-media/" + name, mimeType});
       }
       case "attachment.url": {
@@ -2951,8 +2951,41 @@ test("Markdown images and video use the same media presentation; external images
   await external.click();
   await expect(page.getByRole("img",{name:"External illustration"})).toBeVisible();
   expect(remoteLoads).toBe(1);
+  await composer(page).focus();
+  for (let i=0; i<40; i++) await daemon.emit({type:"message.user", turnId:"media-"+i, text:"Follow-up "+i});
+  const scroll = page.getByRole("region", {name:"Conversation"});
+  await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(page.getByRole("img",{name:"External illustration"})).toHaveCount(0);
+  await scroll.evaluate(el => { el.scrollTop = 0; });
+  await expect(page.getByRole("img",{name:"External illustration"})).toBeAttached();
   await page.reload();
+  await expect(scroll).toBeVisible();
+  await scroll.evaluate(el => { el.scrollTop = 0; });
   await expect(page.getByRole("img",{name:"Local illustration"})).toBeVisible();
+});
+
+test("playing audio stays mounted when its transcript row leaves the viewport", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  const pcm = Buffer.alloc(8000, 128);
+  const header = Buffer.from("524946460000000057415645666d74201000000001000100401f0000401f0000010008006461746100000000", "hex");
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.writeUInt32LE(pcm.length, 40);
+  await page.route("**/fixture-media/sound.wav", route => route.fulfill({contentType:"audio/wav", body:Buffer.concat([header,pcm])}));
+  await page.goto("/");
+  await composer(page).fill("Play the recording");
+  await sendButton(page).click();
+  await expect(composer(page)).toHaveValue("");
+  await daemon.emit({type:"message.assistant",turnId:"turn-1",itemId:"recording",startSequence:5,startedAt:startAt,text:"![Recording](sound.wav)"});
+  const audio = page.locator("audio");
+  await audio.evaluate(async (el: HTMLAudioElement) => { el.muted = true; el.loop = true; await el.play(); });
+  await composer(page).focus();
+  for (let i=0; i<40; i++) await daemon.emit({type:"message.user",turnId:"audio-"+i,text:"Later "+i});
+  await page.getByRole("region", {name:"Conversation"}).evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(page.getByText("Later 39", {exact:true})).toBeInViewport();
+  await expect(audio).not.toBeInViewport();
+  await expect(audio).toHaveJSProperty("paused", false);
+  await audio.evaluate((el: HTMLAudioElement) => el.pause());
+  await expect(audio).toHaveCount(0);
 });
 
 test("a remounted Markdown image reserves its height at the current table-cell width", async ({ page }) => {

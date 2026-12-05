@@ -15,6 +15,7 @@ import { errorText } from "../../agentClient/client";
 import { Button } from "../../design/Button";
 import { projectTranscriptWindow } from "./transcriptWindow";
 import { createTranscriptImageSizes, ItemImageSizesContext } from "./TranscriptImage";
+import { TranscriptRemoteImages } from "./AttachmentPreview";
 import { TimelineItem } from "./TimelineItem";
 import { WorkDisclosure } from "./WorkDisclosure";
 import { TranscriptHistory } from "./transcriptHistory";
@@ -142,7 +143,7 @@ export function Transcript({
       .catch((e) => onError(errorText(e)));
   }
   return (
-    <div className="agent-transcript-region" data-retained-items={retainedItems}>
+    <TranscriptRemoteImages><div className="agent-transcript-region" data-retained-items={retainedItems}>
       <div
         className="agent-transcript scroll-y scroll-isolated"
         role="region"
@@ -212,6 +213,6 @@ export function Transcript({
           </Button>
         </div>
       )}
-    </div>
+    </div></TranscriptRemoteImages>
   );
 }

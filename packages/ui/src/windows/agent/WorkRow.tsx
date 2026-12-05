@@ -55,7 +55,7 @@ export const ActivityRow = memo(function ActivityRow({item,nested,blocked}: {ite
     {item.steps?.length ? <PlanSteps activity={item}/> : null}
     {item.progress && <p className="agent-muted">{item.progress}</p>}
     {item.detail && (item.category === "reasoning" || item.category === "plan" ?
-      <div className="agent-work-prose"><AssistantProse text={item.detail}/></div> : <pre className="agent-work-block scroll-y" data-selectable>{item.detail}</pre>)}
+      <div className="agent-work-prose"><AssistantProse text={item.detail} itemId={item.id}/></div> : <pre className="agent-work-block scroll-y" data-selectable>{item.detail}</pre>)}
     {item.fileChanges?.map((change,index)=><WorkDetail key={index} summary={<>{change.operation === "add" ? "Added" : change.operation === "delete" ? "Deleted" : "Changed"} {change.path}{change.movePath && ` → ${change.movePath}`}</>}>
       {()=><pre className="agent-work-block agent-diff scroll-y" data-selectable>{change.diff.split("\n").map((line,index)=><span key={index} data-diff={line.startsWith("+") ? "add" : line.startsWith("-") ? "delete" : undefined}>{line}{"\n"}</span>)}</pre>}
     </WorkDetail>)}

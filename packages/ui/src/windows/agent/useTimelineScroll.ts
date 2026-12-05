@@ -20,7 +20,7 @@ function useInteractionPins(viewport: React.RefObject<HTMLDivElement | null>) {
           (node) =>
             node.contains(document.activeElement) ||
             range?.intersectsNode(node) ||
-            Array.from(node.querySelectorAll("video")).some((video) => !video.paused && !video.ended),
+            Array.from(node.querySelectorAll<HTMLMediaElement>("video, audio")).some((media) => !media.paused && !media.ended),
         )
         .map((node) => node.dataset.transcriptKey!);
       setPins((old) => (old.length === ids.length && old.every((id, i) => id === ids[i]) ? old : ids));
