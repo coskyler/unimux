@@ -1966,6 +1966,27 @@ for (const mode of ["settled", "streaming", "settles during copy", "settles defe
   expect(result?.includes("appended after selection")).toBe(false);
 });
 
+test("copying deferred activity from an older page preserves the mounted turn label", async ({page}) => {
+  await page.goto("/");
+  const copied = await page.evaluate(async () => {
+    const modulePath = "/src/windows/agent/copyTranscript.tsx";
+    const {copyRevealedText} = await import(modulePath);
+    const scope = {sessionId:"session", turnId:"turn", at:"2026-01-01T00:00:00Z"};
+    const activity = {...scope, id:"activity:turn:read", type:"tool.updated", category:"read", name:"Read",
+      itemId:"read", status:"running", sequence:2, revision:2, deferred:true};
+    const answer = {...scope, id:"assistant:turn:reply", itemId:"reply", type:"message.assistant", text:"Answer", sequence:201, revision:201};
+    const history = {async *revealedItems() { yield [activity]; yield [answer]; }};
+    const bytes = JSON.stringify({paths:["first.txt","second.txt"]});
+    const client = {request: async () => ({size:bytes.length, data:btoa(bytes)})};
+    const data = {session:{id:"session", turnId:"turn"}, activeTurn:{id:"turn", startedAt:scope.at}, items:[activity,answer]};
+    const body = await copyRevealedText(history, client, data, new Set(["work:turn"]), new Map([["work:turn", "Worked for 0s"]]));
+    return body.text();
+  });
+  expect(copied).toContain("Worked for 0s");
+  expect(copied).toContain("Reading 2 files");
+  expect(copied).toContain("Answer");
+});
+
 test("scrolling stays inside explicit regions and nested code scrolls only horizontally", async ({ page }) => {
   const daemon = await agentDaemon(page);
   await page.setViewportSize({ width: 650, height: 440 });

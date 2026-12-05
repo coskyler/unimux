@@ -35,15 +35,18 @@ export async function copyRevealedText(
       const initialLabels = new Map(timeline.entries.flatMap(entry => entry.kind === "work" ? [[entry.id, entry.label] as const] : []));
       // A provisional reply can become a question. Reapply the same visibility
       // rules as the live transcript after resolving the currently visible bodies.
+      const loaded = new Map<string, ConversationItem>();
       for (;;) {
-        const loaded = new Map<string, ConversationItem>();
+        const replacements = new Map<string, ConversationItem>();
         for (const entry of timeline.entries) {
-          if (entry.kind === "item" && entry.item.deferred && !rendered.has(entry.id)) {
-            loaded.set(entry.id, await readCompleteItem(client, entry.item));
+          if (entry.kind === "item" && entry.item.deferred && !rendered.has(entry.id) && !loaded.has(entry.id)) {
+            const full = await readCompleteItem(client, entry.item);
+            loaded.set(entry.id, full);
+            if (full.revision !== entry.item.revision) replacements.set(entry.id, full);
           }
         }
-        if (!loaded.size) break;
-        items = items.map(item => loaded.get(item.id) ?? item);
+        if (!replacements.size) break;
+        items = items.map(item => replacements.get(item.id) ?? item);
         timeline = project(items);
       }
       const nodes: ReactNode[] = [];
@@ -61,7 +64,7 @@ export async function copyRevealedText(
           nodes.push(
             <TimelineItem
               key={entry.id}
-              item={entry.item}
+              item={loaded.get(entry.id) ?? entry.item}
               nested={entry.nested}
               blocked={entry.blocked}
               online={false}
