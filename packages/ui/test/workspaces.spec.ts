@@ -219,6 +219,25 @@ test("the active tab marker follows pane focus on the shared canvas", async ({ p
   await expect(layout).toHaveCSS("background-color", canvas);
 });
 
+test("keyboard focus leaves the selected tab's blue top edge visible", async ({ page }) => {
+  await page.goto("/test/fixtures/windows.html");
+  await page.getByRole("button", { name: "Open draft", exact: true }).click();
+  await page.keyboard.press("Alt+BracketRight");
+  await page.getByRole("button", { name: "Request attention for first draft" }).click();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Alt+BracketRight");
+  await expect(tab(page, "Draft 1")).toHaveAccessibleDescription("1 unread notice");
+  const selected = page.locator(".dv-active-group").getByRole("tab", { selected: true });
+  await expect(selected).toBeFocused();
+  expect(await selected.evaluate(el => el.matches(":focus-visible"))).toBe(true);
+  const bounds = await selected.boundingBox();
+  if (!bounds) throw new Error("Missing selected tab");
+  const x = Math.floor(bounds.x + bounds.width / 2);
+  const y = Math.round(bounds.y);
+  expect(await paintedPixel(page, x, y)).toBe(await tokenColor(page, "--accent"));
+  expect(await paintedPixel(page, x, y + 2)).toBe(await tokenColor(page, "--border"));
+});
+
 test("split dividers leave the lower pane's tab marker visible", async ({ page }) => {
   const preview = tab(page, "Preview");
   const bounds = await preview.boundingBox();

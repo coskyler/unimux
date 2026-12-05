@@ -1,14 +1,16 @@
 import { AppWindow, Folder, FolderOpen, Plus } from "lucide-react";
-import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
 import { Button } from "./design/Button";
 import { ProviderFooter } from "./providers/ProviderFooter";
 import { Input } from "./design/Input";
 import { PopupMenu, type PopupAnchor } from "./design/PopupMenu";
+import type { WindowAttention } from "./windows/attention";
 import type { Workspace, WorkspaceShell } from "./workspaces";
 
 export function WorkspaceSidebar({
-  workspaces, activeId, visible, moving, editingId, onEdit, onRename, onSelect, onCreate, onNewWindow,
+  attention, workspaces, activeId, visible, moving, editingId, onEdit, onRename, onSelect, onCreate, onNewWindow,
 }: {
+  attention: WindowAttention;
   workspaces: Workspace[];
   activeId: WorkspaceShell["activeId"];
   visible: boolean;
@@ -21,6 +23,7 @@ export function WorkspaceSidebar({
   onNewWindow?: () => void;
 }) {
   const [menu, setMenu] = useState<{ id: string; anchor: PopupAnchor }>();
+  const totals = useSyncExternalStore(attention.subscribe, attention.workspaceTotals);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const restoreFocus = useRef<string | undefined>(undefined);
   const closeMenu = useCallback(() => setMenu(undefined), []);
@@ -66,6 +69,9 @@ export function WorkspaceSidebar({
         {workspaces.map((workspace) => {
           const selected = workspace.id === activeId;
           const open = selected || workspace.open === true;
+          const count = totals.get(workspace.id) ?? 0;
+          const notices = count > 0 ? `${count} unread ${count === 1 ? "notice" : "notices"}` : undefined;
+          const badge = count > 0 && <span className="workspace-notices" aria-hidden="true">{count}</span>;
           const Icon = open ? FolderOpen : Folder;
           return (
             <div className="workspace-row" key={workspace.id} data-selected={selected}>
@@ -81,6 +87,7 @@ export function WorkspaceSidebar({
                       if (name !== undefined) onRename(workspace.id, name);
                     }}
                   />
+                  {badge}
                 </div>
               ) : (
                 <Button
@@ -91,7 +98,7 @@ export function WorkspaceSidebar({
                   variant="ghost"
                   className="workspace-link"
                   aria-current={selected ? "page" : undefined}
-                  aria-description={open && !selected ? "Open in another window" : undefined}
+                  aria-description={[open && !selected && "Open in another window", notices].filter(Boolean).join(". ") || undefined}
                   aria-haspopup="menu"
                   aria-expanded={menuOpen && menuId === workspace.id}
                   onClick={() => onSelect(workspace.id)}
@@ -100,6 +107,7 @@ export function WorkspaceSidebar({
                 >
                   <Icon size={13} aria-hidden="true" />
                   <span title={workspace.name}>{workspace.name}</span>
+                  {badge}
                 </Button>
               )}
             </div>

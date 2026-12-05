@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 const storageKey = "unimux.workspaces.v3";
 
@@ -69,6 +69,10 @@ test("the Window API requests attention for an arbitrary registered window", asy
   await expect(page.getByRole("textbox", { name: "Draft 2 text" })).toBeVisible();
   await attention.click();
   await expect(ring).toBeVisible();
+  const selectedTab = page.getByRole("tab", { name: "Draft 1", exact: true });
+  await expect(selectedTab).toHaveAttribute("aria-selected", "true");
+  await expect(selectedTab).toHaveAccessibleDescription("1 unread notice");
+  await expect.poll(() => selectedTab.locator(".pane-tab").evaluate(el => getComputedStyle(el, "::after").content)).toBe("none");
   await expect(page.locator('[data-attention="unread"]')).toHaveCount(1);
   await page.getByRole("textbox", { name: "Draft 1 text" }).click();
   await expect(ring).toHaveCount(0);
@@ -265,4 +269,55 @@ test("a window component that fails to render leaves its tab and neighbors usabl
   await page.getByRole("button", { name: "Close Draft 1" }).click();
   await tab(page, "Layout").click();
   await expect(page.locator('[data-content="Layout"]')).toBeVisible();
+});
+
+test("an unread tab keeps its geometry and marks the workspace and overflow menu", async ({ page }) => {
+  await page.setViewportSize({ width: 760, height: 650 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/test/fixtures/windows.html");
+  const open = page.getByRole("button", { name: "Open draft", exact: true });
+  await open.click();
+  await open.click();
+  const tab = page.getByRole("tab", { name: "Draft 1", exact: true });
+  const workspace = page.getByRole("button", { name: "unimux", exact: true });
+  const geometry = () => tab.evaluate(tab => [tab, tab.querySelector(".pane-tab-title")!, tab.querySelector(".tab-close")!]
+    .map(el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }));
+  const before = await geometry();
+  const background = await tab.evaluate(el => getComputedStyle(el).backgroundColor);
+  const color = await tab.evaluate(el => getComputedStyle(el).color);
+  const ringColor = await tab.evaluate(el => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--attention-ring)";
+    el.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  const ring = (target: Locator) => target.evaluate(el => {
+    const style = getComputedStyle(el, "::after");
+    return [style.borderTopColor, style.borderTopStyle, style.borderWidth, style.borderRadius, style.inset, style.animationName, style.pointerEvents];
+  });
+  const expectedRing = [ringColor, "solid", "2px 2px 0px", "4px 4px 0px 0px", "0px", "none", "none"];
+  await page.getByRole("button", { name: "Request attention for first draft" }).click();
+  await expect.poll(() => ring(tab.locator(".pane-tab"))).toEqual(expectedRing);
+  await expect(tab).toHaveCSS("background-color", background);
+  await expect(tab).toHaveCSS("color", color);
+  await expect(tab).toHaveAccessibleDescription("1 unread notice");
+  await expect(workspace).toHaveAccessibleDescription("1 unread notice");
+  expect(await geometry()).toEqual(before);
+
+  for (let i = 0; i < 6; i++) await open.click();
+  const overflow = page.locator(".dv-tabs-and-actions-container:has([data-clipped-notice]) .dv-tabs-overflow-dropdown-default");
+  await expect(overflow).toBeVisible();
+  await expect.poll(() => ring(overflow)).toEqual(expectedRing);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(() => ring(overflow)).toEqual(expectedRing);
+  await overflow.click();
+  const row = page.locator(".dv-tabs-overflow-container .dv-tab").filter({ hasText: "Draft 1," });
+  await expect(row).toBeVisible();
+  await expect.poll(() => ring(row.locator(".popup-row"))).toEqual(expectedRing);
+  await row.click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  await expect(workspace.locator(".workspace-notices")).toBeHidden();
+  await expect.poll(() => tab.locator(".pane-tab").evaluate(el => getComputedStyle(el, "::after").content)).toBe("none");
 });

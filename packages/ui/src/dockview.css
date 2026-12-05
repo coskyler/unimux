@@ -77,6 +77,11 @@
   box-shadow: inset 0 1px var(--accent);
 }
 
+/* Dockview draws keyboard focus on a pseudo-element. Keep it inside the tab's selection marker. */
+.unimux-dock-theme .dv-tabs-container > .dv-tab:is(:focus-visible, :has(:focus-visible))::after {
+  outline-offset: -3px;
+}
+
 .unimux-dock-theme .dv-void-container { min-width: 21px; }
 
 .unimux-dock-theme .dv-tabs-overflow-container .dv-tab {
@@ -103,4 +108,20 @@
 
 @media (prefers-reduced-motion: reduce) {
   .unimux-dock-theme :is(.dv-drop-target-container, .dv-drop-target) { --dv-transition-duration: 0ms; }
+}
+
+.unimux-dock-theme .dv-inactive-tab :is(.pane-tab[data-unread], .popup-row.tab-unread),
+.unimux-dock-theme .dv-tabs-and-actions-container:has(.dv-inactive-tab[data-clipped-notice]) .dv-tabs-overflow-dropdown-default {
+  position: relative;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border: 2px solid var(--attention-ring);
+    border-bottom: 0;
+    border-radius: var(--radius-tab-notice) var(--radius-tab-notice) 0 0;
+    pointer-events: none;
+  }
 }

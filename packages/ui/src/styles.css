@@ -317,3 +317,31 @@ button, h1, h2, p { margin: 0; }
   border: 1px solid var(--border); border-radius: var(--radius-round);
   background: var(--surface); color: var(--text); box-shadow: 0 4px 14px var(--scrim);
 }
+
+.workspace-notices {
+  flex: none;
+  margin-inline-start: auto;
+  display: grid;
+  place-items: center;
+  width: max-content;
+  min-width: 18px;
+  height: 18px;
+  padding-inline: 4px;
+  border-radius: var(--radius-round);
+  background: var(--accent);
+  color: var(--canvas);
+  font-size: var(--font-size-compact);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

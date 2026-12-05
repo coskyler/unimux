@@ -9,7 +9,7 @@ import {
 } from "dockview-react";
 import { Grip, Plus, X } from "lucide-react";
 import {
-  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type CSSProperties, type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { IconButton } from "./design/Button";
@@ -231,7 +231,25 @@ function tabMenu(
 }
 
 function Tab({ api, tabLocation }: IDockviewPanelHeaderProps) {
-  const { close } = useWorkspaceWindows();
+  const { close, attention } = useWorkspaceWindows();
+  const count = useSyncExternalStore(attention.subscribe, () => attention.get(api.id).count);
+  const header = useRef<HTMLDivElement>(null);
+  const description = count > 0 ? `${count} unread ${count === 1 ? "notice" : "notices"}` : undefined;
+  useLayoutEffect(() => {
+    const tab = header.current?.closest<HTMLElement>('[role="tab"]');
+    const strip = tab?.closest('[role="tablist"]');
+    if (!tab || !strip || !description) return;
+    tab.setAttribute("aria-description", description);
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry) tab.toggleAttribute("data-clipped-notice", entry.intersectionRatio < 1);
+    }, { root: strip, threshold: 1 });
+    observer.observe(tab);
+    return () => {
+      observer.disconnect();
+      tab.removeAttribute("aria-description");
+      tab.removeAttribute("data-clipped-notice");
+    };
+  }, [description, tabLocation, api]);
   const title = useWindow(api.id)?.title ?? api.title ?? "Unavailable tab";
   const closeButton = (
     <IconButton
@@ -247,9 +265,10 @@ function Tab({ api, tabLocation }: IDockviewPanelHeaderProps) {
       <X size={12} />
     </IconButton>
   );
-  if (tabLocation === "headerOverflow") return <PopupRow label={title} trailing={closeButton} />;
+  const label = <>{title}{description && <span className="sr-only">, {description}</span>}</>;
+  if (tabLocation === "headerOverflow") return <PopupRow label={label} trailing={closeButton} className={count ? "tab-unread" : undefined} />;
   return (
-    <div className="pane-tab">
+    <div className="pane-tab" ref={header} data-unread={count > 0 || undefined}>
       <span className="pane-tab-title">{title}</span>
       {closeButton}
     </div>

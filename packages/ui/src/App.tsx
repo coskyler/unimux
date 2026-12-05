@@ -331,6 +331,7 @@ export function App({ windows, headerActions, desktop }: {
           {headerActions}
         </header>
         <WorkspaceSidebar
+          attention={attention}
           workspaces={workspaces}
           activeId={activeId}
           visible={sidebarVisible}
