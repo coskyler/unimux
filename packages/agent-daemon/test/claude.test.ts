@@ -124,6 +124,58 @@ function stream(event: unknown): SDKMessage {
   return { type: "stream_event", parent_tool_use_id: null, session_id: "claude-fixture", event } as SDKMessage;
 }
 
+test("Claude preserves each native text block, its citations and its position among activities", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-blocks-"));
+  const id = "msg_multiple";
+  const assistant = (content: unknown[], stop_reason: string | null = null) => ({
+    type: "assistant", parent_tool_use_id: null, message: { id, content, stop_reason },
+  }) as SDKMessage;
+  const first = { type: "text", text: "First answer.", citations: [
+    { type: "web_search_result_location", url: "https://example.com/first", title: "First" },
+  ] };
+  const thought = { type: "thinking", thinking: "Checking." };
+  const last = { type: "text", text: "Last answer." };
+  const daemon = await startDaemon({ dataDir, port: 0 }, [claudeProvider({ executable: process.execPath,
+    loadQuery: async () => ({ prompt }) => ({
+      async *[Symbol.asyncIterator]() {
+        for await (const input of prompt) {
+          yield started(input);
+          if (input.message.content !== "aggregate") {
+            yield stream({ type: "message_start", message: { id } });
+            for (const [index, block] of [first, thought, last].entries()) {
+              const delta = "text" in block ? { type: "text_delta", text: block.text.slice(0, 3) }
+                : { type: "thinking_delta", thinking: thought.thinking.slice(0, 3) };
+              const start = "text" in block ? { type: "text", text: "" } : { type: "thinking", thinking: "" };
+              yield stream({ type: "content_block_start", index, content_block: start });
+              yield stream({ type: "content_block_delta", index, delta });
+              if (input.message.content === "streamed") yield assistant([block]);
+              yield stream({ type: "content_block_stop", index });
+            }
+            yield stream({ type: "message_delta", delta: { stop_reason: "end_turn" } });
+            yield stream({ type: "message_stop" });
+          }
+          if (input.message.content !== "streamed") yield assistant([first, thought, last], "end_turn");
+          yield { type: "result", subtype: "success", session_id: "claude-fixture", result: last.text } as SDKMessage;
+        }
+      },
+      async interrupt() {}, close() {},
+    }),
+  })]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  for (const text of ["streamed", "aggregate", "aggregate after stream"]) {
+    const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: text, text });
+    await client.event(e => e.type === "session.status" && e.turnId === turnId && e.outcome === "completed");
+    const { timeline } = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+    const contents = timeline.filter(item => "turnId" in item && item.turnId === turnId).map(item =>
+      item.type === "message.assistant" ? [item.text, item.phase, item.citations?.map(c => c.title)] :
+      item.type === "activity.updated" ? [item.detail, item.status] : undefined).filter(Boolean);
+    assert.deepEqual(contents, [[first.text, "final", ["First"]], [thought.thinking, "completed"], [last.text, "final", undefined]]);
+  }
+});
+
 test("Claude validates per-model controls and restores the selected permissions after Plan", async t => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-controls-"));
   const flags: unknown[] = [];

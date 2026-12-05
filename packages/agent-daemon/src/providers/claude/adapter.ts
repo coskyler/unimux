@@ -50,13 +50,37 @@ interface ActiveTurn {
   submitted: boolean;
   acknowledged?: boolean;
   correlationTimer?: NodeJS.Timeout;
-  messageId?: string;
-  streamed: Map<string, Map<number, number>>;
+  message?: NativeMessage;
   tools: Map<string, ToolUpdate>;
-  reasoning: Map<number, { itemId: string; completed: boolean }>;
   compactionId?: string;
   hasText: boolean;
   diagnostic?: { code: string; text: string };
+}
+
+interface NativeMessage {
+  id: string;
+  blockIndex?: number;
+  nextIndex: number;
+  stopReason?: string;
+  stopped?: boolean;
+  texts: Map<number, NativeText>;
+  reasoning: Map<number, { itemId: string; completed: boolean }>;
+}
+
+interface NativeText {
+  itemId: string;
+  emittedLength: number;
+  text?: string;
+  citations?: WebCitation[];
+}
+
+function textBlock(native: NativeMessage, index: number): NativeText {
+  let block = native.texts.get(index);
+  if (!block) {
+    block = { itemId: `${native.id}:text:${index}`, emittedLength: 0 };
+    native.texts.set(index, block);
+  }
+  return block;
 }
 
 const ATTACHMENT_INPUTS = { nativeMimeTypes: [...IMAGE_ATTACHMENT_MIME_TYPES, "application/pdf"], fileReferences: true } as const;
@@ -195,7 +219,7 @@ class ClaudeSession implements ProviderSession {
   private async submitPrompt(text: string, context: ProviderTurn): Promise<TurnResult> {
     if (this.closed) throw new Error("Claude session is closed");
     const active: ActiveTurn = {
-      context, done: Promise.withResolvers(), streamed: new Map(), tools: new Map(), reasoning: new Map(), hasText: false, text, steers: new Map(), startedSteers: new Set(),
+      context, done: Promise.withResolvers(), tools: new Map(), hasText: false, text, steers: new Map(), startedSteers: new Set(),
       submitted: false,
       prompt: {
         type: "user", uuid: randomUUID(), message: { role: "user", content: await claudeContent(text, context.attachments) }, parent_tool_use_id: null,
@@ -455,6 +479,7 @@ class ClaudeSession implements ProviderSession {
       this.mainTurnInFlight = false;
       if (!active) return;
       if (owned) {
+        this.finishMessage(active);
         for (const id of promptIds ?? active.startedSteers) active.steers.delete(id);
         active.startedSteers.clear();
         // A queued SDK steer may become the next native turn. Keep the foreground
@@ -514,35 +539,46 @@ class ClaudeSession implements ProviderSession {
     if (message.type === "stream_event" && message.parent_tool_use_id === null) {
       const { event } = message;
       if (event.type === "message_start") {
-        active.messageId = event.message.id;
-        active.reasoning.clear();
+        this.nativeMessage(active, event.message.id);
+        return;
       }
-      if (event.type === "content_block_start" && active.messageId) {
+      const native = active.message;
+      if (!native) return;
+      if (event.type === "content_block_start") {
+        native.blockIndex = event.index;
         const block = event.content_block;
-        if (block.type === "thinking") {
-          this.reasoning(active, event.index, block.thinking);
+        if (block.type === "text") {
+          const text = textBlock(native, event.index);
+          text.emittedLength += block.text.length;
+          this.delta(active, text.itemId, block.text);
+        } else if (block.type === "thinking") {
+          this.reasoning(active, native, event.index, block.thinking);
         } else if (block.type === "tool_use") {
           this.tool(active, block.id, block.name, block.input);
         }
       }
-      if (event.type === "content_block_delta" && active.messageId) {
+      if (event.type === "content_block_delta") {
+        native.blockIndex = event.index;
         if (event.delta.type === "text_delta") {
-          const itemId = active.messageId;
-          const blocks = active.streamed.get(itemId) ?? new Map<number, number>();
-          blocks.set(event.index, (blocks.get(event.index) ?? 0) + event.delta.text.length);
-          active.streamed.set(itemId, blocks);
-          this.delta(active, itemId, event.delta.text);
+          const text = textBlock(native, event.index);
+          text.emittedLength += event.delta.text.length;
+          this.delta(active, text.itemId, event.delta.text);
         } else if (event.delta.type === "thinking_delta") {
-          const itemId = this.reasoning(active, event.index);
+          const itemId = this.reasoning(active, native, event.index);
           if (itemId) active.context.update({ type: "activity.delta", itemId, channel: "detail", delta: event.delta.thinking });
         }
       }
       if (event.type === "content_block_stop") {
-        const thought = active.reasoning.get(event.index);
+        const thought = native.reasoning.get(event.index);
         if (thought && !thought.completed) {
           thought.completed = true;
           active.context.update({ type: "activity.updated", itemId: thought.itemId, category: "reasoning", name: "Reasoning", status: "completed" });
         }
+      } else if (event.type === "message_delta" && event.delta.stop_reason) {
+        native.stopReason = event.delta.stop_reason;
+      } else if (event.type === "message_stop") {
+        native.stopped = true;
+        if (native.nextIndex > 0) this.finishMessage(active);
       }
     } else if (message.type === "assistant" && message.parent_tool_use_id === null) {
       const { id, content } = message.message;
@@ -553,11 +589,20 @@ class ClaudeSession implements ProviderSession {
         };
         return;
       }
-      const blocks = active.streamed.get(id);
-      const citations: WebCitation[] = [];
-      for (const [index, block] of content.entries()) {
+      const native = this.nativeMessage(active, id);
+      // The SDK emits a one-block assistant snapshot before the matching stream block stops.
+      // An aggregate snapshot instead indexes its blocks from the start of the native message.
+      const start = content.length === 1 ? native.blockIndex ?? native.nextIndex : 0;
+      native.nextIndex = Math.max(native.nextIndex, start + content.length);
+      native.blockIndex = undefined;
+      for (const [offset, block] of content.entries()) {
+        const index = start + offset;
         if (block.type === "text") {
-          this.delta(active, id, block.text.slice(blocks?.get(index) ?? 0));
+          const text = textBlock(native, index);
+          this.delta(active, text.itemId, block.text.slice(text.emittedLength));
+          text.emittedLength = block.text.length;
+          text.text = block.text;
+          const citations: WebCitation[] = [];
           for (const citation of block.citations ?? []) {
             // Search-result sources are not necessarily URLs; the manager validates them.
             if (citation.type === "web_search_result_location" || citation.type === "search_result_location") {
@@ -565,18 +610,19 @@ class ClaudeSession implements ProviderSession {
                 ...(citation.title && { title: citation.title }) });
             }
           }
+          text.citations = citations;
         } else if (block.type === "thinking") {
-          const thought = active.messageId === id ? active.reasoning.get(index) : undefined;
-          if (!thought?.completed) active.context.update({ type: "activity.updated", itemId: thought?.itemId ?? `${id}:thinking:${index}`,
-            category: "reasoning", name: "Reasoning", status: "completed", detail: block.thinking });
+          const itemId = `${id}:thinking:${index}`;
+          active.context.update({ type: "activity.updated", itemId, category: "reasoning", name: "Reasoning", status: "completed", detail: block.thinking });
+          native.reasoning.set(index, { itemId, completed: true });
         } else if (block.type === "tool_use") {
           this.tool(active, block.id, block.name, block.input);
         }
       }
-      active.context.update({ type: "message.completed", itemId: id, ...(citations.length && { citations }), ...(message.message.stop_reason === "tool_use" ? {phase:"commentary"} : message.message.stop_reason === "end_turn" ? {phase:"final"} : {}) });
-      active.streamed.delete(id);
-      active.messageId = undefined;
-      active.reasoning.clear();
+      if (message.message.stop_reason) {
+        native.stopReason = message.message.stop_reason;
+        this.finishMessage(active);
+      }
     } else if (message.type === "user" && Array.isArray(message.message.content)) {
       for (const block of message.message.content) {
         if (block.type !== "tool_result") continue;
@@ -622,12 +668,29 @@ class ClaudeSession implements ProviderSession {
     }
   }
 
-  private reasoning(active: ActiveTurn, index: number, detail?: string): string | undefined {
-    if (!active.messageId) return;
-    const existing = active.reasoning.get(index);
+  private nativeMessage(active: ActiveTurn, id: string): NativeMessage {
+    if (active.message?.id === id) return active.message;
+    this.finishMessage(active);
+    active.message = { id, nextIndex: 0, texts: new Map(), reasoning: new Map() };
+    return active.message;
+  }
+
+  private finishMessage(active: ActiveTurn): void {
+    const native = active.message;
+    if (!native) return;
+    const phase = native.stopReason === "tool_use" ? "commentary" : native.stopReason === "end_turn" ? "final" : undefined;
+    for (const { itemId, text, citations } of native.texts.values()) {
+      if (native.stopped || text !== undefined) active.context.update({ type: "message.completed", itemId, text, phase,
+        ...(citations?.length && { citations }) });
+    }
+    active.message = undefined;
+  }
+
+  private reasoning(active: ActiveTurn, native: NativeMessage, index: number, detail?: string): string | undefined {
+    const existing = native.reasoning.get(index);
     if (existing) return existing.completed ? undefined : existing.itemId;
-    const itemId = `${active.messageId}:thinking:${index}`;
-    active.reasoning.set(index, { itemId, completed: false });
+    const itemId = `${native.id}:thinking:${index}`;
+    native.reasoning.set(index, { itemId, completed: false });
     active.context.update({ type: "activity.updated", itemId, category: "reasoning", name: "Reasoning", status: "running", detail });
     return itemId;
   }
