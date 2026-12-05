@@ -11,6 +11,8 @@ import { ClaudeBackgroundWork } from "../src/providers/claude/background.js";
 import { codexProvider } from "../src/providers/codex/adapter.js";
 import { CodexBackgroundWork } from "../src/providers/codex/background.js";
 import { startDaemon } from "../src/daemon.js";
+import { ProviderRegistry } from "../src/providers/registry.js";
+import { SessionManager } from "../src/sessions/manager.js";
 import { SessionStore } from "../src/sessions/store.js";
 import type { Provider, ProviderConfig } from "../src/providers/types.js";
 import { connect } from "./client.js";
@@ -207,16 +209,23 @@ test("old active background work is selected even outside the current history pa
     type: "background.updated", sessionId: session.id, sequence: 1, at, turnId: "launch",
     work: { id: "old-task", kind: "command", title: "Old task", status: "running", startedAt: at, canStop: true, originTurnId: "launch" },
   }];
-  for (let i = 2; i <= 120; i++) events.push({ type: "message.user", sessionId: session.id, sequence: i, at,
+  events.push({ type: "session.status", sessionId: session.id, status: "idle", sequence: 2, at, turnId: "launch", outcome: "completed" });
+  for (let i = 3; i <= 120; i++) events.push({ type: "message.user", sessionId: session.id, sequence: i, at,
     turnId: `turn-${i}`, clientMessageId: `msg-${i}`, text: "Later message" });
   store.record(session, events, events.length);
   assert.equal(store.history(session.id).timeline.some(item => item.id === "background:old-task"), false);
   assert.equal(store.activeItems(session.id).find(item => item.id === "background:old-task")?.sequence, 1);
-  store.recoverBackgroundWork();
+  const manager = new SessionManager(new ProviderRegistry([]), store);
+  t.after(() => manager.shutdown());
+  const snapshot = manager.snapshot(session.id);
+  assert.ok(!snapshot.timeline.some(item => item.type === "session.status"));
+  assert.deepEqual(snapshot.latestFinishedTurn, { turnId: "launch", outcome: "completed", sequence: 2 });
   assert.equal(store.activeItems(session.id).length, 0);
   const recovered = store.item(session.id, "background:old-task");
   assert.ok(recovered?.type === "background.updated");
   assert.equal(recovered.sequence, 1);
+  assert.ok(recovered.revision > events.length);
+  assert.equal(snapshot.sequence, recovered.revision);
   assert.equal(recovered.work.status, "unconfirmed");
   assert.equal(recovered.work.canStop, undefined);
 });

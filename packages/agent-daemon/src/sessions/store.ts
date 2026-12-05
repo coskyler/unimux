@@ -7,8 +7,9 @@ const SESSION_ROWS = "SELECT sessions.*, options FROM sessions LEFT JOIN session
 const BUSY_TIMEOUT_MS = 1000;
 const CHECKPOINT_MS = 250;
 const FINISHED_TURN = "json_extract(item,'$.type')='session.status' AND json_extract(item,'$.outcome') IN ('completed','failed')";
+const ACTIVE_BACKGROUND = "(json_extract(item,'$.type')='background.updated' AND json_extract(item,'$.work.status') IN ('running','finishing'))";
 const ACTIVE_ITEM = `
-  (json_extract(item,'$.type')='background.updated' AND json_extract(item,'$.work.status') IN ('running','finishing'))
+  ${ACTIVE_BACKGROUND}
   OR json_extract(item,'$.streaming')=1
   OR json_extract(item,'$.status')='running'
   OR (json_extract(item,'$.type')='request.opened' AND json_extract(item,'$.resolution') IS NULL)
@@ -301,10 +302,21 @@ export class SessionStore {
 
   recoverBackgroundWork() {
     // The new daemon has no native authority over tasks owned by the old runtime.
-    this.db.prepare(`UPDATE conversation_items SET item=json_set(json_remove(item,'$.work.canStop'),
-      '$.work.status','unconfirmed','$.work.endedAt',?)
-      WHERE json_extract(item,'$.type')='background.updated'
-      AND json_extract(item,'$.work.status') IN ('running','finishing')`).run(new Date().toISOString());
+    const sessions = this.db.prepare(`SELECT DISTINCT session_id FROM conversation_items WHERE ${ACTIVE_BACKGROUND}`).all();
+    const at = new Date().toISOString();
+    for (const row of sessions) {
+      const sessionId = String(row.session_id);
+      const session = this.get(sessionId)!;
+      let sequence = session.sequence;
+      const updates: SessionEvent[] = [];
+      for (const item of this.items(sessionId, ACTIVE_BACKGROUND, true)) {
+        if (item.type !== "background.updated") continue;
+        const { canStop: _, ...work } = item.work;
+        updates.push({ type: "background.updated", turnId: item.turnId, sessionId, sequence: ++sequence, at,
+          work: { ...work, status: "unconfirmed", endedAt: at } });
+      }
+      this.record(session.summary, updates, sequence);
+    }
   }
 
   recoverInteractions() {
