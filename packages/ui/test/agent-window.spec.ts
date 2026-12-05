@@ -1908,10 +1908,11 @@ test("virtualized rows keep text selection and copy the entire revealed transcri
 
 for (const mode of ["settled", "streaming", "settles during copy", "settles deferred", "becomes a question"] as const) test(`copying all mounted rows reads complete deferred text (${mode})`, async ({page}) => {
   const text = "a deferred reply ".repeat(1300) + "complete ending";
+  const commentary = "Checking the result. ".repeat(1000) + "full commentary ending";
   const corrected = "Corrected opening. " + text + " Corrected final answer";
   const ready = Promise.withResolvers<void>();
   const daemon = await agentDaemon(page, {
-    itemFields: {text:mode === "settles deferred" ? corrected : text}, itemReadReady:ready.promise,
+    itemFields: {text:mode === "settles deferred" ? corrected : mode === "becomes a question" ? commentary : text}, itemReadReady:ready.promise,
     streamingPage: async offset => {
       await ready.promise;
       const newer = text + " appended after selection";
@@ -1925,6 +1926,11 @@ for (const mode of ["settled", "streaming", "settles during copy", "settles defe
   const sessionId = String(daemon.calls.find(call => call.method === "session.send")!.params.sessionId);
   const item = {type:"message.assistant" as const,sessionId,sequence:4,at:startAt,startSequence:4,startedAt:startAt,
     revision:4,id:"assistant:turn-1:long",turnId:"turn-1",itemId:"long",text:text.slice(0,2048),deferred:true as const};
+  if (mode === "becomes a question") {
+    await daemon.emit({type:"conversation.item",item:{...item, id:"assistant:turn-1:commentary", itemId:"commentary",
+      phase:"commentary", text:commentary.slice(0,2048)}});
+    item.sequence = item.startSequence = item.revision = 5;
+  }
   await daemon.emit({type:"conversation.item",item: mode === "settled" ? item : {...item,streaming:true,textLength:text.length}});
   const list = page.getByRole("region",{name:"Conversation"});
   await list.press(await page.evaluate(()=>/Mac/.test(navigator.platform)?"Meta+a":"Control+a"));
@@ -1949,6 +1955,8 @@ for (const mode of ["settled", "streaming", "settles during copy", "settles defe
     expect(result).toContain("Show reply");
     expect(result).not.toContain("a deferred reply");
     expect(result).not.toContain("Choose a color");
+    expect(result?.includes(commentary)).toBe(true);
+    expect(result).not.toContain("Worked");
   } else if (mode === "settles deferred") {
     expect(result?.includes(corrected)).toBe(true);
     expect(daemon.calls.filter(c => c.method === "session.item.read").every(c => c.params.revision === 5)).toBe(true);

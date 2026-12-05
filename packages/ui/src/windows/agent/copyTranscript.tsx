@@ -32,6 +32,7 @@ export async function copyRevealedText(
     for await (const page of history.revealedItems()) {
       let items = page;
       let timeline = project(items);
+      const initialLabels = new Map(timeline.entries.flatMap(entry => entry.kind === "work" ? [[entry.id, entry.label] as const] : []));
       // A provisional reply can become a question. Reapply the same visibility
       // rules as the live transcript after resolving the currently visible bodies.
       for (;;) {
@@ -52,7 +53,8 @@ export async function copyRevealedText(
           if (!items.some((item) => itemTurn(item) === entry.id.slice(5))) continue;
           headers.add(entry.id);
         }
-        const text = rendered.get(entry.id);
+        const labelChanged = entry.kind === "work" && initialLabels.get(entry.id) !== entry.label;
+        const text = labelChanged ? undefined : rendered.get(entry.id);
         if (text !== undefined || entry.kind === "work")
           nodes.push(<div key={entry.id}>{text ?? (entry.kind === "work" && entry.label)}</div>);
         else {
