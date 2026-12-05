@@ -88,7 +88,7 @@ test("work duration uses the first final response start, excludes partial answer
   expect(projectTimeline(stopped,new Set(),{live:true,stopping:false,sending:false}).entries.find(entry=>entry.kind === "work")?.label).toBe("Stopped after 40s");
 });
 
-async function agentDaemon(page: Page, options: { desktop?: boolean; itemFields?: Record<string, unknown>; fileReady?: Promise<void>; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { desktop?: boolean; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -304,7 +304,9 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; itemFields?
       case "session.item.read": {
         const bytes=Buffer.from(JSON.stringify(options.itemFields ?? {output:deferredOutput}));
         const offset=Number(params.offset);
-        return respond({size:bytes.length,data:bytes.subarray(offset,offset+128*1024).toString("base64")});
+        const result = {size:bytes.length,data:bytes.subarray(offset,offset+128*1024).toString("base64")};
+        if (options.itemReadReady) { void options.itemReadReady.then(() => respond(result)); return; }
+        return respond(result);
       }
       case "session.queue.withdraw":
       case "session.queue.remove":
@@ -1894,6 +1896,32 @@ test("virtualized rows keep text selection and copy the entire revealed transcri
   expect(copied).toContain("First copy row");
   expect(copied).toContain("Copy row 20");
   expect(copied).toContain("Copy row 40");
+});
+
+test("copying all mounted rows reads complete deferred text", async ({page}) => {
+  const text = "a deferred reply ".repeat(1300) + "complete ending";
+  const ready = Promise.withResolvers<void>();
+  const daemon = await agentDaemon(page, {itemFields: {text}, itemReadReady:ready.promise});
+  await page.goto("/");
+  await composer(page).fill("Show reply");
+  await sendButton(page).click();
+  await expect(composer(page)).toHaveValue("");
+  await daemon.emit({type:"conversation.item",item:{type:"message.assistant",sessionId:"session",sequence:5,
+    at:startAt,startSequence:5,startedAt:startAt,revision:5,id:"assistant:turn-1:long",turnId:"turn-1",itemId:"long",text:text.slice(0,2048),deferred:true}});
+  const list = page.getByRole("region",{name:"Conversation"});
+  await list.press(await page.evaluate(()=>/Mac/.test(navigator.platform)?"Meta+a":"Control+a"));
+  const copied = list.evaluate(el => {
+    let result: Promise<string> | undefined;
+    Object.defineProperty(navigator.clipboard, "write", {configurable:true, value: (items:ClipboardItem[]) => {
+      result = items[0]!.getType("text/plain").then(blob => blob.text());
+    }});
+    el.querySelector("[data-selectable]")!.dispatchEvent(new Event("copy", {bubbles:true, cancelable:true}));
+    return result;
+  });
+  try {
+    await expect.poll(() => daemon.calls.filter(c => c.method === "session.item.read").length).toBe(2);
+  } finally { ready.resolve(); }
+  expect((await copied)?.includes("complete ending")).toBe(true);
 });
 
 test("scrolling stays inside explicit regions and nested code scrolls only horizontally", async ({ page }) => {

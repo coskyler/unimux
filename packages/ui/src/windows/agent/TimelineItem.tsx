@@ -41,8 +41,8 @@ export const TimelineItem = memo(function TimelineItem(props: RowProps) {
   const body = useConversationBody(props.item,props.online);
   return <>
     <ItemRow {...props} item={body.item}/>
-    {props.item.deferred && body.loading && <p className="agent-muted">Loading full content…</p>}
-    {body.failed && <Button variant="ghost" onClick={body.retry}>Retry loading content</Button>}
+    {props.item.deferred && body.loading && <p className="agent-muted" data-incomplete-body>Loading full content…</p>}
+    {body.failed && <Button data-incomplete-body variant="ghost" onClick={body.retry}>Retry loading content</Button>}
   </>;
 });
 const ItemRow = memo(function ItemRow({item,nested,blocked,online,stopping,stopTurn,activeSignInFailure}: RowProps) {

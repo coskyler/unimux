@@ -120,17 +120,18 @@ export function Transcript({
       range.endOffset !== region.childNodes.length
     )
       return;
-    if (rows.every((row) => row.entry) && rows.length === scroll.mounted.length) return;
+    const incomplete = new Set(Array.from(region.querySelectorAll("[data-incomplete-body]"),
+      node => node.closest<HTMLElement>("[data-transcript-key]")?.dataset.transcriptKey));
+    if (!incomplete.size && rows.every(row => row.entry) && rows.length === scroll.mounted.length) return;
     event.preventDefault();
     if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
       onError("This browser cannot copy the full transcript to the clipboard.");
       return;
     }
     const rendered = new Map(
-      Array.from(region.querySelectorAll<HTMLElement>("[data-chat-row]"), (node) => [
-        node.dataset.chatRow!,
-        node.innerText,
-      ]),
+      Array.from(region.querySelectorAll<HTMLElement>("[data-chat-row]"))
+        .filter(node => !incomplete.has(node.dataset.chatRow))
+        .map(node => [node.dataset.chatRow!, node.innerText]),
     );
     const text = import("./copyTranscript").then((module) =>
       module.copyRevealedText(history, client, data, expanded, rendered),
