@@ -19,6 +19,10 @@ test("uploads and native media are durable while authorized Markdown references 
   await mkdir(cwd);
   await writeFile(join(cwd,"local image.png"),png);
   await writeFile(join(dir,"outside.png"),png);
+  await writeFile(join(cwd, "drawing.jpg"), png);
+  await writeFile(join(cwd, "mystery"), Buffer.from([1, 2, 3]));
+  await writeFile(join(cwd, "blank"), "");
+  await writeFile(join(cwd, "page.html"), "<h1>Hello</h1>");
   if (process.platform !== "win32") await symlink(join(dir,"outside.png"),join(cwd,"outside-link.png"));
   const fileUrl = pathToFileURL(join(cwd, "local image.png")).href;
   const clip = join(cwd,"clip.mp4");
@@ -41,6 +45,7 @@ test("uploads and native media are durable while authorized Markdown references 
           "![Local one](local%20image.png)\n\n![Local two][img]\n\n[img]: local%20image.png\n\n[Clip](clip.mp4)\n\n"+
           "![Outside](../outside.png)\n\n"+(process.platform !== "win32" ? "![Symlink](outside-link.png)\n\n" : "")+
           `[Original](${fileUrl})\n\n[Hosted](file://example.test/share.png)\n\n[Network](//example.test/share.png)\n\n`+
+          "[Raw](drawing.jpg) [Unknown](mystery) [Empty](blank) [HTML](page.html)\n\n"+
           "[unused]: unused.png\n\n```md\n![Not media](ignored.png)\n```"});
         return {outcome:"completed"};
       }
@@ -91,11 +96,29 @@ test("uploads and native media are durable while authorized Markdown references 
   assert.ok(message?.type==="message.assistant");
   assert.equal(message.attachments, undefined);
   assert.equal("media" in message, false);
-  const reference = async (source: string) => (await client.rpc<{url:string}>("session.media.url", {
+  const reference = async (source: string) => (await client.rpc<{url:string}>("session.file.url", {
     sessionId, itemId:message.id, source,
   })).url;
   assert.deepEqual(Buffer.from(await (await fetch(await reference("local%20image.png"))).arrayBuffer()), png);
   if (process.platform !== "win32") assert.equal((await fetch(await reference("outside-link.png"))).status, 200);
+  const preview = await client.rpc<{url:string; mimeType:string}>("session.file.url", {
+    sessionId, itemId:message.id, source:"drawing.jpg", preview:true,
+  });
+  assert.equal(preview.mimeType, "image/png");
+  const image = await fetch(preview.url);
+  assert.equal(image.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), png);
+  const unknown = await fetch(await reference("mystery"));
+  assert.equal(unknown.headers.get("content-type"), "application/octet-stream");
+  assert.equal(unknown.headers.get("content-disposition"), "attachment; filename=mystery");
+  assert.deepEqual(Buffer.from(await unknown.arrayBuffer()), Buffer.from([1, 2, 3]));
+  const html = await fetch(await reference("page.html"));
+  assert.match(html.headers.get("content-disposition")!, /^attachment;/);
+  const empty = await reference("blank");
+  const emptyFile = await fetch(empty);
+  assert.equal(emptyFile.status, 200);
+  assert.equal(await emptyFile.text(), "");
+  assert.equal((await fetch(empty, { headers:{ Range:"bytes=0-" } })).status, 416);
   const outsideUrl = await reference("../outside.png");
   assert.equal((await fetch(outsideUrl)).headers.get("cache-control"), "no-store");
   await writeFile(join(dir,"outside.png"), Buffer.concat([png, Buffer.from("new bytes")]));
@@ -103,7 +126,7 @@ test("uploads and native media are durable while authorized Markdown references 
   assert.equal(replaced.status, 206);
   assert.equal(await replaced.text(), "new bytes");
   await writeFile(join(dir,"outside.png"), "This is no longer an image.");
-  assert.equal((await fetch(outsideUrl)).status, 404);
+  assert.equal(await (await fetch(outsideUrl)).text(), "This is no longer an image.");
   await rm(join(dir,"outside.png"));
   assert.equal((await fetch(outsideUrl)).status, 404);
   assert.equal(await (await fetch(await reference("clip.mp4"),{headers:{Range:"bytes=-7"}})).text(),"payload");
@@ -112,7 +135,7 @@ test("uploads and native media are durable while authorized Markdown references 
     await assert.rejects(reference(source), /reference unavailable/);
   }
   await assert.rejects(reference("unmentioned.png"), /reference unavailable/);
-  await assert.rejects(client.rpc("session.media.url",{sessionId:other,itemId:message.id,source:"clip.mp4"}), /unavailable/);
+  await assert.rejects(client.rpc("session.file.url",{sessionId:other,itemId:message.id,source:"clip.mp4"}), /unavailable/);
   const user=snapshot.timeline.find(e=>e.type==="message.user");
   assert.ok(user?.type==="message.user" && user.deferred && !user.attachments?.[0]?.draftKey);
   const parts:Buffer[]=[];

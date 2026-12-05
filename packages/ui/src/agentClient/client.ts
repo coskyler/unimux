@@ -25,7 +25,7 @@ interface Results {
   "session.unsubscribe": null;
   "session.history": HistoryPage;
   "attachment.url": {url:string};
-  "session.media.url": { url: string };
+  "session.file.url": { url: string; mimeType?: string };
   "session.item.read": {size:number;data:string};
   "attachment.stage": Attachment;
   "attachment.upload.abort": null;

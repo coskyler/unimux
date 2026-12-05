@@ -1,11 +1,11 @@
-import { localMediaReference, type WebCitation } from "@unimux/agent-protocol";
+import { localFilePath, type WebCitation } from "@unimux/agent-protocol";
 import { Check, Copy } from "lucide-react";
 import { isValidElement, lazy, Suspense, memo, useRef, useMemo, useState, type ReactNode, type ComponentProps } from "react";
 import Markdown, { defaultUrlTransform, type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { IconButton } from "../../design/Button";
 import { ExternalImage } from "./AttachmentPreview";
-import { MarkdownFileMedia } from "./MarkdownFileMedia";
+import { MarkdownFile } from "./MarkdownFile";
 import { CitationGroup, WebLink } from "./WebLink";
 
 const CodeHighlight = lazy(() => import("./CodeHighlight"));
@@ -68,23 +68,23 @@ const extensions = [remarkGfm];
 type MarkdownMedia = { sessionId: string; itemId?: string; online: boolean };
 
 function markdownUrl(url: string) {
-  return defaultUrlTransform(url) || (localMediaReference(url) ? url : "");
+  return defaultUrlTransform(url) || (localFilePath(url) ? url : "");
 }
 
 const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, itemId, online}:{text:string}&MarkdownMedia) {
   const renderers = useMemo<Components>(() => ({
     ...components,
     img: ({src, alt}) => {
-      const local = src && localMediaReference(src);
-      if (local && itemId) return <MarkdownFileMedia key={src} sessionId={sessionId} itemId={itemId}
-        source={src} mimeType={local.mimeType} alt={alt ?? ""} online={online}/>;
+      const local = src && localFilePath(src);
+      if (local && itemId) return <MarkdownFile key={src} sessionId={sessionId} itemId={itemId}
+        source={src} alt={alt ?? ""} online={online}/>;
       return src && /^https?:\/\//i.test(src) ? <ExternalImage key={src} src={src} alt={alt ?? ""}/> :
         <span className="agent-muted">{alt || "Image"} — Media unavailable</span>;
     },
     a: props => {
-      const local = props.href && localMediaReference(props.href);
-      return local && itemId ? <MarkdownFileMedia key={props.href} sessionId={sessionId} itemId={itemId}
-        source={props.href!} mimeType={local.mimeType} online={online}>{props.children}</MarkdownFileMedia> : renderLink(props);
+      const local = props.href && localFilePath(props.href);
+      return local && itemId ? <MarkdownFile key={props.href} sessionId={sessionId} itemId={itemId}
+        source={props.href!} online={online}>{props.children}</MarkdownFile> : renderLink(props);
     },
   }), [sessionId, itemId, online]);
   return <Markdown skipHtml remarkPlugins={extensions} components={renderers} urlTransform={markdownUrl}>{text}</Markdown>;

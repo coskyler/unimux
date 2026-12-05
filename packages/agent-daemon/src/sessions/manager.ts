@@ -13,7 +13,7 @@ import { isLocalCommand } from "../providers/commands.js";
 import { conversationAttachment, type AttachmentStore } from "./attachments.js";
 import { SteeringRejected, type ConnectionLease, type ProviderSession, type ResolvedAttachment } from "../providers/types.js";
 import { Telemetry } from "./telemetry.js";
-import { messageMediaPath } from "./markdown-media.js";
+import { messageFilePath } from "./markdown-file.js";
 import { isDatabaseBusy, type HistoryQuery, type SessionStore, type StoredSession } from "./store.js";
 
 function validateControls(details: ProviderDetails, patch: ChatSettings, current: ChatSettings = {}): ChatSettings {
@@ -998,11 +998,11 @@ export class SessionManager {
     this.publish(session, event);
   }
 
-  referencedMediaPath(sessionId: string, itemId: string, source: string): string {
+  referencedFilePath(sessionId: string, itemId: string, source: string): string {
     const cwd = this.get(sessionId).summary.cwd;
     const item = this.store.item(sessionId, itemId);
-    const path = item?.type === "message.assistant" && messageMediaPath(item.text, cwd, source);
-    if (!path) throw new RpcError(rpcError.notFound, "Media reference unavailable");
+    const path = item?.type === "message.assistant" && messageFilePath(item.text, cwd, source);
+    if (!path) throw new RpcError(rpcError.notFound, "File reference unavailable");
     return path;
   }
 

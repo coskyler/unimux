@@ -133,9 +133,9 @@ export async function openWebSocket(options: {
         const attachment = await manager.authorizeAttachment(file, sessionId);
         return { url: media.url(mediaBase(), {attachment}) };
       }),
-      "session.media.url": route(methods["session.media.url"], ({sessionId, itemId, source}) => {
-        const path = manager.referencedMediaPath(sessionId, itemId, source);
-        return { url: media.url(mediaBase(), {path}) };
+      "session.file.url": route(methods["session.file.url"], ({sessionId, itemId, source, preview}) => {
+        const path = manager.referencedFilePath(sessionId, itemId, source);
+        return media.referencedFileUrl(mediaBase(), path, preview);
       }),
       "session.item.read": route(methods["session.item.read"], ({sessionId,itemId,revision,offset}) => manager.readItem(sessionId,itemId,revision,offset)),
       "attachment.upload.abort": route(methods["attachment.upload.abort"], async ({ uploadId }) => { if (upload?.id === uploadId) await abortUpload(); }),

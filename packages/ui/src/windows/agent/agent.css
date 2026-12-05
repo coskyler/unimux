@@ -501,6 +501,7 @@
 .agent-form select { background: var(--canvas); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-control); }
 
 .agent-image { display: block; margin: 6px 0; min-width: 0; }
+.agent-image audio { max-width: 100%; }
 .agent-image img, .agent-image video { display: block; max-width: 100%; max-height: 65cqh; object-fit: contain; border-radius: var(--radius-control); }
 .agent-media-caption { display: block; color: var(--text-muted); font-size: var(--font-size-compact); margin-block-start: 4px; }
 .agent-diff [data-diff="add"], .hljs-string, .hljs-regexp, .hljs-addition { color: var(--syntax-string); }

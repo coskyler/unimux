@@ -287,7 +287,11 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; detailsRead
         return respond({id:createHash("sha256").update(Buffer.from(String(params.data),"base64")).digest("hex"), name, mimeType:params.mimeType || (name.endsWith(".png") ? "image/png" : "application/octet-stream"), size:params.size});
       }
       case "attachment.upload.abort": return respond(null);
-      case "session.media.url": return respond({url:"http://127.0.0.1:1420/fixture-media/" + (String(params.source).endsWith(".webm") ? "clip.webm" : "screen.png")});
+      case "session.file.url": {
+        const name = String(params.source).split("/").at(-1)!;
+        const mimeType = name === "clip" ? "video/webm" : name === "report.bin" ? "application/octet-stream" : "image/png";
+        return respond({url:"http://127.0.0.1:1420/fixture-media/" + name, mimeType});
+      }
       case "attachment.url": {
         const file = params.file as Attachment;
         return respond({url:file.mimeType.startsWith("video/") ?
@@ -2835,22 +2839,27 @@ test("Markdown images and video use the same media presentation; external images
   await composer(page).fill("Show images and a video");
   await sendButton(page).click();
   await expect(page.getByRole("article",{name:"You"})).toBeVisible();
-  await page.route("**/fixture-media/screen.png",route=>route.fulfill({contentType:"image/png",body:previewImage}));
-  await page.route("**/fixture-media/clip.webm",route=>route.fulfill({contentType:"video/webm",body:previewVideo}));
+  await page.route("**/fixture-media/screen.jpg",route=>route.fulfill({contentType:"image/png",body:previewImage}));
+  await page.route("**/fixture-media/clip",route=>route.fulfill({contentType:"video/webm",body:previewVideo}));
+  await page.route("**/fixture-media/broken.png", route => route.fulfill({contentType:"image/png", body:"invalid"}));
   await daemon.emit({type:"message.assistant",turnId:"turn-1",itemId:"rich",startSequence:5,startedAt:startAt,text:
-    "![Local illustration](/tmp/screen.png)\n\n[Open full resolution](/tmp/screen.png)\n\n![Generated clip](clip.webm)\n\n[Open clip](clip.webm)\n\n![External illustration](https://example.test/picture.png)"});
+    "![Local illustration](/tmp/screen.jpg)\n\n[Open full resolution](/tmp/screen.jpg)\n\n![Generated clip](clip)\n\n[Open clip](clip)\n\n![Report](report.bin)\n\n![Broken](broken.png)\n\n![External illustration](https://example.test/picture.png)"});
   const local=page.getByRole("img",{name:"Local illustration"});
   await expect(local).toHaveCount(1);
   await expect.poll(()=>local.evaluate((el:HTMLImageElement)=>el.naturalWidth)).toBe(320);
   const full = page.getByRole("link",{name:"Open full resolution"});
-  await expect(full).toHaveAttribute("title", "/tmp/screen.png");
+  await expect(full).toHaveAttribute("title", "/tmp/screen.jpg");
   await full.click();
-  expect(daemon.openedLinks.at(-1)).toBe("http://127.0.0.1:1420/fixture-media/screen.png");
-  await expect(page.getByRole("link",{name:"Open clip"})).toHaveAttribute("href", /clip\.webm$/);
+  expect(daemon.openedLinks.at(-1)).toBe("http://127.0.0.1:1420/fixture-media/screen.jpg");
+  await expect(page.getByRole("link",{name:"Open clip"})).toHaveAttribute("href", /clip$/);
   const clip=page.locator("video[aria-label='Generated clip']");
   await expect(clip).toHaveCount(1);
   await expect.poll(()=>clip.evaluate((el:HTMLVideoElement)=>el.videoWidth)).toBe(320);
   await expect(clip).toHaveJSProperty("controls",true);
+  const openFile = page.getByRole("link",{name:"Open file"});
+  await expect(openFile).toHaveCount(2);
+  await expect(openFile.first()).toHaveAttribute("href", /report\.bin$/);
+  await expect(openFile.last()).toHaveAttribute("href", /broken\.png$/);
   const external=page.getByRole("button",{name:/External illustration.*Load image/});
   await expect(external).toBeVisible();
   expect(remoteLoads).toBe(0);

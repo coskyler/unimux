@@ -20,7 +20,7 @@ export function previewMediaMime(path: string): string | undefined {
 }
 
 /** Decode a Markdown destination once. Resolution against a directory belongs to the host. */
-export function localMediaReference(source: string) {
+export function localFilePath(source: string) {
   try {
     let pathname = source.split(/[?#]/, 1)[0]!;
     if (/^file:/i.test(source)) {
@@ -32,7 +32,6 @@ export function localMediaReference(source: string) {
     const path = decodeURIComponent(pathname);
     if (/^[\\/]{2}|[\u0000-\u001f\u007f]/.test(path)) return;
     if (/^[a-z][a-z\d+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path)) return;
-    const mimeType = previewMediaMime(path);
-    if (mimeType) return { path, mimeType };
-  } catch { /* Malformed URLs are not local media references. */ }
+    return path || undefined;
+  } catch { /* Malformed URLs are not local file references. */ }
 }

@@ -1,10 +1,11 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
-import { constants } from "node:fs";
-import { open, type FileHandle } from "node:fs/promises";
-import { detectedMime } from "../sessions/file-format.js";
-import { previewMediaMime, isPreviewMedia, rpcError, type Attachment } from "@unimux/agent-protocol";
+import { create as disposition } from "content-disposition";
+import { basename } from "node:path";
+import type { FileHandle } from "node:fs/promises";
+import { openReferencedFile } from "./referenced-file.js";
+import { isPreviewMedia, rpcError, type Attachment } from "@unimux/agent-protocol";
 import { RpcError } from "../errors.js";
 import type { SessionManager } from "../sessions/manager.js";
 
@@ -21,6 +22,16 @@ export class MediaAccess {
       throw new RpcError(rpcError.invalidParams, "This file does not have an inline media preview");
     const claim = Buffer.from(JSON.stringify(source)).toString("base64url");
     return base + "/media/" + claim + "." + this.signature(claim);
+  }
+
+  async referencedFileUrl(base: string, path: string, preview = false) {
+    const url = this.url(base, { path });
+    if (!preview) return { url };
+    const file = await openReferencedFile(path).catch(() => {
+      throw new RpcError(rpcError.notFound, "File unavailable");
+    });
+    await file.handle.close();
+    return { url, mimeType: file.mimeType };
   }
 
   private verify(url: string): MediaSource | undefined {
@@ -41,20 +52,18 @@ export class MediaAccess {
         handle = await this.manager.openAttachment(source.attachment);
         ({ mimeType, size } = source.attachment);
       } else {
-        handle = await open(source.path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-        const stat = await handle.stat();
-        if (!stat.isFile() || !stat.size) throw new Error("Media unavailable");
-        size = stat.size;
-        const header = Buffer.alloc(Math.min(4096, size));
-        const { bytesRead } = await handle.read(header, 0, header.length, 0);
-        const detected = detectedMime(header.subarray(0, bytesRead));
-        if (!detected || detected !== previewMediaMime(source.path)) throw new Error("Unsupported media");
-        mimeType = detected;
+        ({ handle, size, mimeType } = await openReferencedFile(source.path));
       }
       const range = byteRange(request.headers.range, size);
       if (!range) { response.writeHead(416, { "Content-Range": "bytes */" + size }).end(); return; }
       response.writeHead(range.partial ? 206 : 200, {
         "Content-Type": mimeType,
+        ...("path" in source && {
+          "Content-Disposition": disposition(basename(source.path), {
+            type: /^(image|video|audio)\//.test(mimeType) || mimeType === "application/pdf" || mimeType === "text/plain" ? "inline" : "attachment",
+          }),
+          "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'",
+        }),
         "Content-Length": range.end - range.start + 1,
         "Accept-Ranges": "bytes",
         ...(range.partial && { "Content-Range": `bytes ${range.start}-${range.end}/${size}` }),
@@ -62,10 +71,10 @@ export class MediaAccess {
         "X-Content-Type-Options": "nosniff",
         "Referrer-Policy": "no-referrer",
       });
-      if (request.method === "HEAD") response.end();
+      if (request.method === "HEAD" || size === 0) response.end();
       else await pipeline(handle.createReadStream({ start: range.start, end: range.end, autoClose: false }), response);
     } catch {
-      if (!response.headersSent) response.writeHead(404, {"Content-Type":"text/plain", "Cache-Control":"no-store"}).end("Media file is unavailable");
+      if (!response.headersSent) response.writeHead(404, {"Content-Type":"text/plain", "Cache-Control":"no-store"}).end("File unavailable");
       else response.destroy();
     } finally { await handle?.close().catch(() => {}); }
   }
