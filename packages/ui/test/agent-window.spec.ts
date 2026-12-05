@@ -3137,18 +3137,24 @@ test("long live assistant text keeps its visible prefix while successive ranges 
     text += "more streamed text";
     await metadata(7);
     await expect(row).toContainText("more streamed text");
+    gate = Promise.withResolvers<void>();
+    text += " unread while offline";
+    await metadata(8);
     const subscriptions = daemon.calls.filter(call => call.method === "session.subscribe").length;
     await daemon.disconnect();
+    await expect(page.getByText("Full content unavailable while disconnected.", {exact:true})).toBeVisible();
     await expect(row).toContainText("more streamed text");
+    gate.resolve();
     await expect.poll(() => daemon.calls.filter(call => call.method === "session.subscribe").length).toBeGreaterThan(subscriptions);
+    await expect(row).toContainText("unread while offline");
     const offsets = daemon.calls.filter(call => call.method === "session.item.text").map(call => Number(call.params.offset));
     expect(offsets[0]).toBe(prefix.length);
     expect(offsets.every((offset, index) => index === 0 || offset > offsets[index - 1]!)).toBe(true);
     gate = Promise.withResolvers<void>();
     text += " obsolete suffix";
-    await metadata(8);
+    await metadata(9);
     await expect.poll(() => daemon.calls.filter(call => call.method === "session.item.text").length).toBeGreaterThan(offsets.length);
-    await daemon.emit({ type: "conversation.item", item: { ...base, revision: 9, text: finalText.slice(0, 2048) } });
+    await daemon.emit({ type: "conversation.item", item: { ...base, revision: 10, text: finalText.slice(0, 2048) } });
     gate.resolve();
     await expect(row).toHaveText(finalText.trim());
   } finally {
