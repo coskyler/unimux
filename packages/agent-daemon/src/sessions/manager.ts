@@ -646,9 +646,11 @@ export class SessionManager {
   async shutdown(): Promise<void> {
     this.stopping = true;
     clearInterval(this.idleTimer);
-    await Promise.allSettled([...this.sessions.values()].map(
+    const closed = await Promise.allSettled([...this.sessions.values()].map(
       (session) => session.closing ?? this.closeRuntime(session),
     ));
+    await this.retryStorage(() => this.store.flushStaged());
+    for (const result of closed) if (result.status === "rejected") throw result.reason;
   }
 
   private sweepIdle(timeoutMs: number): void {
@@ -739,7 +741,10 @@ export class SessionManager {
 
   private async awaitSettlement(session: ManagedSession, turn: ActiveTurn): Promise<void> {
     await turn.done;
-    if (session.active === turn && turn.settlement) this.commitSettlement(session, turn, turn.settlement);
+    const terminal = turn.settlement;
+    if (terminal) await this.retryStorage(() => {
+      if (session.active === turn) this.commitSettlement(session, turn, terminal);
+    });
   }
 
   private retireInterruptedRuntime(
@@ -865,18 +870,27 @@ export class SessionManager {
     const terminal = turn.cancelled && !turn.retirement ? { outcome: "interrupted" as const } : result;
     turn.settlement = terminal;
     turn.controller.abort();
-    const deadline = performance.now() + (this.timing.settlementRetryMs ?? SETTLEMENT_RETRY_MS);
-    let retryMs = 25;
-    while (session.active === turn) {
+    await this.retryStorage(() => {
+      if (session.active !== turn) return;
       try {
         this.commitSettlement(session, turn, terminal);
-        return;
       } catch (error) {
         if (!turn.settlementPending) {
           turn.settlementPending = true;
           this.publish(session, this.event(session, { type: "turn.settlementPending", turnId: turn.id }));
         }
-        if (!isDatabaseBusy(error) || this.stopping || performance.now() >= deadline) throw error;
+        throw error;
+      }
+    });
+  }
+
+  private async retryStorage(write: () => void): Promise<void> {
+    const deadline = performance.now() + (this.timing.settlementRetryMs ?? SETTLEMENT_RETRY_MS);
+    let retryMs = 25;
+    for (;;) {
+      try { return write(); }
+      catch (error) {
+        if (!isDatabaseBusy(error) || performance.now() >= deadline) throw error;
         await delay(retryMs);
         retryMs = Math.min(retryMs * 2, 400);
       }

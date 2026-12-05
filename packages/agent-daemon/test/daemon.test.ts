@@ -11,6 +11,8 @@ import type { ConversationItem, SessionSnapshot, SessionSummary } from "@unimux/
 import { startDaemon } from "../src/daemon.js";
 import { ProviderRegistry } from "../src/providers/registry.js";
 import { AttachmentStore } from "../src/sessions/attachments.js";
+import { SessionStore } from "../src/sessions/store.js";
+import { SessionManager } from "../src/sessions/manager.js";
 import type { Provider } from "../src/providers/types.js";
 import { connect } from "./client.js";
 
@@ -152,6 +154,66 @@ test("commits an interrupted turn once after SQLite contention clears during clo
   assert.equal(reopened.timeline.filter((event) => event.type === "message.assistant" && event.turnId === turnId).length, 1);
   assert.equal(reopened.timeline.filter((event) => event.type === "session.status" && event.outcome === "interrupted").length, 1);
   await send("second");
+});
+
+test("shutdown persists staged text and its outcome after a transient write lock", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-shutdown-lock-"));
+  const emit = Promise.withResolvers<void>();
+  const provider: Provider = {
+    ...fakeProvider([]),
+    async open() {
+      return {
+        closed: false, async close() {}, async interrupt() {},
+        async run(_, turn) {
+          await emit.promise;
+          turn.update({ type: "message.delta", itemId: "reply", delta: "staged during lock" });
+          return { outcome: "completed" };
+        },
+      };
+    },
+  };
+  const config = { dataDir, port: 0 };
+  let daemon = await startDaemon(config, [provider]);
+  const blocker = new DatabaseSync(join(dataDir, "sessions.sqlite"));
+  t.after(async () => {
+    blocker.close();
+    await daemon.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "fake", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: "first", text: "one" });
+  blocker.exec("BEGIN IMMEDIATE");
+  emit.resolve();
+  await client.event(e => e.type === "turn.settlementPending");
+  const closing = daemon.close();
+  try { await delay(50); }
+  finally { blocker.exec("ROLLBACK"); }
+  await closing;
+  daemon = await startDaemon(config, [provider]);
+  const reader = await connect(daemon.discovery);
+  const snapshot = await reader.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.ok(snapshot.timeline.some(e => e.type === "message.assistant" && e.text === "staged during lock"));
+  assert.ok(snapshot.timeline.some(e => e.type === "session.status" && e.turnId === turnId && e.outcome === "completed"));
+});
+
+test("shutdown reports an unflushed item even when no foreground turn owns it", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-shutdown-flush-"));
+  const path = join(dataDir, "sessions.sqlite");
+  const store = new SessionStore(path);
+  const blocker = new DatabaseSync(path);
+  t.after(async () => { blocker.close(); store.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const manager = new SessionManager(new ProviderRegistry([fakeProvider([])]), store, { settlementRetryMs: 0 });
+  const { id: sessionId } = await manager.create({ provider: "fake", cwd: dataDir });
+  const at = new Date().toISOString();
+  store.stage({ type: "background.updated", sessionId, sequence: 1, at, turnId: null,
+    work: { id: "task", kind: "command", status: "completed", startedAt: at, title: "Finished task" } });
+  blocker.exec("BEGIN IMMEDIATE");
+  try { await assert.rejects(manager.shutdown(), /database is locked/); }
+  finally { blocker.exec("ROLLBACK"); }
+  await manager.shutdown();
+  assert.equal(blocker.prepare("SELECT revision FROM conversation_items WHERE session_id=?").get(sessionId)?.revision, 1);
 });
 
 test("accepting Stop while saving native media holds queued prompts", async t => {

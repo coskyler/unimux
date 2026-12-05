@@ -391,6 +391,13 @@ export class SessionStore {
     };
   }
 
+  flushStaged(): void {
+    for (const id of this.staged.keys()) {
+      const session = this.get(id)!;
+      this.record(session.summary, [], session.sequence, { failIfBusy: true });
+    }
+  }
+
   close(): void {
     clearInterval(this.checkpoint);
     this.db.close();

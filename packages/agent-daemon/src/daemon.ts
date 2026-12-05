@@ -46,7 +46,11 @@ export async function startDaemon(config: DaemonConfig, providers: readonly Prov
         await socket.close();
       } finally {
         try {
-          await Promise.all([sessionManager.shutdown(), registry.shutdown()]);
+          try {
+            await sessionManager.shutdown();
+          } finally {
+            await registry.shutdown();
+          }
         } finally {
           try {
             activeStore.close();
