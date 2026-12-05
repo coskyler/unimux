@@ -52,6 +52,7 @@ export const methods = {
   "session.unsubscribe": session,
   "session.history": session.extend({
     before: z.number().int().positive().optional(),
+    after: z.number().int().nonnegative().optional(),
     limit: z.number().int().min(1).max(200).default(100),
   }),
   "session.media.resolve": session.extend({ itemId: id }),

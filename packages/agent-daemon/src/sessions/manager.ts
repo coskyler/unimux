@@ -14,7 +14,7 @@ import { conversationAttachment, type AttachmentStore } from "./attachments.js";
 import { SteeringRejected, type ConnectionLease, type ProviderSession, type ResolvedAttachment } from "../providers/types.js";
 import { Telemetry } from "./telemetry.js";
 import { acquireMarkdownMedia } from "./markdown-media.js";
-import { isDatabaseBusy, type SessionStore, type StoredSession } from "./store.js";
+import { isDatabaseBusy, type HistoryQuery, type SessionStore, type StoredSession } from "./store.js";
 
 function validateControls(details: ProviderDetails, patch: ChatSettings, current: ChatSettings = {}): ChatSettings {
   const settings = mergeSettings(current, patch);
@@ -278,21 +278,22 @@ export class SessionManager {
     const session = this.get(id);
     const active = session.active;
     const page = this.store.history(id);
+    const activeItems = this.store.activeItems(id,true);
     return {
       session: session.summary,
       sequence: session.sequence,
       ...page,
-      timeline: mergeConversationItems(page.timeline, this.store.activeItems(id,true)),
-      pendingRequests: this.store.pendingRequests(id),
+      timeline: mergeConversationItems(page.timeline, activeItems),
+      pendingRequests: activeItems.flatMap(item => item.type === "request.opened" ? [item.request] : []),
       ...(active && { activeTurn: { id: active.id, startedAt: active.startedAt, phase: active.phase } }),
       queued: this.store.queued(id),
       ...(active?.settlementPending ? { settlementPending: true } : {}),
     };
   }
 
-  history(id: string, before?: number, limit?: number) {
+  history(id: string, query: HistoryQuery) {
     this.get(id);
-    return this.store.history(id, before, limit);
+    return this.store.history(id, query);
   }
 
   readItem(sessionId: string, itemId: string, revision: number, offset: number) {

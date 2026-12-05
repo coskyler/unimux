@@ -1,4 +1,5 @@
 import { appendActivityDelta, mergeActivity, type ActivityUpdate } from "./activity.js";
+import { isBackgroundActive } from "./background.js";
 import type { InteractionResolution, SessionEvent } from "./events.js";
 
 /** One durable record per conversation item. The anchor never changes;
@@ -8,6 +9,18 @@ export type ConversationItem = (
   | (Extract<SessionEvent, { type: "message.assistant" }> & { streaming?: true })
   | (Extract<SessionEvent, { type: "request.opened" }> & { resolution?: InteractionResolution })
 ) & { id: string; revision: number; deferred?: true };
+
+/** Unfinished items must remain subscribed even when their original page is evicted. */
+export function isConversationItemActive(item: ConversationItem): boolean {
+  switch (item.type) {
+    case "background.updated": return isBackgroundActive(item.work);
+    case "request.opened": return !item.resolution;
+    case "message.assistant": return item.streaming === true;
+    case "message.user": return item.steering?.status === "pending" || item.steering?.status === "accepted";
+    case "activity.updated": case "tool.updated": return item.status === "running";
+    default: return false;
+  }
+}
 
 /** Extract provider activity facts without the item or transport envelope. */
 export function conversationActivity(item: ConversationItem | undefined): ActivityUpdate | undefined {

@@ -3,7 +3,8 @@ import { mkdtemp, mkdir, open, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { Attachment, ConversationItem, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
+import type { Attachment, ConversationItem, SessionEvent, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
+import { SessionStore } from "../src/sessions/store.js";
 import { startDaemon } from "../src/daemon.js";
 import type { Provider } from "../src/providers/types.js";
 import { connect } from "./client.js";
@@ -146,4 +147,27 @@ test("native cursor pagination reads every page and rejects incomplete inventori
   const looping={request:async()=>({data:[1],nextCursor:"loop"})};
   await assert.rejects(async()=>{for await(const _page of codexPages(looping,"inventory",{})){}},/repeated a cursor/);
   await assert.rejects(async()=>{for await(const _page of codexPages({request:async()=>({data:[]})},"inventory",{})){}},/incomplete inventory/);
+});
+
+test("history cursors page disk and staged items together in either direction", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "unimux-history-"));
+  const store = new SessionStore(join(dir, "sessions.sqlite"));
+  t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
+  const at = new Date().toISOString();
+  const session: SessionSummary = { id:"s", provider:"fixture", cwd:dir, status:"idle", turnId:null, createdAt:at, updatedAt:at };
+  store.create(session);
+  const message = (sequence: number): SessionEvent => ({
+    type:"message.user", sessionId:session.id, turnId:String(sequence), at, sequence, text:String(sequence),
+  });
+  store.record(session, [1, 2, 3, 4, 5].map(message), 5);
+  store.stage(message(6));
+  store.stage(message(7));
+  const sequences = (page: ReturnType<typeof store.history>) => page.timeline.map(item => item.sequence);
+  const latest = store.history(session.id, {limit:3});
+  assert.deepEqual(sequences(latest), [5, 6, 7]);
+  assert.equal(latest.historyBefore, 5);
+  assert.deepEqual(sequences(store.history(session.id, {before:latest.historyBefore!, limit:3})), [2, 3, 4]);
+  assert.deepEqual(sequences(store.history(session.id, {before:7, after:3, limit:3})), [4, 5, 6]);
+  assert.deepEqual(sequences(store.history(session.id, {before:7, after:3, limit:2})), [4, 5]);
+  assert.deepEqual(sequences(store.history(session.id, {before:7, after:6, limit:2})), []);
 });

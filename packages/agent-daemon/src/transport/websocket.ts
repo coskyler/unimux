@@ -121,8 +121,8 @@ export async function openWebSocket(options: {
         return snapshot;
       }),
       "session.unsubscribe": route(methods["session.unsubscribe"], ({ sessionId }) => removeSubscription(sessionId)),
-      "session.history": route(methods["session.history"], ({ sessionId, before, limit }) =>
-        manager.history(sessionId, before, limit)),
+      "session.history": route(methods["session.history"], ({ sessionId, ...query }) =>
+        manager.history(sessionId, query)),
       "attachment.stage": route(methods["attachment.stage"], ({ path }) => manager.stageAttachment(path)),
       "attachment.url": route(methods["attachment.url"], async ({ sessionId, file }) => {
         const attachment = await manager.authorizeAttachment(file, sessionId);

@@ -1,11 +1,24 @@
 import { splitItem, itemMetadata, hydrateItem, ConversationBodies } from "./content.js";
 import { DatabaseSync } from "node:sqlite";
-import { isBackgroundActive, applyConversationEvent, conversationActivity, conversationItemId, mergeConversationItems, type ConversationItem, type PendingRequest, type Attachment } from "@unimux/agent-protocol";
+import { isConversationItemActive, applyConversationEvent, conversationActivity, conversationItemId, mergeConversationItems, type ConversationItem, type PendingRequest, type Attachment } from "@unimux/agent-protocol";
 import type { ContextWindow, Observation, QueuedMessage, SessionEvent, SessionListCursor, SessionSummary, SteeringDelivery, ActivityUpdate } from "@unimux/agent-protocol";
 
 const SESSION_ROWS = "SELECT sessions.*, options FROM sessions LEFT JOIN session_options ON session_id = id";
 const BUSY_TIMEOUT_MS = 1000;
 const CHECKPOINT_MS = 250;
+const ACTIVE_ITEM = `
+  (json_extract(item,'$.type')='background.updated' AND json_extract(item,'$.work.status') IN ('running','finishing'))
+  OR json_extract(item,'$.streaming')=1
+  OR json_extract(item,'$.status')='running'
+  OR (json_extract(item,'$.type')='request.opened' AND json_extract(item,'$.resolution') IS NULL)
+  OR json_extract(item,'$.steering.status') IN ('pending','accepted')`;
+
+export interface HistoryQuery {
+  before?: number;
+  after?: number;
+  limit?: number;
+}
+
 const CONVERSATION_SCHEMA = `
   CREATE TABLE conversation_items (
     session_id TEXT NOT NULL REFERENCES sessions(id), id TEXT NOT NULL,
@@ -112,6 +125,7 @@ export class SessionStore {
       this.db.exec("CREATE TABLE IF NOT EXISTS queue_withdrawals (session_id TEXT NOT NULL REFERENCES sessions(id), client_message_id TEXT NOT NULL, withdrawal_id TEXT NOT NULL, PRIMARY KEY(session_id, client_message_id))");
       this.db.exec("CREATE TABLE IF NOT EXISTS session_context (session_id TEXT PRIMARY KEY REFERENCES sessions(id), observation TEXT NOT NULL)");
       this.db.exec("CREATE INDEX IF NOT EXISTS sessions_created ON sessions (created_at DESC, id DESC)");
+      this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_active ON conversation_items(session_id) WHERE ${ACTIVE_ITEM}`);
       this.checkpoint = setInterval(() => {
         for (const id of this.staged.keys()) {
           const stored = this.get(id);
@@ -261,8 +275,8 @@ export class SessionStore {
   }
 
   activeItems(id: string, metadataOnly = false): ConversationItem[] {
-    return this.items(id, "json_extract(item,'$.type')='background.updated' AND json_extract(item,'$.work.status') IN ('running','finishing') OR json_extract(item,'$.streaming') = 1 OR json_extract(item,'$.status')='running' OR json_extract(item,'$.type')='request.opened' AND json_extract(item,'$.resolution') IS NULL", metadataOnly)
-      .filter(item => item.type === "background.updated" && isBackgroundActive(item.work) || item.type === "message.assistant" && item.streaming || (item.type === "tool.updated" || item.type === "activity.updated") && item.status === "running" || item.type === "request.opened" && !item.resolution);
+    return this.items(id, ACTIVE_ITEM, metadataOnly)
+      .filter(isConversationItemActive);
   }
 
   attachment(id:string,file:Attachment): Attachment | undefined {
@@ -360,22 +374,20 @@ export class SessionStore {
     }
   }
 
-  history(id: string, before = Number.MAX_SAFE_INTEGER, limit = 100): {
-    timeline: ConversationItem[]; historyBefore: number | null;
-  } {
+  history(id: string, { before = Number.MAX_SAFE_INTEGER, after, limit = 100 }: HistoryQuery = {}) {
+    const lower = after ?? 0;
+    const order = after === undefined ? "DESC" : "ASC";
     const rows = this.db.prepare(`
-      SELECT item FROM conversation_items WHERE session_id = ? AND sequence < ?
-      ORDER BY sequence DESC LIMIT ?
-    `).all(id, before, limit + 1);
-    const candidates = mergeConversationItems(rows.map(row=>JSON.parse(String(row.item))), [...(this.staged.get(id)?.values() ?? [])].filter(item=>item.sequence < before).map(itemMetadata)).reverse();
-    const timeline: ConversationItem[] = [];
-    for (const item of candidates) {
-      if (timeline.length === limit) break;
-      timeline.push(item);
-    }
+      SELECT item FROM conversation_items WHERE session_id = ? AND sequence > ? AND sequence < ?
+      ORDER BY sequence ${order} LIMIT ?
+    `).all(id, lower, before, limit + 1);
+    const staged = [...(this.staged.get(id)?.values() ?? [])]
+      .filter(item => item.sequence > lower && item.sequence < before).map(itemMetadata);
+    const candidates = mergeConversationItems(rows.map(row => JSON.parse(String(row.item))), staged);
+    const timeline = after === undefined ? candidates.slice(-limit) : candidates.slice(0, limit);
     return {
-      historyBefore: candidates.length > timeline.length ? timeline.at(-1)?.sequence ?? null : null,
-      timeline: timeline.reverse(),
+      timeline,
+      historyBefore: after === undefined && candidates.length > limit ? timeline[0]!.sequence : null,
     };
   }
 

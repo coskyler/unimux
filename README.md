@@ -75,7 +75,7 @@ Read `discovery.json` in the data directory as the current user. It contains the
 | `connections.close` | `handle`. Releases the inspection. Disconnect releases all handles. |
 | `session.subscribe` | `sessionId`. Returns a snapshot and starts live `session.event` notifications. |
 | `session.unsubscribe` | `sessionId`. |
-| `session.history` | `sessionId`, optional `before` sequence and `limit`. Continue with the returned `historyBefore` cursor. |
+| `session.history` | `sessionId`, optional exclusive `before` and `after` sequences and `limit`. Reads backward by default, or forward from `after`. Results are chronological. Use `historyBefore` to continue backward. |
 | `attachment.stage` | Absolute local `path` selected by the user. Returns immutable attachment metadata (ID, name, MIME type, size). |
 | `attachment.upload` | `uploadId`, `name`, `mimeType`, `size`, `offset`, and bounded base64 `data`. Final chunk returns an immutable staged attachment and draft capability. |
 | `attachment.upload.abort` | `uploadId`. Abandons an incomplete upload. |
