@@ -88,7 +88,7 @@ test("work duration uses the first final response start, excludes partial answer
   expect(projectTimeline(stopped,new Set(),{live:true,stopping:false,sending:false}).entries.find(entry=>entry.kind === "work")?.label).toBe("Stopped after 40s");
 });
 
-async function agentDaemon(page: Page, options: { desktop?: boolean; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { desktop?: boolean; streamingPage?: (offset: number) => Promise<{ text: string; length: number }>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -301,6 +301,7 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; itemFields?
         return respond({url:file.mimeType.startsWith("video/") ?
           "data:video/webm;base64,"+previewVideo.toString("base64") : "data:image/png;base64,"+previewImage.toString("base64")});
       }
+      case "session.item.text": return respond(await options.streamingPage!(Number(params.offset)));
       case "session.item.read": {
         const bytes=Buffer.from(JSON.stringify(options.itemFields ?? {output:deferredOutput}));
         const offset=Number(params.offset);
@@ -3098,5 +3099,59 @@ test("arbitrary file drops use compact durable sent-message cards above the orig
     await page.setViewportSize({width:490,height:680});
     await page.waitForFunction(()=>document.querySelector(".agent-message--user")!.getBoundingClientRect().right <= innerWidth);
     await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/sent-attachments-compact.png`});
+  }
+});
+
+test("long live assistant text keeps its visible prefix while successive ranges arrive", async ({ page }) => {
+  const prefix = "word ".repeat(3000) + "inline boundary";
+  let text = prefix + " first extension ".repeat(200);
+  const finalText = "corrected " + prefix + " authoritative ending ".repeat(200);
+  let gate = Promise.withResolvers<void>();
+  const daemon = await agentDaemon(page, {
+    itemFields: { text: finalText },
+    streamingPage: async offset => {
+      await gate.promise;
+      return { text: text.slice(offset, offset + 4096), length: text.length };
+    },
+  });
+  await page.goto("/");
+  await composer(page).fill("Stream a long response");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  const sessionId = String(daemon.calls.find(call => call.method === "session.send")!.params.sessionId);
+  const row = page.getByRole("article", { name: "Assistant" });
+  const base = { type: "message.assistant" as const, sessionId, id: "assistant:turn-1:answer", itemId: "answer",
+    turnId: "turn-1", sequence: 4, startSequence: 4, startedAt: startAt, at: startAt, deferred: true as const };
+  const metadata = (revision: number) => daemon.emit({ type: "conversation.item", item: {
+    ...base, revision, text: prefix.slice(0, 2048), textLength: text.length, streaming: true,
+  } });
+  try {
+    await daemon.emit({ type: "message.delta", turnId: "turn-1", itemId: "answer", delta: prefix });
+    await expect(row).toContainText("inline boundary");
+    await metadata(5);
+    await expect.poll(() => daemon.calls.filter(call => call.method === "session.item.text").length).toBe(1);
+    await metadata(6);
+    await expect(row).toContainText("inline boundary");
+    gate.resolve();
+    await expect(row).toContainText("first extension");
+    text += "more streamed text";
+    await metadata(7);
+    await expect(row).toContainText("more streamed text");
+    const subscriptions = daemon.calls.filter(call => call.method === "session.subscribe").length;
+    await daemon.disconnect();
+    await expect(row).toContainText("more streamed text");
+    await expect.poll(() => daemon.calls.filter(call => call.method === "session.subscribe").length).toBeGreaterThan(subscriptions);
+    const offsets = daemon.calls.filter(call => call.method === "session.item.text").map(call => Number(call.params.offset));
+    expect(offsets[0]).toBe(prefix.length);
+    expect(offsets.every((offset, index) => index === 0 || offset > offsets[index - 1]!)).toBe(true);
+    gate = Promise.withResolvers<void>();
+    text += " obsolete suffix";
+    await metadata(8);
+    await expect.poll(() => daemon.calls.filter(call => call.method === "session.item.text").length).toBeGreaterThan(offsets.length);
+    await daemon.emit({ type: "conversation.item", item: { ...base, revision: 9, text: finalText.slice(0, 2048) } });
+    gate.resolve();
+    await expect(row).toHaveText(finalText.trim());
+  } finally {
+    gate.resolve();
   }
 });

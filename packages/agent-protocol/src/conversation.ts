@@ -6,7 +6,7 @@ import type { InteractionResolution, SessionEvent } from "./events.js";
  * revision orders updates independently of history pagination. */
 export type ConversationItem = (
   | Extract<SessionEvent, { type: "message.user" | "tool.updated" | "activity.updated" | "session.status" | "turn.outputTruncated" | "background.updated" }>
-  | (Extract<SessionEvent, { type: "message.assistant" }> & { streaming?: true })
+  | (Extract<SessionEvent, { type: "message.assistant" }> & { streaming?: true; textLength?: number })
   | (Extract<SessionEvent, { type: "request.opened" }> & { resolution?: InteractionResolution })
 ) & { id: string; revision: number; deferred?: true };
 

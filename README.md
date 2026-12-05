@@ -88,6 +88,7 @@ Read `discovery.json` in the data directory as the current user. It contains the
 | `session.background.stop` | `sessionId`, `workId`. Stops an independently tracked task only when the provider advertises a native, task-scoped stop. |
 
 | `session.interrupt` | `sessionId`, `turnId`. Returns whether the daemon accepted the interrupt. Watch for terminal status. If the turn does not settle within five seconds, the daemon attempts to retire its provider runtime. |
+| `session.item.text` | `sessionId`, `itemId`, observed `revision`, and UTF-16 `offset`. Returns a bounded `text` suffix and the current total `length` of a streaming assistant message. Newer streaming revisions preserve its prefix. Read the settled revision for authoritative final text. |
 | `session.item.read` | `sessionId`, `itemId`, `revision`, `offset`. Reads a page of the complete deferred item body. |
 | `attachment.url` | `file`, optional `sessionId`. Returns a signed, range-readable local media URL for a conversation attachment or staged draft. |
 | `session.file.url` | `sessionId`, `itemId`, `source`. Returns a signed, range-readable URL for a local file referenced in that assistant message. Set `preview: true` to also read its MIME type. Relative paths resolve from the conversation directory. |

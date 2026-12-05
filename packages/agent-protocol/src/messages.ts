@@ -7,6 +7,7 @@ const session = z.object({ sessionId: id }).strict();
 const cwd = z.string().min(1).max(32768);
 const empty = z.object({}).strict().default({});
 export const attachmentSchema = z.object({ id, name: z.string().min(1), mimeType: z.string().max(100), size: z.number().int().nonnegative(), draftKey: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
+const itemRead = session.extend({ itemId: id, revision: z.number().int().nonnegative(), offset: z.number().int().nonnegative() });
 const attachments = z.array(attachmentSchema).optional();
 const delivery = z.enum(["queue", "steer"]).optional();
 const response = z.union([
@@ -56,7 +57,8 @@ export const methods = {
     limit: z.number().int().min(1).max(200).default(100),
   }),
   "session.file.url": session.extend({ itemId: id, source: id, preview: z.boolean().optional() }),
-  "session.item.read": session.extend({ itemId: id, revision: z.number().int().nonnegative(), offset: z.number().int().nonnegative() }),
+  "session.item.read": itemRead,
+  "session.item.text": itemRead,
   "attachment.url": z.object({ sessionId: id.optional(), file: attachmentSchema }).strict(),
   "attachment.stage": z.object({ path: cwd }).strict(),
   "attachment.upload.abort": z.object({ uploadId: id }).strict(),

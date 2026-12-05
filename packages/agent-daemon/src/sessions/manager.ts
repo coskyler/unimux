@@ -296,6 +296,13 @@ export class SessionManager {
     return this.store.history(id, query);
   }
 
+  readStreamingText(sessionId: string, itemId: string, revision: number, offset: number) {
+    this.get(sessionId);
+    const page = this.store.streamingText(sessionId, itemId, revision, offset);
+    if (!page) throw new RpcError(rpcError.conflict, "Conversation item is no longer streaming or the offset is unavailable");
+    return page;
+  }
+
   readItem(sessionId: string, itemId: string, revision: number, offset: number) {
     this.get(sessionId);
     const result = this.store.readPayload(sessionId,itemId,revision,offset);

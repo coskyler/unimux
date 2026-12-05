@@ -35,6 +35,7 @@ export function splitItem(item: ConversationItem): { metadata: ConversationItem;
   if (size <= INLINE_CHARS) return { metadata: item };
   const metadata: Record<string, unknown> = { ...record, deferred: true };
   for (const field of fields) delete metadata[field];
+  if (item.type === "message.assistant" && item.streaming) metadata.textLength = item.text.length;
   if (typeof record.text === "string") metadata.text = record.text.slice(0, 2048);
   if (typeof record.target === "string") metadata.target = record.target.slice(0, 256);
   if (typeof record.progress === "string") metadata.progress = record.progress.slice(0, 256);
@@ -44,6 +45,10 @@ export function splitItem(item: ConversationItem): { metadata: ConversationItem;
 export function itemMetadata(item: ConversationItem) { return splitItem(item).metadata; }
 
 export function hydrateItem(metadata: ConversationItem, body: ItemBody): ConversationItem {
+  if (metadata.type === "message.assistant") {
+    const { deferred: _, textLength: _length, ...rest } = metadata;
+    return { ...rest, ...body } as ConversationItem;
+  }
   const { deferred: _, ...rest } = metadata;
   return { ...rest, ...body } as ConversationItem;
 }

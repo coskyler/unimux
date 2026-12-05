@@ -6,6 +6,14 @@ import type { ContextWindow, FinishedTurn, Observation, QueuedMessage, SessionEv
 const SESSION_ROWS = "SELECT sessions.*, options FROM sessions LEFT JOIN session_options ON session_id = id";
 const BUSY_TIMEOUT_MS = 1000;
 const CHECKPOINT_MS = 250;
+const TEXT_PAGE_CHARS = 64 * 1024;
+
+interface StagedItem {
+  item: ConversationItem;
+  metadata: ConversationItem;
+  checkpointed: boolean;
+  tail?: string;
+}
 const FINISHED_TURN = "json_extract(item,'$.type')='session.status' AND json_extract(item,'$.outcome') IN ('completed','failed')";
 const ACTIVE_BACKGROUND = "(json_extract(item,'$.type')='background.updated' AND json_extract(item,'$.work.status') IN ('running','finishing'))";
 const ACTIVE_ITEM = `
@@ -78,7 +86,7 @@ function readSession(row: SessionRow): StoredSession {
 export class SessionStore {
   private readonly db: DatabaseSync;
   private readonly bodies: ConversationBodies;
-  private readonly staged = new Map<string, Map<string, ConversationItem>>();
+  private readonly staged = new Map<string, Map<string, StagedItem>>();
   private readonly checkpoint: NodeJS.Timeout;
 
   constructor(path: string) {
@@ -130,7 +138,7 @@ export class SessionStore {
       this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_active ON conversation_items(session_id) WHERE ${ACTIVE_ITEM}`);
       this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_finished ON conversation_items(session_id,sequence) WHERE ${FINISHED_TURN}`);
       this.checkpoint = setInterval(() => {
-        for (const id of this.staged.keys()) {
+        for (const id of this.pendingCheckpoints()) {
           const stored = this.get(id);
           if (!stored) continue;
           try { this.record(stored.summary, [], stored.sequence, { failIfBusy: true }); }
@@ -208,14 +216,17 @@ export class SessionStore {
   }
 
   item(sessionId:string,id:string): ConversationItem | undefined {
-    return this.staged.get(sessionId)?.get(id) ?? this.readItem(sessionId,id);
+    return this.staged.get(sessionId)?.get(id)?.item ?? this.readItem(sessionId,id);
+  }
+
+  private storedMetadata(sessionId: string, id: string): ConversationItem | undefined {
+    const row = this.db.prepare("SELECT item FROM conversation_items WHERE session_id=? AND id=?").get(sessionId,id);
+    return row && JSON.parse(String(row.item)) as ConversationItem;
   }
 
   private readItem(sessionId: string, id: string): ConversationItem | undefined {
-    const row = this.db.prepare("SELECT item FROM conversation_items WHERE session_id=? AND id=?").get(sessionId,id);
-    if (!row) return undefined;
-    const item = JSON.parse(String(row.item)) as ConversationItem;
-    if (!item.deferred) return item;
+    const item = this.storedMetadata(sessionId,id);
+    if (!item?.deferred) return item;
     return hydrateItem(item, this.bodies.read(item));
   }
 
@@ -230,19 +241,29 @@ export class SessionStore {
     const id = conversationItemId(event);
     if (!id) return event;
     const staged = this.staged.get(event.sessionId)?.get(id);
-    const metadata = staged ? itemMetadata(staged) : (() => {
-      const row = this.db.prepare("SELECT item FROM conversation_items WHERE session_id=? AND id=?").get(event.sessionId,id);
-      return row ? JSON.parse(String(row.item)) as ConversationItem : undefined;
-    })();
+    const metadata = staged?.metadata ?? this.storedMetadata(event.sessionId,id);
     if (metadata?.deferred && metadata.revision === event.sequence)
       return { type: "conversation.item", item: metadata, sessionId: event.sessionId, sequence: event.sequence, at: event.at };
     return event;
   }
 
+  streamingText(sessionId: string, id: string, revision: number, offset: number) {
+    const staged = this.staged.get(sessionId)?.get(id);
+    const item = staged?.item ?? this.storedMetadata(sessionId,id);
+    if (item?.type !== "message.assistant" || !item.streaming || item.revision < revision || revision < item.sequence) return;
+    const source = item.deferred ? this.bodies.read(item).text : item.text;
+    if (typeof source !== "string" || offset > source.length) return;
+    const length = source.length;
+    const tail = staged?.tail ?? "";
+    const inTail = offset - (length - tail.length);
+    const text = inTail >= 0 ? tail.slice(inTail, inTail + TEXT_PAGE_CHARS) : source.slice(offset, offset + TEXT_PAGE_CHARS);
+    return { text, length };
+  }
+
   readPayload(sessionId: string, id: string, revision: number, offset: number) {
     const staged = this.staged.get(sessionId)?.get(id);
-    if (staged) {
-      if (staged.revision !== revision) return;
+    if (staged && !staged.checkpointed) {
+      if (staged.item.revision !== revision) return;
       const stored = this.get(sessionId);
       if (!stored) return;
       this.record(stored.summary, [], stored.sequence, { failIfBusy: true });
@@ -261,10 +282,22 @@ export class SessionStore {
   stage(event: SessionEvent) {
     const id = conversationItemId(event);
     if (!id) return;
-    const staged = this.staged.get(event.sessionId) ?? new Map<string, ConversationItem>();
-    const next = applyConversationEvent(staged.get(id) ?? this.readItem(event.sessionId,id), event);
+    const staged = this.staged.get(event.sessionId) ?? new Map<string, StagedItem>();
+    const prior = staged.get(id);
+    const next = applyConversationEvent(prior?.item ?? this.readItem(event.sessionId,id), event);
     if (next) {
-      staged.set(id,next);
+      // Reuse the fixed preview while deltas append. Slicing a growing rope for
+      // its first 2 KiB can otherwise flatten the entire response on every token.
+      const metadata = next.type === "message.assistant" && next.streaming && prior?.metadata.type === "message.assistant" && prior.metadata.deferred
+        ? { ...next, deferred: true as const, text: prior.metadata.text, textLength: next.text.length } : itemMetadata(next);
+      // The newest suffix serves following readers without flattening the prefix.
+      let tail: string | undefined;
+      if (event.type === "message.delta" && metadata.deferred) {
+        const previousTail = prior?.tail ?? "";
+        tail = previousTail.length + event.delta.length <= TEXT_PAGE_CHARS
+          ? previousTail + event.delta : event.delta.slice(-TEXT_PAGE_CHARS);
+      }
+      staged.set(id, { item: next, metadata, checkpointed: false, tail });
       this.staged.set(event.sessionId,staged);
     }
   }
@@ -274,7 +307,7 @@ export class SessionStore {
     return mergeConversationItems(rows.map(row => {
       const item = JSON.parse(String(row.item)) as ConversationItem;
       return !metadataOnly && item.deferred ? this.readItem(id,item.id)! : item;
-    }), [...(this.staged.get(id)?.values() ?? [])].map(item=>metadataOnly ? itemMetadata(item) : item));
+    }), [...(this.staged.get(id)?.values() ?? [])].map(entry=>metadataOnly ? entry.metadata : entry.item));
   }
 
   activeItems(id: string, metadataOnly = false): ConversationItem[] {
@@ -358,7 +391,8 @@ export class SessionStore {
       this.db.exec("BEGIN");
       try {
         const staged = this.staged.get(summary.id);
-        for (const item of staged?.values() ?? []) {
+        for (const {item, checkpointed} of staged?.values() ?? []) {
+          if (checkpointed) continue;
           this.saveItem(item);
           sequence = Math.max(sequence,item.revision);
         }
@@ -384,7 +418,17 @@ export class SessionStore {
           this.db.prepare("DELETE FROM queued_messages WHERE session_id = ? AND client_message_id = ?").run(summary.id, options.dequeue);
         }
         this.db.exec("COMMIT");
-        this.staged.delete(summary.id);
+        if (staged) {
+          for (const event of events) {
+            const id = conversationItemId(event);
+            if (id) staged.delete(id);
+          }
+          for (const [id, entry] of staged) {
+            if (entry.metadata.type === "message.assistant" && entry.metadata.streaming && entry.metadata.deferred) entry.checkpointed = true;
+            else staged.delete(id);
+          }
+          if (!staged.size) this.staged.delete(summary.id);
+        }
       } catch (error) {
         // Some SQLite errors roll back the transaction themselves.
         if (this.db.isTransaction) this.db.exec("ROLLBACK");
@@ -402,8 +446,8 @@ export class SessionStore {
       SELECT item FROM conversation_items WHERE session_id = ? AND sequence > ? AND sequence < ?
       ORDER BY sequence ${order} LIMIT ?
     `).all(id, lower, before, limit + 1);
-    const staged = [...(this.staged.get(id)?.values() ?? [])]
-      .filter(item => item.sequence > lower && item.sequence < before).map(itemMetadata);
+    const staged = [...(this.staged.get(id)?.values() ?? [])].map(entry => entry.metadata)
+      .filter(item => item.sequence > lower && item.sequence < before);
     const candidates = mergeConversationItems(rows.map(row => JSON.parse(String(row.item))), staged);
     const timeline = after === undefined ? candidates.slice(-limit) : candidates.slice(0, limit);
     return {
@@ -412,8 +456,19 @@ export class SessionStore {
     };
   }
 
+  private *pendingCheckpoints() {
+    for (const [id, entries] of this.staged) {
+      for (const entry of entries.values()) {
+        if (!entry.checkpointed) {
+          yield id;
+          break;
+        }
+      }
+    }
+  }
+
   flushStaged(): void {
-    for (const id of this.staged.keys()) {
+    for (const id of this.pendingCheckpoints()) {
       const session = this.get(id)!;
       this.record(session.summary, [], session.sequence, { failIfBusy: true });
     }

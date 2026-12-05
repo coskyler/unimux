@@ -8,11 +8,11 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
 import type { ConversationItem, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
+import { SessionManager } from "../src/sessions/manager.js";
+import { SessionStore } from "../src/sessions/store.js";
+import { AttachmentStore } from "../src/sessions/attachments.js";
 import { startDaemon } from "../src/daemon.js";
 import { ProviderRegistry } from "../src/providers/registry.js";
-import { AttachmentStore } from "../src/sessions/attachments.js";
-import { SessionStore } from "../src/sessions/store.js";
-import { SessionManager } from "../src/sessions/manager.js";
 import type { Provider } from "../src/providers/types.js";
 import { connect } from "./client.js";
 
@@ -433,6 +433,14 @@ test("preserves full deferred output through reconnect and settlement", async (t
     return JSON.parse(Buffer.concat(parts).toString("utf8"));
   };
   assert.equal((await read(partial)).text,expected);
+  const streamPage = (offset: number) => reconnected.rpc<{text: string; length: number}>("session.item.text", {
+    sessionId, itemId: partial.id, revision: partial.sequence, offset,
+  });
+  const start = await streamPage(0);
+  assert.ok(start.text.length > 0 && start.text.length < expected.length);
+  assert.equal(start.length, expected.length);
+  assert.equal(start.text, expected.slice(0, start.text.length));
+  assert.deepEqual(await streamPage(128 * 1024 - 1), {text: "😀 after the limitanother dropped chunk", length: expected.length});
   const request = snapshot.pendingRequests[0];
   assert.ok(request);
   await reconnected.rpc("session.respond", { sessionId, requestId: request.id, response: { choice: "yes" } });
@@ -443,6 +451,7 @@ test("preserves full deferred output through reconnect and settlement", async (t
   assert.ok(reply?.type === "message.assistant");
   assert.ok(reply.deferred);
   assert.equal((await read(reply)).text, expected+"long output");
+  await assert.rejects(streamPage(0), /no longer streaming/);
 });
 
 test("idle release rechecks active work and a prompt during shutdown resumes with the native ID", { timeout: 10_000 }, async (t) => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Attachment, ConversationItem } from "@unimux/agent-protocol";
 import type { AgentClient } from "./client";
 import { useAgentClient } from "./context";
@@ -48,29 +48,63 @@ export async function readItemFields(client: AgentClient, item: ConversationItem
   return JSON.parse(parts.join("")) as Record<string,unknown>;
 }
 
-/** The body belongs to one canonical item revision. Retrieve pages only while
- * the item is visible/expanded; never merge a stale revision into newer metadata. */
+type LoadedBody = { key: string; revision: number; fields: Record<string, unknown>; streaming: boolean };
+
+/** A mounted row owns its growing prefix. Completion can correct any character,
+ * so only an exact-revision body can replace that prefix at settlement. */
 export function useConversationBody(item: ConversationItem, enabled: boolean) {
   const client = useAgentClient();
-  const [body,setBody] = useState<{revision:number; fields:Record<string,unknown>}>();
-  const [failed,setFailed] = useState<number>();
-  const [retry,setRetry] = useState(0);
+  const key = JSON.stringify([item.sessionId, item.id]);
+  const [loaded, setLoaded] = useState<LoadedBody>();
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const inline = useRef<{ key: string; text: string }>(undefined);
+  const stream = item.type === "message.assistant" && item.streaming === true;
+  useLayoutEffect(() => {
+    if (stream && !item.deferred) inline.current = { key, text: item.text };
+    else if (!item.deferred) inline.current = undefined;
+  }, [key, item, stream]);
+
+  const body = loaded?.key === key ? loaded : undefined;
+  const hydrated = !body?.streaming && body?.revision === item.revision;
+  const previousText = body?.streaming ? body.fields.text as string : inline.current?.key === key ? inline.current.text : undefined;
+  const prefix = previousText ?? (item.type === "message.assistant" ? item.text : "");
+  const more = stream && item.textLength !== undefined && prefix.length < item.textLength;
+  const offset = stream && item.deferred ? prefix.length : 0;
+  const exactRevision = stream ? undefined : item.revision;
+  const read = enabled && !!item.deferred && (stream ? more : !hydrated);
+
   useEffect(() => {
-    if (!item.deferred) { setBody(undefined); return; }
-    if (!enabled) { setBody(undefined); return; }
-    if (body?.revision === item.revision) return;
-    let disposed = false;
+    if (!item.deferred) setLoaded(undefined);
+    setFailed(false);
+    if (!read) return;
     const controller = new AbortController();
-    const timer = setTimeout(() => {
-      void (async () => {
-        const fields = await readItemFields(client,item,controller.signal);
-        if (!disposed) {setBody({revision:item.revision,fields});setFailed(undefined); }
-      })().catch(()=>{if(!disposed)setFailed(item.revision);});
-    }, item.type === "message.assistant" && item.streaming ? 180 : 0);
-    return () => {disposed=true;controller.abort();clearTimeout(timer);};
-  },[client,item.id,item.revision,item.deferred,enabled,retry]);
-  const hydrated = body?.revision === item.revision;
-  return { item: hydrated ? {...item,...body.fields,deferred:undefined} as ConversationItem : item,
-    loading: item.deferred && !hydrated && failed !== item.revision, failed: failed === item.revision && !hydrated,
-    retry:()=>{setFailed(undefined);setRetry(n=>n+1);} };
+    // Sample append-only growth at a steady cadence. New metadata does not
+    // restart a pending read while its starting offset is still the same.
+    const timer = setTimeout(async () => {
+      try {
+        let fields: Record<string, unknown>;
+        if (stream) {
+          const page = await client.request("session.item.text", {
+            sessionId: item.sessionId, itemId: item.id, revision: item.revision, offset,
+          });
+          controller.signal.throwIfAborted();
+          if (!page.text.length || offset + page.text.length > page.length) throw new Error("Incomplete streaming text");
+          fields = { text: prefix + page.text };
+        } else {
+          fields = await readItemFields(client, item, controller.signal);
+        }
+        if (!controller.signal.aborted) setLoaded({ key, revision: item.revision, fields, streaming: stream });
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      }
+    }, stream ? 60 : 0);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [client, key, enabled, item.deferred, read, offset, exactRevision, stream, retry]);
+
+  let displayed = item;
+  if (item.deferred && hydrated) displayed = { ...item, ...body.fields, deferred: undefined } as ConversationItem;
+  else if (item.deferred && item.type === "message.assistant" && previousText !== undefined) displayed = { ...item, text: previousText };
+  const incomplete = !!item.deferred && (stream ? more : !hydrated);
+  return { item: displayed, loading: incomplete && !(read && failed), failed: read && failed, retry: () => setRetry(n => n + 1) };
 }
