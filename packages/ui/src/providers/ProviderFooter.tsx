@@ -54,7 +54,13 @@ function UsageMeter({ provider, name }: { provider: string; name: string }) {
   const scoped = windows?.filter(window => window.bucket) ?? [];
   useEffect(() => { if (!scoped.length) close(); }, [scoped.length, close]);
   if (!windows?.length) return <small>{windows ? "Usage unavailable" : "Loading…"}</small>;
-  const groups = Map.groupBy(scoped, window => window.bucket!.id);
+  const groups = new Map<string, QuotaWindow[]>();
+  for (const window of scoped) {
+    const id = window.bucket!.id;
+    const group = groups.get(id);
+    if (group) group.push(window);
+    else groups.set(id, [window]);
+  }
   return <>
     {general.map(window => <QuotaRow key={window.label} name={name} window={window}/>)}
     {!!scoped.length && <Button variant="ghost" className="provider-model-limits" aria-label={`${name} model limits`} aria-expanded={!!anchor}
