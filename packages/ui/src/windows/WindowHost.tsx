@@ -56,7 +56,8 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
   const isActive = windowFocused && selected;
   const attentionView = useSyncExternalStore(attention.subscribe, () => attention.get(api.id));
   useLayoutEffect(() => {
-    attention.focus(api.id, !staged && isVisible && isActive);
+    if (staged || !isVisible || !isActive) return;
+    attention.focus(api.id, true);
     return () => attention.focus(api.id, false);
   }, [attention, api.id, staged, isVisible, isActive]);
   const title = window?.title;

@@ -251,6 +251,7 @@ function Tab({ api, tabLocation }: IDockviewPanelHeaderProps) {
     };
   }, [description, tabLocation, api]);
   const title = useWindow(api.id)?.title ?? api.title ?? "Unavailable tab";
+  const acknowledge = () => attention.acknowledge(api.id);
   const closeButton = (
     <IconButton
       className="tab-close"
@@ -266,9 +267,9 @@ function Tab({ api, tabLocation }: IDockviewPanelHeaderProps) {
     </IconButton>
   );
   const label = <>{title}{description && <span className="sr-only">, {description}</span>}</>;
-  if (tabLocation === "headerOverflow") return <PopupRow label={label} trailing={closeButton} className={count ? "tab-unread" : undefined} />;
+  if (tabLocation === "headerOverflow") return <PopupRow onClick={acknowledge} label={label} trailing={closeButton} className={count ? "tab-unread" : undefined} />;
   return (
-    <div className="pane-tab" ref={header} data-unread={count > 0 || undefined}>
+    <div className="pane-tab" onClick={acknowledge} ref={header} data-unread={count > 0 || undefined}>
       <span className="pane-tab-title">{title}</span>
       {closeButton}
     </div>

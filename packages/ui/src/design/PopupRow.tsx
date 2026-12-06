@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 
-export function PopupRow({ label, trailing, className }: { label: ReactNode; trailing?: ReactNode; className?: string }) {
+export function PopupRow({ label, trailing, className, onClick }: { label: ReactNode; trailing?: ReactNode; className?: string; onClick?(): void }) {
   return (
-    <span className={className ? "popup-row " + className : "popup-row"}>
+    <span onClick={onClick} className={className ? "popup-row " + className : "popup-row"}>
       <span className="popup-row-label">{label}</span>
       {trailing}
     </span>

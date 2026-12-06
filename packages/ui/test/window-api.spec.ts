@@ -76,9 +76,9 @@ test("the Window API requests attention for an arbitrary registered window", asy
   await expect(page.locator('[data-attention="unread"]')).toHaveCount(1);
   await page.locator(".dv-groupview").filter({ has: selectedTab }).locator(".dv-void-container").click();
   await expect(ring).toBeVisible();
-  await selectedTab.click();
+  await page.getByRole("tab", { name: "Draft 2", exact: true }).click();
   await expect(ring).toBeVisible();
-  await page.getByRole("textbox", { name: "Draft 1 text" }).click();
+  await selectedTab.click();
   await expect(ring).toHaveCount(0);
   await expect(flash).toBeVisible();
   await expect(flash).toHaveCount(0);
@@ -322,9 +322,6 @@ test("an unread tab keeps its geometry and marks the workspace and overflow menu
   await expect.poll(() => ring(row.locator(".popup-row"))).toEqual(expectedRing);
   await row.click();
   await expect(tab).toHaveAttribute("aria-selected", "true");
-  await expect(workspace).toHaveAccessibleDescription("1 unread notice");
-  await expect(page.locator('[data-attention="unread"]')).toBeVisible();
-  await page.getByRole("textbox", { name: "Draft 1 text" }).click();
   await expect(workspace.locator(".workspace-notices")).toBeHidden();
   await expect.poll(() => tab.locator(".pane-tab").evaluate(el => getComputedStyle(el, "::after").content)).toBe("none");
 });
