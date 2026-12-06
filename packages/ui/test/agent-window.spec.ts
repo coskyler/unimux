@@ -3087,6 +3087,86 @@ test("background work remains visible after foreground completion, reconnects, a
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/background-history.png`});
 });
 
+test("closed Mermaid fences render diagrams and preserve their source", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  await composer(page).fill("Diagram");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name: "You"})).toBeVisible();
+  const delta = (delta: string) => daemon.emit({type:"message.delta", turnId:"turn-1", itemId:"diagram", delta});
+  const source = "flowchart LR\nA[Start] --> B[Done]";
+  await delta("~~~~mermaid\n" + source);
+  const block = page.locator(".agent-code").first();
+  await expect(block.locator("pre")).toHaveText(source);
+  await expect(page.getByRole("img", {name:"Mermaid diagram"})).toHaveCount(0);
+  await delta("\n~~~~");
+  const diagram = block.getByRole("img", {name:"Mermaid diagram"});
+  await expect.poll(() => diagram.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  await page.evaluate(() => Object.defineProperty(navigator.clipboard, "writeText", {
+    configurable:true, value: async (text: string) => { document.body.dataset.copied = text; },
+  }));
+  await block.getByRole("button", {name:"Copy code"}).click();
+  await expect(page.locator("body")).toHaveAttribute("data-copied", source);
+  await delta("\n\n```mermaid\ninvalid diagram\n```\n\n```text\nordinary code\n```");
+  await expect(page.locator(".agent-code pre").nth(1)).toHaveText("invalid diagram");
+  await expect(page.locator(".agent-code pre").last()).toHaveText("ordinary code");
+  await expect(page.getByRole("img", {name:"Mermaid diagram"})).toHaveCount(1);
+  await page.evaluate(() => Object.defineProperty(navigator.clipboard, "writeText", {
+    configurable:true, value: async () => { throw new Error("Clipboard unavailable"); },
+  }));
+  await block.getByRole("button", {name:"Code copied"}).click();
+  await expect(block.locator("pre")).toBeInViewport();
+  expect((await page.evaluate(() => window.getSelection()?.toString()))?.trimEnd()).toBe(source);
+});
+
+test("a Mermaid diagram loading above the reader preserves the anchor and reserves space on remount", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  const pending = Promise.withResolvers<void>();
+  await page.route(/\/MermaidDiagram\.tsx(?:\?|$)/, async route => { await pending.promise; await route.continue(); });
+  await page.goto("/");
+  await composer(page).fill("Show a diagram");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+  const text = "```mermaid\nsequenceDiagram\nAlice->>Bob: Hello\nBob-->>Alice: Hello\n```";
+  await daemon.emit({type:"message.assistant", itemId:"diagram", turnId:"turn-1", startSequence:5, startedAt:startAt, text});
+  for (let i=0; i<40; i++) await daemon.emit({type:"message.user", turnId:"later-"+i, text:"Later "+i});
+  const list = page.getByRole("region", {name:"Conversation"});
+  const anchor = list.locator('[data-transcript-key="user:later-3"]');
+  const img = page.getByRole("img", {name:"Mermaid diagram"});
+  try {
+    await list.evaluate(el => { el.scrollTop = 200; });
+    await expect(anchor).toBeInViewport();
+    await anchor.evaluate(row => {
+      const list = row.closest(".agent-transcript")!;
+      list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    });
+    const y = await anchor.evaluate(row => row.getBoundingClientRect().top);
+    pending.resolve();
+    await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+    await expect.poll(() => anchor.evaluate(row => row.getBoundingClientRect().top)).toBeCloseTo(y, 0);
+  } finally { pending.resolve(); }
+  await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(img).toHaveCount(0);
+  await page.setViewportSize({width:480, height:680});
+  const resume = await page.evaluateHandle(() => {
+    const gate = Promise.withResolvers<void>();
+    const decode = HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode = async function () {
+      if (this.src.startsWith("blob:")) await gate.promise;
+      return decode.call(this);
+    };
+    return gate.resolve;
+  });
+  await list.evaluate(el => { el.scrollTop = 0; });
+  const reserved = page.locator(".agent-mermaid img");
+  await expect(reserved).toBeAttached();
+  const height = (await reserved.boundingBox())!.height;
+  expect(height).toBeGreaterThan(30);
+  await resume.evaluate(resolve => resolve());
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  expect(Math.abs((await img.boundingBox())!.height - height)).toBeLessThan(1);
+});
+
 test("assistant math renders in streaming Markdown alongside HTML, code and prices", async ({page}) => {
   const daemon = await agentDaemon(page);
   await page.route("**/html-preview", route => route.fulfill({

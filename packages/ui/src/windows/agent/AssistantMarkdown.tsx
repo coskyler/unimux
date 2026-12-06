@@ -1,6 +1,9 @@
 import { localFilePath, webLinkUrl, type WebCitation } from "@unimux/agent-protocol";
 import { Check, Copy } from "lucide-react";
 import { isValidElement, lazy, Suspense, memo, useRef, useMemo, useState, type ReactNode, type ComponentProps } from "react";
+import { flushSync } from "react-dom";
+import type { Plugin } from "unified";
+import type {} from "remark-parse";
 import Markdown, { defaultUrlTransform, type Components, type ExtraProps } from "react-markdown";
 import type { Element } from "hast";
 import type { Nodes } from "mdast";
@@ -16,15 +19,18 @@ import { MarkdownFile, MarkdownFileLink } from "./MarkdownFile";
 import { CitationGroup, WebLink } from "./WebLink";
 
 const TranscriptMath = lazy(() => import("./TranscriptMath"));
+const MermaidDiagram = lazy(() => import("./MermaidDiagram"));
 const CodeHighlight = lazy(() => import("./CodeHighlight"));
 
 function CodeBlock({ children }: { children: ReactNode }) {
   const code = useRef<HTMLPreElement>(null);
   const [copyStatus, setCopyStatus] = useState<"copied" | "failed">();
-  const language = isValidElement<{ className?: string; children?: ReactNode }>(children)
-    ? children.props.className?.match(/(?:^|\s)language-([^\s]+)/)?.[1]
+  const classes = isValidElement<{ className?: string; children?: ReactNode }>(children)
+    ? children.props.className
     : undefined;
 
+  const language = classes?.match(/(?:^|\s)language-([^\s]+)/)?.[1];
+  const diagram = classes?.split(" ").includes("mermaid-closed");
   const text = isValidElement<{children?:ReactNode}>(children) && typeof children.props.children === "string" ? children.props.children : undefined;
 
   async function copy() {
@@ -34,17 +40,21 @@ function CodeBlock({ children }: { children: ReactNode }) {
       await navigator.clipboard.writeText(text);
       setCopyStatus("copied");
     } catch {
+      flushSync(() => setCopyStatus("failed"));
       const selection = window.getSelection();
-      if (selection) {
+      if (selection && code.current) {
         const range = document.createRange();
         range.selectNodeContents(code.current);
         selection.removeAllRanges();
         selection.addRange(range);
       }
-      setCopyStatus("failed");
     }
   }
 
+  const highlight = language && !/^(?:mermaid|txt|text|plaintext)$/i.test(language) && text !== undefined;
+  const source = <pre className="scroll-x" ref={code}>
+    {highlight ? <Suspense fallback={children}><CodeHighlight language={language} text={text}/></Suspense> : children}
+  </pre>;
   return (
     <div className="agent-code">
       <div className="agent-code-header">
@@ -54,7 +64,9 @@ function CodeBlock({ children }: { children: ReactNode }) {
           {copyStatus === "copied" ? <Check size={13} /> : <Copy size={13} />}
         </IconButton>
       </div>
-      <pre className="scroll-x" ref={code}>{language && !/^(?:txt|text|plaintext)$/i.test(language) && text !== undefined ? <Suspense fallback={children}><CodeHighlight language={language} text={text}/></Suspense> : children}</pre>
+      {diagram && text && copyStatus !== "failed"
+        ? <Suspense fallback={source}><MermaidDiagram key={text} source={text}>{source}</MermaidDiagram></Suspense>
+        : source}
     </div>
   );
 }
@@ -71,8 +83,16 @@ const components: Components = {
   pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
   table: ({ children, node: _node, ...props }) => <div className="agent-table scroll-x" role="region" aria-label="Table" tabIndex={0}><table {...props}>{children}</table></div>,
 };
-const extensions = [remarkGfm];
-const mathExtensions = [remarkGfm, remarkMath];
+// The opening fence has no language yet. The closing fence already belongs to a named code block.
+const remarkMermaidFence: Plugin = function () {
+  const extensions = this.data().fromMarkdownExtensions ??= [];
+  extensions.push({exit: {codeFencedFenceSequence() {
+    const block = this.stack.findLast(node => node.type === "code");
+    if (block?.lang === "mermaid") block.data = {hProperties: {className: ["language-mermaid", "mermaid-closed"]}};
+  }}});
+};
+const extensions = [remarkGfm, remarkMermaidFence];
+const mathExtensions = [...extensions, remarkMath];
 
 function mathElement(_state: unknown, node: Extract<Nodes, {type: "inlineMath" | "math"}>): Element {
   return {

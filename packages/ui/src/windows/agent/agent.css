@@ -91,6 +91,9 @@
 }
 .agent-table th { text-align: start; background: var(--surface); }
 .agent-code { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; background: var(--surface); }
+.agent-mermaid { padding-inline: 9px; }
+.agent-mermaid img { margin-inline: auto; }
+.agent-mermaid-measure { position: fixed; inset: 0; visibility: hidden; pointer-events: none; }
 .agent-code-header {
   display: flex;
   align-items: center;
