@@ -606,6 +606,38 @@ test("bounded attachment uploads cannot overwrite a concurrent upload, accept su
   await assert.rejects(client.rpc("attachment.url",{file:fallback}),/no.*inline media preview/);
 });
 
+test("withdrawing a queue head during preflight starts the next follow-up exactly once", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "unimux-drain-"));
+  const attachments = new AttachmentStore(dir);
+  const file = await attachments.draft(await attachments.media({data: png.toString("base64"), mimeType: "image/png"}, "queued.png"));
+  const store = new SessionStore(":memory:");
+  const finish = Promise.withResolvers<void>(), preflight = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+  const runs: string[] = [];
+  const provider: Provider = {
+    id: "fixture", name: "Fixture", capabilities: {attachments: {nativeMimeTypes: ["image/png"]}},
+    probe: async () => ({available: true}), open: async () => ({
+      closed: false, async interrupt() {}, async close() {},
+      async run(text) { runs.push(text); if (text === "first") await finish.promise; return {outcome: "completed"}; },
+    }),
+  };
+  const manager = new SessionManager(new ProviderRegistry([provider]), store, {}, attachments);
+  t.after(async () => { resume.resolve(); finish.resolve(); await manager.shutdown(); store.close(); await rm(dir, {recursive: true, force: true}); });
+  const {id} = await manager.create({provider: "fixture", cwd: dir});
+  await manager.send(id, "first", "first");
+  await manager.send(id, "head", "head", undefined, [file], "queue");
+  const {turnId} = await manager.send(id, "next", "next", undefined, undefined, "queue");
+  const resolve = attachments.resolve.bind(attachments);
+  t.mock.method(attachments, "resolve", async (files: Attachment[]) => { preflight.resolve(); await resume.promise; return resolve(files); });
+  const completed = Promise.withResolvers<void>();
+  manager.listen(event => { if (event.type === "session.status" && event.turnId === turnId && event.outcome) completed.resolve(); });
+  finish.resolve();
+  await preflight.promise;
+  manager.withdrawQueued(id, "head", "withdrawal");
+  resume.resolve();
+  await completed.promise;
+  assert.deepEqual(runs, ["first", "next"]);
+});
+
 test("cancelling an asynchronous question during attachment preflight cannot send a stale answer", async t => {
   const dataDir=await mkdtemp(join(tmpdir(),"unimux-async-attachment-race-"));
   const entered=Promise.withResolvers<void>(), release=Promise.withResolvers<void>();

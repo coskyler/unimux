@@ -534,6 +534,7 @@ export class SessionManager {
     const event = this.event(session, { type: "queue.changed", queued: queued.filter(item => item.clientMessageId !== clientMessageId) });
     this.store.record(session.summary, [], event.sequence, { dequeue: clientMessageId });
     this.publish(session, event);
+    if (queued[0]?.clientMessageId === clientMessageId) this.drainQueue(session);
   }
 
   withdrawQueued(id: string, clientMessageId: string, withdrawalId: string) {
@@ -544,6 +545,7 @@ export class SessionManager {
     const event = this.event(session, { type: "queue.changed", queued: queued.filter(item => item.clientMessageId !== clientMessageId) });
     this.store.record(session.summary, [], event.sequence, { dequeue: clientMessageId, withdrawalId });
     this.publish(session, event);
+    if (queued[0]?.clientMessageId === clientMessageId) this.drainQueue(session);
   }
 
   async steerQueued(id: string, clientMessageId: string, expectedTurnId: string) {
