@@ -342,7 +342,9 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
   const response = client.events.find((event) => event.type === "message.assistant" && event.turnId === first.turnId);
   assert.equal(response?.type === "message.assistant" && response.text, "Hello");
   assert.equal(options[0]?.cwd, cwd);
-  assert.deepEqual(options[0]?.systemPrompt, { type: "preset", preset: "claude_code" });
+  const instructions = (await readFile(new URL(import.meta.resolve("#agent-instructions")), "utf8")).trim();
+  const expectedPrompt = { type: "preset", preset: "claude_code", append: instructions };
+  assert.deepEqual(options[0]?.systemPrompt, expectedPrompt);
 
   const ask = await send("ask");
   const question = await client.event((event) => event.type === "request.opened" && event.request.turnId === ask.turnId);
@@ -398,6 +400,7 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
   const again = await send("Again");
   await settled(again.turnId);
   assert.equal(options[1]?.resume, "claude-fixture");
+  assert.deepEqual(options[1]?.systemPrompt, expectedPrompt);
 });
 
 test("Claude native web citations survive completion and history without classifying Markdown links", async t => {

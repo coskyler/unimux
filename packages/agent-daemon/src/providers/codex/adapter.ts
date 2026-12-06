@@ -173,9 +173,10 @@ class CodexSession implements ProviderSession {
     try {
       await initialize(rpc);
       const { cwd, model, nativeSessionId } = config;
+      const thread = { cwd, model, developerInstructions: config.instructions };
       const result = nativeSessionId
-        ? await rpc.request("thread/resume", { threadId: nativeSessionId, cwd, model, excludeTurns: true } satisfies ThreadResumeParams)
-        : await rpc.request("thread/start", { cwd, model } satisfies ThreadStartParams);
+        ? await rpc.request("thread/resume", { ...thread, threadId: nativeSessionId, excludeTurns: true } satisfies ThreadResumeParams)
+        : await rpc.request("thread/start", thread satisfies ThreadStartParams);
       const threadId = record(record(result)?.thread)?.id;
       if (typeof threadId !== "string" || (nativeSessionId && threadId !== nativeSessionId)) throw new Error("Codex App Server did not return the requested thread");
       const session = new CodexSession(rpc, threadId, cwd, !!nativeSessionId, config.onUsage, config.request, config.onBackgroundWork,

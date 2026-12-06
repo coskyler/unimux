@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -54,7 +54,8 @@ test("Codex discovers models signed out and applies shared conversation settings
   const message = await peer.event(event => event.type === "message.assistant");
   assert.deepEqual(peer.quotas.get("codex"), [{ label: "Session", used: 42 }, { label: "Weekly", used: 23 }]);
   assert.equal(client.quotas.size, 0);
-  assert.deepEqual(JSON.parse(message.text), { model: "fixture", effort: "high", speed: "flex", approval: "on-request", reviewer: "auto_review",
+  const developerInstructions = (await readFile(new URL(import.meta.resolve("#agent-instructions")), "utf8")).trim();
+  assert.deepEqual(JSON.parse(message.text), { developerInstructions, resumed: false, model: "fixture", effort: "high", speed: "flex", approval: "on-request", reviewer: "auto_review",
     mode: { mode: "plan", settings: { model: "fixture", reasoning_effort: "high", developer_instructions: null } } });
   await daemon.close();
   daemon = await start();
@@ -63,6 +64,11 @@ test("Codex discovers models signed out and applies shared conversation settings
   assert.equal(session.options?.agentMode, "agent");
   assert.equal(session.options?.effort, "high");
   assert.equal(session.provider, "codex");
+  await reopened.rpc("session.send", { sessionId, text: "inspect settings", clientMessageId: "two" });
+  const next = await reopened.event(event => event.type === "message.assistant");
+  const resumedSettings = JSON.parse(next.text);
+  assert.equal(resumedSettings.resumed, true);
+  assert.equal(resumedSettings.developerInstructions, developerInstructions);
 });
 
 test("Codex discovery respects older servers, unknown versions and explicitly advertised tiers", async () => {

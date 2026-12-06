@@ -368,7 +368,7 @@ class ClaudeSession implements ProviderSession {
           pathToClaudeCodeExecutable: this.executable,
           abortController: this.lifetime,
           includePartialMessages: true,
-          systemPrompt: { type: "preset", preset: "claude_code" },
+          systemPrompt: { type: "preset", preset: "claude_code", append: this.config.instructions },
           canUseTool: this.permission,
           // Keep the native ability to switch modes on this streaming query.
           // The actual mode is changed only by an explicitly selected setting.

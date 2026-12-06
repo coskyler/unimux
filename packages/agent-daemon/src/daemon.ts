@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { PROTOCOL_VERSION } from "@unimux/agent-protocol";
@@ -17,6 +17,7 @@ export async function startDaemon(config: DaemonConfig, providers: readonly Prov
   discoveryPath: string;
   close(): Promise<void>;
 }> {
+  const instructions = readFileSync(new URL(import.meta.resolve("#agent-instructions")), "utf8").trim();
   mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
   const lock = new DatabaseSync(join(config.dataDir, "daemon.lock"), { timeout: 0 });
   let store: SessionStore | undefined;
@@ -30,7 +31,7 @@ export async function startDaemon(config: DaemonConfig, providers: readonly Prov
     }
     const registry = new ProviderRegistry(providers);
     const activeStore = store = new SessionStore(join(config.dataDir, "sessions.sqlite"));
-    const sessionManager = manager = new SessionManager(registry, activeStore, timing, new AttachmentStore(join(config.dataDir, "attachments")));
+    const sessionManager = manager = new SessionManager(registry, activeStore, timing, new AttachmentStore(join(config.dataDir, "attachments")), instructions);
     const token = makeToken();
     const instanceId = randomUUID();
     const socket = transport = await openWebSocket({

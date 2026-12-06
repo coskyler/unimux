@@ -93,6 +93,7 @@ export class SessionManager {
     private readonly store: SessionStore,
     private readonly timing: SessionTiming = {},
     private readonly attachments?: AttachmentStore,
+    private readonly instructions?: string,
   ) {
     store.recoverSteering();
     store.recoverBackgroundWork();
@@ -795,6 +796,7 @@ export class SessionManager {
     const lifetime = session.runtimeLifetime = new AbortController();
     const opening = provider.open({
       cwd: session.summary.cwd,
+      instructions: this.instructions,
       onUsage: this.registry.usage(provider.id).observer(),
       onContext: context => {
         if (session.runtimeLifetime === lifetime && !lifetime.signal.aborted) this.telemetry(session).context({

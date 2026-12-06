@@ -15,6 +15,7 @@ export class SteeringRejected extends Error {}
 
 export interface ProviderConfig {
   cwd: string;
+  instructions?: string;
   model?: string;
   nativeSessionId?: string;
   onBackgroundWork?(work: BackgroundWork): void;

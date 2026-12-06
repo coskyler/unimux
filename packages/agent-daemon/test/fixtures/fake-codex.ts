@@ -15,6 +15,7 @@ let turnId = "";
 const threadId = "fixture-codex-thread";
 const nativeDefaults = { approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: { type: "readOnly", networkAccess: false } };
 let resumed = false;
+let developerInstructions: unknown;
 let stallInterrupt = false;
 let sendDiffs = true;
 let background = false;
@@ -59,6 +60,7 @@ function finish(text: string, status = "completed") {
 
 lines.on("line", (line) => {
   const { id, method, params, result } = JSON.parse(line) as Message;
+  if (method === "thread/start" || method === "thread/resume") developerInstructions = params?.developerInstructions;
   if (method === "initialize") {
     const capabilities = params?.capabilities as { optOutNotificationMethods?: string[] } | undefined;
     sendDiffs = !capabilities?.optOutNotificationMethods?.includes("turn/diff/updated");
@@ -223,7 +225,7 @@ lines.on("line", (line) => {
         finish(JSON.stringify({ approval: params?.approvalPolicy, reviewer: params?.approvalsReviewer, sandbox: params?.sandboxPolicy }));
         break;
       case "inspect settings":
-        finish(JSON.stringify({ model: params?.model, mode: params?.collaborationMode, approval: params?.approvalPolicy,
+        finish(JSON.stringify({ developerInstructions, resumed, model: params?.model, mode: params?.collaborationMode, approval: params?.approvalPolicy,
           speed: params?.serviceTier, effort: params?.effort, reviewer: params?.approvalsReviewer }));
         break;
       case "$fixture-skill inspect": {
