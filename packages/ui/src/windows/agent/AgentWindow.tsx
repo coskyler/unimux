@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
-import { optionSelectionsSchema } from "@unimux/agent-protocol";
+import { optionSelectionsSchema } from "@unimux/daemon-protocol";
 import type { AgentClient } from "../../agentClient/client";
 import { agentAttention } from "./attention";
 import { useAgentClient } from "../../agentClient/context";

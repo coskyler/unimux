@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { attachmentKey } from "@unimux/agent-protocol";
+import { attachmentKey } from "@unimux/daemon-protocol";
 import { MessageSquare } from "lucide-react";
 import { AssistantProse } from "./AssistantProse";
 import { AttachmentPreview, AttachmentStrip } from "./AttachmentPreview";

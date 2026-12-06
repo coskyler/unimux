@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ConversationItem } from "@unimux/agent-protocol";
+import type { ConversationItem } from "@unimux/daemon-protocol";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { AgentClient } from "../../agentClient/client";

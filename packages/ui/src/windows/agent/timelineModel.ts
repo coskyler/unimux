@@ -1,4 +1,4 @@
-import { activityCategory, type ActivityUpdate, type ConversationItem } from "@unimux/agent-protocol";
+import { activityCategory, type ActivityUpdate, type ConversationItem } from "@unimux/daemon-protocol";
 import type { SessionState } from "../../agentClient/session";
 
 export type ActivityItem = Extract<ConversationItem, { type: "tool.updated" | "activity.updated" }>;

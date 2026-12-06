@@ -1,5 +1,5 @@
 import { clientId } from "../../agentClient/ids";
-import { attachmentKey, acceptsFileType, attachmentFileTypes, attachmentSchema, isBackgroundActive, modelOptions, mergeSettings, parseSlash, type Attachment, type Delivery, type ChatSettings, type SessionSummary, type QueuedMessage } from "@unimux/agent-protocol";
+import { attachmentKey, acceptsFileType, attachmentFileTypes, attachmentSchema, isBackgroundActive, modelOptions, mergeSettings, parseSlash, type Attachment, type Delivery, type ChatSettings, type SessionSummary, type QueuedMessage } from "@unimux/daemon-protocol";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { SavedQuestionDraft } from "./questionDraft";
 import { stageAttachments } from "../../agentClient/upload";
@@ -381,7 +381,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   }
 
   const notice = session?.phase === "missing" ? "This saved session could not be found." :
-    !ready ? connection.error ?? "Connecting to the agent daemon…" :
+    !ready ? connection.error ?? "Connecting to the daemon…" :
     session?.phase === "error" ? session.error :
     setup && accounts.selected.length === 0 ? "Select a provider to start a chat." :
     setup && eligible.length && eligible.every(p => p.error) ? "Model catalog unavailable." :

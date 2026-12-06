@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Plug } from "lucide-react";
-import type { ConnectionAction, ConnectionGroup, ProviderConnection } from "@unimux/agent-protocol";
+import type { ConnectionAction, ConnectionGroup, ProviderConnection } from "@unimux/daemon-protocol";
 import { Button } from "../../design/Button";
 import { above } from "../../design/ChoicePicker";
 import { PopupSurface, type PopupAnchor } from "../../design/PopupMenu";

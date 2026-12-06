@@ -1,6 +1,6 @@
 import { ChevronDown, LoaderCircle, Radio, Terminal, Users, Workflow, type LucideIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { isBackgroundActive, type BackgroundKind, type BackgroundWork, type ConversationItem } from "@unimux/agent-protocol";
+import { isBackgroundActive, type BackgroundKind, type BackgroundWork, type ConversationItem } from "@unimux/daemon-protocol";
 import { useAgentClient } from "../../agentClient/context";
 import { errorText } from "../../agentClient/client";
 import { Button } from "../../design/Button";

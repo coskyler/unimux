@@ -1,4 +1,4 @@
-import type { ProviderAuthState } from "@unimux/agent-protocol";
+import type { ProviderAuthState } from "@unimux/daemon-protocol";
 import { ExternalLink, LogIn } from "lucide-react";
 import { useEffect, useId, useState, type RefObject } from "react";
 import { errorText } from "../../agentClient/client";
@@ -120,7 +120,7 @@ export function ProviderSignInDialog({ name, state, online, onDismiss, onStart, 
           )}
         </div>
       )}
-      {!online && <p role="status">Waiting for the agent daemon to reconnect…</p>}
+      {!online && <p role="status">Waiting for the daemon to reconnect…</p>}
       {failure && <p role="alert">{failure}</p>}
     </Dialog>
   );

@@ -102,7 +102,7 @@ fn discovery_path(window: &WebviewWindow) -> Result<PathBuf, String> {
         window
             .path()
             .home_dir()
-            .map_err(|_| "Unable to locate the agent daemon directory")
+            .map_err(|_| "Unable to locate the daemon directory")
     };
     #[cfg(windows)]
     let root = env_path("LOCALAPPDATA")
@@ -119,14 +119,14 @@ fn read_discovery(path: PathBuf, version: u32) -> Result<Discovery, String> {
     let mut bytes = Vec::new();
     File::open(path)
         .and_then(|file| file.take(DISCOVERY_LIMIT + 1).read_to_end(&mut bytes))
-        .map_err(|_| "Agent daemon is unavailable. Start it with pnpm start.")?;
+        .map_err(|_| "Daemon is unavailable. Start it with pnpm start.")?;
     if bytes.len() as u64 > DISCOVERY_LIMIT {
-        return Err("Invalid agent daemon discovery file".into());
+        return Err("Invalid daemon discovery file".into());
     }
     let discovery: Discovery =
-        serde_json::from_slice(&bytes).map_err(|_| "Invalid agent daemon discovery file")?;
+        serde_json::from_slice(&bytes).map_err(|_| "Invalid daemon discovery file")?;
     if discovery.version != version {
-        return Err("The app and agent daemon use different protocol versions".into());
+        return Err("The app and daemon use different protocol versions".into());
     }
     let port = discovery
         .url
@@ -138,7 +138,7 @@ fn read_discovery(path: PathBuf, version: u32) -> Result<Discovery, String> {
         || !discovery.token.bytes().all(|byte| byte.is_ascii_hexdigit())
         || Uuid::parse_str(&discovery.instance_id).is_err()
     {
-        return Err("Invalid agent daemon discovery file".into());
+        return Err("Invalid daemon discovery file".into());
     }
     Ok(discovery)
 }
@@ -154,8 +154,8 @@ async fn open_socket(
         connect_async_with_config(&discovery.url, Some(config), true),
     )
     .await
-    .map_err(|_| "Agent daemon connection timed out")?
-    .map_err(|_| "Unable to connect to the agent daemon")?;
+    .map_err(|_| "Daemon connection timed out")?
+    .map_err(|_| "Unable to connect to the daemon")?;
 
     tokio::time::timeout(IO_TIMEOUT, async {
         let hello = json!({
@@ -175,8 +175,8 @@ async fn open_socket(
             .then_some(())
     })
     .await
-    .map_err(|_| "Agent daemon authentication timed out")?
-    .ok_or("Unable to authenticate with the agent daemon")?;
+    .map_err(|_| "Daemon authentication timed out")?
+    .ok_or("Unable to authenticate with the daemon")?;
     Ok(socket)
 }
 

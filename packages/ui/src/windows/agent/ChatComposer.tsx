@@ -1,5 +1,5 @@
 import { AttachmentStrip } from "./AttachmentPreview";
-import { parseSlash, type AppCommandAction, type Delivery, type SessionSummary } from "@unimux/agent-protocol";
+import { parseSlash, type AppCommandAction, type Delivery, type SessionSummary } from "@unimux/daemon-protocol";
 import { ArrowUp, Folder, Paperclip, Play, Square, X } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
 import { useAgentClient } from "../../agentClient/context";

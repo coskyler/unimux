@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "pnpm --filter @unimux/agent-protocol build && vite",
-    "build": "pnpm --filter @unimux/agent-protocol build && pnpm check:colors && tsc --noEmit && vite build",
+    "dev": "pnpm --filter @unimux/daemon-protocol build && vite",
+    "build": "pnpm --filter @unimux/daemon-protocol build && pnpm check:colors && tsc --noEmit && vite build",
     "test": "pnpm check:colors && playwright test",
     "check:colors": "node scripts/check-colors.mjs",
     "icons:generate": "node scripts/generate-icons.mjs",
@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@tanstack/react-virtual": "3.14.32",
-    "@unimux/agent-protocol": "workspace:*",
+    "@unimux/daemon-protocol": "workspace:*",
     "@ziloen/remark-math": "0.1.2",
     "dockview-react": "8.10.0",
     "katex": "0.19.1",

@@ -4,7 +4,7 @@ import { parse, parseFragment, serialize, type DefaultTreeAdapterMap as Html } f
 import { parseSrcset, stringifySrcset } from "srcset";
 import type { Plugin } from "unified";
 import type { VFile } from "vfile";
-import { localFilePath } from "@unimux/agent-protocol";
+import { localFilePath } from "@unimux/daemon-protocol";
 import { unfinishedTagStart } from "./streamingHtml";
 
 export type WidgetSegment = { source: string; start: number; complete: boolean; document: boolean };

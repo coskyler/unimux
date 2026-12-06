@@ -1,5 +1,5 @@
 import { clientId } from "./ids";
-import { attachmentKey, acceptsFileType, type FileTypeFilter, type Attachment } from "@unimux/agent-protocol";
+import { attachmentKey, acceptsFileType, type FileTypeFilter, type Attachment } from "@unimux/daemon-protocol";
 import type { AgentClient } from "./client";
 
 const uploads = new WeakMap<AgentClient, Promise<unknown>>();

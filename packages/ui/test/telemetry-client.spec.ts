@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { SessionTelemetry } from "@unimux/agent-protocol";
+import type { SessionTelemetry } from "@unimux/daemon-protocol";
 import { AgentClient } from "../src/agentClient/client";
 import type { AgentTransport } from "../src/agentClient/transport";
 

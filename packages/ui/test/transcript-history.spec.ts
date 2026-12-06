@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { SessionSnapshot } from "@unimux/agent-protocol";
+import type { SessionSnapshot } from "@unimux/daemon-protocol";
 import { AgentClient } from "../src/agentClient/client";
 import { fromSnapshot, withEvent } from "../src/agentClient/session";
 import { TranscriptHistory } from "../src/windows/agent/transcriptHistory";

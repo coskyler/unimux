@@ -1,10 +1,10 @@
-import { htmlPreviewPage, htmlPreviewPolicy } from "../../agent-daemon/src/transport/html-preview";
+import { htmlPreviewPage, htmlPreviewPolicy } from "../../daemon/src/services/agent/media/html-preview";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import type { AppCommand, ProviderCommand, SessionTelemetry } from "@unimux/agent-protocol";
+import type { AppCommand, ProviderCommand, SessionTelemetry } from "@unimux/daemon-protocol";
 import { expect, test, type Page } from "@playwright/test";
-import { parseSlash, projectConversation } from "@unimux/agent-protocol";
-import type { Attachment, InteractionResponse, QueuedMessage, PendingRequest, QuotaWindow, ProviderAuthState, SessionEvent, SessionEventBody, SessionSummary } from "@unimux/agent-protocol";
+import { parseSlash, projectConversation } from "@unimux/daemon-protocol";
+import type { Attachment, InteractionResponse, QueuedMessage, PendingRequest, QuotaWindow, ProviderAuthState, SessionEvent, SessionEventBody, SessionSummary } from "@unimux/daemon-protocol";
 
 import type { WorkspaceBoardState } from "../src/workspaces";
 import { fromSnapshot, withEvent } from "../src/agentClient/session";
@@ -925,7 +925,7 @@ test("Agent is the only initial tab and the default for new tabs", async ({ page
   await expect(page.getByRole("tab")).toHaveText(["Agent"]);
   await expect(composer(page)).toBeVisible();
   await expect(page.getByRole("button", { name: "Start session", exact: true })).toHaveCount(0);
-  await expect(page.getByText("Open the unimux desktop app to connect to the agent daemon.")).toBeVisible();
+  await expect(page.getByText("Open the unimux desktop app to connect to the daemon.")).toBeVisible();
   await composer(page).fill("An unsent message");
   await page.getByRole("button", { name: "New tab in Agent pane" }).click();
   await expect(page.getByRole("tab")).toHaveText(["Agent", "Agent"]);
@@ -1450,7 +1450,7 @@ test("inline approvals preserve native actions, structured details and request n
     { id: "acceptForSession", label: "Approve for this session", effect: "allow", scope: "session" },
     { id: "decline", label: "Deny", effect: "deny" },
     { id: "cancel", label: "Stop working", effect: "stop" },
-  ] satisfies import("@unimux/agent-protocol").ApprovalChoice[];
+  ] satisfies import("@unimux/daemon-protocol").ApprovalChoice[];
   await daemon.emit({ type: "request.opened", request: { kind: "approval", id: "command", turnId: "turn-1",
     title: "Run command", reason: "Requires approval to run outside the normal sandbox.",
     detail: { kind: "command", command: "npm test", cwd: directory, environment: "local", additionalPermissions: JSON.stringify({ fileSystem: { read: [directory] } }) }, choices } });

@@ -1,4 +1,4 @@
-import { rpcError, type InteractionResponse } from "@unimux/agent-protocol";
+import { rpcError, type InteractionResponse } from "@unimux/daemon-protocol";
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { AgentRpcError, errorText, type AgentClient } from "../../agentClient/client";
 import { useAgentClient } from "../../agentClient/context";

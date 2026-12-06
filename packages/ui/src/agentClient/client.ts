@@ -1,8 +1,8 @@
 import type {
   Attachment, ConnectionGroup, SessionTelemetry, ProviderDetails, QuotaWindow, MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
-} from "@unimux/agent-protocol";
-import { MessageFrames } from "@unimux/agent-protocol";
-import { rpcError } from "@unimux/agent-protocol/constants";
+} from "@unimux/daemon-protocol";
+import { MessageFrames } from "@unimux/daemon-protocol";
+import { rpcError } from "@unimux/daemon-protocol/constants";
 import { fromSnapshot, withEvent, type HistoryPage, type SessionState } from "./session";
 import type { AgentConnection, AgentTransport } from "./transport";
 
@@ -108,7 +108,7 @@ export class AgentClient {
 
   constructor(private readonly transport?: AgentTransport) {
     this.status = transport ? { phase: "offline" } : {
-      phase: "unavailable", error: "Open the unimux desktop app to connect to the agent daemon.",
+      phase: "unavailable", error: "Open the unimux desktop app to connect to the daemon.",
     };
   }
 
@@ -143,7 +143,7 @@ export class AgentClient {
     const generation = ++this.generation;
     void this.transport.connect(
       (frame) => { if (generation === this.generation) this.receive(frame); },
-      () => { if (generation === this.generation) this.lost("Lost connection to the agent daemon."); },
+      () => { if (generation === this.generation) this.lost("Lost connection to the daemon."); },
     ).then((connection) => {
       if (generation !== this.generation || !this.demand) {
         connection.close();
@@ -326,7 +326,7 @@ export class AgentClient {
 
   request<M extends Method>(method: M, params: MethodParameters<M>): Promise<Results[M]> {
     const connection = this.connection;
-    if (!connection) return Promise.reject(new AgentConnectionError("Agent daemon is disconnected."));
+    if (!connection) return Promise.reject(new AgentConnectionError("Daemon is disconnected."));
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
       let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -343,7 +343,7 @@ export class AgentClient {
         // media acquisition can run as long as needed; disconnect still fails it.
         if (!this.pending.has(id) || method === "connections.open" || method === "attachment.stage") return;
         timeout = setTimeout(() => {
-          this.pending.get(id)?.fail(new AgentConnectionError("The agent daemon did not reply."));
+          this.pending.get(id)?.fail(new AgentConnectionError("The daemon did not reply."));
         }, method === "connections.read" ? 35_000 : 15_000);
       }, (error: unknown) => {
         this.pending.get(id)?.fail(new AgentConnectionError(errorText(error)));
@@ -396,7 +396,7 @@ export class AgentClient {
       packet = this.frames.accept(frame);
       if (packet === undefined) return;
     } catch {
-      this.lost("The agent daemon sent an unreadable message.");
+      this.lost("The daemon sent an unreadable message.");
       return;
     }
     if (!packet || typeof packet !== "object" || !("jsonrpc" in packet) || packet.jsonrpc !== "2.0") return;
@@ -471,7 +471,7 @@ export class AgentClient {
       this.setSession(entry, { phase: "syncing", data: entry.view.data });
       this.release(entry);
     }
-    for (const request of this.pending.values()) request.fail(new AgentConnectionError("Agent daemon disconnected."));
+    for (const request of this.pending.values()) request.fail(new AgentConnectionError("Daemon disconnected."));
   }
 
   private lost(error: string) {

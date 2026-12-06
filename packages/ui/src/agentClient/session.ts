@@ -1,4 +1,4 @@
-import { isConversationItemActive, applyConversationEvent, conversationItemId, mergeConversationItems, type ConversationItem, type FinishedTurn, type ActiveTurnView, type QueuedMessage, type PendingRequest, type SessionEvent, type SessionSnapshot, type SessionSummary } from "@unimux/agent-protocol";
+import { isConversationItemActive, applyConversationEvent, conversationItemId, mergeConversationItems, type ConversationItem, type FinishedTurn, type ActiveTurnView, type QueuedMessage, type PendingRequest, type SessionEvent, type SessionSnapshot, type SessionSummary } from "@unimux/daemon-protocol";
 
 export type HistoryPage = Pick<SessionSnapshot, "timeline" | "historyBefore">;
 

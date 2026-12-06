@@ -1,7 +1,7 @@
 import { File, FileArchive, FileCode, FileSpreadsheet, FileText, Image as ImageIcon, Music, Play, X } from "lucide-react";
 import { useState } from "react";
-import { prepareVideoPreview } from "@unimux/agent-protocol/browser/video-preview";
-import { attachmentKey, isPreviewMedia, type Attachment } from "@unimux/agent-protocol";
+import { prepareVideoPreview } from "@unimux/daemon-protocol/browser/video-preview";
+import { attachmentKey, isPreviewMedia, type Attachment } from "@unimux/daemon-protocol";
 import { TranscriptImage, type ImageDimensions } from "./TranscriptImage";
 import { useAttachmentUrl } from "../../agentClient/content";
 import { IconButton } from "../../design/Button";

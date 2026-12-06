@@ -1,4 +1,4 @@
-import type { SessionSummary } from "@unimux/agent-protocol";
+import type { SessionSummary } from "@unimux/daemon-protocol";
 import { useEffect, useState } from "react";
 import { errorText } from "../../agentClient/client";
 import { useAgentClient } from "../../agentClient/context";

@@ -1,0 +1,12 @@
+{
+  "name": "@unimux/daemon-protocol",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.js",
+    "./constants": "./dist/constants.js",
+    "./browser/video-preview": "./dist/browser/video-preview.js"
+  },
+  "scripts": { "build": "tsc --build" },
+  "dependencies": { "zod": "4.6.7" }
+}

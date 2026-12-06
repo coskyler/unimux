@@ -1,6 +1,6 @@
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EmbeddedContentPress } from "../api";
-import { webLinkUrl } from "@unimux/agent-protocol";
+import { webLinkUrl } from "@unimux/daemon-protocol";
 import { errorText } from "../../agentClient/client";
 import { useAgentClient } from "../../agentClient/context";
 import { ItemLayoutSizesContext } from "./transcriptLayout";

@@ -1,5 +1,5 @@
 import { isObject, type JsonValue } from "../registry";
-import { attachmentSchema, type Attachment, type Question } from "@unimux/agent-protocol";
+import { attachmentSchema, type Attachment, type Question } from "@unimux/daemon-protocol";
 
 export type QuestionDraft = { selected: string[]; other?: string };
 export type SavedQuestionDraft = { requestId: string; index: number; answers: Record<string, QuestionDraft>; attachments?: Attachment[] };

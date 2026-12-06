@@ -18,7 +18,7 @@ New Agent tabs default to the last model and effort used to send a message. The 
 
 While an agent is working, Send queues a follow-up in the daemon; use **Steer** or Cmd/Ctrl+Enter to send guidance to the active turn when the provider supports steering. Provider commands queue rather than steer. Follow-ups run in order after successful completion; Stop, failure, and daemon restart leave them held for explicit **Send next**, **Return to composer**, or removal. An eligible queued follow-up can also be steered into the current turn. Pending approvals and MCP questions remain available when a tab or window closes; reopen the session to respond.
 
-Start the agent daemon with the commands below before sending a message. If you override `UNIMUX_DATA_DIR`, use the same absolute path for both processes.
+Start the daemon with the commands below before sending a message. If you override `UNIMUX_DATA_DIR`, use the same absolute path for both processes.
 
 Run `pnpm --filter @unimux/ui exec playwright install chromium webkit` once to install the test browsers. Run `pnpm --filter @unimux/ui test` for the workspace UI tests and `pnpm --filter @unimux/ui build` for type checking and the web build. After building the daemon and UI, run `node packages/ui/scripts/bench-transcript.mjs` from the root to benchmark the Agent transcript on isolated 100,000- and 1,000,000-item SQLite sessions in both browsers.
 

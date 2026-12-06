@@ -1,6 +1,0 @@
-{
-  "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "rootDir": ".", "outDir": "dist", "types": ["node"] },
-  "references": [{ "path": "../agent-protocol" }],
-  "include": ["src", "test"]
-}

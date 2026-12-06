@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ProviderDetails } from "@unimux/agent-protocol";
+import type { ProviderDetails } from "@unimux/daemon-protocol";
 import { useAgentClient } from "../agentClient/context";
 import { errorText } from "../agentClient/client";
 import type { Catalog } from "./Providers";

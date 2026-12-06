@@ -1,4 +1,4 @@
-import { localFilePath, webLinkUrl, type WebCitation } from "@unimux/agent-protocol";
+import { localFilePath, webLinkUrl, type WebCitation } from "@unimux/daemon-protocol";
 import { Check, Copy } from "lucide-react";
 import { isValidElement, lazy, Suspense, memo, useRef, useMemo, useState, type ReactNode, type ComponentProps } from "react";
 import { flushSync } from "react-dom";

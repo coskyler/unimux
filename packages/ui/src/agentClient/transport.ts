@@ -1,5 +1,5 @@
-import { messageFrames } from "@unimux/agent-protocol";
-import { PROTOCOL_VERSION } from "@unimux/agent-protocol/constants";
+import { messageFrames } from "@unimux/daemon-protocol";
+import { PROTOCOL_VERSION } from "@unimux/daemon-protocol/constants";
 
 export interface AgentConnection {
   send(frame: string): Promise<void>;

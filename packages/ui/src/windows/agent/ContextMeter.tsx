@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
-import type { SessionTelemetry, Observation } from "@unimux/agent-protocol";
+import type { SessionTelemetry, Observation } from "@unimux/daemon-protocol";
 import { useAgentClient } from "../../agentClient/context";
 
 export function useSessionTelemetry(sessionId: string | undefined, enabled: boolean) {

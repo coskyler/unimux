@@ -1,5 +1,5 @@
 import { Brain, Check, Circle, ClipboardList, FileText, Globe, Image, List, LoaderCircle, Minimize2, Pencil, Plug, Search, Shield, Terminal, Users, type LucideIcon } from "lucide-react";
-import { activityCategory, type ActivityCategory, type ActivityUpdate } from "@unimux/agent-protocol";
+import { activityCategory, type ActivityCategory, type ActivityUpdate } from "@unimux/daemon-protocol";
 import { memo, useState, type ReactNode } from "react";
 import { activityLabel, type ActivityItem, type RequestItem } from "./timelineModel";
 import { ApprovalActions, ApprovalContext } from "./ApprovalContent";

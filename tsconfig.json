@@ -1,7 +1,7 @@
 {
   "files": [],
   "references": [
-    { "path": "./packages/agent-protocol" },
-    { "path": "./packages/agent-daemon" }
+    { "path": "./packages/daemon-protocol" },
+    { "path": "./packages/daemon" }
   ]
 }

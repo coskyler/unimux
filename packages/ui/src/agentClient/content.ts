@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Attachment, ConversationItem } from "@unimux/agent-protocol";
-import { rpcError } from "@unimux/agent-protocol/constants";
+import type { Attachment, ConversationItem } from "@unimux/daemon-protocol";
+import { rpcError } from "@unimux/daemon-protocol/constants";
 import { AgentRpcError, type AgentClient } from "./client";
 import { useAgentClient } from "./context";
 

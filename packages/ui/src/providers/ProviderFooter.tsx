@@ -1,6 +1,6 @@
 import { ChevronDown, ListChecks } from "lucide-react";
 import { useCallback, useContext, useEffect, useState } from "react";
-import type { QuotaWindow } from "@unimux/agent-protocol";
+import type { QuotaWindow } from "@unimux/daemon-protocol";
 import { useAgentClient } from "../agentClient/context";
 import { Button, IconButton } from "../design/Button";
 import { above, ChoicePicker } from "../design/ChoicePicker";

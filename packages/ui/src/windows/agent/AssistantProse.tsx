@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useDeferredValue, useState } from "react";
-import type { WebCitation } from "@unimux/agent-protocol";
+import type { WebCitation } from "@unimux/daemon-protocol";
 import { htmlStart } from "./streamingHtml";
 
 const Markdown = lazy(() => import("./AssistantMarkdown"));

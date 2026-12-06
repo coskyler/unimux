@@ -1,0 +1,44 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { PROTOCOL_VERSION } from "@unimux/daemon-protocol";
+import type { DaemonConfig } from "./config.js";
+import { openAgentService } from "./services/agent/service.js";
+import type { Provider } from "./services/agent/providers/types.js";
+import type { SessionTiming } from "./services/agent/sessions/manager.js";
+import { makeToken, publishDiscovery, type Discovery } from "./transport/auth.js";
+import { openWebSocket } from "./transport/websocket.js";
+
+export async function startDaemon(config: DaemonConfig, providers: readonly Provider[], timing?: SessionTiming): Promise<{
+  discovery: Discovery;
+  discoveryPath: string;
+  close(): Promise<void>;
+}> {
+  await using startup = new AsyncDisposableStack();
+  mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
+  const lock = new DatabaseSync(join(config.dataDir, "daemon.lock"), { timeout: 0 });
+  startup.defer(() => lock.close());
+  try {
+    lock.exec("BEGIN EXCLUSIVE");
+  } catch (error) {
+    throw new Error(`Cannot acquire the daemon lock at ${config.dataDir}`, { cause: error });
+  }
+
+  const agent = await openAgentService(config.dataDir, providers, timing);
+  startup.defer(() => agent.close());
+  const token = makeToken();
+  const instanceId = randomUUID();
+  const socket = await openWebSocket({
+    port: config.port, origin: config.origin, token, instanceId, connect: agent.connect, serve: agent.serve,
+  });
+  startup.defer(() => socket.close());
+  const discoveryPath = join(config.dataDir, "discovery.json");
+  const discovery = { url: socket.url, token, version: PROTOCOL_VERSION, instanceId, pid: process.pid };
+  publishDiscovery(discoveryPath, discovery);
+  startup.defer(() => rmSync(discoveryPath, { force: true }));
+
+  const resources = startup.move();
+  let closing: Promise<void> | undefined;
+  return { discovery, discoveryPath, close: () => closing ??= resources.disposeAsync() };
+}

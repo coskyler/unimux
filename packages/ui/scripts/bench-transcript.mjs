@@ -7,9 +7,9 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, webkit, expect } from "@playwright/test";
 import { preview } from "vite";
-import { startDaemon } from "../../agent-daemon/dist/src/daemon.js";
-import { SessionStore } from "../../agent-daemon/dist/src/sessions/store.js";
-import { connect } from "../../agent-daemon/dist/test/client.js";
+import { startDaemon } from "../../daemon/dist/src/daemon.js";
+import { SessionStore } from "../../daemon/dist/src/services/agent/sessions/store.js";
+import { connect } from "../../daemon/dist/test/client.js";
 
 const sizes = [100_000, 1_000_000];
 const dir = await mkdtemp(join(tmpdir(), "unimux-transcript-"));

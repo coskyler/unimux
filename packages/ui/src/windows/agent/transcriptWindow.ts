@@ -1,4 +1,4 @@
-import { mergeConversationItems } from "@unimux/agent-protocol";
+import { mergeConversationItems } from "@unimux/daemon-protocol";
 import type { SessionState } from "../../agentClient/session";
 import { projectTimeline, type TimelineEntry } from "./timelineModel";
 import type { HistoryRange } from "./transcriptHistory";

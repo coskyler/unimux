@@ -1,7 +1,7 @@
 import { AttachmentStrip } from "./AttachmentPreview";
 import { ChevronLeft, ChevronRight, MessageSquare, Paperclip, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { attachmentKey, acceptsFileType, type FileTypeFilter, type Attachment, type PendingRequest, type Question } from "@unimux/agent-protocol";
+import { attachmentKey, acceptsFileType, type FileTypeFilter, type Attachment, type PendingRequest, type Question } from "@unimux/daemon-protocol";
 import { useAgentClient } from "../../agentClient/context";
 import { errorText } from "../../agentClient/client";
 import { stageAttachments } from "../../agentClient/upload";

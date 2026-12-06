@@ -1,4 +1,4 @@
-import type { AppCommand, ProviderCommand } from "@unimux/agent-protocol";
+import type { AppCommand, ProviderCommand } from "@unimux/daemon-protocol";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAgentClient } from "../../agentClient/context";
 import { commandAvailable, resolveCommands, type SlashCommand } from "./commandCatalog";

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import type { ProviderAuthAction, ProviderAuthState, ProviderStatus } from "@unimux/agent-protocol";
+import type { ProviderAuthAction, ProviderAuthState, ProviderStatus } from "@unimux/daemon-protocol";
 import { useAgentClient, useAgentConnection } from "../agentClient/context";
 import { errorText } from "../agentClient/client";
 import { ProviderSignInDialog } from "../windows/agent/ProviderSignIn";

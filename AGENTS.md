@@ -3,7 +3,7 @@
 unimux is a cross-platform, local-first desktop manager for Claude Code and
 Codex sessions.
 Workspaces organize split panes, and a pane can hold multiple tabs with one
-visible at a time. New tabs open the Agent window. The agent daemon manages
+visible at a time. New tabs open the Agent window. The daemon manages
 sessions started through unimux and can resume saved conversations.
 
 ## Collaboration
@@ -26,8 +26,8 @@ sessions started through unimux and can resume saved conversations.
   authorizes saves from the window displaying a workspace. The browser preview
   uses browser storage. The Agent window owns session setup and renders the
   transcript and controls using the shared agent client.
-- [Agent daemon](packages/agent-daemon/src/daemon.ts) is a Node and TypeScript process that
-  owns provider runtimes and session state. The [session manager](packages/agent-daemon/src/sessions/manager.ts)
+- [Daemon](packages/daemon/src/daemon.ts) owns process lifetime, discovery, and the authenticated loopback transport.
+  The [agent service](packages/daemon/src/services/agent/service.ts) owns provider runtimes, session state, and media access. The [session manager](packages/daemon/src/services/agent/sessions/manager.ts)
   owns turn admission, durable follow-up queues, session-scoped interactions, interrupts, and recovery. SQLite stores canonical conversation items, prompt receipts, and queues. The shared
   conversation reducer owns item identity, anchor and revision semantics; the daemon
   checkpoints streamed items and commits terminal state before publishing. Clients
@@ -39,7 +39,7 @@ sessions started through unimux and can resume saved conversations.
   Background work is a canonical conversation item independent of foreground settlement;
   adapters own native task identity, lifecycle and scoped stop. The composer indicator
   projects active items from the same history rather than maintaining a second task store.
-- [Providers](packages/agent-daemon/src/providers/types.ts) implement a common
+- [Providers](packages/daemon/src/services/agent/providers/types.ts) implement a common
   adapter interface. Claude uses the Agent SDK and Codex uses App Server
   over stdio. Adapters manage process and native conversation lifecycles
   and translate provider events into shared types. Only explicit native citation
@@ -74,7 +74,7 @@ sessions started through unimux and can resume saved conversations.
   Shared subscriptions retain last-known values during refreshes and runtime retirement; only context
   measurements persist across daemon restart. Native runtime identity scopes reads and MCP actions. Model-specific quota buckets
   remain distinct from account quotas. MCP actions are available only when the adapter can perform them natively.
-- [Agent protocol](packages/agent-protocol/src/index.ts) defines the shared WebSocket
+- [Daemon protocol](packages/daemon-protocol/src/index.ts) defines the shared WebSocket
   schemas and event types. The [README](README.md#websocket-api) describes the
   client contract. The daemon binds to loopback and publishes discovery
   information locally. The first request is an authenticated `hello`.
@@ -87,7 +87,7 @@ sessions started through unimux and can resume saved conversations.
   locally and forwards frames to one shared client per webview. Agent tabs
   persist their own unsent draft alongside setup or session ID through the Window API. Tab lifetimes
   control transcript subscriptions; the shared window attention controller follows window records
-  so completion signals survive tab and workspace changes. The agent daemon owns session lifetimes.
+  so completion signals survive tab and workspace changes. The agent service owns session lifetimes.
   The Agent window projects canonical conversation items into one ordered timeline. A turn
   disclosure controls visibility, not chronology. Each Agent tab owns its virtualized reading
   window and historical page cursors. The shared session subscription retains recent items and

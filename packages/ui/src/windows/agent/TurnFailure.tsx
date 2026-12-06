@@ -1,5 +1,5 @@
 import { CircleAlert } from "lucide-react";
-import type { ConversationItem } from "@unimux/agent-protocol";
+import type { ConversationItem } from "@unimux/daemon-protocol";
 
 function readableError(text: string): string {
   if (!text.startsWith("{")) return text;

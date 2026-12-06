@@ -1,6 +1,6 @@
 import { Gauge, ShieldAlert, ShieldCheck, Waypoints, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { modelOptions, type ChatSettings, type ProviderOption, type OptionSelections, type SessionTelemetry } from "@unimux/agent-protocol";
+import { modelOptions, type ChatSettings, type ProviderOption, type OptionSelections, type SessionTelemetry } from "@unimux/daemon-protocol";
 import { Button } from "../../design/Button";
 import { above, ChoicePicker } from "../../design/ChoicePicker";
 import type { PopupAnchor } from "../../design/PopupMenu";

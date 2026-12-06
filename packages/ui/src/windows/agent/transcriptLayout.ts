@@ -1,5 +1,5 @@
 import { createContext } from "react";
-import type { ConversationItem } from "@unimux/agent-protocol";
+import type { ConversationItem } from "@unimux/daemon-protocol";
 
 type LayoutSize = { width: number; height: number };
 type ItemLayoutSizes = { images: Map<string, LayoutSize>; widgets: Map<number, LayoutSize> };

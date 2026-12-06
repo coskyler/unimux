@@ -1,6 +1,6 @@
 import { File, Globe } from "lucide-react";
 import { useCallback, useState, type MouseEvent, type ReactNode } from "react";
-import { webLinkUrl, type WebCitation } from "@unimux/agent-protocol";
+import { webLinkUrl, type WebCitation } from "@unimux/daemon-protocol";
 import { errorText } from "../../agentClient/client";
 import { useAgentClient } from "../../agentClient/context";
 import { Button } from "../../design/Button";

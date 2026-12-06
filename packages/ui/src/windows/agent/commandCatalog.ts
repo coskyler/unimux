@@ -1,4 +1,4 @@
-import type { AppCommand, ProviderCommand } from "@unimux/agent-protocol";
+import type { AppCommand, ProviderCommand } from "@unimux/daemon-protocol";
 
 export type SlashCommand = (AppCommand | ProviderCommand) & {
   key: string;

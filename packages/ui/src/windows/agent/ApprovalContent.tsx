@@ -1,4 +1,4 @@
-import type { ApprovalChoice, ApprovalDetail, PendingRequest } from "@unimux/agent-protocol";
+import type { ApprovalChoice, ApprovalDetail, PendingRequest } from "@unimux/daemon-protocol";
 import { Check, Square, X } from "lucide-react";
 import { type ReactNode } from "react";
 import { Button } from "../../design/Button";

@@ -1,4 +1,4 @@
-import { validForm, type ApprovalScope, type FormField, type FormValue, type PendingRequest } from "@unimux/agent-protocol";
+import { validForm, type ApprovalScope, type FormField, type FormValue, type PendingRequest } from "@unimux/daemon-protocol";
 import { useId, useState } from "react";
 import { errorText } from "../../agentClient/client";
 import { useAgentClient } from "../../agentClient/context";

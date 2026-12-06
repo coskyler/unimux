@@ -1,4 +1,4 @@
-import { mergeConversationItems, type ConversationItem } from "@unimux/agent-protocol";
+import { mergeConversationItems, type ConversationItem } from "@unimux/daemon-protocol";
 import type { AgentClient } from "../../agentClient/client";
 import type { SessionState } from "../../agentClient/session";
 
