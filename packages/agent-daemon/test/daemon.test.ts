@@ -49,6 +49,37 @@ function fakeProvider(opens: (string | undefined)[]): Provider {
   };
 }
 
+test("prompt admission waits for configuration and propagates a rejected selection", async t => {
+  const store = new SessionStore(":memory:");
+  const provider = fakeProvider([]);
+  const models: (string | undefined)[] = [];
+  provider.open = async () => ({
+    closed: false, async close() {}, async interrupt() {},
+    async run(_, turn) { models.push(turn.settings?.model); return { outcome: "completed" }; },
+  });
+  const registry = new ProviderRegistry([provider]);
+  const manager = new SessionManager(registry, store);
+  t.after(async () => { await manager.shutdown(); store.close(); });
+  const { id } = await manager.create({ provider: "fake", cwd: process.cwd() });
+  const release = Promise.withResolvers<void>();
+  t.mock.method(registry, "details", async () => {
+    await release.promise;
+    return { models: [{ id: "new", label: "New", options: [] }] };
+  });
+  const change = manager.configure(id, { model: "new" });
+  const send = manager.send(id, "first", "Hello");
+  await delay(0);
+  assert.ok(!store.receipt(id, "first"));
+  release.resolve();
+  await Promise.all([change, send]);
+  await delay(0);
+  assert.deepEqual(models, ["new"]);
+  const invalid = manager.configure(id, { model: "missing" });
+  await Promise.all([assert.rejects(invalid, /Unsupported model/),
+    assert.rejects(manager.send(id, "second", "Hello"), /Unsupported model/)]);
+  assert.ok(!store.receipt(id, "second"));
+});
+
 test("windows share account probes and only the initiating client opens the browser", async () => {
   const provider = fakeProvider([]);
   let checks = 0;

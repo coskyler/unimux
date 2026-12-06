@@ -82,6 +82,7 @@ interface ManagedSession extends StoredSession {
 
 export class SessionManager {
   private readonly sessions = new Map<string, ManagedSession>();
+  private readonly configuration = new Map<string, Promise<SessionSummary>>();
   private readonly listeners = new Set<(event: SessionEvent) => void>();
   private stopping = false;
   private telemetryRevision = 0;
@@ -154,6 +155,15 @@ export class SessionManager {
   }
 
   async configure(id: string, settings: ChatSettings) {
+    const prior = this.configuration.get(id);
+    const apply = () => this.applySettings(id, settings);
+    const pending = prior ? prior.then(apply, apply) : apply();
+    this.configuration.set(id, pending);
+    try { return await pending; }
+    finally { if (this.configuration.get(id) === pending) this.configuration.delete(id); }
+  }
+
+  private async applySettings(id: string, settings: ChatSettings) {
     const provider = this.get(id).summary.provider;
     const details = await this.registry.details(provider, this.get(id).summary.cwd);
     const session = this.get(id);
@@ -399,6 +409,8 @@ export class SessionManager {
     };
     const already = receipt();
     if (already) return already;
+    const configuration = this.configuration.get(id);
+    if (configuration) await configuration;
     // New inputs must be staged user attachments or belong to this conversation.
     // Queued inputs retain their draft capability for return-to-composer.
     if (attachments?.length) for (const file of attachments) {
@@ -550,6 +562,8 @@ export class SessionManager {
   }
 
   async startQueued(id: string) {
+    const configuration = this.configuration.get(id);
+    if (configuration) await configuration;
     const before = this.get(id);
     if (!this.canStartQueue(before)) return;
     const item = this.store.queued(id)[0];
