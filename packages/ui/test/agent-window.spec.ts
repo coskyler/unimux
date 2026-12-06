@@ -3066,15 +3066,24 @@ test("background work remains visible after foreground completion, reconnects, a
 
 test("adjacent HTML streams with styling before its sibling script activates once at a Markdown boundary", async ({page}) => {
   const daemon = await agentDaemon(page);
-  await page.route("**/html-preview", route => route.fulfill({
-    contentType: "text/html", headers: {"Content-Security-Policy": htmlPreviewPolicy}, body: htmlPreviewPage,
-  }));
+  const shell = Promise.withResolvers<void>();
+  await page.route("**/html-preview", async route => {
+    await shell.promise;
+    await route.fulfill({contentType: "text/html", headers: {"Content-Security-Policy": htmlPreviewPolicy}, body: htmlPreviewPage});
+  });
   await page.goto("/");
   await composer(page).fill("Show a counter");
   await sendButton(page).click();
   await expect(page.getByRole("article", {name:"You"})).toBeVisible();
   const delta = (text:string) => daemon.emit({type:"message.delta",turnId:"turn-1",itemId:"widget",delta:text});
   await delta('Before\n\n<div id="counter"><button id="plus" style="font-size:32px">Count</button>');
+  const preview = page.locator('iframe[title="HTML output"]');
+  try {
+    await expect(preview).toBeAttached();
+    await expect(preview).toHaveCSS("visibility", "hidden");
+  } finally {
+    shell.resolve();
+  }
   const frame = page.frameLocator('iframe[title="HTML output"]');
   const button = frame.locator("#plus");
   await expect(button).toBeVisible();

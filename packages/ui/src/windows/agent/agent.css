@@ -13,7 +13,8 @@
 .agent-muted { color: var(--text-muted); }
 .agent-transcript-region { position: relative; flex: 1; min-height: 0; }
 .agent-transcript { height: 100%; overflow-anchor: none; padding-inline: 14px; }
-.agent-transcript-messages { position: relative; min-width: 0; }
+/* The virtualizer owns the scroll extent while a resized row is being measured. */
+.agent-transcript-messages { position: relative; min-width: 0; overflow-y: clip; }
 .agent-transcript-row { position: absolute; inset: 0 0 auto; display: grid; min-width: 0; }
 .agent-transcript-messages:focus { outline: none; }
 .agent-transcript:focus-visible { outline: none; }
@@ -570,6 +571,12 @@
   display: block;
   width: 100%;
   height: 2lh;
+}
+.agent-html-widget > iframe:not([data-painted]) { visibility: hidden; }
+.agent-html-widget > iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
   border: 0;
   color: inherit;
   font: inherit;

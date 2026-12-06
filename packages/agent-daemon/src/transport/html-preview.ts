@@ -12,7 +12,7 @@ export const htmlPreviewPolicy = [
 
 const previewHead = `<!doctype html><meta http-equiv="Content-Security-Policy" content="script-src 'none'; frame-src 'none'; form-action 'none'">`;
 
-export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><script>
+export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="dark"><script>
 {
   const {port1: port, port2} = new MessageChannel();
   let observer, style;
@@ -21,22 +21,18 @@ export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><script>
     if (!style?.isConnected) { style = document.createElement('style'); document.head.prepend(style); }
     style.textContent = ':where(html){color-scheme:' + theme.scheme + ';color:' + theme.color + ';font:' + theme.font + '} :where(body){margin:0;display:flow-root}';
     observer?.disconnect();
-    observer = new ResizeObserver(() => {
+    function reportSize() {
       const body = document.body, css = getComputedStyle(body);
-      const height = Math.max(body.getBoundingClientRect().height, body.scrollHeight);
-      port.postMessage(height + parseFloat(css.marginTop) + parseFloat(css.marginBottom));
-    });
+      const height = Math.max(body.getBoundingClientRect().height, body.scrollHeight) + parseFloat(css.marginTop) + parseFloat(css.marginBottom);
+      // Keep the host's reserved height while the document's initial resources load.
+      port.postMessage(document.readyState === 'complete' ? height : Math.max(innerHeight, height));
+    }
+    observer = new ResizeObserver(reportSize);
+    if (document.readyState !== 'complete') window.addEventListener('load', reportSize, {once:true});
     observer.observe(document.body);
   }
   let previewHtml;
   port.onmessage = ({data}) => {
-    if (previewHtml !== undefined && data.complete) {
-      // A document's CSP can only tighten. Reopen the shell in this same
-      // iframe to activate its finished HTML while retaining the measured height.
-      port.close();
-      location.reload();
-      return;
-    }
     const preview = !data.complete;
     if (preview && data.html === previewHtml) return;
     previewHtml = preview ? data.html : undefined;
