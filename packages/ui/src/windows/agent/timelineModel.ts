@@ -53,16 +53,8 @@ function isWork(item: ConversationItem): boolean {
     item.type === "message.assistant" && item.phase === "commentary" && !item.attachments?.length;
 }
 
-function isAnswer(item: ConversationItem): item is Extract<MessageItem, {type:"message.assistant"}> {
-  return item.type === "message.assistant" && item.phase !== "commentary" && item.phase !== "partial" && !item.interrupted;
-}
-
-function finalResponse(items: readonly ConversationItem[]): Extract<MessageItem,{type:"message.assistant"}> | undefined {
-  const relevant = items.filter(item => isActivity(item) || item.type === "message.user" || item.type === "message.assistant" ||
-    item.type === "request.opened" && item.request.responseMode !== "message");
-  if (!relevant.length || !isAnswer(relevant.at(-1)!)) return;
-  const tail = relevant.slice(relevant.findLastIndex(item => !isAnswer(item)) + 1).filter(isAnswer);
-  return tail.find(item => item.phase === "final") ?? tail[0];
+function isAnswer(item: Extract<MessageItem, {type:"message.assistant"}>) {
+  return item.phase !== "commentary" && item.phase !== "partial" && !item.interrupted;
 }
 
 export function elapsedLabel(startedAt: string | undefined, endedAt: string | number): string | undefined {
@@ -100,42 +92,83 @@ export function activityLabel(activity: ActivityUpdate): string {
 }
 
 type Flags = { live: boolean; stopping: boolean; sending: boolean };
-type Turn = { items: ConversationItem[]; work: ConversationItem[]; outcome?: OutcomeItem };
+type Anchor = Pick<ConversationItem, "id" | "sequence">;
+interface TurnFacts {
+  userAt?: string;
+  work?: Anchor;
+  answer?: Anchor & { final: boolean };
+  outcome?: Pick<OutcomeItem, "id" | "sequence" | "at" | "startedAt" | "outcome">;
+  hasActivity?: boolean;
+  hasResponse?: boolean;
+  awaiting?: "approval" | "input";
+  running?: Anchor & { revision: number; label: string };
+  streaming?: { sequence: number; commentary: boolean };
+}
+
+export function collectTurnFacts(items: readonly ConversationItem[], turns = new Map<string, TurnFacts>()) {
+  for (const item of items) {
+    const turnId = itemTurn(item);
+    if (!turnId) continue;
+    let turn = turns.get(turnId);
+    if (!turn) turns.set(turnId, turn = {});
+    const {id, sequence} = item;
+    if (!turn.work && isWork(item)) turn.work = {id, sequence};
+    if (item.type === "message.user") turn.userAt ??= item.at;
+    if (item.type === "session.status" && item.outcome) {
+      turn.outcome = {id, sequence, at: item.at, startedAt: item.startedAt, outcome: item.outcome};
+    }
+    if (item.type === "message.assistant" && isAnswer(item)) {
+      if (!turn.answer || (!turn.answer.final && item.phase === "final")) turn.answer = {id, sequence, final: item.phase === "final"};
+    } else if (isActivity(item) || item.type === "message.user" || item.type === "message.assistant" ||
+        item.type === "request.opened" && item.request.responseMode !== "message") turn.answer = undefined;
+    if (item.type === "message.assistant") {
+      turn.hasResponse = true;
+      if (item.streaming) turn.streaming = {sequence, commentary: item.phase === "commentary"};
+    }
+    if (item.type === "request.opened" && !item.resolution && item.request.responseMode !== "message") {
+      if (item.request.kind === "approval") turn.awaiting = "approval";
+      else turn.awaiting ??= "input";
+    }
+    if (isActivity(item)) {
+      turn.hasActivity = true;
+      if (item.status === "running" && (!turn.running || item.revision > turn.running.revision)) {
+        turn.running = {id, sequence, revision: item.revision, label: activityLabel(item)};
+      }
+    }
+  }
+  return turns;
+}
 const EMPTY_ITEMS: readonly ConversationItem[] = [];
 
-function turnHeader(data: SessionState | undefined, turnId: string, turn: Turn, flags: Flags): Pick<WorkHeader, "label" | "activity" | "startedAt" | "ticking" | "working"> {
+function turnHeader(data: SessionState | undefined, turnId: string, turn: TurnFacts, flags: Flags): Pick<WorkHeader, "label" | "activity" | "startedAt" | "ticking" | "working"> {
   const active = data?.session.turnId === turnId;
-  const startedAt = turn.outcome?.startedAt ?? (active ? data?.activeTurn?.startedAt : undefined) ??
-    turn.items.find(item => item.type === "message.user")?.at;
+  const startedAt = turn.outcome?.startedAt ?? (active ? data?.activeTurn?.startedAt : undefined) ?? turn.userAt;
   const outcome = turn.outcome?.outcome;
   const duration = turn.outcome && elapsedLabel(outcome === "completed" ? startedAt : turn.outcome.startedAt, turn.outcome.at);
   if (outcome === "failed" || outcome === "interrupted") return { label: (outcome === "failed" ? "Failed" : "Stopped") + (duration ? " after " + duration : "") };
   if (outcome === "completed") return { label: duration ? `Worked for ${duration}` : "Worked" };
   if (!active) return { label: "Activity" };
-  const liveRequests = turn.items.filter((item): item is RequestItem => item.type === "request.opened" && !item.resolution && item.request.responseMode !== "message");
   if (!flags.live) return { label: "Reconnecting to agent", startedAt };
   if (data?.settlementPending) return { label: "Saving turn", working: true, startedAt };
   if (flags.stopping || data?.activeTurn?.phase === "stopping") return { label: "Stopping", working: true, startedAt };
-  if (liveRequests.length || data?.session.status === "waiting") return {
-    label: liveRequests.some(item => item.request.kind === "approval") ? "Awaiting approval" : "Awaiting input", startedAt, ticking: true,
+  if (turn.awaiting || data?.session.status === "waiting") return {
+    label: turn.awaiting === "approval" ? "Awaiting approval" : "Awaiting input", startedAt, ticking: true,
   };
-  const running = turn.items.reduce<ActivityItem | undefined>((latest, item) =>
-    isActivity(item) && item.status === "running" && (!latest || item.revision > latest.revision) ? item : latest, undefined);
-  const streaming = turn.items.findLast(item => item.type === "message.assistant" && item.streaming);
-  const label = streaming?.type === "message.assistant" ? streaming.phase === "commentary" ? "Thinking" : "Responding" :
-    data?.activeTurn?.phase === "starting" && !turn.items.some(isActivity) ? "Starting agent" : "Working";
+  const {running, streaming} = turn;
+  const label = streaming ? streaming.commentary ? "Thinking" : "Responding" :
+    data?.activeTurn?.phase === "starting" && !turn.hasActivity ? "Starting agent" : "Working";
   const live = { startedAt, ticking: true, working: true };
   if (running && (!streaming || running.sequence > streaming.sequence)) {
-    return { ...live, label: activityLabel(running), activity: { id: running.id, fallbackLabel: label } };
+    return { ...live, label: running.label, activity: { id: running.id, fallbackLabel: label } };
   }
   return { ...live, label };
 }
 
 /** Fold visibility, never chronology. A request's opening item remains its
  * only historical timeline position. Pending questions live in the composer. */
-export function projectTimeline(data: SessionState | undefined, expanded: ReadonlySet<string>, flags: Flags): Timeline {
+export function projectTimeline(data: SessionState | undefined, expanded: ReadonlySet<string>, flags: Flags, facts = collectTurnFacts(data?.items ?? EMPTY_ITEMS)): Timeline {
   const items = data?.items ?? EMPTY_ITEMS;
-  const turns = new Map<string, Turn>();
+  const turns = new Set<string>();
   const pendingIds: string[] = [];
   const blockedIds = new Set<string>();
   for (const item of items) {
@@ -146,44 +179,45 @@ export function projectTimeline(data: SessionState | undefined, expanded: Readon
     }
     const turnId = itemTurn(item);
     if (!turnId) continue;
-    let turn = turns.get(turnId);
-    if (!turn) turns.set(turnId, turn = { items: [], work: [] });
-    turn.items.push(item);
-    if (isWork(item)) turn.work.push(item);
-    if (item.type === "session.status" && item.outcome) turn.outcome = item;
+    turns.add(turnId);
   }
   const entries: TimelineEntry[] = [];
   const hiddenHosts = new Map<string, string>();
   const headers = new Map<string, WorkHeader>();
-  const nestedIds = new Set<string>();
   const trailing: WorkHeader[] = [];
-  if (data?.session.turnId && !turns.has(data.session.turnId)) turns.set(data.session.turnId, {items:[],work:[]});
-  for (const [turnId, turn] of turns) {
+  if (data?.session.turnId) turns.add(data.session.turnId);
+  for (const turnId of turns) {
+    const turn = facts.get(turnId) ?? {};
     const active = data?.session.turnId === turnId;
-    if (!turn.work.length && !turn.outcome && !active) continue;
-    if (turn.outcome?.outcome === "completed" && !turn.work.length &&
-      !turn.items.some(item=>item.type === "message.assistant" || isActivity(item))) continue;
+    if (!turn.work && !turn.outcome && !active) continue;
+    if (turn.outcome?.outcome === "completed" && !turn.work && !turn.hasResponse && !turn.hasActivity) continue;
     const id = `work:${turnId}`;
-    const answer = finalResponse(turn.items);
-    const header: WorkHeader = {kind:"work", id, sequence:(turn.work[0] ?? answer ?? turn.outcome)?.sequence ?? Number.MAX_SAFE_INTEGER, expandable:turn.work.length > 0, expanded:expanded.has(id),
+    const anchor = turn.work ?? turn.answer ?? turn.outcome;
+    const header: WorkHeader = {kind:"work", id, sequence:anchor?.sequence ?? Number.MAX_SAFE_INTEGER, expandable:!!turn.work, expanded:expanded.has(id),
       ...turnHeader(data,turnId,turn,flags)};
-    const anchor = turn.work[0] ?? answer ?? turn.outcome;
     if (anchor) headers.set(anchor.id,header);
     else if (active) trailing.push(header);
-    const liveWork = !!active && !turn.outcome && !answer;
-    for (const item of turn.work) {
-      if (header.expanded) nestedIds.add(item.id);
-      const essential = item.type === "request.opened" && !item.resolution ||
-        liveWork && (item.type === "message.assistant" || isActivity(item) && item.category === "plan");
-      if (!header.expanded && !essential) hiddenHosts.set(item.id,id);
-    }
   }
   for (const item of items) {
     const header = headers.get(item.id);
     if (header) entries.push(header);
-    if (hiddenHosts.has(item.id) || isPendingQuestion(item)) continue;
+    if (isPendingQuestion(item)) continue;
     if (item.type === "session.status" && !(item.outcome === "failed" || item.error)) continue;
-    entries.push({kind:"item",id:item.id,item,nested:nestedIds.has(item.id),blocked:blockedIds.has(item.id)});
+    const turnId = itemTurn(item);
+    let nested = false;
+    if (turnId && isWork(item)) {
+      const id = `work:${turnId}`;
+      const turn = facts.get(turnId);
+      const liveWork = turnId === data?.session.turnId && !turn?.outcome && !turn?.answer;
+      const essential = item.type === "request.opened" && !item.resolution ||
+        liveWork && (item.type === "message.assistant" || isActivity(item) && item.category === "plan");
+      nested = expanded.has(id);
+      if (!nested && !essential) {
+        hiddenHosts.set(item.id, id);
+        continue;
+      }
+    }
+    entries.push({kind:"item",id:item.id,item,nested,blocked:blockedIds.has(item.id)});
   }
   entries.push(...trailing);
   if (!data?.session.turnId && flags.sending) entries.push({kind:"work",id:"sending",sequence:Number.MAX_SAFE_INTEGER,label:"Sending",working:true,expandable:false,expanded:false});

@@ -7,7 +7,7 @@ import { AgentClientContext } from "../../agentClient/context";
 import { readCompleteItem } from "../../agentClient/content";
 import type { SessionState } from "../../agentClient/session";
 import { TimelineItem } from "./TimelineItem";
-import { itemTurn, projectTimeline } from "./timelineModel";
+import { collectTurnFacts, itemTurn, projectTimeline } from "./timelineModel";
 import type { TranscriptHistory } from "./transcriptHistory";
 
 // Select All includes previously revealed pages even if their DOM has been recycled.
@@ -27,28 +27,35 @@ export async function copyRevealedText(
   const parts: BlobPart[] = [];
   const headers = new Set<string>();
   try {
-    const project = (items: readonly ConversationItem[]) => projectTimeline({ ...data, items }, expanded,
-      { live: true, sending: false, stopping: false });
-    for await (const page of history.revealedItems()) {
-      let items = page;
-      let timeline = project(items);
-      const initialLabels = new Map(timeline.entries.flatMap(entry => entry.kind === "work" ? [[entry.id, entry.label] as const] : []));
-      // A provisional reply can become a question. Reapply the same visibility
-      // rules as the live transcript after resolving the currently visible bodies.
-      const loaded = new Map<string, ConversationItem>();
-      for (;;) {
-        const replacements = new Map<string, ConversationItem>();
-        for (const entry of timeline.entries) {
-          if (entry.kind === "item" && entry.item.deferred && !rendered.has(entry.id) && !loaded.has(entry.id)) {
-            const full = await readCompleteItem(client, entry.item);
-            loaded.set(entry.id, full);
-            if (full.revision !== entry.item.revision) replacements.set(entry.id, full);
-          }
+    const pages = history.revealedPages();
+    const facts = collectTurnFacts([]);
+    const changedHeaders = new Set<string>();
+    // A streaming reply can settle as a question during copy. Resolve these
+    // mutable rows before folding any page, including earlier commentary.
+    const streams = new Map<string, { item: ConversationItem; text?: Blob }>();
+    for await (const page of pages()) {
+      const items = [...page];
+      for (const [index, item] of page.entries()) {
+        if (item.type === "message.assistant" && item.streaming && item.deferred && !rendered.has(item.id)) {
+          const full = await readCompleteItem(client, item);
+          if (full.revision !== item.revision) changedHeaders.add(`work:${item.turnId}`);
+          const snapshot = full.type === "message.assistant" ? {item: {...full, text: ""}, text: new Blob([full.text])} : {item: full};
+          streams.set(item.id, snapshot);
+          items[index] = snapshot.item;
         }
-        if (!replacements.size) break;
-        items = items.map(item => replacements.get(item.id) ?? item);
-        timeline = project(items);
       }
+      collectTurnFacts(items, facts);
+    }
+    for await (const page of pages()) {
+      const items = [...page];
+      for (const [index, item] of page.entries()) {
+        const stream = streams.get(item.id);
+        if (!stream) continue;
+        items[index] = stream.text && stream.item.type === "message.assistant"
+          ? {...stream.item, text: await stream.text.text()} : stream.item;
+        streams.delete(item.id);
+      }
+      const timeline = projectTimeline({ ...data, items }, expanded, { live: true, sending: false, stopping: false }, facts);
       const nodes: ReactNode[] = [];
       for (const entry of timeline.entries) {
         if (entry.kind === "work" && headers.has(entry.id)) continue;
@@ -56,7 +63,7 @@ export async function copyRevealedText(
           if (!items.some((item) => itemTurn(item) === entry.id.slice(5))) continue;
           headers.add(entry.id);
         }
-        const labelChanged = entry.kind === "work" && initialLabels.get(entry.id) !== entry.label;
+        const labelChanged = changedHeaders.has(entry.id);
         const text = labelChanged ? undefined : rendered.get(entry.id);
         if (text !== undefined || entry.kind === "work")
           nodes.push(<div key={entry.id}>{text ?? (entry.kind === "work" && entry.label)}</div>);
@@ -64,7 +71,7 @@ export async function copyRevealedText(
           nodes.push(
             <TimelineItem
               key={entry.id}
-              item={loaded.get(entry.id) ?? entry.item}
+              item={entry.item.deferred ? await readCompleteItem(client, entry.item) : entry.item}
               nested={entry.nested}
               blocked={entry.blocked}
               online={false}
@@ -76,7 +83,7 @@ export async function copyRevealedText(
       flushSync(() => root.render(<AgentClientContext value={client}>{nodes}</AgentClientContext>));
       // Lazy Markdown may still be showing its plain-text fallback, which also
       // contains the complete message.
-      if (host.innerText) parts.push(host.innerText, "\n");
+      if (host.innerText) parts.push(new Blob([host.innerText, "\n"]));
     }
     return new Blob(parts, { type: "text/plain" });
   } finally {

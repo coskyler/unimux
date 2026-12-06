@@ -2065,7 +2065,7 @@ test("copying deferred activity from an older page preserves the mounted turn la
     const activity = {...scope, id:"activity:turn:read", type:"tool.updated", category:"read", name:"Read",
       itemId:"read", status:"running", sequence:2, revision:2, deferred:true};
     const answer = {...scope, id:"assistant:turn:reply", itemId:"reply", type:"message.assistant", text:"Answer", sequence:201, revision:201};
-    const history = {async *revealedItems() { yield [activity]; yield [answer]; }};
+    const history = {revealedPages: () => async function* () { yield [activity]; yield [answer]; }};
     const bytes = JSON.stringify({paths:["first.txt","second.txt"]});
     const client = {request: async () => ({size:bytes.length, data:btoa(bytes)})};
     const data = {session:{id:"session", turnId:"turn"}, activeTurn:{id:"turn", startedAt:scope.at}, items:[activity,answer]};
@@ -2075,6 +2075,29 @@ test("copying deferred activity from an older page preserves the mounted turn la
   expect(copied).toContain("Worked for 0s");
   expect(copied).toContain("Reading 2 files");
   expect(copied).toContain("Answer");
+});
+
+test("transcript copy folds and labels a turn across page boundaries", async ({page}) => {
+  await page.goto("/");
+  const [complete, active] = await page.evaluate(async () => {
+    const modulePath = "/src/windows/agent/copyTranscript.tsx";
+    const {copyRevealedText} = await import(modulePath);
+    const scope = {turnId:"turn", sessionId:"session", at:"2026-01-01T00:00:00Z"};
+    const user = {...scope, id:"user", type:"message.user", text:"Question", sequence:1};
+    const thought = {...scope, id:"thought", type:"message.assistant", phase:"commentary", text:"Hidden commentary", sequence:2};
+    const answer = {...scope, id:"answer", type:"message.assistant", phase:"final", text:"Visible answer", sequence:3};
+    const outcome = {...scope, id:"outcome", type:"session.status", outcome:"completed", at:"2026-01-01T00:00:12Z", sequence:4};
+    async function copy(live: boolean) {
+      const history = {revealedPages: () => async function* () { yield [user]; yield [thought]; yield [answer]; if (!live) yield [outcome]; }};
+      const data = {session:{id:"session", turnId:live ? "turn" : null}, items:[]};
+      return (await copyRevealedText(history, {}, data, new Set(), new Map())).text();
+    }
+    return Promise.all([copy(false), copy(true)]);
+  });
+  expect(complete).toMatch(/Question\s+Worked for 12s\s+Visible answer/);
+  expect(complete).not.toContain("Hidden commentary");
+  expect(active).not.toContain("Hidden commentary");
+  expect(active).toContain("Visible answer");
 });
 
 test("scrolling stays inside explicit regions and nested code scrolls only horizontally", async ({ page }) => {

@@ -148,10 +148,14 @@ export class TranscriptHistory {
     return request;
   }
 
-  async *revealedItems() {
+  revealedPages() {
     // Copy is an explicit read. It must not repopulate the reader's working set.
     const tail = this.tail;
     const first = this.ranges[0]?.first ?? tail.historyBefore ?? tail.items[0]?.sequence;
+    return () => this.readRevealed(tail, first);
+  }
+
+  private async *readRevealed(tail: SessionState, first?: number) {
     if (first === undefined) return;
     const activeBeforeHistory = tail.items.filter((item) => item.sequence < first);
     if (activeBeforeHistory.length) yield activeBeforeHistory;
