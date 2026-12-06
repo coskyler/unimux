@@ -4,6 +4,7 @@ import { webLinkUrl } from "@unimux/agent-protocol";
 import { errorText } from "../../agentClient/client";
 import { useAgentClient } from "../../agentClient/context";
 import { ItemLayoutSizesContext } from "./transcriptLayout";
+import { WidgetTextInput } from "./composerInput";
 import { widgetMarkup, type WidgetSegment } from "./markdownHtml";
 
 export function HtmlWidget({ widget, sessionId, online }: { widget: WidgetSegment; sessionId: string; online: boolean }) {
@@ -74,9 +75,14 @@ function WidgetDocument({ url, widget, resolveFile, onHeight, onOpenLink, onErro
   const [documentKey, setDocumentKey] = useState(0);
   const [port, setPort] = useState<MessagePort>();
   const press = useContext(EmbeddedContentPress);
+  const insertText = useContext(WidgetTextInput);
   const receive = useEffectEvent((data: unknown) => {
     if (data === "primaryPress") {
       press?.();
+      return;
+    }
+    if (data && typeof data === "object" && "type" in data && data.type === "insertText" && "text" in data && typeof data.text === "string") {
+      if (frame.current) insertText?.(frame.current, data.text);
       return;
     }
     if (data && typeof data === "object" && "type" in data && data.type === "openLink" && "href" in data && typeof data.href === "string") {

@@ -3193,6 +3193,50 @@ test("pressing inside a widget activates its pane and preserves input focus", as
   await expect(field).toHaveValue("hello");
 });
 
+test("widgets forward unclaimed typing and paste to the active draft", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.route("**/html-preview", route => route.fulfill({contentType:"text/html", headers:{"Content-Security-Policy":htmlPreviewPolicy}, body:htmlPreviewPage}));
+  await page.goto("/");
+  const draft = composer(page);
+  await draft.fill("Show a game");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+  await daemon.emit({type:"message.assistant",turnId:"turn-1",itemId:"widget",startSequence:5,startedAt:startAt,
+    text:`<div><p>Game board</p><output>Ready</output><script>
+      window.addEventListener("keydown", e => {
+        if (e.key === "a" || e.key === "d") {
+          e.preventDefault();
+          document.querySelector("output").textContent = e.key;
+        }
+      });
+    </script></div>`});
+  await draft.fill("existing ");
+  const frame = page.frameLocator('iframe[title="HTML output"]');
+  const board = frame.getByText("Game board");
+  await board.click();
+  await page.keyboard.type("ad");
+  await expect(frame.locator("output")).toHaveText("d");
+  await page.keyboard.press("ArrowUp");
+  await expect(draft).not.toBeFocused();
+  await page.keyboard.type("hello");
+  await expect(draft).toHaveValue("existing hello");
+  await expect(draft).toBeFocused();
+
+  await board.click();
+  // Supply deterministic text to a browser-generated paste without writing to the system clipboard.
+  await board.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData("text/plain", " pasted\ntext");
+    Object.defineProperty(ClipboardEvent.prototype, "clipboardData", { get: () => data });
+    window.addEventListener("paste", event => event.preventDefault(), {once:true});
+  });
+  const paste = await page.evaluate(() => /Mac/.test(navigator.platform) ? "Meta+v" : "Control+v");
+  await page.keyboard.press(paste);
+  await page.keyboard.press(paste);
+  await expect(draft).toHaveValue("existing hello pasted\ntext");
+  await expect(draft).toBeFocused();
+});
+
 test("HTML videos show a paused preview and preserve authored posters and seeks", async ({page}) => {
   const daemon = await agentDaemon(page);
   await page.route("**/html-preview", route => route.fulfill({

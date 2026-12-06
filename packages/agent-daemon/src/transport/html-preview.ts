@@ -19,6 +19,25 @@ export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><meta name=
   const {port1: port, port2} = new MessageChannel();
   const previewVideo = ${prepareVideoPreview.toString()};
   let observer, style;
+  function forwardText(event) {
+    if (!event.isTrusted || event.defaultPrevented || document.designMode === 'on' ||
+        event.composedPath().some(node => node instanceof Element && (node.isContentEditable ||
+          node.matches('input, textarea, select, button, a[href], summary, video[controls], audio[controls], [role="button"], [role="textbox"], dialog, [role="dialog"], [role="menu"]')))) return;
+    let text;
+    if (event.type === 'keydown') {
+      if (event.isComposing || event.metaKey || ((event.ctrlKey || event.altKey) && !event.getModifierState('AltGraph')) ||
+          Array.from(event.key).length !== 1) return;
+      text = event.key;
+    } else {
+      const data = event.clipboardData;
+      if (!data || data.files.length) return;
+      text = data.getData('text/plain');
+    }
+    // Clipboard data expires after dispatch. Check cancellation after widget handlers have run.
+    if (text) setTimeout(() => {
+      if (!event.defaultPrevented) port.postMessage({type: 'insertText', text});
+    }, 0);
+  }
   function openLink(event) {
     if (!event.isTrusted || event.defaultPrevented || event.button !== (event.type === 'auxclick' ? 1 : 0)) return;
     const link = event.composedPath().find(node => node instanceof Element && node.matches('a[href], area[href]'));
@@ -64,6 +83,8 @@ export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><meta name=
     window.addEventListener('pointerdown', event => {
       if (event.isTrusted && event.button === 0) port.postMessage('primaryPress');
     }, true);
+    window.addEventListener('keydown', forwardText, true);
+    window.addEventListener('paste', forwardText, true);
     if (!preview) {
       window.addEventListener('click', openLink, true);
       window.addEventListener('auxclick', openLink, true);

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { optionSelectionsSchema } from "@unimux/agent-protocol";
 import type { AgentClient } from "../../agentClient/client";
 import { agentAttention } from "./attention";
@@ -9,6 +9,7 @@ import { useWindowApi } from "../api";
 import { defineWindow, isObject, type WindowProps, type WindowRecord } from "../registry";
 import { Button } from "../../design/Button";
 import { ChatComposer } from "./ChatComposer";
+import { focusDraftEnd, insertDraftText, WidgetTextInput } from "./composerInput";
 import { useSessionTelemetry } from "./ContextMeter";
 import { readQuestionDraft } from "./questionDraft";
 import { PendingQuestions } from "./QuestionForm";
@@ -18,11 +19,6 @@ import { SignInCard } from "./ProviderSignIn";
 import { Transcript, type TranscriptHandle } from "./Transcript";
 import { providerName, readAttachments, readDraftIntent, readPending, readWithdrawal, useAgentChat, type AgentState } from "./useAgentChat";
 import "./agent.css";
-
-function focusDraftEnd(field: HTMLTextAreaElement) {
-  field.focus({ preventScroll: true });
-  field.setSelectionRange(field.value.length, field.value.length);
-}
 
 function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, homeDirectory, sessionRecord }: WindowProps<AgentState> & {
   homeDirectory: string;
@@ -41,6 +37,11 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
   const inlineRequestCount = pending.length - questions.length;
   const live = chat.ready && chat.session?.phase === "ready";
   const telemetry = useSessionTelemetry(chat.id, isVisible);
+  const insertWidgetText = useCallback((frame: HTMLIFrameElement, text: string) => {
+    const field = input.current;
+    if (!isActive || !isVisible || !field || field.disabled) return;
+    if (document.activeElement === frame || document.activeElement === field) insertDraftText(field, text);
+  }, [isActive, isVisible]);
 
   useEffect(() => {
     if (!isActive || !isVisible || focused.current || savedState.mode !== "setup") return;
@@ -103,9 +104,7 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
       if (!target || !acceptsText(target) || field.disabled || !data || data.files.length) return;
       const text = data.getData("text/plain");
       if (!text) return;
-      focusDraftEnd(field);
-      // Insert as a native edit so selection, React's onChange, and undo work as usual.
-      if (document.activeElement === field && document.execCommand("insertText", false, text)) event.preventDefault();
+      if (insertDraftText(field, text)) event.preventDefault();
     };
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("paste", onPaste);
@@ -117,9 +116,11 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
 
   return (
     <section className="agent-window" aria-label="Agent" data-active={isActive && isVisible}>
-      <Transcript key={chat.id ?? "draft"} ref={transcript} messages={messages} data={chat.data} live={live} stopping={chat.stopping} sending={chat.operation === "sending"} visible={isVisible} stopTurn={()=>void chat.stop()}
-        onError={chat.setError}
-        activeSignInFailure={chat.authFailure || undefined} />
+      <WidgetTextInput value={insertWidgetText}>
+        <Transcript key={chat.id ?? "draft"} ref={transcript} messages={messages} data={chat.data} live={live} stopping={chat.stopping} sending={chat.operation === "sending"} visible={isVisible} stopTurn={()=>void chat.stop()}
+          onError={chat.setError}
+          activeSignInFailure={chat.authFailure || undefined} />
+      </WidgetTextInput>
       <ChatComposer chat={chat} telemetry={telemetry} input={input} visible={isVisible} onSignIn={chat.signIn} onRecent={(session) => {
         if (chat.selectRecent(session)) return true;
         windowApi.open(sessionRecord(session.id));
