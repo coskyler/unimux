@@ -4,6 +4,7 @@ import { isValidElement, lazy, Suspense, memo, useRef, useMemo, useState, type R
 import Markdown, { defaultUrlTransform, type Components, type ExtraProps } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import { remarkHtmlWidgets, rehypeTranscriptHtml } from "./markdownHtml";
+import { htmlStart } from "./streamingHtml";
 import { HtmlWidget } from "./HtmlWidget";
 import remarkGfm from "remark-gfm";
 import { IconButton } from "../../design/Button";
@@ -68,7 +69,7 @@ const components: Components = {
 };
 const extensions = [remarkGfm];
 
-type MarkdownMedia = { sessionId: string; online: boolean; settled: boolean };
+type MarkdownMedia = { sessionId: string; online: boolean; settled: boolean; streaming: boolean };
 
 function markdownUrl(url: string) {
   return defaultUrlTransform(url) || (localFilePath(url) ? url : "");
@@ -82,7 +83,7 @@ function RemoteImage({url, alt, dimensions}: {url: string; alt: string; dimensio
   </span>;
 }
 
-const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, online, settled}:{text:string}&MarkdownMedia) {
+const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, online, settled, streaming}:{text:string}&MarkdownMedia) {
   const renderers = useMemo<Components>(() => ({
     ...components,
     span: ({node, ...props}) => node?.data?.htmlWidget
@@ -104,15 +105,15 @@ const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, online, sett
       return local && sessionId ? <MarkdownFileLink key={props.href} sessionId={sessionId} source={props.href!}>{props.children}</MarkdownFileLink> : renderLink(props);
     },
   }), [sessionId, online]);
-  const html = !!sessionId && /<[a-z!]/i.test(text);
-  return <Markdown skipHtml={!html} remarkPlugins={html ? [remarkGfm, [remarkHtmlWidgets, { settled }]] : extensions}
+  const html = !!sessionId && htmlStart.test(text);
+  return <Markdown skipHtml={!html} remarkPlugins={html ? [remarkGfm, [remarkHtmlWidgets, { settled, streaming }]] : extensions}
     rehypePlugins={html ? [rehypeRaw, rehypeTranscriptHtml] : undefined} components={renderers} urlTransform={markdownUrl}>{text}</Markdown>;
 });
 
 // Only split unambiguous top-level blocks. Complex CommonMark constructs retain
 // a single document (reference links, lists, quotes, indented code, HTML).
 function markdownBlocks(text:string): string[] {
-  if (/<[a-z!]/i.test(text)) return [text];
+  if (htmlStart.test(text)) return [text];
   if (/^ {0,3}(?:\[.*?\]:|>|<|[-+*] |[0-9]+[.)] |\t| {4})|\[\^|\r/m.test(text)) return [text];
   const blocks:string[] = [];
   let start=0, offset=0, blank=false, fence:string|undefined;
@@ -131,8 +132,9 @@ function markdownBlocks(text:string): string[] {
   blocks.push(text.slice(start));
   return blocks;
 }
-export default memo(function AssistantMarkdown({ text, citations, sessionId, online, settled }: { text: string; citations?: readonly WebCitation[] }&MarkdownMedia) {
-  return <div className="agent-markdown">{markdownBlocks(text).map((block,index)=><MarkdownBlock key={index} text={block} sessionId={sessionId} online={online} settled={settled}/>)}
+export default memo(function AssistantMarkdown({ text, citations, sessionId, online, settled, streaming }: { text: string; citations?: readonly WebCitation[] }&MarkdownMedia) {
+  const blocks = markdownBlocks(text);
+  return <div className="agent-markdown">{blocks.map((block,index)=><MarkdownBlock key={index} text={block} sessionId={sessionId} online={online} settled={settled} streaming={streaming && index === blocks.length - 1}/>)}
     {citations && <CitationGroup citations={citations} />}
   </div>;
 });

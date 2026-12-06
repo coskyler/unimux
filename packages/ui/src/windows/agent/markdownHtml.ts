@@ -5,6 +5,7 @@ import { parseSrcset, stringifySrcset } from "srcset";
 import type { Plugin } from "unified";
 import type { VFile } from "vfile";
 import { localFilePath } from "@unimux/agent-protocol";
+import { unfinishedTagStart } from "./streamingHtml";
 
 export type WidgetSegment = { source: string; start: number; complete: boolean; document: boolean };
 
@@ -78,9 +79,11 @@ function markdownRanges(tree: Nodes) {
 
 // CommonMark can split one HTML element across several Markdown blocks. Index
 // browser-parsed source spans, then substitute only within Markdown's raw HTML.
-export const remarkHtmlWidgets: Plugin<[{ settled: boolean }], Root> = function ({ settled }) {
+export const remarkHtmlWidgets: Plugin<[{ settled: boolean; streaming: boolean }], Root> = function ({ settled, streaming }) {
   return (tree, file) => {
-    const source = String(file), ranges = markdownRanges(tree);
+    const rawSource = String(file), ranges = markdownRanges(tree);
+    const tail = streaming ? unfinishedTagStart(rawSource, [...ranges.code, ...ranges.html]) : undefined;
+    const source = tail === undefined ? rawSource : rawSource.slice(0, tail);
     const widgets: WidgetSegment[] = [], pieces: string[] = [];
     let consumed = 0;
     let index = 0;
@@ -141,7 +144,7 @@ export const remarkHtmlWidgets: Plugin<[{ settled: boolean }], Root> = function 
       widgets.push({ start, source: source.slice(start, end), complete, document });
       consumed = end;
     }
-    if (!widgets.length) return;
+    if (!widgets.length && tail === undefined) return;
     file.data.htmlWidgets = widgets;
     return this.parse(pieces.join("") + source.slice(consumed)) as Root;
   };

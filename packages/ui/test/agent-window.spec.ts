@@ -3087,6 +3087,43 @@ test("background work remains visible after foreground completion, reconnects, a
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/background-history.png`});
 });
 
+test("streaming HTML hides an unfinished tag until the browser can render it", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  const markdown = Promise.withResolvers<void>();
+  await page.route(/\/AssistantMarkdown\.tsx(?:\?|$)/, async route => {
+    await markdown.promise;
+    await route.continue();
+  });
+  await page.route("**/html-preview", route => route.fulfill({
+    contentType: "text/html", headers: {"Content-Security-Policy": htmlPreviewPolicy}, body: htmlPreviewPage,
+  }));
+  await page.goto("/");
+  await composer(page).fill("Show lava mode");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+  const delta = (text:string) => daemon.emit({type:"message.delta", turnId:"turn-1", itemId:"lava", delta:text});
+  const prose = page.locator(".agent-markdown");
+  const before = "Before. 2 < 3.";
+  try {
+    await delta(before + ' <span title="hot > cold" style="font-si');
+    await expect(page.locator(".agent-prose-fallback")).toHaveText(before);
+  } finally {
+    markdown.resolve();
+  }
+  await expect(prose).toHaveText(before);
+  await delta('ze:27px;">Lava mode 🌋');
+  const lava = page.frameLocator('iframe[title="HTML output"]').getByText("Lava mode 🌋");
+  await expect(lava).toHaveCSS("font-size", "27px");
+  await delta('</span>\n\n`<span` and 2 < 3.\n\n~~~txt\n<span style="color:');
+  await expect(prose.locator("p code")).toHaveText("<span");
+  await expect(prose.locator("pre code")).toContainText('<span style="color:');
+  await delta('\n~~~\n\nFinal <unfinished');
+  await expect(prose.locator("p").last()).toHaveText("Final");
+  await daemon.emit({type:"message.assistant", turnId:"turn-1", itemId:"lava", startSequence:5, startedAt:startAt,
+    text:"Final <unfinished"});
+  await expect(prose).toHaveText("Final <unfinished");
+});
+
 test("adjacent HTML streams with styling before its sibling script activates once at a Markdown boundary", async ({page}) => {
   const daemon = await agentDaemon(page);
   const shell = Promise.withResolvers<void>();
