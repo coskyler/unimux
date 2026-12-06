@@ -3087,6 +3087,39 @@ test("background work remains visible after foreground completion, reconnects, a
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/background-history.png`});
 });
 
+test("assistant math renders in streaming Markdown alongside HTML, code and prices", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.route("**/html-preview", route => route.fulfill({
+    contentType: "text/html", headers: {"Content-Security-Policy": htmlPreviewPolicy}, body: htmlPreviewPage,
+  }));
+  await page.setViewportSize({width: 620, height: 640});
+  await page.goto("/");
+  await composer(page).fill("Show the equations");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name: "You"})).toBeVisible();
+  const delta = (text: string) => daemon.emit({type: "message.delta", turnId: "turn-1", itemId: "equations", delta: text});
+  const prose = page.locator(".agent-markdown");
+  await delta("Prices are $5 and $10. **Result**: $x_1$ and \\(x_2\\).\n\n\\[\n\\frac{");
+  await expect(prose.locator("math")).toHaveCount(2);
+  await expect(prose.locator("strong")).toHaveText("Result");
+  await expect(prose).toContainText("Prices are $5 and $10.");
+  const wide = Array(50).fill("x^2").join("+");
+  await delta("1}{2}\n\\]\n\n$$\n" + wide + "\n$$\n\n" +
+    "`$inline$`\n\n~~~math\n\\[literal\\]\n~~~\n\n" +
+    "An HTML label: <small>$literal$</small>.\n\n<math><mfrac><mi>a</mi><mi>b</mi></mfrac></math>\n\n" +
+    "A final inequality $x<y + z$");
+  await expect(prose.locator("math")).toHaveCount(5);
+  await expect(prose.locator("math annotation").last()).toHaveText("x<y + z");
+  await expect(prose.locator("math[display=block] mfrac")).toHaveCount(1);
+  await expect(prose.locator("small")).toHaveText("$literal$");
+  await expect(prose.locator("p code")).toHaveText("$inline$");
+  await expect(prose.locator("pre code")).toContainText("\\[literal\\]");
+  await expect(page.frameLocator('iframe[title="HTML output"]').locator("math mfrac")).toBeVisible();
+  const largeFormula = prose.locator(".agent-math-display").last();
+  expect(await largeFormula.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+  expect(await prose.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+});
+
 test("streaming HTML hides an unfinished tag until the browser can render it", async ({page}) => {
   const daemon = await agentDaemon(page);
   const markdown = Promise.withResolvers<void>();

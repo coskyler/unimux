@@ -53,6 +53,8 @@
 }
 .agent-markdown hr { border: 0; border-top: 1px solid var(--border); }
 .agent-markdown :not(pre) > code { padding: 1px 4px; border-radius: var(--radius-control); background: var(--surface-hover); }
+.agent-math-display { display: block; max-width: 100%; }
+.agent-math-display > .katex { display: block; width: max-content; min-width: 100%; }
 .agent-link {
   color: inherit;
   text-decoration: underline;

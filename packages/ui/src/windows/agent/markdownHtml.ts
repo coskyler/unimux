@@ -64,17 +64,18 @@ function markdownFollows(text: string) {
 
 type Range = { start: number; end: number };
 function markdownRanges(tree: Nodes) {
-  const html: Range[] = [], code: Range[] = [];
+  const html: Range[] = [], code: Range[] = [], math: Range[] = [];
   function visit(node: Nodes) {
     const start = node.position?.start.offset, end = node.position?.end.offset;
     if (start !== undefined && end !== undefined) {
       if (node.type === "html") html.push({ start, end });
+      if (node.type === "math" || node.type === "inlineMath") math.push({ start, end });
       if (node.type === "code" || node.type === "inlineCode") code.push({ start, end });
     }
     if ("children" in node) node.children.forEach(visit);
   }
   visit(tree);
-  return { html, code };
+  return { html, code, math };
 }
 
 // CommonMark can split one HTML element across several Markdown blocks. Index
@@ -82,7 +83,7 @@ function markdownRanges(tree: Nodes) {
 export const remarkHtmlWidgets: Plugin<[{ settled: boolean; streaming: boolean }], Root> = function ({ settled, streaming }) {
   return (tree, file) => {
     const rawSource = String(file), ranges = markdownRanges(tree);
-    const tail = streaming ? unfinishedTagStart(rawSource, [...ranges.code, ...ranges.html]) : undefined;
+    const tail = streaming ? unfinishedTagStart(rawSource, [...ranges.code, ...ranges.html, ...ranges.math]) : undefined;
     const source = tail === undefined ? rawSource : rawSource.slice(0, tail);
     const widgets: WidgetSegment[] = [], pieces: string[] = [];
     let consumed = 0;

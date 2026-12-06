@@ -2,6 +2,9 @@ import { localFilePath, webLinkUrl, type WebCitation } from "@unimux/agent-proto
 import { Check, Copy } from "lucide-react";
 import { isValidElement, lazy, Suspense, memo, useRef, useMemo, useState, type ReactNode, type ComponentProps } from "react";
 import Markdown, { defaultUrlTransform, type Components, type ExtraProps } from "react-markdown";
+import type { Element } from "hast";
+import type { Nodes } from "mdast";
+import remarkMath from "@ziloen/remark-math";
 import rehypeRaw from "rehype-raw";
 import { remarkHtmlWidgets, rehypeTranscriptHtml } from "./markdownHtml";
 import { htmlStart } from "./streamingHtml";
@@ -12,6 +15,7 @@ import { TranscriptImage, type ImageDimensions } from "./TranscriptImage";
 import { MarkdownFile, MarkdownFileLink } from "./MarkdownFile";
 import { CitationGroup, WebLink } from "./WebLink";
 
+const TranscriptMath = lazy(() => import("./TranscriptMath"));
 const CodeHighlight = lazy(() => import("./CodeHighlight"));
 
 function CodeBlock({ children }: { children: ReactNode }) {
@@ -68,6 +72,17 @@ const components: Components = {
   table: ({ children, node: _node, ...props }) => <div className="agent-table scroll-x" role="region" aria-label="Table" tabIndex={0}><table {...props}>{children}</table></div>,
 };
 const extensions = [remarkGfm];
+const mathExtensions = [remarkGfm, remarkMath];
+
+function mathElement(_state: unknown, node: Extract<Nodes, {type: "inlineMath" | "math"}>): Element {
+  return {
+    type: "element",
+    tagName: "span",
+    properties: {className: [node.type === "math" ? "math-display" : "math-inline"]},
+    children: [{type: "text", value: node.value}],
+  };
+}
+const mathOptions = {handlers: {inlineMath: mathElement, math: mathElement}};
 
 type MarkdownMedia = { sessionId: string; online: boolean; settled: boolean; streaming: boolean };
 
@@ -86,9 +101,13 @@ function RemoteImage({url, alt, dimensions}: {url: string; alt: string; dimensio
 const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, online, settled, streaming}:{text:string}&MarkdownMedia) {
   const renderers = useMemo<Components>(() => ({
     ...components,
-    span: ({node, ...props}) => node?.data?.htmlWidget
-      ? <HtmlWidget widget={node.data.htmlWidget} sessionId={sessionId} online={online}/>
-      : <span {...props}/>,
+    span: ({node, ...props}) => {
+      if (node?.data?.htmlWidget) return <HtmlWidget widget={node.data.htmlWidget} sessionId={sessionId} online={online}/>;
+      if ((props.className === "math-inline" || props.className === "math-display") && typeof props.children === "string") {
+        return <Suspense fallback={props.children}><TranscriptMath tex={props.children} display={props.className === "math-display"}/></Suspense>;
+      }
+      return <span {...props}/>;
+    },
     img: ({src, alt, width, height, title}) => {
       const dimensions = { width, height, title };
       const local = src && localFilePath(src);
@@ -106,14 +125,15 @@ const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, online, sett
     },
   }), [sessionId, online]);
   const html = !!sessionId && htmlStart.test(text);
-  return <Markdown skipHtml={!html} remarkPlugins={html ? [remarkGfm, [remarkHtmlWidgets, { settled, streaming }]] : extensions}
+  const plugins = /\$|\\\(|\\\[/.test(text) ? mathExtensions : extensions;
+  return <Markdown skipHtml={!html} remarkRehypeOptions={mathOptions} remarkPlugins={html ? [...plugins, [remarkHtmlWidgets, { settled, streaming }]] : plugins}
     rehypePlugins={html ? [rehypeRaw, rehypeTranscriptHtml] : undefined} components={renderers} urlTransform={markdownUrl}>{text}</Markdown>;
 });
 
 // Only split unambiguous top-level blocks. Complex CommonMark constructs retain
-// a single document (reference links, lists, quotes, indented code, HTML).
+// a single document (reference links, lists, quotes, indented code, HTML, display math).
 function markdownBlocks(text:string): string[] {
-  if (htmlStart.test(text)) return [text];
+  if (htmlStart.test(text) || /\$\$|\\\[/.test(text)) return [text];
   if (/^ {0,3}(?:\[.*?\]:|>|<|[-+*] |[0-9]+[.)] |\t| {4})|\[\^|\r/m.test(text)) return [text];
   const blocks:string[] = [];
   let start=0, offset=0, blank=false, fence:string|undefined;

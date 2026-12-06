@@ -14,7 +14,9 @@
   "dependencies": {
     "@tanstack/react-virtual": "3.14.32",
     "@unimux/agent-protocol": "workspace:*",
+    "@ziloen/remark-math": "0.1.2",
     "dockview-react": "8.10.0",
+    "katex": "0.19.1",
     "lowlight": "3.3.0",
     "lucide-react": "1.81.0",
     "parse5": "8.1.1",
