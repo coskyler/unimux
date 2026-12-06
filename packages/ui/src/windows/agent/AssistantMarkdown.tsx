@@ -8,7 +8,7 @@ import { HtmlWidget } from "./HtmlWidget";
 import remarkGfm from "remark-gfm";
 import { IconButton } from "../../design/Button";
 import { TranscriptImage, type ImageDimensions } from "./TranscriptImage";
-import { MarkdownFile } from "./MarkdownFile";
+import { MarkdownFile, MarkdownFileLink } from "./MarkdownFile";
 import { CitationGroup, WebLink } from "./WebLink";
 
 const CodeHighlight = lazy(() => import("./CodeHighlight"));
@@ -101,8 +101,7 @@ const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, online, sett
     },
     a: props => {
       const local = props.href && localFilePath(props.href);
-      return local && sessionId ? <MarkdownFile key={props.href} sessionId={sessionId}
-        source={props.href!} online={online}>{props.children}</MarkdownFile> : renderLink(props);
+      return local && sessionId ? <MarkdownFileLink key={props.href} sessionId={sessionId} source={props.href!}>{props.children}</MarkdownFileLink> : renderLink(props);
     },
   }), [sessionId, online]);
   const html = !!sessionId && /<[a-z!]/i.test(text);

@@ -4,19 +4,6 @@ import { rpcError } from "@unimux/agent-protocol/constants";
 import { AgentRpcError, type AgentClient } from "./client";
 import { useAgentClient } from "./context";
 
-export function useNearViewport<T extends HTMLElement>(enabled = true) {
-  const ref = useRef<T>(null);
-  const [near, setNear] = useState(false);
-  useEffect(() => {
-    const node = ref.current;
-    if (!enabled || !node) return;
-    const observer = new IntersectionObserver(([entry]) => setNear(!!entry?.isIntersecting), { rootMargin: "200px" });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [enabled]);
-  return { ref, near };
-}
-
 export function useAttachmentUrl(file: Attachment, sessionId: string | undefined, enabled: boolean) {
   const client = useAgentClient();
   const key = JSON.stringify([file.id,file.name,file.size,file.mimeType,file.draftKey,sessionId]);

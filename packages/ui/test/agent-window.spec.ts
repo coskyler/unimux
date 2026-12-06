@@ -3116,8 +3116,11 @@ test("Markdown renders local media and automatically loads external HTTPS images
   await expect.poll(()=>local.evaluate((el:HTMLImageElement)=>el.naturalWidth)).toBe(320);
   const full = page.getByRole("link",{name:"Open full resolution"});
   await expect(full).toHaveAttribute("title", "/tmp/screen.jpg");
+  const screenRequests = () => daemon.calls.filter(call => call.method === "session.file.url" && call.params.source === "/tmp/screen.jpg").length;
+  expect(screenRequests()).toBe(1);
   await full.click();
-  expect(daemon.openedLinks.at(-1)).toBe("http://127.0.0.1:1420/fixture-media/screen.jpg");
+  await expect.poll(() => daemon.openedLinks.at(-1)).toBe("http://127.0.0.1:1420/fixture-media/screen.jpg");
+  expect(screenRequests()).toBe(2);
   await expect(page.getByRole("link",{name:"Open clip"})).toHaveAttribute("href", /clip$/);
   const clip=page.locator("video[aria-label='Generated clip']");
   await expect(clip).toHaveCount(1);
@@ -3196,7 +3199,6 @@ test("an image loading above the reader preserves position during upward scrolli
     await list.evaluate(el => { el.scrollTop = 160; });
     await expect(anchor).toBeInViewport();
     const image = page.getByRole("img", { name: "Chart" });
-    await image.evaluate((el: HTMLImageElement) => { el.loading = "eager"; });
     const y = await anchor.evaluate(async row => {
       const list = row.closest(".agent-transcript")!;
       list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top + 12;

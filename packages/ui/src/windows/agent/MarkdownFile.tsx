@@ -1,39 +1,40 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useAgentClient } from "../../agentClient/context";
-import { useNearViewport } from "../../agentClient/content";
 import { MediaPreviewContent } from "./AttachmentPreview";
 import { TranscriptImage, type ImageDimensions } from "./TranscriptImage";
 import { WebLink } from "./WebLink";
 
-type Props = {
-  sessionId: string; source: string; online: boolean; alt?: string; children?: ReactNode; dimensions?: ImageDimensions;
-};
-
-export function MarkdownFile({ sessionId, source, online, alt, children, dimensions }: Props) {
+type FileReference = { sessionId: string; source: string };
+export function MarkdownFileLink({ sessionId, source, children }: FileReference & { children: ReactNode }) {
   const client = useAgentClient();
-  const { ref, near } = useNearViewport<HTMLSpanElement>();
+  const resolveHref = async () => (await client.request("session.file.url", { sessionId, source })).url;
+  return <WebLink source={source} resolveHref={resolveHref}>{children}</WebLink>;
+}
+
+type Props = FileReference & { online: boolean; alt: string; dimensions?: ImageDimensions };
+
+export function MarkdownFile({ sessionId, source, online, alt, dimensions }: Props) {
+  const client = useAgentClient();
   const [file, setFile] = useState<{ url: string; mimeType: string } | null>();
   const [failedPreview, setFailedPreview] = useState<string>();
-  const embed = alt !== undefined;
 
   useEffect(() => {
-    if (!online || !near) return;
+    if (!online) return;
     let current = true;
     void client.request("session.file.url", { sessionId, source }).then(
       result => { if (current) setFile(result); },
       () => { if (current) setFile(null); },
     );
     return () => { current = false; };
-  }, [client, sessionId, source, online, near]);
+  }, [client, sessionId, source, online]);
 
   const kind = file?.mimeType.split("/", 1)[0];
   const label = alt || (kind === "video" ? "Video" : kind === "audio" ? "Audio" : "File");
-  let content: ReactNode = embed ? <TranscriptImage dimensions={dimensions} imageKey={source} alt={label} placeholder={label}/> : children;
-  if (file === null) content = <span className="agent-muted">{embed ? label : children} — File unavailable</span>;
+  let content: ReactNode = <TranscriptImage dimensions={dimensions} imageKey={source} alt={label} placeholder={label}/>;
+  if (file === null) content = <span className="agent-muted">{label} — File unavailable</span>;
   else if (file) {
     const { url } = file;
-    if (!embed) content = <WebLink href={url} source={source}>{children}</WebLink>;
-    else if (failedPreview === url || !["audio", "image", "video"].includes(kind ?? "")) {
+    if (failedPreview === url || !["audio", "image", "video"].includes(kind ?? "")) {
       content = <>{alt && <span>{alt} · </span>}<WebLink href={url} source={source}>Open file</WebLink></>;
     } else if (kind === "audio") {
       content = <audio src={url} aria-label={label} controls preload="metadata" onError={() => setFailedPreview(url)}/>;
@@ -42,5 +43,5 @@ export function MarkdownFile({ sessionId, source, online, alt, children, dimensi
         caption={kind === "video"} onError={() => setFailedPreview(url)}/>;
     }
   }
-  return <span ref={ref} className={embed ? (kind === "video" ? "agent-image agent-media-video" : "agent-image") : undefined}>{content}</span>;
+  return <span className={kind === "video" ? "agent-image agent-media-video" : "agent-image"}>{content}</span>;
 }

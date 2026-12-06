@@ -2,7 +2,7 @@ import { File, FileArchive, FileCode, FileSpreadsheet, FileText, Image as ImageI
 import { useState, type SyntheticEvent } from "react";
 import { attachmentKey, isPreviewMedia, type Attachment } from "@unimux/agent-protocol";
 import { TranscriptImage, type ImageDimensions } from "./TranscriptImage";
-import { useAttachmentUrl, useNearViewport } from "../../agentClient/content";
+import { useAttachmentUrl } from "../../agentClient/content";
 import { IconButton } from "../../design/Button";
 
 // Like T3, seek just far enough to acquire a first frame without autoplaying
@@ -14,16 +14,15 @@ function prepareVideoPreview(event: SyntheticEvent<HTMLVideoElement>) {
   try { video.currentTime = Math.min(0.1, video.duration / 2); } catch { /* Native Play remains available. */ }
 }
 
-/** The same lazy, authorized media source powers draft cards, sent cards,
+/** The same authorized media source powers draft cards, sent cards,
  * and full assistant media. Reference-only files never request an inline URL. */
 function useMediaPreview(file:Attachment,sessionId:string|undefined,online:boolean) {
   const image = isPreviewMedia(file.mimeType) && file.mimeType.startsWith("image/");
   const video = isPreviewMedia(file.mimeType) && file.mimeType.startsWith("video/");
-  const {ref,near} = useNearViewport<HTMLSpanElement>(image || video);
-  const source = useAttachmentUrl(file,sessionId,online && near && (image || video));
+  const source = useAttachmentUrl(file,sessionId,online && (image || video));
   const [failedUrl,setFailed] = useState<string>();
   const url = source?.url;
-  return {ref,near,image,video,url,failed:source?.failed || !!url && failedUrl === url,onError:()=>setFailed(url)};
+  return {image,video,url,failed:source?.failed || !!url && failedUrl === url,onError:()=>setFailed(url)};
 }
 
 function fileIcon(mimeType:string) {
@@ -41,11 +40,11 @@ function fileIcon(mimeType:string) {
 export function AttachmentCard({file,sessionId,online=true,onRemove,disabled,removeSuffix}: {
   file:Attachment;sessionId?:string;online?:boolean;onRemove?():void;disabled?:boolean;removeSuffix?:string;
 }) {
-  const {ref,image,video,url,failed,onError} = useMediaPreview(file,sessionId,online);
+  const {image,video,url,failed,onError} = useMediaPreview(file,sessionId,online);
   const Placeholder = fileIcon(file.mimeType);
-  return <span className="agent-attachment" ref={ref}>
+  return <span className="agent-attachment">
     <span className="agent-attachment-thumb" title={file.mimeType}>
-      {url && !failed && image ? <img src={url} alt="" loading="lazy" decoding="async" onError={onError}/> :
+      {url && !failed && image ? <img src={url} alt="" decoding="async" onError={onError}/> :
         url && !failed && video ? <><video src={url} preload="metadata" onLoadedMetadata={prepareVideoPreview} muted playsInline onError={onError}/><Play className="agent-attachment-play" size={13}/></> :
         <Placeholder size={16} aria-hidden="true"/>}
     </span>
@@ -70,9 +69,9 @@ export function MediaPreviewContent({name, imageKey, video, url, failed, loading
 export function AttachmentPreview({file,sessionId,online=true}: {
   file:Attachment;sessionId?:string;online?:boolean;
 }) {
-  const {ref,near,image,video,url,failed,onError} = useMediaPreview(file,sessionId,online);
-  return <span ref={ref} className={`agent-image${video ? " agent-media-video" : ""}`}>
-    <MediaPreviewContent name={file.name} imageKey={attachmentKey(file)} video={video} url={url} failed={failed} loading={online && near && (image || video)} caption onError={onError}/>
+  const {image,video,url,failed,onError} = useMediaPreview(file,sessionId,online);
+  return <span className={`agent-image${video ? " agent-media-video" : ""}`}>
+    <MediaPreviewContent name={file.name} imageKey={attachmentKey(file)} video={video} url={url} failed={failed} loading={online && (image || video)} caption onError={onError}/>
   </span>;
 }
 

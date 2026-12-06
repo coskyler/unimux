@@ -33,7 +33,7 @@ export function TranscriptImage({ imageKey, url, alt, placeholder, caption, onEr
   return <>
     <span className="agent-transcript-image">
       <img {...dimensions} ref={remember} src={url} alt={url ? alt : ""} style={style} referrerPolicy={referrerPolicy}
-        loading="lazy" decoding="async" onLoad={event => remember(event.currentTarget)} onError={url ? onError : undefined}/>
+        decoding="async" onLoad={event => remember(event.currentTarget)} onError={url ? onError : undefined}/>
       {!url && placeholder && <span className="agent-image-pending">{placeholder}</span>}
     </span>
     {caption && <span className="agent-media-caption">{alt}</span>}

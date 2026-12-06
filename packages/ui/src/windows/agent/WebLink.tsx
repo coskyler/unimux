@@ -20,17 +20,20 @@ function rememberIcon(host: string, state: "requested" | "missing") {
   iconStates.set(host, state);
 }
 
+type LinkTarget = { href: string; source?: string; resolveHref?: never } | { href?: never; source: string; resolveHref: () => Promise<string> };
+
 /** One presentation and action owner for both links and positively identified web citations. */
-export function WebLink({ href, children, source, kind = "link" }: { href: string; children: ReactNode; source?: string; kind?: "link" | "citation" }) {
+export function WebLink({ href, children, source, resolveHref, kind = "link" }: LinkTarget & { children: ReactNode; kind?: "link" | "citation" }) {
   const client = useAgentClient();
-  const url = webLinkUrl(href);
+  const url = href ? webLinkUrl(href) : undefined;
   const host = url?.hostname ?? "";
   const [requestedHost, setRequestedHost] = useState<string>();
   const [failedHost, setFailedHost] = useState<string>();
   const [menu, setMenu] = useState<PopupAnchor>();
   const [error, setError] = useState<string>();
   const closeMenu = useCallback(() => setMenu(undefined), []);
-  if (!url) return <span title={href}>{children}</span>;
+  const linkHref = resolveHref ? source : url?.href;
+  if (!linkHref) return <span title={href}>{children}</span>;
 
   function requestIcon() {
     if (iconStates.get(host) === "missing" || !faviconUrl(host)) return;
@@ -42,7 +45,7 @@ export function WebLink({ href, children, source, kind = "link" }: { href: strin
 
   async function open() {
     setError(undefined);
-    try { await client.openExternalLink(url!.href); } catch (failure) { setError(errorText(failure)); }
+    try { await client.openExternalLink(resolveHref ? await resolveHref() : url!.href); } catch (failure) { setError(errorText(failure)); }
   }
   async function copy() {
     setError(undefined);
@@ -55,7 +58,7 @@ export function WebLink({ href, children, source, kind = "link" }: { href: strin
 
   return <>
     <a className={kind === "citation" ? "agent-link agent-citation" : "agent-link"}
-      href={url.href} title={source ?? url.href} rel="noopener noreferrer"
+      href={linkHref} title={source ?? linkHref} rel="noopener noreferrer"
       onClick={activate} onAuxClick={event => { if (event.button === 1) activate(event); }}
       onPointerEnter={requestIcon} onFocus={requestIcon}
       onContextMenu={event => {
