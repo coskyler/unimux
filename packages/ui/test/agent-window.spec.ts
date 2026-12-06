@@ -67,29 +67,6 @@ test("activity snapshots merge with paginated history and preserve authoritative
   expect(expanded.entries.filter(entry=>entry.kind === "item" && isActivity(entry.item)).map(entry=>entry.kind === "item" && isActivity(entry.item) && entry.item.status)).toEqual(["completed"]);
 });
 
-test("work duration uses the first final response start, excludes partial answers, and survives settlement", () => {
-  const session: SessionSummary = { id: "session", provider: "codex", cwd: directory, status: "running", turnId: "turn",
-    createdAt: startAt, updatedAt: startAt };
-  const base = { sessionId: "session", turnId: "turn", at: startAt };
-  const at = (seconds: number) => new Date(Date.parse(startAt) + seconds * 1000).toISOString();
-  let state = fromSnapshot({ session, sequence: 0, timeline: [], historyBefore: null, pendingRequests: [],
-    activeTurn: { id: "turn", startedAt: startAt, phase: "running" } });
-  state = withEvent(state, { ...base, type: "message.user", sequence: 1, text: "Go" });
-  state = withEvent(state, { ...base, type: "message.delta", sequence: 2, itemId: "partial", phase: "partial", delta: "An interim answer", at: at(10) });
-  expect(projectTimeline(state,new Set(),{live:true,stopping:false,sending:false}).entries.find(entry=>entry.kind === "work")?.label).toBe("Responding");
-  state = withEvent(state, { ...base, type: "message.assistant", sequence: 3, itemId: "partial", phase: "partial", startSequence: 2, startedAt: at(10), text: "Interim" });
-  state = withEvent(state, { ...base, type: "message.delta", sequence: 4, itemId: "final", phase: "final", delta: "Final answer", at: at(24) });
-  let entries = projectTimeline(state,new Set(),{live:true,stopping:false,sending:false}).entries;
-  expect(entries.map(entry => entry.kind === "work" ? entry.label : "text" in entry.item ? entry.item.text : null)).toEqual(["Go", "Interim", "Worked for 24s", "Final answer"]);
-  state = withEvent(state, { ...base, type: "message.assistant", sequence: 5, itemId: "final", phase: "final", startSequence: 4, startedAt: at(24), text: "Final answer" });
-  state = withEvent(state, { ...base, type: "message.delta", sequence: 6, itemId: "final2", phase: "final", delta: "More", at: at(30) });
-  state = withEvent(state, { ...base, type: "session.status", sequence: 7, status: "idle", outcome: "completed", startedAt: startAt, at: at(40) });
-  entries = projectTimeline(state,new Set(),{live:true,stopping:false,sending:false}).entries;
-  expect(entries.filter(entry => entry.kind === "work").map(entry => entry.label)).toEqual(["Worked for 24s"]);
-  const stopped = withEvent(state, { ...base, type: "session.status", sequence: 8, status: "idle", outcome: "interrupted", startedAt: startAt, at: at(41) });
-  expect(projectTimeline(stopped,new Set(),{live:true,stopping:false,sending:false}).entries.find(entry=>entry.kind === "work")?.label).toBe("Stopped after 40s");
-});
-
 async function agentDaemon(page: Page, options: { desktop?: boolean; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
@@ -1054,6 +1031,7 @@ test("text selection stays in the active conversation or the field being edited"
   await prompt.press("Enter");
   await expect(page.getByRole("article", { name: "You" })).toHaveText("First message");
   await daemon.emit({ type: "message.assistant", itemId: "reply", turnId: "turn-1", startSequence: 3, startedAt: startAt, text: "Second message" });
+  await daemon.emit({ type: "session.status", turnId: "turn-1", status: "idle", outcome: "completed", startedAt: startAt });
   const reply = page.getByRole("article", { name: "Assistant" }).locator(".agent-markdown p");
   await expect(reply).toBeVisible();
   await reply.dblclick({ position: { x: 6, y: 6 } });
@@ -1791,22 +1769,22 @@ test("live activity shows deterministic summaries, reasoning, plans, waiting and
     steps: [{ text: "Inspect", status: "completed" }, { text: "Verify", status: "completed" }] });
   const responseStart = new Date(Date.parse(startedAt) + 24000).toISOString();
   await daemon.emit({ type: "message.delta", turnId: "turn-1", itemId: "answer", phase: "final", delta: "Verified." }, responseStart);
-  const work = page.getByRole("button", { name: "Worked for 24s", exact: true });
-  await expect(work).toBeVisible();
-  await expect(status.locator(".agent-work-time")).toHaveCount(0);
+  const responding = page.getByRole("button", { name: "Responding", exact: true });
+  await expect(responding).toBeVisible();
+  await expect(status.locator(".agent-work-time")).toBeVisible();
   expect(await labelX()).toBe(initialX);
   await expect(arrow).toBeVisible();
   // One disclosure contains every work item, including the plan and reasoning.
   await expect(page.locator(".agent-work-summary > button")).toHaveCount(1);
-  if (await work.getAttribute("aria-expanded") === "false") await work.click();
+  if (await responding.getAttribute("aria-expanded") === "false") await responding.click();
   await expect(page.getByText("Inspecting the layout.", { exact: true })).toBeVisible();
   await expect(page.getByText("Verify", { exact: true })).toBeVisible();
   await daemon.emit({ type: "message.assistant", turnId: "turn-1", itemId: "answer", phase: "final", startSequence: 18, startedAt: responseStart, text: "Verified." });
   await daemon.emit({ type: "session.status", status: "idle", turnId: "turn-1", outcome: "completed", startedAt },
     new Date(Date.parse(startedAt) + 65000).toISOString());
   await expect(status.locator(".agent-work-time")).toHaveCount(0);
+  const work = page.getByRole("button", { name: "Worked for 1m 5s", exact: true });
   await expect(work).toBeVisible();
-  await expect(page.getByText("1m 5s", { exact: true })).toHaveCount(0);
   await page.reload();
   await expect(work).toBeVisible();
   await expect(work).toHaveAttribute("aria-expanded", "false");
@@ -2747,6 +2725,7 @@ test("generated image, native diff and highlighted fenced code render from durab
   await daemon.emit({type:"tool.updated",turnId:"turn-1",itemId:"image",category:"image",name:"Image",status:"completed",attachments:[{id:"b".repeat(64),name:"Generated image",mimeType:"image/png",size:68}]});
   await daemon.emit({type:"tool.updated",turnId:"turn-1",itemId:"edit",category:"edit",name:"Edit",status:"completed",paths:["app.ts"],fileChanges:[{path:"app.ts",operation:"update",diff:"-old\n+new"}]});
   await daemon.emit({type:"message.assistant",turnId:"turn-1",itemId:"code",startSequence:5,startedAt:startAt,text:"```js\nconst value = 42;\n```"});
+  await daemon.emit({type:"session.status",turnId:"turn-1",status:"idle",outcome:"completed",startedAt:startAt});
   const image=page.getByRole("img",{name:"Generated image"});
   await expect(image).toBeVisible();
   await expect.poll(()=>image.evaluate((element:HTMLImageElement)=>element.naturalWidth)).toBeGreaterThan(0);
@@ -3207,6 +3186,7 @@ test("large activity bodies are only read when the folded work becomes visible",
   await expect(page.getByRole("article",{name:"You"})).toBeVisible();
   await daemon.emit({type:"tool.updated",turnId:"turn-1",itemId:"long",category:"command",name:"Command",status:"completed",detail:"echo fixture"});
   await daemon.emit({type:"message.assistant",turnId:"turn-1",itemId:"answer",startSequence:5,startedAt:startAt,text:"Finished the command."});
+  await daemon.emit({ type: "session.status", turnId: "turn-1", status: "idle", outcome: "completed", startedAt: startAt });
   const work=page.getByRole("button",{name:/^Worked for /});
   await expect(work).toBeVisible();
   await daemon.emit({type:"conversation.item",item:{type:"tool.updated",sessionId:"session",sequence:3,at:startAt,revision:999,id:"activity:turn-1:long",turnId:"turn-1",itemId:"long",category:"command",name:"Command",status:"completed",deferred:true}});

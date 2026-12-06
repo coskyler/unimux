@@ -56,7 +56,6 @@ function isAnswer(item: ConversationItem): item is Extract<MessageItem, {type:"m
   return item.type === "message.assistant" && item.phase !== "commentary" && item.phase !== "partial" && !item.interrupted;
 }
 
-/** Only a trailing response can end work. Explicit partial answers remain in place. */
 function finalResponse(items: readonly ConversationItem[]): Extract<MessageItem,{type:"message.assistant"}> | undefined {
   const relevant = items.filter(item => isActivity(item) || item.type === "message.user" || item.type === "message.assistant" ||
     item.type === "request.opened" && item.request.responseMode !== "message");
@@ -103,13 +102,12 @@ type Flags = { live: boolean; stopping: boolean; sending: boolean };
 type Turn = { items: ConversationItem[]; work: ConversationItem[]; outcome?: OutcomeItem };
 const EMPTY_ITEMS: readonly ConversationItem[] = [];
 
-function turnHeader(data: SessionState | undefined, turnId: string, turn: Turn, answer: MessageItem | undefined, flags: Flags): Pick<WorkHeader, "label" | "startedAt" | "ticking" | "working"> {
+function turnHeader(data: SessionState | undefined, turnId: string, turn: Turn, flags: Flags): Pick<WorkHeader, "label" | "startedAt" | "ticking" | "working"> {
   const active = data?.session.turnId === turnId;
   const startedAt = turn.outcome?.startedAt ?? (active ? data?.activeTurn?.startedAt : undefined) ??
     turn.items.find(item => item.type === "message.user")?.at;
   const outcome = turn.outcome?.outcome;
-  const end = outcome && outcome !== "completed" ? turn.outcome?.at : answer?.at ?? turn.outcome?.at;
-  const duration = end ? elapsedLabel(outcome && outcome !== "completed" ? turn.outcome?.startedAt : startedAt, end) : undefined;
+  const duration = turn.outcome && elapsedLabel(outcome === "completed" ? startedAt : turn.outcome.startedAt, turn.outcome.at);
   if (outcome === "failed" || outcome === "interrupted") return { label: (outcome === "failed" ? "Failed" : "Stopped") + (duration ? " after " + duration : "") };
   if (outcome === "completed") return { label: duration ? `Worked for ${duration}` : "Worked" };
   if (!active) return { label: "Activity" };
@@ -120,7 +118,6 @@ function turnHeader(data: SessionState | undefined, turnId: string, turn: Turn, 
   if (liveRequests.length || data?.session.status === "waiting") return {
     label: liveRequests.some(item => item.request.kind === "approval") ? "Awaiting approval" : "Awaiting input", startedAt, ticking: true,
   };
-  if (answer) return { label: duration ? `Worked for ${duration}` : "Worked" };
   const running = turn.items.reduce<ActivityItem | undefined>((latest, item) =>
     isActivity(item) && item.status === "running" && (!latest || item.revision > latest.revision) ? item : latest, undefined);
   const streaming = turn.items.findLast(item => item.type === "message.assistant" && item.streaming);
@@ -165,7 +162,7 @@ export function projectTimeline(data: SessionState | undefined, expanded: Readon
     const id = `work:${turnId}`;
     const answer = finalResponse(turn.items);
     const header: WorkHeader = {kind:"work", id, sequence:(turn.work[0] ?? answer ?? turn.outcome)?.sequence ?? Number.MAX_SAFE_INTEGER, expandable:turn.work.length > 0, expanded:expanded.has(id),
-      ...turnHeader(data,turnId,turn,answer,flags)};
+      ...turnHeader(data,turnId,turn,flags)};
     const anchor = turn.work[0] ?? answer ?? turn.outcome;
     if (anchor) headers.set(anchor.id,header);
     else if (active) trailing.push(header);
