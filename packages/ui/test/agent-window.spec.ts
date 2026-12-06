@@ -3108,6 +3108,31 @@ test("adjacent HTML streams with styling before its sibling script activates onc
   await expect(frame.getByRole("button", {name:/^[12]$/})).toBeVisible();
 });
 
+test("HTML videos show a paused preview and preserve authored posters and seeks", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.route("**/html-preview", route => route.fulfill({
+    contentType: "text/html", headers: {"Content-Security-Policy": htmlPreviewPolicy}, body: htmlPreviewPage,
+  }));
+  const src = "data:video/webm;base64," + previewVideo.toString("base64");
+  await page.route("**/fixture-media/cover.png", route => route.fulfill({contentType:"image/png", body:previewImage}));
+  await page.goto("/");
+  await composer(page).fill("Show the videos");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+  await daemon.emit({type:"message.assistant", turnId:"turn-1", itemId:"videos", startSequence:5, startedAt:startAt,
+    text:`<div><video id="plain" controls preload="metadata"><source src="${src}" type="video/webm"></video>
+      <video id="poster" controls preload="metadata" poster="cover.png" src="${src}"></video>
+      <video id="scripted" controls preload="metadata" src="${src}" onloadedmetadata="this.currentTime=0.5"></video></div>`});
+  const frame = page.frameLocator('iframe[title="HTML output"]');
+  const plain = frame.locator("#plain");
+  await expect.poll(() => plain.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(2);
+  await expect(plain).toHaveJSProperty("currentTime", 0.1);
+  await expect(plain).toHaveJSProperty("paused", true);
+  await expect(frame.locator("#scripted")).toHaveJSProperty("currentTime", 0.5);
+  await expect(frame.locator("#poster")).toHaveJSProperty("videoWidth", 320);
+  await expect(frame.locator("#poster")).toHaveJSProperty("currentTime", 0);
+});
+
 test("Markdown renders local media and automatically loads external HTTPS images inline",async({page})=>{
   const daemon=await agentDaemon(page);
   await page.route("https://example.test/picture.png",route=>route.fulfill({contentType:"image/png",body:previewImage}));

@@ -1,3 +1,5 @@
+import { prepareVideoPreview } from "@unimux/agent-protocol/browser/video-preview";
+
 // A separate HTTP document lets the widget run scripts under its own CSP. The
 // desktop shell keeps its normal script policy. This endpoint has no session state.
 export const htmlPreviewPolicy = [
@@ -15,6 +17,7 @@ const previewHead = `<!doctype html><meta http-equiv="Content-Security-Policy" c
 export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="dark"><script>
 {
   const {port1: port, port2} = new MessageChannel();
+  const previewVideo = ${prepareVideoPreview.toString()};
   let observer, style;
   function layout(theme) {
     if (!document.body) return;
@@ -38,6 +41,10 @@ export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><meta name=
     previewHtml = preview ? data.html : undefined;
     observer?.disconnect();
     document.open();
+    document.addEventListener('loadedmetadata', event => {
+      const video = event.target;
+      if (video instanceof HTMLVideoElement) requestAnimationFrame(() => previewVideo(video));
+    }, true);
     if (preview) document.write(${JSON.stringify(previewHead)});
     document.write(data.html);
     document.close();

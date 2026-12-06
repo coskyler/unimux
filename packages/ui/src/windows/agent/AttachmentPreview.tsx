@@ -1,18 +1,10 @@
 import { File, FileArchive, FileCode, FileSpreadsheet, FileText, Image as ImageIcon, Music, Play, X } from "lucide-react";
-import { useState, type SyntheticEvent } from "react";
+import { useState } from "react";
+import { prepareVideoPreview } from "@unimux/agent-protocol/browser/video-preview";
 import { attachmentKey, isPreviewMedia, type Attachment } from "@unimux/agent-protocol";
 import { TranscriptImage, type ImageDimensions } from "./TranscriptImage";
 import { useAttachmentUrl } from "../../agentClient/content";
 import { IconButton } from "../../design/Button";
-
-// Like T3, seek just far enough to acquire a first frame without autoplaying
-// or asking the browser to preload an entire video.
-function prepareVideoPreview(event: SyntheticEvent<HTMLVideoElement>) {
-  const video = event.currentTarget;
-  if (!video.paused || video.seeking || video.currentTime !== 0 || video.played.length ||
-      !Number.isFinite(video.duration) || video.duration <= 0) return;
-  try { video.currentTime = Math.min(0.1, video.duration / 2); } catch { /* Native Play remains available. */ }
-}
 
 /** The same authorized media source powers draft cards, sent cards,
  * and full assistant media. Reference-only files never request an inline URL. */
@@ -45,7 +37,7 @@ export function AttachmentCard({file,sessionId,online=true,onRemove,disabled,rem
   return <span className="agent-attachment">
     <span className="agent-attachment-thumb" title={file.mimeType}>
       {url && !failed && image ? <img src={url} alt="" decoding="async" onError={onError}/> :
-        url && !failed && video ? <><video src={url} preload="metadata" onLoadedMetadata={prepareVideoPreview} muted playsInline onError={onError}/><Play className="agent-attachment-play" size={13}/></> :
+        url && !failed && video ? <><video src={url} preload="metadata" onLoadedMetadata={event => prepareVideoPreview(event.currentTarget)} muted playsInline onError={onError}/><Play className="agent-attachment-play" size={13}/></> :
         <Placeholder size={16} aria-hidden="true"/>}
     </span>
     <span className="agent-attachment-name" title={file.name}>{file.name}</span>
@@ -61,7 +53,7 @@ export function MediaPreviewContent({name, imageKey, video, url, failed, loading
   if (!video) return <TranscriptImage dimensions={dimensions} imageKey={imageKey} url={url} alt={name} placeholder={placeholder} caption={caption} onError={onError}/>;
   if (!url) return placeholder;
   return <>
-    <video src={url} aria-label={name} controls playsInline preload="metadata" onLoadedMetadata={prepareVideoPreview} onError={onError}/>
+    <video src={url} aria-label={name} controls playsInline preload="metadata" onLoadedMetadata={event => prepareVideoPreview(event.currentTarget)} onError={onError}/>
     {caption && <span className="agent-media-caption">{name}</span>}
   </>;
 }
