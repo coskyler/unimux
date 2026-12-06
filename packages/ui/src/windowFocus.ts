@@ -16,11 +16,16 @@ export function useWindowFocus(nativeWindow?: NativeWindowFocus) {
       if (!value) clearTextSelection(document.documentElement);
       setFocused(value);
     }
-    const focus = () => update(true);
-    const blur = () => update(false);
+    let blurTimer: ReturnType<typeof setTimeout>;
+    const focus = () => { clearTimeout(blurTimer); update(true); };
+    const blur = () => {
+      // Entering a child browsing context blurs the outer window too.
+      blurTimer = setTimeout(() => update(document.activeElement instanceof HTMLIFrameElement && document.hasFocus()), 0);
+    };
     window.addEventListener("focus", focus);
     window.addEventListener("blur", blur);
     function stopBrowser() {
+      clearTimeout(blurTimer);
       window.removeEventListener("focus", focus);
       window.removeEventListener("blur", blur);
     }

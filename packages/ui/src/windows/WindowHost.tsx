@@ -1,6 +1,7 @@
 import type { IDockviewPanelProps } from "dockview-react";
 import { X } from "lucide-react";
 import { Component, createContext, useCallback, useContext, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { EmbeddedContentPress } from "./api";
 import { WindowFileIntake } from "./fileIntake";
 import { IconButton } from "../design/Button";
 import type { WorkspaceStore } from "../workspaces";
@@ -60,6 +61,11 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
     attention.focus(api.id, true);
     return () => attention.focus(api.id, false);
   }, [attention, api.id, staged, isVisible, isActive]);
+  const pressEmbeddedContent = useCallback(() => {
+    if (!api.isVisible) return;
+    if (!api.isGroupActive) api.setActive();
+    attention.acknowledge(api.id);
+  }, [api, attention]);
   const title = window?.title;
 
   useLayoutEffect(() => {
@@ -74,7 +80,7 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
     }}>
       <WindowBoundary>
         <WindowFileIntake visible={isVisible} active={isActive}>
-        {window.render({ windowId: api.id, isVisible, isActive, runTask: work => store.runTask(workspaceId, work) }, (update) => {
+        <EmbeddedContentPress value={pressEmbeddedContent}>{window.render({ windowId: api.id, isVisible, isActive, runTask: work => store.runTask(workspaceId, work) }, (update) => {
           try {
             store.updateWindow(workspaceId, api.id, update);
             return true;
@@ -82,7 +88,7 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
             setSaveError(error instanceof Error ? error.message : "Unable to save this tab's state.");
             return false;
           }
-        })}
+        })}</EmbeddedContentPress>
         </WindowFileIntake>
         {saveError && (
           <div className="window-save-error">

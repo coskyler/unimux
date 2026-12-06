@@ -8,6 +8,8 @@ export interface WindowApi {
   requestAttention(windowId: string, lifetime?: AbortSignal): void;
 }
 
+export const EmbeddedContentPress = createContext<(() => void) | undefined>(undefined);
+
 export const WindowApiContext = createContext<WindowApi | null>(null);
 
 export function useWindowApi(): WindowApi {

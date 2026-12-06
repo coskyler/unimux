@@ -3135,6 +3135,28 @@ test("HTML links use the external opener and preserve in-document interactions",
   await expect(link).toBeVisible();
 });
 
+test("pressing inside a widget activates its pane and preserves input focus", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.route("**/html-preview", route => route.fulfill({contentType:"text/html", headers:{"Content-Security-Policy":htmlPreviewPolicy}, body:htmlPreviewPage}));
+  await page.goto("/");
+  await composer(page).fill("Show a field");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+  await daemon.emit({type:"message.assistant",turnId:"turn-1",itemId:"widget",startSequence:5,startedAt:startAt,
+    text:'<div><input placeholder="Widget field"></div>'});
+  const field = page.frameLocator('iframe[title="HTML output"]').getByPlaceholder("Widget field");
+  await expect(field).toBeVisible();
+  await page.getByRole("tab").first().click({button:"right"});
+  await page.getByRole("menuitem", {name:"Split right"}).click();
+  const panes = page.locator(".agent-window");
+  await panes.last().getByRole("textbox", {name:"Message"}).click();
+  await expect(panes.last()).toHaveAttribute("data-active", "true");
+  await field.click();
+  await expect(panes.first()).toHaveAttribute("data-active", "true");
+  await page.keyboard.type("hello");
+  await expect(field).toHaveValue("hello");
+});
+
 test("HTML videos show a paused preview and preserve authored posters and seeks", async ({page}) => {
   const daemon = await agentDaemon(page);
   await page.route("**/html-preview", route => route.fulfill({

@@ -1,4 +1,5 @@
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { EmbeddedContentPress } from "../api";
 import { webLinkUrl } from "@unimux/agent-protocol";
 import { errorText } from "../../agentClient/client";
 import { useAgentClient } from "../../agentClient/context";
@@ -71,7 +72,12 @@ function WidgetDocument({ url, widget, resolveFile, onHeight, onOpenLink, onErro
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [port, setPort] = useState<MessagePort>();
+  const press = useContext(EmbeddedContentPress);
   const receive = useEffectEvent((data: unknown) => {
+    if (data === "primaryPress") {
+      press?.();
+      return;
+    }
     if (data && typeof data === "object" && "type" in data && data.type === "openLink" && "href" in data && typeof data.href === "string") {
       onOpenLink(data.href);
       return;

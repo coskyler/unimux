@@ -51,6 +51,9 @@ export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><meta name=
     previewHtml = preview ? data.html : undefined;
     observer?.disconnect();
     document.open();
+    window.addEventListener('pointerdown', event => {
+      if (event.isTrusted && event.button === 0) port.postMessage('primaryPress');
+    }, true);
     if (!preview) {
       window.addEventListener('click', openLink);
       window.addEventListener('auxclick', openLink);
