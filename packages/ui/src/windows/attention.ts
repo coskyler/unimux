@@ -80,7 +80,6 @@ export class WindowAttention {
     else this.views.delete(id);
     this.updateTotals();
     this.notify();
-    if (count && this.focused.has(id)) this.acknowledge(id);
   }
 
   requestAttention = (id: string, lifetime?: AbortSignal): void => {
@@ -107,8 +106,10 @@ export class WindowAttention {
     });
   };
 
-  private acknowledge(id: string) {
-    const seen = new Set(this.ledger.get(id)?.unread);
+  acknowledge(id: string) {
+    const unread = this.ledger.get(id)?.unread;
+    if (!unread?.length) return;
+    const seen = new Set(unread);
     this.views.set(id, { count: 0, flash: ++this.token });
     this.ledger.update(id, state => {
       if (!state?.unread.some(key => seen.has(key))) return state;
@@ -118,7 +119,6 @@ export class WindowAttention {
   focus(id: string, focused: boolean) {
     if (focused) {
       this.focused.add(id);
-      if (this.get(id).count) this.acknowledge(id);
     } else {
       this.focused.delete(id);
       const flash = this.get(id).flash;

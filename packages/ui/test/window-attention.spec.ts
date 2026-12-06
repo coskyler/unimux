@@ -37,6 +37,9 @@ test("window attention is independent of window kind, uses stable sources, and i
   events[0]!.notify();
   expect(attention.get("a")).toEqual({ count: 1 });
   attention.focus("a", true);
+  events[0]!.notify();
+  expect(attention.get("a")).toEqual({ count: 1 });
+  attention.acknowledge("a");
   const first = attention.get("a").flash!;
   expect(first).toBeGreaterThan(0);
   attention.finishFlash("a", first);
@@ -51,6 +54,7 @@ test("window attention is independent of window kind, uses stable sources, and i
   expect(attention.get("a")).toEqual({ count: 0 });
   events[1]!.notify();
   attention.focus("a", true);
+  attention.acknowledge("a");
   const second = attention.get("a").flash!;
   expect(second).toBeGreaterThan(first);
   attention.finishFlash("a", first);
@@ -87,6 +91,7 @@ test("independent attention lifetimes coalesce, withdraw safely, and acknowledge
   const later = new AbortController();
   attention.requestAttention("a", later.signal);
   attention.focus("a", true);
+  attention.acknowledge("a");
   const flash = attention.get("a").flash!;
   expect(later.signal.aborted).toBe(false);
   later.abort();
@@ -150,6 +155,7 @@ test("native windows share counts, transfer unread conditions, and preserve ackn
     await expect.poll(() => target.workspaceCount("destination")).toBe(2);
     expect(source.workspaceCount("original")).toBe(0);
     target.focus("tab", true);
+    target.acknowledge("tab");
     await expect.poll(() => source.workspaceCount("destination")).toBe(0);
 
     target.retainWorkspaces(new Set());
@@ -159,7 +165,7 @@ test("native windows share counts, transfer unread conditions, and preserve ackn
   } finally { source.dispose(); target.dispose(); }
 });
 
-test("a visit during startup acknowledges only the completion present at focus", async () => {
+test("a pane click during startup acknowledges only the completion present at the click", async () => {
   const initial = { id: "tab", revision: 1, state: { workspaceId: "ws", unread: ["notice:session:1"] } };
   let stored: NoticeRecord = initial;
   let resume!: () => void;
@@ -178,6 +184,7 @@ test("a visit during startup acknowledges only the completion present at focus",
     const ui = new WindowAttention(transport, undefined, [initial]);
     ui.start();
     ui.focus("tab", true);
+    ui.acknowledge("tab");
     expect(ui.workspaceCount("ws")).toBe(0);
     ui.focus("tab", false);
     expect(ui.get("tab").count).toBe(0);

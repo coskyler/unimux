@@ -149,7 +149,8 @@ sessions started through unimux and can resume saved conversations.
   window kinds out of workspace and tab code. App features open registered
   types through `useWindowApi().open`. Any window type can call
   `useWindowApi().requestAttention(windowId)`; the shared controller owns unread state and the
-  window host reports focus. Tabs and workspace badges project the same unread notices.
+  window host reports focus to suppress new notices in the active pane. A click inside pane content
+  acknowledges existing notices. Tabs and workspace badges project the same unread notices.
   The desktop host saves unread notices and observation cursors by tab ID in the workspace
   catalog. Notice and board revisions are independent so a layout save cannot undo an acknowledgment.
   Each open workspace observes its own sources. One native window observes the unopened workspaces.

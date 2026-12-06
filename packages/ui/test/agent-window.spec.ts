@@ -1370,7 +1370,7 @@ test("an unconfirmed create keeps the prompt and recovers in the same chat", asy
   expect(daemon.calls.filter(({ method }) => method === "session.send")).toHaveLength(1);
 });
 
-test("successful completion marks only an unfocused pane unread and focus plays one cmux pulse", async ({ page }) => {
+test("successful completion marks only an unfocused pane unread and clicking it plays one cmux pulse", async ({ page }) => {
   const daemon = await agentDaemon(page);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/");
@@ -1569,6 +1569,8 @@ test("all live requests use window attention, and withdrawal cannot erase other 
   await daemon.emit(approval("acknowledged"));
   await expect(ring).toBeVisible();
   await page.getByRole("tab", { name: "Agent" }).first().click();
+  await expect(original.locator('[data-attention="unread"]')).toBeVisible();
+  await original.getByRole("textbox", { name: "Message" }).click();
   await expect(ring).toHaveCount(0);
   await expect(flash).toBeVisible();
   await expect(original.getByRole("region", { name: "Approval request" })).toBeVisible();
@@ -1595,6 +1597,8 @@ test("all live requests use window attention, and withdrawal cannot erase other 
   await expect(original.getByText("Failed after 5s", { exact: true })).toBeVisible();
   await expect(ring).toBeVisible();
   await page.getByRole("tab", { name: "Agent" }).first().click();
+  await expect(original.locator('[data-attention="unread"]')).toBeVisible();
+  await original.getByRole("textbox", { name: "Message" }).click();
   await expect(flash).toBeVisible();
   await expect(flash).toHaveCount(0);
   await expect(ring).toHaveCount(0);
@@ -1619,6 +1623,8 @@ test("pending requests in a fresh snapshot still request attention only for unfo
   await expect(original.locator(".agent-window")).toHaveAttribute("data-active", "false");
   await expect(original.locator('[data-attention="unread"]')).toBeVisible();
   await page.getByRole("tab", { name: "Agent" }).first().click();
+  await expect(original.locator('[data-attention="unread"]')).toBeVisible();
+  await original.getByRole("textbox", { name: "Message" }).click();
   await expect(original.locator('[data-attention="flash"]')).toBeVisible();
   await expect(original.locator('[data-attention="flash"]')).toHaveCount(0);
   await page.reload();
@@ -1642,6 +1648,8 @@ for (const desktop of [false, true]) {
     await daemon.emit({ type: "session.status", status: "idle", outcome: "completed", turnId: "turn-1" });
     await navigation.getByRole("button", { name: "unimux", exact: true }).click();
     await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+    await expect(page.locator('[data-attention="unread"]')).toBeVisible();
+    await composer(page).click();
     await expect(page.locator('[data-attention="flash"]')).toBeVisible();
     await expect(page.locator('[data-attention="flash"]')).toHaveCount(0);
     expect(daemon.calls.filter(({ method }) => method === "session.subscribe")).toHaveLength(1);
@@ -1651,7 +1659,7 @@ for (const desktop of [false, true]) {
   });
 }
 
-test("a hidden tab receives completion through reconnect and acknowledges it only on focus", async ({ page }) => {
+test("a hidden tab receives completion through reconnect and keeps it unread until the pane is clicked", async ({ page }) => {
   const daemon = await agentDaemon(page, { history: { pageSize: 1, ready: Promise.resolve() } });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/");
@@ -1668,11 +1676,13 @@ test("a hidden tab receives completion through reconnect and acknowledges it onl
   await expect(page.locator(".window-attention-ring")).toHaveCount(0);
   await page.getByRole("tab", { name: "Agent" }).first().click();
   await expect(page.getByText("Later update", { exact: true })).toBeVisible();
+  await expect(page.locator('[data-attention="unread"]')).toBeVisible();
+  await composer(page).click();
   await expect(page.locator('[data-attention="flash"]')).toBeVisible();
   await expect(page.locator('[data-attention="flash"]')).toHaveCount(0);
 });
 
-test("completion in an inactive OS window stays unread until the window returns to focus", async ({ page }) => {
+test("completion in an inactive OS window stays unread until the refocused pane is clicked", async ({ page }) => {
   const daemon = await agentDaemon(page);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/");
@@ -1684,6 +1694,8 @@ test("completion in an inactive OS window stays unread until the window returns 
   await daemon.emit({ type: "session.status", status: "idle", outcome: "completed", turnId: "turn-1" });
   await expect(page.locator('[data-attention="unread"]')).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.locator('[data-attention="unread"]')).toBeVisible();
+  await composer(page).click();
   await expect(page.locator('[data-attention="unread"]')).toHaveCount(0);
   await expect(page.locator('[data-attention="flash"]')).toBeVisible();
   await expect(page.locator('[data-attention="flash"]')).toHaveCount(0);

@@ -68,7 +68,9 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
   if (staged) return null;
   if (!window) return <UnavailableWindow />;
   return (
-    <div className="window-host">
+    <div className="window-host" onClickCapture={event => {
+      if (event.button === 0 && event.currentTarget.contains(event.target as Node)) attention.acknowledge(api.id);
+    }}>
       <WindowBoundary>
         <WindowFileIntake visible={isVisible} active={isActive}>
         {window.render({ windowId: api.id, isVisible, isActive, runTask: work => store.runTask(workspaceId, work) }, (update) => {
