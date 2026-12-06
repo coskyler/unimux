@@ -71,6 +71,7 @@ function WidgetDocument({ url, widget, resolveFile, onHeight, onOpenLink, onErro
   onOpenLink(href: string): void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const [documentKey, setDocumentKey] = useState(0);
   const [port, setPort] = useState<MessagePort>();
   const press = useContext(EmbeddedContentPress);
   const receive = useEffectEvent((data: unknown) => {
@@ -94,7 +95,16 @@ function WidgetDocument({ url, widget, resolveFile, onHeight, onOpenLink, onErro
     // browsing context announces its own port, even if React stayed mounted.
     function connect(event: MessageEvent) {
       const source = frame.current?.contentWindow;
-      if (!source || source === connectedWindow || event.source !== source || event.data !== "unimux-html-preview" || !event.ports[0]) return;
+      if (!source || event.source !== source || event.data !== "unimux-html-preview" || !event.ports[0]) return;
+      if (source === connectedWindow) {
+        // Reload preserves WindowProxy identity. Reopen the known shell URL before
+        // giving another document the widget's HTML and signed resource URLs.
+        event.ports[0].close();
+        current?.close();
+        setPort(undefined);
+        setDocumentKey(key => key + 1);
+        return;
+      }
       connectedWindow = source;
       current?.close();
       frame.current?.removeAttribute("data-painted");
@@ -119,6 +129,6 @@ function WidgetDocument({ url, widget, resolveFile, onHeight, onOpenLink, onErro
     }, () => { if (current) onError(true); });
     return () => { current = false; };
   }, [port, source, start, complete, document, resolveFile, onError]);
-  return <iframe ref={frame} title="HTML output"
+  return <iframe key={documentKey} ref={frame} title="HTML output"
     sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" src={url}/>;
 }

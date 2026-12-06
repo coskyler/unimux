@@ -3125,6 +3125,7 @@ test("HTML links use the external opener and preserve in-document interactions",
       <script>window.addEventListener("click", e => {
         if (e.target.id === "delegated") { e.preventDefault(); e.target.textContent = "Cancelled"; }
       });</script>
+      <button onclick="location.reload()">Reload widget</button>
       <span onclick="event.stopPropagation()"><a href="${href}" target="_self"><strong>Visit article</strong></a></span></div>`});
   const frame = page.frameLocator('iframe[title="HTML output"]');
   await frame.getByRole("link", {name:"Jump"}).click();
@@ -3139,6 +3140,12 @@ test("HTML links use the external opener and preserve in-document interactions",
   await link.press("Enter");
   await expect.poll(() => daemon.openedLinks).toEqual([href, href, href]);
   await expect(link).toBeVisible();
+  const reload = page.waitForRequest(request => request.url().endsWith("/html-preview"));
+  await frame.getByRole("button", {name:"Reload widget"}).click();
+  await reload;
+  await expect(frame.getByRole("link", {name:"Custom action"})).toBeVisible();
+  await link.click();
+  await expect.poll(() => daemon.openedLinks.length).toBe(4);
 });
 
 test("pressing inside a widget activates its pane and preserves input focus", async ({page}) => {
