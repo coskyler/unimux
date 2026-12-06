@@ -32,6 +32,10 @@ function claudeFixture(observed: Options[], inputs?: SDKUserMessage[]) {
       async *[Symbol.asyncIterator]() {
         for await (const input of prompt) {
           inputs?.push(input);
+          if (input.message.content === "discarded" || input.message.content === "refused") {
+            yield { type: "command_lifecycle", command_uuid: input.uuid, state: input.message.content } as unknown as SDKMessage;
+            continue;
+          }
           yield { type: "system", subtype: "init", session_id: nativeId, claude_code_version: "2.1.400" } as SDKMessage;
           const text = input.message.content;
           if (text === "exit") return;
@@ -326,6 +330,12 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
     event.type === "session.status" && event.turnId === turnId && event.outcome !== undefined);
 
   await client.rpc("provider.usage.watch", { provider: "claude", enabled: true });
+  for (const state of ["discarded", "refused"]) {
+    const { turnId } = await send(state);
+    const event = await settled(turnId);
+    assert.ok(event.type === "session.status" && event.outcome === "failed");
+    assert.equal(event.error, `Claude ${state} the prompt.`);
+  }
   const first = await send("Hello");
   await settled(first.turnId);
   assert.deepEqual(client.quotas.get("claude"), [{ label: "Session", used: 32 }]);

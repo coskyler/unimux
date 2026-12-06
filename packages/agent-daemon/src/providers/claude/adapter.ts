@@ -451,6 +451,10 @@ class ClaudeSession implements ProviderSession {
       }
       this.acknowledge(active);
       if (lifecycle.state === "started") this.claim(active);
+      if (lifecycle.state === "discarded" || lifecycle.state === "refused") {
+        if (this.owner === active) this.mainTurnInFlight = false;
+        active.done.resolve({ outcome: "failed", error: `Claude ${lifecycle.state} the prompt.` });
+      }
       if (lifecycle.state === "cancelled" && this.owner !== active) active.done.resolve({ outcome: "interrupted" });
       return;
     }
