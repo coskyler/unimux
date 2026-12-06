@@ -206,7 +206,7 @@ export function Transcript({
       </div>
       {scroll.detached && (
         <div className="agent-jump">
-          <Button onClick={() => scroll.virtual.scrollToEnd()}>
+          <Button onClick={scroll.jumpToLatest}>
             <ArrowDown size={13} aria-hidden="true" />
             Jump to latest
           </Button>

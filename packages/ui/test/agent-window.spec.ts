@@ -1894,6 +1894,29 @@ test("scrolling near the top loads earlier messages and preserves the reading po
   expect(requests()).toBe(2);
 });
 
+test("a pane resize can temporarily clamp the transcript without losing its reading position", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.setViewportSize({ width: 800, height: 480 });
+  await page.goto("/");
+  await composer(page).fill("Start a conversation");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  for (let i = 0; i < 30; i++) {
+    await daemon.emit({ type: "message.user", turnId: "later-" + i, text: "Later message " + i });
+  }
+  const list = page.getByRole("region", { name: "Conversation" });
+  await expect(list.getByText("Later message 29")).toBeInViewport();
+  const offset = await list.evaluate(el => {
+    el.scrollTop = el.scrollHeight - el.clientHeight - 150;
+    return el.scrollTop;
+  });
+  await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+  await page.setViewportSize({ width: 800, height: 820 });
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeLessThan(offset);
+  await page.setViewportSize({ width: 800, height: 480 });
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeCloseTo(offset, 0);
+});
+
 test("a folded latest page waits for an upward scroll before fetching older work", async ({page}) => {
   const daemon = await agentDaemon(page, {history:{pageSize:4, ready:Promise.resolve()}});
   await page.goto("/");
@@ -3149,6 +3172,44 @@ test("playing audio stays mounted when its transcript row leaves the viewport", 
   await expect(audio).toHaveJSProperty("paused", false);
   await audio.evaluate((el: HTMLAudioElement) => el.pause());
   await expect(audio).toHaveCount(0);
+});
+
+test("an image loading above the reader preserves position during upward scrolling", async ({ page }) => {
+  const pending = Promise.withResolvers<void>();
+  const daemon = await agentDaemon(page);
+  await page.route("https://example.test/chart.png", async route => {
+    await pending.promise;
+    await route.fulfill({ contentType: "image/png", body: previewImage });
+  });
+  await page.goto("/");
+  await composer(page).fill("Show the chart");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  await daemon.emit({ type: "message.assistant", itemId: "chart", turnId: "turn-1", startSequence: 5,
+    startedAt: startAt, text: "![Chart](https://example.test/chart.png)" });
+  const list = page.getByRole("region", { name: "Conversation" });
+  for (let i = 0; i < 32; i++) {
+    await daemon.emit({ type: "message.user", turnId: "later-" + i, text: "Later message " + i });
+  }
+  const anchor = list.locator('[data-transcript-key="user:later-3"]');
+  try {
+    await list.evaluate(el => { el.scrollTop = 160; });
+    await expect(anchor).toBeInViewport();
+    const image = page.getByRole("img", { name: "Chart" });
+    await image.evaluate((el: HTMLImageElement) => { el.loading = "eager"; });
+    const y = await anchor.evaluate(async row => {
+      const list = row.closest(".agent-transcript")!;
+      list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top + 12;
+      await new Promise(requestAnimationFrame);
+      list.scrollTop -= 8;
+      return row.getBoundingClientRect().top;
+    });
+    pending.resolve();
+    await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(320);
+    await expect.poll(() => anchor.evaluate(row => row.getBoundingClientRect().top)).toBeCloseTo(y, 0);
+  } finally {
+    pending.resolve();
+  }
 });
 
 test("a remounted Markdown image reserves its height at the current table-cell width", async ({ page }) => {
