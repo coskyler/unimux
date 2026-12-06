@@ -3121,12 +3121,18 @@ test("HTML links use the external opener and preserve in-document interactions",
   await daemon.emit({type:"message.assistant", turnId:"turn-1", itemId:"links", startSequence:5, startedAt:startAt,
     text:`<div class="widget"><a href="#section">Jump</a><p id="section">Section</p>
       <a href="${href}" onclick="event.preventDefault(); this.textContent='Handled'">Custom action</a>
-      <a href="${href}"><strong>Visit article</strong></a></div>`});
+      <a href="${href}" id="delegated">Delegated action</a>
+      <script>window.addEventListener("click", e => {
+        if (e.target.id === "delegated") { e.preventDefault(); e.target.textContent = "Cancelled"; }
+      });</script>
+      <span onclick="event.stopPropagation()"><a href="${href}" target="_self"><strong>Visit article</strong></a></span></div>`});
   const frame = page.frameLocator('iframe[title="HTML output"]');
   await frame.getByRole("link", {name:"Jump"}).click();
   await expect(frame.locator(":target")).toHaveText("Section");
   await frame.getByRole("link", {name:"Custom action"}).click();
   await expect(frame.getByRole("link", {name:"Handled"})).toBeVisible();
+  await frame.getByRole("link", {name:"Delegated action"}).click();
+  await expect(frame.getByRole("link", {name:"Cancelled"})).toBeVisible();
   const link = frame.getByRole("link", {name:"Visit article"});
   await link.locator("strong").click();
   await link.click({button:"middle"});

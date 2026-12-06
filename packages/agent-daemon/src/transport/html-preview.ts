@@ -23,11 +23,21 @@ export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><meta name=
     if (!event.isTrusted || event.defaultPrevented || event.button !== (event.type === 'auxclick' ? 1 : 0)) return;
     const link = event.composedPath().find(node => node instanceof Element && node.matches('a[href], area[href]'));
     if (!link || link.hasAttribute('download')) return;
-    const href = URL.parse(link.getAttribute('href'), link.baseURI);
-    if (!href || (href.protocol !== 'https:' && href.protocol !== 'http:')) return;
+    let href;
+    try { href = new URL(link.getAttribute('href'), link.baseURI); } catch { return; }
+    if (href.protocol !== 'https:' && href.protocol !== 'http:') return;
     if (href.href.split('#')[0] === location.href.split('#')[0]) return;
-    event.preventDefault();
-    port.postMessage({type: 'openLink', href: href.href});
+    // The sandbox blocks new windows. Leave cancellation to the widget's handlers
+    // and inspect the result after dispatch, even if propagation stopped.
+    const target = link.getAttribute('target');
+    link.setAttribute('target', '_blank');
+    setTimeout(() => {
+      if (link.getAttribute('target') === '_blank') {
+        if (target === null) link.removeAttribute('target');
+        else link.setAttribute('target', target);
+      }
+      if (!event.defaultPrevented) port.postMessage({type: 'openLink', href: href.href});
+    }, 0);
   }
   function layout(theme) {
     if (!document.body) return;
@@ -55,8 +65,8 @@ export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><meta name=
       if (event.isTrusted && event.button === 0) port.postMessage('primaryPress');
     }, true);
     if (!preview) {
-      window.addEventListener('click', openLink);
-      window.addEventListener('auxclick', openLink);
+      window.addEventListener('click', openLink, true);
+      window.addEventListener('auxclick', openLink, true);
     }
     document.addEventListener('loadedmetadata', event => {
       const video = event.target;
