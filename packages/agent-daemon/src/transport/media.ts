@@ -60,6 +60,8 @@ export class MediaAccess {
       response.writeHead(range.partial ? 206 : 200, {
         "Content-Type": mimeType,
         ...("path" in source && {
+          // Module scripts and canvas images in an opaque widget can read this signed resource.
+          "Access-Control-Allow-Origin": "null",
           "Content-Disposition": disposition(basename(source.path), {
             type: /^(image|video|audio)\//.test(mimeType) || mimeType === "application/pdf" || mimeType === "text/plain" ? "inline" : "attachment",
           }),

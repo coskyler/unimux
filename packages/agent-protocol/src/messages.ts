@@ -56,6 +56,7 @@ export const methods = {
     after: z.number().int().nonnegative().optional(),
     limit: z.number().int().min(1).max(200).default(100),
   }),
+  "html.preview.url": empty,
   "session.file.url": session.extend({ source: id }),
   "session.item.read": itemRead,
   "session.item.text": itemRead,

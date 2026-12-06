@@ -2,14 +2,14 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useAgentClient } from "../../agentClient/context";
 import { useNearViewport } from "../../agentClient/content";
 import { MediaPreviewContent } from "./AttachmentPreview";
-import { TranscriptImage } from "./TranscriptImage";
+import { TranscriptImage, type ImageDimensions } from "./TranscriptImage";
 import { WebLink } from "./WebLink";
 
 type Props = {
-  sessionId: string; source: string; online: boolean; alt?: string; children?: ReactNode;
+  sessionId: string; source: string; online: boolean; alt?: string; children?: ReactNode; dimensions?: ImageDimensions;
 };
 
-export function MarkdownFile({ sessionId, source, online, alt, children }: Props) {
+export function MarkdownFile({ sessionId, source, online, alt, children, dimensions }: Props) {
   const client = useAgentClient();
   const { ref, near } = useNearViewport<HTMLSpanElement>();
   const [file, setFile] = useState<{ url: string; mimeType: string } | null>();
@@ -28,7 +28,7 @@ export function MarkdownFile({ sessionId, source, online, alt, children }: Props
 
   const kind = file?.mimeType.split("/", 1)[0];
   const label = alt || (kind === "video" ? "Video" : kind === "audio" ? "Audio" : "File");
-  let content: ReactNode = embed ? <TranscriptImage imageKey={source} alt={label} placeholder={label}/> : children;
+  let content: ReactNode = embed ? <TranscriptImage dimensions={dimensions} imageKey={source} alt={label} placeholder={label}/> : children;
   if (file === null) content = <span className="agent-muted">{embed ? label : children} — File unavailable</span>;
   else if (file) {
     const { url } = file;
@@ -38,7 +38,7 @@ export function MarkdownFile({ sessionId, source, online, alt, children }: Props
     } else if (kind === "audio") {
       content = <audio src={url} aria-label={label} controls preload="metadata" onError={() => setFailedPreview(url)}/>;
     } else {
-      content = <MediaPreviewContent name={label} imageKey={source} video={kind === "video"} url={url} loading={false}
+      content = <MediaPreviewContent dimensions={dimensions} name={label} imageKey={source} video={kind === "video"} url={url} loading={false}
         caption={kind === "video"} onError={() => setFailedPreview(url)}/>;
     }
   }

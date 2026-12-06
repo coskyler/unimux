@@ -565,3 +565,13 @@
 
 .agent-transcript-copy { position: fixed; inset-inline-start: -200vw; white-space: pre-wrap; }
 .agent-media-video video { background: var(--canvas); border: 1px solid var(--border); }
+
+.agent-html-widget {
+  display: block;
+  width: 100%;
+  height: 2lh;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  color-scheme: dark;
+}

@@ -1,7 +1,7 @@
 import { File, FileArchive, FileCode, FileSpreadsheet, FileText, Image as ImageIcon, Music, Play, X } from "lucide-react";
 import { useState, type SyntheticEvent } from "react";
 import { attachmentKey, isPreviewMedia, type Attachment } from "@unimux/agent-protocol";
-import { TranscriptImage } from "./TranscriptImage";
+import { TranscriptImage, type ImageDimensions } from "./TranscriptImage";
 import { useAttachmentUrl, useNearViewport } from "../../agentClient/content";
 import { IconButton } from "../../design/Button";
 
@@ -54,12 +54,12 @@ export function AttachmentCard({file,sessionId,online=true,onRemove,disabled,rem
   </span>;
 }
 
-export function MediaPreviewContent({name, imageKey, video, url, failed, loading, caption, onError}: {
-  name:string; imageKey:string; video:boolean; url?:string; failed?:boolean; loading:boolean; caption:boolean; onError():void;
+export function MediaPreviewContent({name, imageKey, video, url, failed, loading, caption, onError, dimensions}: {
+  dimensions?:ImageDimensions; name:string; imageKey:string; video:boolean; url?:string; failed?:boolean; loading:boolean; caption:boolean; onError():void;
 }) {
   const placeholder = <span className="agent-muted">{name}{failed ? " — Media unavailable" : loading ? " — Loading media…" : ""}</span>;
   if (failed) return placeholder;
-  if (!video) return <TranscriptImage imageKey={imageKey} url={url} alt={name} placeholder={placeholder} caption={caption} onError={onError}/>;
+  if (!video) return <TranscriptImage dimensions={dimensions} imageKey={imageKey} url={url} alt={name} placeholder={placeholder} caption={caption} onError={onError}/>;
   if (!url) return placeholder;
   return <>
     <video src={url} aria-label={name} controls playsInline preload="metadata" onLoadedMetadata={prepareVideoPreview} onError={onError}/>

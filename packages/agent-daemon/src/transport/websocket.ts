@@ -7,6 +7,7 @@ import { errorMessage, RpcError } from "../errors.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { SessionManager } from "../sessions/manager.js";
 import { ClientInspections, ConnectionInspections } from "../sessions/connections.js";
+import { htmlPreviewPage, htmlPreviewPolicy } from "./html-preview.js";
 import { MediaAccess } from "./media.js";
 import type { AttachmentUpload } from "../sessions/attachments.js";
 import { tokenMatches } from "./auth.js";
@@ -41,7 +42,14 @@ export async function openWebSocket(options: {
   const { manager, registry } = options;
   const inspections = new ConnectionInspections(manager);
   const media = new MediaAccess(manager);
-  const server = createServer((request, response) => { void media.serve(request, response); });
+  const server = createServer((request, response) => {
+    if (request.method === "GET" && request.url === "/html-preview") {
+      response.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": htmlPreviewPolicy,
+        "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
+      }).end(htmlPreviewPage);
+    } else void media.serve(request, response);
+  });
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES, perMessageDeflate: false });
   const subscribers = new Map<string, Set<WebSocket>>();
   const unlisten = manager.listen((event) => broadcast(subscribers, event));
@@ -85,6 +93,7 @@ export async function openWebSocket(options: {
       return `http://127.0.0.1:${address.port}`;
     }
     const handlers: Record<Exclude<keyof typeof methods, "hello">, Handler> = {
+      "html.preview.url": route(methods["html.preview.url"], () => ({ url: mediaBase() + "/html-preview" })),
       "providers.list": route(methods["providers.list"], () => registry.list()),
       "provider.usage.watch": route(methods["provider.usage.watch"], ({ provider, enabled }) => {
         const usage = registry.usage(provider);

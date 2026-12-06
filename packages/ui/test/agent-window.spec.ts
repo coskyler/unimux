@@ -1,3 +1,4 @@
+import { htmlPreviewPage, htmlPreviewPolicy } from "../../agent-daemon/src/transport/html-preview";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { AppCommand, ProviderCommand, SessionTelemetry } from "@unimux/agent-protocol";
@@ -291,6 +292,7 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; streamingPa
         return respond({id:createHash("sha256").update(Buffer.from(String(params.data),"base64")).digest("hex"), name, mimeType:params.mimeType || (name.endsWith(".png") ? "image/png" : "application/octet-stream"), size:params.size});
       }
       case "attachment.upload.abort": return respond(null);
+      case "html.preview.url": return respond({ url: "http://127.0.0.1:1420/html-preview" });
       case "session.file.url": {
         await options.fileReady;
         const name = String(params.source).split("/").at(-1)!;
@@ -3047,6 +3049,32 @@ test("background work remains visible after foreground completion, reconnects, a
   await expect(row).toContainText("Review finished");
   await expect(page.locator('[data-chat-row="background:cmd-one"]')).toContainText("Stopped");
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/background-history.png`});
+});
+
+test("an HTML widget activates at its closing tag and survives subsequent Markdown updates", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.route("**/html-preview", route => route.fulfill({
+    contentType: "text/html", headers: {"Content-Security-Policy": htmlPreviewPolicy}, body: htmlPreviewPage,
+  }));
+  await page.goto("/");
+  await composer(page).fill("Show a counter");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+  const delta = (text:string) => daemon.emit({type:"message.delta",turnId:"turn-1",itemId:"widget",delta:text});
+  await delta("Before\n\n<section><button onclick='this.textContent=++count'>Count</button><script>window.count=0</script>");
+  const frame = page.frameLocator('iframe[title="HTML output"]');
+  await expect(frame.getByText("Count")).toBeVisible();
+  await expect(frame.locator("[onclick]")).toHaveCount(0);
+  await delta("</section>");
+  await frame.getByRole("button",{name:"Count"}).click();
+  await delta("\n\n**After**");
+  await expect(page.getByText("After", {exact:true})).toBeVisible();
+  await expect(frame.getByRole("button",{name:"1"})).toBeVisible();
+  await page.getByRole("button", {name:"New tab in Agent pane"}).click();
+  await page.getByRole("tab").first().click();
+  const restored = frame.getByRole("button", {name:/^(Count|1)$/});
+  await restored.click();
+  await expect(frame.getByRole("button", {name:/^[12]$/})).toBeVisible();
 });
 
 test("Markdown renders local media and automatically loads external HTTPS images inline",async({page})=>{

@@ -17,18 +17,25 @@
     "dockview-react": "8.10.0",
     "lowlight": "3.3.0",
     "lucide-react": "1.81.0",
+    "parse5": "8.1.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
-    "remark-gfm": "4.0.1"
+    "rehype-raw": "7.0.0",
+    "remark-gfm": "4.0.1",
+    "srcset": "5.0.3"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",
     "@tauri-apps/cli": "2.12.6",
+    "@types/hast": "3.0.5",
+    "@types/mdast": "4.0.4",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
     "css-tree": "3.2.1",
+    "unified": "11.0.5",
+    "vfile": "6.0.3",
     "vite": "8.4.0"
   }
 }

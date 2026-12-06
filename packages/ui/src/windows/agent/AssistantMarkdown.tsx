@@ -2,9 +2,12 @@ import { localFilePath, webLinkUrl, type WebCitation } from "@unimux/agent-proto
 import { Check, Copy } from "lucide-react";
 import { isValidElement, lazy, Suspense, memo, useRef, useMemo, useState, type ReactNode, type ComponentProps } from "react";
 import Markdown, { defaultUrlTransform, type Components, type ExtraProps } from "react-markdown";
+import rehypeRaw from "rehype-raw";
+import { remarkHtmlWidgets, rehypeTranscriptHtml } from "./markdownHtml";
+import { HtmlWidget } from "./HtmlWidget";
 import remarkGfm from "remark-gfm";
 import { IconButton } from "../../design/Button";
-import { TranscriptImage } from "./TranscriptImage";
+import { TranscriptImage, type ImageDimensions } from "./TranscriptImage";
 import { MarkdownFile } from "./MarkdownFile";
 import { CitationGroup, WebLink } from "./WebLink";
 
@@ -61,35 +64,39 @@ const renderLink = ({ children, href, node: _node, ...props }: ComponentProps<"a
 
 const components: Components = {
   pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
-  table: ({ children }) => <div className="agent-table scroll-x" role="region" aria-label="Table" tabIndex={0}><table>{children}</table></div>,
+  table: ({ children, node: _node, ...props }) => <div className="agent-table scroll-x" role="region" aria-label="Table" tabIndex={0}><table {...props}>{children}</table></div>,
 };
 const extensions = [remarkGfm];
 
-type MarkdownMedia = { sessionId: string; online: boolean };
+type MarkdownMedia = { sessionId: string; online: boolean; settled: boolean };
 
 function markdownUrl(url: string) {
   return defaultUrlTransform(url) || (localFilePath(url) ? url : "");
 }
 
-function RemoteImage({url, alt}: {url: string; alt: string}) {
+function RemoteImage({url, alt, dimensions}: {url: string; alt: string; dimensions: ImageDimensions}) {
   const [failed, setFailed] = useState(false);
   if (failed) return <WebLink href={url}>{alt}</WebLink>;
   return <span className="agent-image">
-    <TranscriptImage imageKey={url} url={url} alt={alt} referrerPolicy="no-referrer" onError={() => setFailed(true)}/>
+    <TranscriptImage imageKey={url} url={url} alt={alt} dimensions={dimensions} referrerPolicy="no-referrer" onError={() => setFailed(true)}/>
   </span>;
 }
 
-const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, online}:{text:string}&MarkdownMedia) {
+const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, online, settled}:{text:string}&MarkdownMedia) {
   const renderers = useMemo<Components>(() => ({
     ...components,
-    img: ({src, alt}) => {
+    span: ({node, ...props}) => node?.data?.htmlWidget
+      ? <HtmlWidget widget={node.data.htmlWidget} sessionId={sessionId} online={online}/>
+      : <span {...props}/>,
+    img: ({src, alt, width, height, title}) => {
+      const dimensions = { width, height, title };
       const local = src && localFilePath(src);
       if (local && sessionId) return <MarkdownFile key={src} sessionId={sessionId}
-        source={src} alt={alt ?? ""} online={online}/>;
+        source={src} dimensions={dimensions} alt={alt ?? ""} online={online}/>;
       const url = src && webLinkUrl(src);
       const label = alt || "Image";
       if (!url) return <span className="agent-muted">{label} — Media unavailable</span>;
-      return url.protocol === "https:" ? <RemoteImage key={url.href} url={url.href} alt={label}/> :
+      return url.protocol === "https:" ? <RemoteImage dimensions={dimensions} key={url.href} url={url.href} alt={label}/> :
         <WebLink href={url.href}>{label}</WebLink>;
     },
     a: props => {
@@ -98,12 +105,15 @@ const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, online}:{tex
         source={props.href!} online={online}>{props.children}</MarkdownFile> : renderLink(props);
     },
   }), [sessionId, online]);
-  return <Markdown skipHtml remarkPlugins={extensions} components={renderers} urlTransform={markdownUrl}>{text}</Markdown>;
+  const html = !!sessionId && /<[a-z!]/i.test(text);
+  return <Markdown skipHtml={!html} remarkPlugins={html ? [remarkGfm, [remarkHtmlWidgets, { settled }]] : extensions}
+    rehypePlugins={html ? [rehypeRaw, rehypeTranscriptHtml] : undefined} components={renderers} urlTransform={markdownUrl}>{text}</Markdown>;
 });
 
 // Only split unambiguous top-level blocks. Complex CommonMark constructs retain
 // a single document (reference links, lists, quotes, indented code, HTML).
 function markdownBlocks(text:string): string[] {
+  if (/<[a-z!]/i.test(text)) return [text];
   if (/^ {0,3}(?:\[.*?\]:|>|<|[-+*] |[0-9]+[.)] |\t| {4})|\[\^|\r/m.test(text)) return [text];
   const blocks:string[] = [];
   let start=0, offset=0, blank=false, fence:string|undefined;
@@ -122,8 +132,8 @@ function markdownBlocks(text:string): string[] {
   blocks.push(text.slice(start));
   return blocks;
 }
-export default memo(function AssistantMarkdown({ text, citations, sessionId, online }: { text: string; citations?: readonly WebCitation[] }&MarkdownMedia) {
-  return <div className="agent-markdown">{markdownBlocks(text).map((block,index)=><MarkdownBlock key={index} text={block} sessionId={sessionId} online={online}/>)}
+export default memo(function AssistantMarkdown({ text, citations, sessionId, online, settled }: { text: string; citations?: readonly WebCitation[] }&MarkdownMedia) {
+  return <div className="agent-markdown">{markdownBlocks(text).map((block,index)=><MarkdownBlock key={index} text={block} sessionId={sessionId} online={online} settled={settled}/>)}
     {citations && <CitationGroup citations={citations} />}
   </div>;
 });

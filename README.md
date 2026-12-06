@@ -55,7 +55,7 @@ Run `pnpm smoke codex` or `pnpm smoke claude` in a second terminal to check a li
 Read `discovery.json` in the data directory as the current user. It contains the loopback URL, protocol version, and per-process daemon token. Send one JSON-RPC 2.0 object per text frame. Authenticate with the first request.
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"version":13,"token":"<token from discovery.json>"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"version":14,"token":"<token from discovery.json>"}}
 ```
 
 | Method | Parameters |
@@ -91,10 +91,13 @@ Read `discovery.json` in the data directory as the current user. It contains the
 | `session.item.text` | `sessionId`, `itemId`, observed `revision`, and UTF-16 `offset`. Returns a bounded `text` suffix and the current total `length` of a streaming assistant message. Newer streaming revisions preserve its prefix. Read the settled revision for authoritative final text. |
 | `session.item.read` | `sessionId`, `itemId`, `revision`, `offset`. Reads a page of the complete deferred item body. |
 | `attachment.url` | `file`, optional `sessionId`. Returns a signed, range-readable local media URL for a conversation attachment or staged draft. |
+| `html.preview.url` | No parameters. Returns the loopback URL for an isolated HTML widget document. |
 | `session.file.url` | `sessionId`, `source`. Returns a signed, range-readable URL and MIME type for a readable local file. Relative paths resolve from the conversation directory. |
 | `session.respond` | `sessionId`, `requestId`, and `response` of `{ "choice": "..." }`, `{ "answers": { "question-id": ["..."] } }`, `{ "form": { "field": "value" } }`, or `{ "cancel": true }`. Message-mode question answers may include staged `attachments` when supported. A form response can include `scope: "session"` or `"always"` only when the native request explicitly advertises that scope. |
 | `session.close` | `sessionId`. Stops the runtime and keeps the saved conversation. |
 | `session.reopen` | `sessionId`. Makes a closed session eligible for another prompt. |
+
+Assistant replies can mix Markdown with HTML. A self-contained interactive example should wrap its controls, styles and scripts in one HTML element. The Agent window runs each such element in its own document once the element closes or the reply completes. Fenced HTML stays available to read and copy. A remounted example starts with its original state.
 
 Session telemetry reports context usage and runtime settings independently of the transcript. Snapshots have increasing revisions within a daemon instance. The daemon persists the latest context measurement across restarts. Connections are read from the provider for each inspection. The client can retain the current view during a refresh and disable actions on unavailable results.
 

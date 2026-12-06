@@ -1,24 +1,9 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
-import type { ConversationItem } from "@unimux/agent-protocol";
+import { useCallback, useContext, useState, type ComponentProps, type ReactNode } from "react";
+import { ItemLayoutSizesContext } from "./transcriptLayout";
 
-type ImageSize = { width: number; height: number };
-type ItemImageSizes = Map<string, ImageSize>;
-export const ItemImageSizesContext = createContext<ItemImageSizes | undefined>(undefined);
-
-// The canonical item outlives its mounted row, but can be collected when its history page is evicted.
-export function createTranscriptImageSizes() {
-  const items = new WeakMap<ConversationItem, ItemImageSizes>();
-  return (item: ConversationItem) => {
-    let sizes = items.get(item);
-    if (!sizes) {
-      sizes = new Map();
-      items.set(item, sizes);
-    }
-    return sizes;
-  };
-}
-
-export function TranscriptImage({ imageKey, url, alt, placeholder, caption, onError, referrerPolicy }: {
+export type ImageDimensions = Pick<ComponentProps<"img">, "width" | "height" | "title">;
+export function TranscriptImage({ imageKey, url, alt, placeholder, caption, onError, referrerPolicy, dimensions }: {
+  dimensions?: ImageDimensions;
   imageKey: string;
   url?: string;
   alt: string;
@@ -27,7 +12,7 @@ export function TranscriptImage({ imageKey, url, alt, placeholder, caption, onEr
   onError?(): void;
   referrerPolicy?: "no-referrer";
 }) {
-  const sizes = useContext(ItemImageSizesContext);
+  const sizes = useContext(ItemLayoutSizesContext)?.images;
   const [loaded, setLoaded] = useState<string>();
   const remember = useCallback((image: HTMLImageElement | null) => {
     if (!url || !image?.complete || !image.naturalWidth || !image.naturalHeight) return;
@@ -35,19 +20,19 @@ export function TranscriptImage({ imageKey, url, alt, placeholder, caption, onEr
     setLoaded(url);
   }, [sizes, imageKey, url]);
   const size = sizes?.get(imageKey);
-  if (!url && !size) return placeholder;
+  if (!url && !size && !(dimensions?.width && dimensions.height)) return placeholder;
 
   // Use a replaced element even while the local URL is pending. Its intrinsic sizing
   // participates in automatic table layout the same way as the decoded image.
   const reserve = size && (!url || loaded !== url);
   const style = reserve ? {
-    width: `min(${size.width}px, calc(var(--agent-preview-max-height) * ${size.width / size.height}))`,
-    height: "auto",
+    width: dimensions?.width ?? (dimensions?.height ? "auto" : `min(${size.width}px, calc(var(--agent-preview-max-height) * ${size.width / size.height}))`),
+    height: dimensions?.height ?? "auto",
     aspectRatio: `auto ${size.width} / ${size.height}`,
   } : undefined;
   return <>
     <span className="agent-transcript-image">
-      <img ref={remember} src={url} alt={url ? alt : ""} style={style} referrerPolicy={referrerPolicy}
+      <img {...dimensions} ref={remember} src={url} alt={url ? alt : ""} style={style} referrerPolicy={referrerPolicy}
         loading="lazy" decoding="async" onLoad={event => remember(event.currentTarget)} onError={url ? onError : undefined}/>
       {!url && placeholder && <span className="agent-image-pending">{placeholder}</span>}
     </span>
