@@ -18,6 +18,7 @@ export class TranscriptHistory {
   private listeners = new Set<() => void>();
   private loading = new Map<number, { promise: Promise<void>; updates: Map<string, ConversationItem> }>();
   private protectedPages = new Set<HistoryRange>();
+  private readingSequence?: number;
   private revision = 0;
   private disposed = false;
 
@@ -158,6 +159,11 @@ export class TranscriptHistory {
     yield tail.items.filter((item) => item.sequence >= (tail.historyBefore ?? 0));
   }
 
+  // The reader's row can roll out of the live tail while its pane is detached.
+  holdReadingRow(sequence: number | undefined) {
+    this.readingSequence = sequence;
+  }
+
   retain(near: ReadonlySet<HistoryRange>, pinned: ReadonlySet<HistoryRange>) {
     // Retain the adjacent page on each side for ordinary wheel scrolling.
     const keep = new Set(pinned);
@@ -172,9 +178,11 @@ export class TranscriptHistory {
   private trim() {
     // Rollover also happens in hidden tabs, where no viewport effect is running.
     const newest = this.ranges.at(-1);
+    const sequence = this.readingSequence;
     let changed = false;
     for (const page of this.ranges) {
-      if (page.items && page !== newest && !this.protectedPages.has(page)) {
+      const holdsReader = sequence !== undefined && page.first <= sequence && sequence < page.before;
+      if (page.items && page !== newest && !this.protectedPages.has(page) && !holdsReader) {
         page.items = undefined;
         changed = true;
       }

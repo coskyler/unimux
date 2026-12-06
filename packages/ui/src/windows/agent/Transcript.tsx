@@ -73,7 +73,7 @@ export function Transcript({
   const { rows, pendingIds, retainedItems } = useMemo(() => {
     return projectTranscriptWindow(data, history?.pages ?? [], expanded, { live, stopping, sending });
   }, [history, revision, data, expanded, live, stopping, sending]);
-  const scroll = useTimelineScroll(rows, history, visible && live, onError, syncScroll);
+  const scroll = useTimelineScroll(rows, history, visible, live, onError, syncScroll);
   const reviewed = useRef<string>(undefined);
   useImperativeHandle(ref, () => ({
     reviewRequest() {

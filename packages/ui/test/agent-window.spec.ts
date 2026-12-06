@@ -1790,6 +1790,52 @@ test("live activity shows deterministic summaries, reasoning, plans, waiting and
   await expect(page.getByText("Inspecting the layout.", { exact: true })).toBeVisible();
 });
 
+test("switching agent tabs restores the reading row or follows new messages at the bottom", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.setViewportSize({width: 800, height: 550});
+  await page.goto("/");
+  await composer(page).fill("Start a conversation");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name: "You"})).toBeVisible();
+  const list = page.getByRole("region", {name: "Conversation"});
+  for (let i = 1; i <= 40; i++) {
+    await daemon.emit({type: "message.user", turnId: `turn-text-${i}`, text: `Message ${i}. ` + "Text that can wrap. ".repeat(10)});
+  }
+  await expect(list.locator('[data-chat-row="user:turn-text-40"]')).toBeInViewport();
+
+  await page.getByRole("button", {name: "New tab in Agent pane"}).click();
+  const tabs = page.getByRole("tab", {name: "Agent"});
+  for (let i = 1; i <= 12; i++) {
+    await daemon.emit({type: "message.user", turnId: `away-${i}`, text: `Arrived while hidden ${i}`});
+  }
+  await tabs.first().click();
+  await expect(list.getByText("Arrived while hidden 12", {exact: true})).toBeInViewport();
+  await expect.poll(() => list.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
+
+  await list.evaluate(el => { el.scrollTop = Math.floor(el.scrollHeight / 2); });
+  await expect(page.getByRole("button", {name: "Jump to latest"})).toBeVisible();
+  const anchor = await list.evaluate(async el => {
+    // Land inside a mounted row so both browsers have the same unambiguous anchor.
+    const row = [...el.querySelectorAll<HTMLElement>("[data-transcript-key]")].find(node =>
+      node.getBoundingClientRect().top >= el.getBoundingClientRect().top)!;
+    el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top + 5;
+    await new Promise(requestAnimationFrame);
+    return {id: row.dataset.transcriptKey!, y: row.getBoundingClientRect().top - el.getBoundingClientRect().top};
+  });
+  await tabs.last().click();
+  await page.setViewportSize({width: 600, height: 550});
+  // Roll the live subscription forward far enough to move the reading row into history.
+  for (let i = 0; i < 250; i++) {
+    await daemon.emit({type: "message.user", turnId: `later-${i}`, text: "New message while reading history"});
+  }
+  await tabs.first().click();
+  const row = list.locator(`[data-transcript-key="${anchor.id}"]`);
+  await expect(row).toBeInViewport();
+  await expect.poll(() => row.evaluate((node, y) =>
+    Math.abs(node.getBoundingClientRect().top - node.closest(".agent-transcript")!.getBoundingClientRect().top - y), anchor.y)).toBeLessThan(2);
+  await expect(page.getByRole("button", {name: "Jump to latest"})).toBeVisible();
+});
+
 test("scrolling near the top loads earlier messages and preserves the reading position", async ({page}) => {
   const pending = Promise.withResolvers<void>();
   const daemon = await agentDaemon(page, {history: {pageSize: 16, ready: pending.promise}});

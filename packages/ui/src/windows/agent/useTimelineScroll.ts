@@ -6,6 +6,7 @@ import type { HistoryRange, TranscriptHistory } from "./transcriptHistory";
 
 const GAP = 13;
 const PREFETCH = 300;
+const END_THRESHOLD = 32;
 
 function useInteractionPins(viewport: React.RefObject<HTMLDivElement | null>) {
   const [pins, setPins] = useState<string[]>([]);
@@ -39,12 +40,16 @@ function useInteractionPins(viewport: React.RefObject<HTMLDivElement | null>) {
 export function useTimelineScroll(
   rows: readonly TranscriptRow[],
   history: TranscriptHistory | undefined,
-  canLoad: boolean,
+  visible: boolean,
+  live: boolean,
   onError: (error: string) => void,
   syncScroll: React.RefObject<(() => void) | undefined>,
 ) {
   const viewport = useRef<HTMLDivElement>(null);
   const [detached, setDetached] = useState(false);
+  const readingRow = useRef<{ id: string; inset: number } | null>(null);
+  const needsRestore = useRef(true);
+  const canLoad = visible && live;
   const pins = useInteractionPins(viewport);
   const pinnedIndices = useMemo(
     () =>
@@ -59,7 +64,9 @@ export function useTimelineScroll(
   const key = useCallback((i: number) => rows[i]!.id, [rows]);
   const virtual = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: rows.length,
-    getScrollElement: () => viewport.current,
+    // Dockview detaches hidden panels. Let TanStack reattach its observers
+    // and reapply its offset when the same DOM node becomes visible again.
+    getScrollElement: () => (visible ? viewport.current : null),
     getItemKey: key,
     estimateSize: (i) => (rows[i]!.entry ? 53 : rows[i]!.spacerHeight!),
     gap: GAP,
@@ -68,13 +75,13 @@ export function useTimelineScroll(
     overscan: 6,
     anchorTo: "end",
     followOnAppend: true,
-    scrollEndThreshold: 32,
+    scrollEndThreshold: END_THRESHOLD,
     observeElementOffset: useCallback(
       (instance, callback) => {
         // A page may arrive after wheel input but before the browser dispatches scroll.
         syncScroll.current = () => {
           const list = instance.scrollElement;
-          if (list && list.scrollTop !== instance.scrollOffset) callback(list.scrollTop, false);
+          if (list?.clientHeight && list.scrollTop !== instance.scrollOffset) callback(list.scrollTop, false);
         };
         const unsubscribe = observeElementOffset(instance, callback);
         return () => {
@@ -90,16 +97,32 @@ export function useTimelineScroll(
     ),
   });
   const mounted = virtual.getVirtualItems();
-  const started = useRef(false);
   const element = viewport.current;
-  const atEndBeforeCommit = !element || element.scrollHeight - element.scrollTop - element.clientHeight <= 32;
+  const atEndBeforeCommit = element && element.clientHeight > 0 &&
+    element.scrollHeight - element.scrollTop - element.clientHeight <= END_THRESHOLD;
 
   useLayoutEffect(() => {
-    if (rows.length && (!started.current || atEndBeforeCommit) && viewport.current?.clientHeight) {
-      started.current = true;
+    if (!visible) {
+      needsRestore.current = true;
+      return;
+    }
+    if (!rows.length || !viewport.current?.clientHeight) return;
+    if (needsRestore.current) {
+      needsRestore.current = false;
+      const anchor = readingRow.current;
+      if (!anchor) virtual.scrollToEnd();
+      else {
+        const index = rows.findIndex((row) => row.id === anchor.id);
+        const measurement = virtual.measurementsCache[index];
+        if (measurement) {
+          const target = measurement.start + Math.min(anchor.inset, measurement.size - 1);
+          if (Math.abs(viewport.current.scrollTop - target) > 1) virtual.scrollToOffset(target);
+        }
+      }
+    } else if (atEndBeforeCommit) {
       viewport.current.scrollTop = viewport.current.scrollHeight;
     }
-  }, [rows, virtual, canLoad]);
+  }, [rows, virtual, visible, virtual.scrollRect?.height]);
 
   const list = viewport.current;
   const offset = list?.scrollTop ?? 0;
@@ -144,11 +167,26 @@ export function useTimelineScroll(
       if (!currentKeys.has(String(id))) virtual.itemSizeCache.delete(id);
   }, [rows, measurements, virtual]);
 
+  function rememberPosition() {
+    const list = viewport.current;
+    if (!visible || needsRestore.current || !list?.clientHeight) return;
+    const remaining = list.scrollHeight - list.scrollTop - list.clientHeight;
+    const away = remaining > END_THRESHOLD;
+    let row = away ? virtual.getVirtualItemForOffset(list.scrollTop) : undefined;
+    // In the gap between rows, anchor the first row the reader can see.
+    if (row && row.end <= list.scrollTop) row = virtual.measurementsCache[row.index + 1] ?? row;
+    const entry = row && rows[row.index]?.entry;
+    readingRow.current = row ? { id: String(row.key), inset: list.scrollTop - row.start } : null;
+    history?.holdReadingRow(entry?.kind === "item" ? entry.item.sequence : entry?.sequence);
+    if (away !== detached) setDetached(away);
+  }
+  // Row measurements can settle without the browser firing another scroll event.
+  useLayoutEffect(rememberPosition);
   const onScroll = () => {
     const list = viewport.current;
-    if (!list?.clientHeight) return;
+    if (!visible || needsRestore.current || !list?.clientHeight) return;
+    rememberPosition();
     const remaining = list.scrollHeight - list.scrollTop - list.clientHeight;
-    setDetached(remaining > 32);
     if (canLoad && history?.before != null && list.scrollTop <= PREFETCH && remaining >= 1) {
       void history.load().catch((error) => onError(errorText(error)));
     }
