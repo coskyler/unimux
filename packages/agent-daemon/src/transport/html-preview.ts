@@ -4,7 +4,7 @@ import { prepareVideoPreview } from "@unimux/agent-protocol/browser/video-previe
 // desktop shell keeps its normal script policy. This endpoint has no session state.
 export const htmlPreviewPolicy = [
   "sandbox allow-scripts allow-forms", "default-src 'none'", "object-src 'none'",
-  "script-src 'unsafe-inline' https: http://127.0.0.1:* blob:",
+  "script-src 'unsafe-inline' 'unsafe-eval' https: http://127.0.0.1:* blob:",
   "style-src 'unsafe-inline' https: http://127.0.0.1:*",
   "img-src https: http://127.0.0.1:* data: blob:",
   "media-src https: http://127.0.0.1:* data: blob:",
