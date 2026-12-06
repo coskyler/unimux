@@ -266,7 +266,6 @@ class ClaudeSession implements ProviderSession {
     if (speed !== this.applied.options?.speed) flags.fastMode = speed === "fast";
     if (typeof ultracode === "boolean" && (ultracode !== this.applied.options?.ultracode || flags.effortLevel !== undefined)) flags.ultracode = ultracode;
     else if (ultracode === undefined && this.applied.options?.ultracode === true) flags.ultracode = false;
-    if (Object.keys(flags).length) await this.query!.applyFlagSettings!(flags);
     const mode = claudePermissionMode(options);
     if (mode === "bypassPermissions" && (!this.fullAccessAvailable || !claudeFullAccessAvailable(await this.readSettings()))) {
       throw new Error("Claude does not currently allow Full access.");
@@ -277,6 +276,7 @@ class ClaudeSession implements ProviderSession {
       this.permissionMode = response?.mode ?? mode;
       if (this.permissionMode !== mode) throw new Error("Claude refused to apply the selected permission mode.");
     }
+    if (Object.keys(flags).length) await this.query!.applyFlagSettings!(flags);
     this.applied = { model, options: { ...options } };
   }
 

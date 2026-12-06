@@ -550,12 +550,13 @@ test("Claude explicitly switches native permission modes within one query, inclu
   const modes: string[] = [];
   let settings: ResolvedSettings = { effective: {}, sources: [], provenance: {} };
   let refuse = false;
+  let fastMode = false;
   const fixture = claudeFixture(launches);
   const provider = claudeProvider({ executable: process.execPath, resolveSettings: async () => settings,
     loadQuery: async () => input => ({
       ...fixture(input),
-      async supportedModels() { return [{ value: "fixture", displayName: "Fixture", description: "" }]; },
-      async applyFlagSettings() {},
+      async supportedModels() { return [{ value: "fixture", displayName: "Fixture", description: "", supportsFastMode: true }]; },
+      async applyFlagSettings(flags) { fastMode = flags.fastMode ?? fastMode; },
       async setPermissionMode(mode) {
         modes.push(mode);
         return { mode: refuse ? "default" : mode };
@@ -591,9 +592,11 @@ test("Claude explicitly switches native permission modes within one query, inclu
   assert.equal(live[0]!.allowDangerouslySkipPermissions, true);
   assert.notEqual(live[0]!.permissionMode, "bypassPermissions");
   await configure({ permissions: "bypassPermissions" });
+  await configure({ speed: "fast" });
   refuse = true;
   const refused = await turn("refused", "failed");
   assert.ok(!client.events.some(e => e.type === "message.assistant" && e.turnId === refused));
+  assert.equal(fastMode, false);
   settings = { ...settings, effective: { permissions: { disableBypassPermissionsMode: "disable" } } };
   const restricted = await turn("restricted", "failed");
   assert.ok(!client.events.some(e => e.type === "message.assistant" && e.turnId === restricted));
