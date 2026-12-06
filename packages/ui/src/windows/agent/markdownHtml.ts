@@ -43,6 +43,24 @@ function needsFrame(el: Html["element"]): boolean {
     el.childNodes.some(child => "tagName" in child && needsFrame(child));
 }
 
+function afterHtmlTrivia(text: string) {
+  let rest = text.trimStart();
+  while (rest.startsWith("<!--")) {
+    const end = rest.indexOf("-->", 4);
+    if (end < 0) break;
+    rest = rest.slice(end + 3).trimStart();
+  }
+  return rest;
+}
+
+function markdownFollows(text: string) {
+  const rest = afterHtmlTrivia(text);
+  if (!rest || rest === "<" || rest.startsWith("<!--") || rest.startsWith("<!") && !rest.includes(">")) return false;
+  // The HTML parser drops unfinished opening tags, including quoted attributes
+  // containing a literal '>'. A Markdown autolink or literal '<' in prose survives.
+  return !rest.startsWith("<") || parseFragment(rest).childNodes.length > 0;
+}
+
 type Range = { start: number; end: number };
 function markdownRanges(tree: Nodes) {
   const html: Range[] = [], code: Range[] = [];
@@ -67,9 +85,16 @@ export const remarkHtmlWidgets: Plugin<[{ settled: boolean }], Root> = function 
     let consumed = 0;
     let index = 0;
     let indexed: { start: number; element: Html["element"]; base: number }[] = [];
-    function add(start: number, end: number, closed: boolean, document: boolean) {
-      pieces.push(source.slice(consumed, start), `<unimux-widget data-slot="${widgets.length}"></unimux-widget>`);
-      widgets.push({ start, source: source.slice(start, end), complete: settled || closed, document });
+    type Group = Range & { closed: boolean; document: boolean; framed: boolean };
+    const groups: Group[] = [];
+    function add(group: Group) {
+      const { start, end, closed, document, framed } = group;
+      const last = groups.at(-1);
+      if (last && !document && !afterHtmlTrivia(source.slice(last.end, start))) {
+        last.end = end;
+        last.closed = closed;
+        last.framed ||= framed;
+      } else groups.push(group);
       consumed = end;
     }
     for (const range of ranges.html) {
@@ -80,7 +105,7 @@ export const remarkHtmlWidgets: Plugin<[{ settled: boolean }], Root> = function 
         const container = ["html", "body", "head"].map(tag => nodes.find(node =>
           node.tagName === tag && node.sourceCodeLocation?.startTag)).find(Boolean);
         const close = container?.sourceCodeLocation?.endTag;
-        add(range.start, close ? range.start + close.endOffset : source.length, !!close, true);
+        add({ start: range.start, end: close ? range.start + close.endOffset : source.length, closed: !!close, document: true, framed: true });
         continue;
       }
       if (!/<[a-z]/i.test(raw)) continue;
@@ -96,13 +121,25 @@ export const remarkHtmlWidgets: Plugin<[{ settled: boolean }], Root> = function 
       }
       while (indexed[index] && indexed[index]!.start < range.end) {
         const { start, element, base } = indexed[index++]!;
-        if (start < consumed || !needsFrame(element)) continue;
+        if (start < consumed) continue;
         const loc = element.sourceCodeLocation!;
         const end = base + loc.endOffset;
         if (end <= start || ranges.code.some(code => code.start < end && code.end > start)) continue;
-        add(start, end, !!loc.endTag || voidTags.has(element.tagName) ||
-          element.namespaceURI !== "http://www.w3.org/1999/xhtml" && source.slice(start,end).endsWith("/>"), false);
+        const closed = !!loc.endTag || voidTags.has(element.tagName) ||
+          element.namespaceURI !== "http://www.w3.org/1999/xhtml" && source.slice(start,end).endsWith("/>");
+        add({ start, end, closed, document: false, framed: needsFrame(element) });
       }
+    }
+    consumed = 0;
+    for (const [i, group] of groups.entries()) {
+      if (!group.framed) continue;
+      const { start, end, document } = group;
+      // Whitespace, a comment or the beginning of another tag can still be
+      // followed by a sibling script. Only a Markdown boundary settles the group.
+      const complete = settled || group.closed && (i + 1 < groups.length || markdownFollows(source.slice(end)));
+      pieces.push(source.slice(consumed, start), `<unimux-widget data-slot="${widgets.length}"></unimux-widget>`);
+      widgets.push({ start, source: source.slice(start, end), complete, document });
+      consumed = end;
     }
     if (!widgets.length) return;
     file.data.htmlWidgets = widgets;
@@ -140,30 +177,22 @@ export async function widgetMarkup(widget: WidgetSegment, resolveFile: (source: 
   const root = widget.document ? parse(widget.source) : parseFragment(widget.source);
   const nodes = elements(root);
   if (!widget.complete) {
-    // Preview only inert structure. Never install handlers or fetch resources
-    // from a partially streamed attribute.
     for (const node of nodes) {
-      if (["script","style","iframe","object","link","meta","base","embed","template"].includes(node.tagName)) {
+      if (node.tagName === "script" || node.tagName === "meta" && node.attrs.some(a =>
+        a.name === "http-equiv" && a.value.toLowerCase() === "refresh")) {
         const parent = node.parentNode;
         if (parent) parent.childNodes = parent.childNodes.filter(child => child !== node);
-      } else {
-        node.attrs = node.attrs.filter(attr => ["alt","title","width","height","open","colspan","rowspan"].includes(attr.name));
-        if (!passive.has(node.tagName)) node.tagName = node.nodeName = "div";
-      }
+        node.attrs = [];
+      } else node.attrs = node.attrs.filter(attr => !attr.name.startsWith("on"));
     }
-    return serialize(root);
   }
   const base = nodes.find(node => node.tagName === "base")?.attrs.find(a => a.name === "href")?.value;
-  if (base && /^https?:\/\//i.test(base)) return widget.source;
-  const files = new Map<string, Promise<string>>();
+  const remoteBase = !!base && /^https?:\/\//i.test(base);
+  let rewritten = !widget.complete;
   function resolve(url: string) {
-    if (!localFilePath(url)) return Promise.resolve(url);
-    let result = files.get(url);
-    if (!result) {
-      result = resolveFile(url).then(signed => signed + (url.match(/#.*$/)?.[0] ?? ""), () => url);
-      files.set(url, result);
-    }
-    return result;
+    if (remoteBase || !localFilePath(url)) return url;
+    rewritten = true;
+    return resolveFile(url).then(signed => signed + (url.match(/#.*$/)?.[0] ?? ""), () => url);
   }
   await Promise.all(nodes.flatMap(node => node.attrs.map(async attr => {
     if (["src","href","poster","data"].includes(attr.name)) attr.value = await resolve(attr.value);
@@ -172,5 +201,5 @@ export async function widgetMarkup(widget: WidgetSegment, resolveFile: (source: 
       attr.value = stringifySrcset(await Promise.all(candidates.map(async item => ({ ...item, url: await resolve(item.url) }))));
     }
   })));
-  return files.size ? serialize(root) : widget.source;
+  return rewritten ? serialize(root) : widget.source;
 }

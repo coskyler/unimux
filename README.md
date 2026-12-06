@@ -97,7 +97,7 @@ Read `discovery.json` in the data directory as the current user. It contains the
 | `session.close` | `sessionId`. Stops the runtime and keeps the saved conversation. |
 | `session.reopen` | `sessionId`. Makes a closed session eligible for another prompt. |
 
-Assistant replies can mix Markdown with HTML. A self-contained interactive example should wrap its controls, styles and scripts in one HTML element. The Agent window runs each such element in its own document once the element closes or the reply completes. Fenced HTML stays available to read and copy. A remounted example starts with its original state.
+Assistant replies can mix Markdown with HTML. Adjacent HTML elements share one document, including across blank lines. Widgets show their styling and controls as the reply streams. Scripts activate when Markdown resumes or the reply finishes. Fenced HTML stays available to read and copy. A remounted example starts with its original state.
 
 Session telemetry reports context usage and runtime settings independently of the transcript. Snapshots have increasing revisions within a daemon instance. The daemon persists the latest context measurement across restarts. Connections are read from the provider for each inspection. The client can retain the current view during a refresh and disable actions on unavailable results.
 

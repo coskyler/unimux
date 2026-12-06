@@ -10,6 +10,8 @@ export const htmlPreviewPolicy = [
   "connect-src 'self' https: wss:", "frame-src 'self' https: blob: data:",
 ].join("; ");
 
+const previewHead = `<!doctype html><meta http-equiv="Content-Security-Policy" content="script-src 'none'; frame-src 'none'; form-action 'none'">`;
+
 export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><script>
 {
   const {port1: port, port2} = new MessageChannel();
@@ -26,17 +28,26 @@ export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><script>
     });
     observer.observe(document.body);
   }
+  let previewHtml;
   port.onmessage = ({data}) => {
-    if (data.complete) {
-      observer?.disconnect();
-      document.open();
-      document.write(data.html);
-      document.close();
-      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => layout(data.theme), {once:true});
-    } else {
-      document.body.innerHTML = data.html;
+    if (previewHtml !== undefined && data.complete) {
+      // A document's CSP can only tighten. Reopen the shell in this same
+      // iframe to activate its finished HTML while retaining the measured height.
+      port.close();
+      location.reload();
+      return;
     }
-    if (document.body) layout(data.theme);
+    const preview = !data.complete;
+    if (preview && data.html === previewHtml) return;
+    previewHtml = preview ? data.html : undefined;
+    observer?.disconnect();
+    document.open();
+    if (preview) document.write(${JSON.stringify(previewHead)});
+    document.write(data.html);
+    document.close();
+    if (preview) document.documentElement.inert = true;
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => layout(data.theme), {once:true});
+    layout(data.theme);
   };
   parent.postMessage('unimux-html-preview', '*', [port2]);
 }

@@ -3051,7 +3051,7 @@ test("background work remains visible after foreground completion, reconnects, a
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/background-history.png`});
 });
 
-test("an HTML widget activates at its closing tag and survives subsequent Markdown updates", async ({page}) => {
+test("adjacent HTML streams with styling before its sibling script activates once at a Markdown boundary", async ({page}) => {
   const daemon = await agentDaemon(page);
   await page.route("**/html-preview", route => route.fulfill({
     contentType: "text/html", headers: {"Content-Security-Policy": htmlPreviewPolicy}, body: htmlPreviewPage,
@@ -3061,14 +3061,23 @@ test("an HTML widget activates at its closing tag and survives subsequent Markdo
   await sendButton(page).click();
   await expect(page.getByRole("article", {name:"You"})).toBeVisible();
   const delta = (text:string) => daemon.emit({type:"message.delta",turnId:"turn-1",itemId:"widget",delta:text});
-  await delta("Before\n\n<section><button onclick='this.textContent=++count'>Count</button><script>window.count=0</script>");
+  await delta('Before\n\n<div id="counter"><button id="plus" style="font-size:32px">Count</button>');
   const frame = page.frameLocator('iframe[title="HTML output"]');
-  await expect(frame.getByText("Count")).toBeVisible();
-  await expect(frame.locator("[onclick]")).toHaveCount(0);
-  await delta("</section>");
-  await frame.getByRole("button",{name:"Count"}).click();
+  const button = frame.locator("#plus");
+  await expect(button).toBeVisible();
+  await expect(button).toHaveCSS("font-size", "32px");
+  await delta('<output>Waiting for JavaScript...</output></div>\n\n<sty');
+  await expect(frame.locator("output")).toHaveText("Waiting for JavaScript...");
+  await delta('le>output{font-weight:700}</style>\n\n<script>');
+  await expect(frame.locator("output")).toHaveCSS("font-weight", "700");
+  await delta('let count=0;document.querySelector("#plus").onclick=e=>e.target.textContent=++count;document.querySelector("output").textContent="Ready";</script>');
+  await expect(frame.locator("html")).toHaveJSProperty("inert",true);
+  await expect(frame.locator("output")).toHaveText("Waiting for JavaScript...");
   await delta("\n\n**After**");
   await expect(page.getByText("After", {exact:true})).toBeVisible();
+  await expect(frame.locator("output")).toHaveText("Ready");
+  await button.click();
+  await delta(" and more prose.");
   await expect(frame.getByRole("button",{name:"1"})).toBeVisible();
   await page.getByRole("button", {name:"New tab in Agent pane"}).click();
   await page.getByRole("tab").first().click();

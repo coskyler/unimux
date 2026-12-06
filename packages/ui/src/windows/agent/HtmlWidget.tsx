@@ -1,4 +1,4 @@
-import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAgentClient } from "../../agentClient/context";
 import { ItemLayoutSizesContext } from "./transcriptLayout";
 import { widgetMarkup, type WidgetSegment } from "./markdownHtml";
@@ -47,22 +47,33 @@ export function HtmlWidget({ widget, sessionId, online }: { widget: WidgetSegmen
     window.addEventListener("message", connect);
     return () => { window.removeEventListener("message", connect); current?.close(); };
   }, []);
+  // Streaming revisions of this document reuse the same signed image and stylesheet URLs.
+  const resolveFile = useMemo(() => {
+    const files = new Map<string, Promise<string>>();
+    return (source: string) => {
+      let result = files.get(source);
+      if (!result) {
+        result = client.request("session.file.url", { sessionId, source }).then(file => file.url);
+        files.set(source, result);
+        void result.catch(() => files.delete(source));
+      }
+      return result;
+    };
+  }, [client, sessionId, url]);
   const { source, start, complete, document } = widget;
   useEffect(() => {
     if (!port || !frame.current) return;
     let current = true;
     const style = getComputedStyle(frame.current);
     const theme = { color: style.color, font: style.font || style.fontSize + " " + style.fontFamily, scheme: style.colorScheme };
-    void widgetMarkup({ source, start, complete, document }, async file =>
-      (await client.request("session.file.url", { sessionId, source: file })).url
-    ).then(html => {
+    void widgetMarkup({ source, start, complete, document }, resolveFile).then(html => {
       if (!current) return;
       // Standards mode allows the measured body to shrink below the frame's previous height.
       if (complete && !/^\s*<!doctype\s/i.test(html)) html = "<!doctype html>" + html;
       port.postMessage({ html, complete, theme });
     }, () => { if (current) setFailed(true); });
     return () => { current = false; };
-  }, [port, source, start, complete, document, client, sessionId]);
+  }, [port, source, start, complete, document, resolveFile]);
   if (failed) return <span role="status">HTML preview unavailable</span>;
   return <iframe key={url} ref={frame} title="HTML output" className="agent-html-widget"
     sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" src={url}/>;
