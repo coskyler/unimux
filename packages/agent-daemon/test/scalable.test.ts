@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
+import { applyConversationEvent } from "@unimux/agent-protocol";
 import type { Attachment, ConversationItem, SessionEvent, SessionSnapshot, SessionSummary } from "@unimux/agent-protocol";
 import { SessionStore } from "../src/sessions/store.js";
 import { startDaemon } from "../src/daemon.js";
@@ -13,6 +14,21 @@ import { connect } from "./client.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDh8AAAAASUVORK5CYII=","base64");
 const chunkSize = 128 * 1024;
+
+test("a complete activity update replaces a deferred live preview", t => {
+  const store = new SessionStore(":memory:");
+  t.after(() => store.close());
+  const event = {type: "tool.updated", itemId: "cmd", name: "command", sessionId: "session",
+    turnId: "turn", at: new Date().toISOString()} as const;
+  const large: SessionEvent = {...event, sequence: 1, status: "running", output: "x".repeat(32000)};
+  const small: SessionEvent = {...event, sequence: 2, status: "completed", output: "done"};
+  store.stage(large);
+  const preview = applyConversationEvent(undefined, store.wireEvent(large));
+  assert.ok(preview?.deferred);
+  store.stage(small);
+  const complete = applyConversationEvent(preview, store.wireEvent(small));
+  assert.deepEqual(complete, store.item("session", preview.id));
+});
 
 test("uploads and native media are durable while local paths serve live file bytes", async t => {
   const dir = await mkdtemp(join(tmpdir(),"unimux-media-"));

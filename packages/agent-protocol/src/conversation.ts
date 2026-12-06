@@ -25,7 +25,7 @@ export function isConversationItemActive(item: ConversationItem): boolean {
 /** Extract provider activity facts without the item or transport envelope. */
 export function conversationActivity(item: ConversationItem | undefined): ActivityUpdate | undefined {
   if (item?.type !== "tool.updated" && item?.type !== "activity.updated") return;
-  const {id: _id, revision: _revision, sequence: _sequence, at: _at, sessionId: _session, turnId: _turn, ...activity} = item;
+  const {deferred: _deferred, id: _id, revision: _revision, sequence: _sequence, at: _at, sessionId: _session, turnId: _turn, ...activity} = item;
   return activity;
 }
 
