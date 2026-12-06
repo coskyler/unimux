@@ -13,7 +13,6 @@ import { isLocalCommand } from "../providers/commands.js";
 import { conversationAttachment, type AttachmentStore } from "./attachments.js";
 import { SteeringRejected, type ConnectionLease, type ProviderSession, type ResolvedAttachment } from "../providers/types.js";
 import { Telemetry } from "./telemetry.js";
-import { messageFilePath } from "./markdown-file.js";
 import { isDatabaseBusy, type HistoryQuery, type SessionStore, type StoredSession } from "./store.js";
 
 function validateControls(details: ProviderDetails, patch: ChatSettings, current: ChatSettings = {}): ChatSettings {
@@ -1021,13 +1020,7 @@ export class SessionManager {
     this.publish(session, event);
   }
 
-  referencedFilePath(sessionId: string, itemId: string, source: string): string {
-    const cwd = this.get(sessionId).summary.cwd;
-    const item = this.store.item(sessionId, itemId);
-    const path = item?.type === "message.assistant" && messageFilePath(item.text, cwd, source);
-    if (!path) throw new RpcError(rpcError.notFound, "File reference unavailable");
-    return path;
-  }
+  sessionDirectory(id: string) { return this.get(id).summary.cwd; }
 
   private assistantEvent(session: ManagedSession, message: AssistantMessage, sequence?: number) {
     return this.event(session, { type: "message.assistant", ...message } as const, sequence);

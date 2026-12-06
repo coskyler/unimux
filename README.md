@@ -91,7 +91,7 @@ Read `discovery.json` in the data directory as the current user. It contains the
 | `session.item.text` | `sessionId`, `itemId`, observed `revision`, and UTF-16 `offset`. Returns a bounded `text` suffix and the current total `length` of a streaming assistant message. Newer streaming revisions preserve its prefix. Read the settled revision for authoritative final text. |
 | `session.item.read` | `sessionId`, `itemId`, `revision`, `offset`. Reads a page of the complete deferred item body. |
 | `attachment.url` | `file`, optional `sessionId`. Returns a signed, range-readable local media URL for a conversation attachment or staged draft. |
-| `session.file.url` | `sessionId`, `itemId`, `source`. Returns a signed, range-readable URL for a local file referenced in that assistant message. Set `preview: true` to also read its MIME type. Relative paths resolve from the conversation directory. |
+| `session.file.url` | `sessionId`, `source`. Returns a signed, range-readable URL and MIME type for a readable local file. Relative paths resolve from the conversation directory. |
 | `session.respond` | `sessionId`, `requestId`, and `response` of `{ "choice": "..." }`, `{ "answers": { "question-id": ["..."] } }`, `{ "form": { "field": "value" } }`, or `{ "cancel": true }`. Message-mode question answers may include staged `attachments` when supported. A form response can include `scope: "session"` or `"always"` only when the native request explicitly advertises that scope. |
 | `session.close` | `sessionId`. Stops the runtime and keeps the saved conversation. |
 | `session.reopen` | `sessionId`. Makes a closed session eligible for another prompt. |

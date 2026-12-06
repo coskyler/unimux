@@ -56,7 +56,7 @@ export const methods = {
     after: z.number().int().nonnegative().optional(),
     limit: z.number().int().min(1).max(200).default(100),
   }),
-  "session.file.url": session.extend({ itemId: id, source: id, preview: z.boolean().optional() }),
+  "session.file.url": session.extend({ source: id }),
   "session.item.read": itemRead,
   "session.item.text": itemRead,
   "attachment.url": z.object({ sessionId: id.optional(), file: attachmentSchema }).strict(),

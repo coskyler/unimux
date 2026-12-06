@@ -6,27 +6,27 @@ import { TranscriptImage } from "./TranscriptImage";
 import { WebLink } from "./WebLink";
 
 type Props = {
-  sessionId: string; itemId: string; source: string; online: boolean; alt?: string; children?: ReactNode;
+  sessionId: string; source: string; online: boolean; alt?: string; children?: ReactNode;
 };
 
-export function MarkdownFile({ sessionId, itemId, source, online, alt, children }: Props) {
+export function MarkdownFile({ sessionId, source, online, alt, children }: Props) {
   const client = useAgentClient();
   const { ref, near } = useNearViewport<HTMLSpanElement>();
-  const [file, setFile] = useState<{ url: string; mimeType?: string } | null>();
+  const [file, setFile] = useState<{ url: string; mimeType: string } | null>();
   const [failedPreview, setFailedPreview] = useState<string>();
   const embed = alt !== undefined;
 
   useEffect(() => {
     if (!online || !near) return;
     let current = true;
-    void client.request("session.file.url", { sessionId, itemId, source, preview: embed }).then(
+    void client.request("session.file.url", { sessionId, source }).then(
       result => { if (current) setFile(result); },
       () => { if (current) setFile(null); },
     );
     return () => { current = false; };
-  }, [client, sessionId, itemId, source, embed, online, near]);
+  }, [client, sessionId, source, online, near]);
 
-  const kind = file?.mimeType?.split("/", 1)[0];
+  const kind = file?.mimeType.split("/", 1)[0];
   const label = alt || (kind === "video" ? "Video" : kind === "audio" ? "Audio" : "File");
   let content: ReactNode = embed ? <TranscriptImage imageKey={source} alt={label} placeholder={label}/> : children;
   if (file === null) content = <span className="agent-muted">{embed ? label : children} — File unavailable</span>;

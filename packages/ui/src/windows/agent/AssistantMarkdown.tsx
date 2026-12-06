@@ -65,7 +65,7 @@ const components: Components = {
 };
 const extensions = [remarkGfm];
 
-type MarkdownMedia = { sessionId: string; itemId?: string; online: boolean };
+type MarkdownMedia = { sessionId: string; online: boolean };
 
 function markdownUrl(url: string) {
   return defaultUrlTransform(url) || (localFilePath(url) ? url : "");
@@ -79,12 +79,12 @@ function RemoteImage({url, alt}: {url: string; alt: string}) {
   </span>;
 }
 
-const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, itemId, online}:{text:string}&MarkdownMedia) {
+const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, online}:{text:string}&MarkdownMedia) {
   const renderers = useMemo<Components>(() => ({
     ...components,
     img: ({src, alt}) => {
       const local = src && localFilePath(src);
-      if (local && sessionId && itemId) return <MarkdownFile key={src} sessionId={sessionId} itemId={itemId}
+      if (local && sessionId) return <MarkdownFile key={src} sessionId={sessionId}
         source={src} alt={alt ?? ""} online={online}/>;
       const url = src && webLinkUrl(src);
       const label = alt || "Image";
@@ -94,10 +94,10 @@ const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, itemId, onli
     },
     a: props => {
       const local = props.href && localFilePath(props.href);
-      return local && sessionId && itemId ? <MarkdownFile key={props.href} sessionId={sessionId} itemId={itemId}
+      return local && sessionId ? <MarkdownFile key={props.href} sessionId={sessionId}
         source={props.href!} online={online}>{props.children}</MarkdownFile> : renderLink(props);
     },
-  }), [sessionId, itemId, online]);
+  }), [sessionId, online]);
   return <Markdown skipHtml remarkPlugins={extensions} components={renderers} urlTransform={markdownUrl}>{text}</Markdown>;
 });
 
@@ -122,8 +122,8 @@ function markdownBlocks(text:string): string[] {
   blocks.push(text.slice(start));
   return blocks;
 }
-export default memo(function AssistantMarkdown({ text, citations, itemId, sessionId, online }: { text: string; citations?: readonly WebCitation[] }&MarkdownMedia) {
-  return <div className="agent-markdown">{markdownBlocks(text).map((block,index)=><MarkdownBlock key={index} text={block} itemId={itemId} sessionId={sessionId} online={online}/>)}
+export default memo(function AssistantMarkdown({ text, citations, sessionId, online }: { text: string; citations?: readonly WebCitation[] }&MarkdownMedia) {
+  return <div className="agent-markdown">{markdownBlocks(text).map((block,index)=><MarkdownBlock key={index} text={block} sessionId={sessionId} online={online}/>)}
     {citations && <CitationGroup citations={citations} />}
   </div>;
 });

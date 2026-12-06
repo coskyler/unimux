@@ -32,9 +32,6 @@ importers:
       json-rpc-2.0:
         specifier: 1.8.1
         version: 1.8.1
-      mdast-util-from-markdown:
-        specifier: 2.1.0
-        version: 2.1.0
       mime-types:
         specifier: 3.0.2
         version: 3.0.2

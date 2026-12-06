@@ -4,7 +4,7 @@ import { pipeline } from "node:stream/promises";
 import { create as disposition } from "content-disposition";
 import { basename } from "node:path";
 import type { FileHandle } from "node:fs/promises";
-import { openReferencedFile } from "./referenced-file.js";
+import { openReferencedFile, resolveReferencedFile } from "./referenced-file.js";
 import { isPreviewMedia, rpcError, type Attachment } from "@unimux/agent-protocol";
 import { RpcError } from "../errors.js";
 import type { SessionManager } from "../sessions/manager.js";
@@ -24,9 +24,10 @@ export class MediaAccess {
     return base + "/media/" + claim + "." + this.signature(claim);
   }
 
-  async referencedFileUrl(base: string, path: string, preview = false) {
+  async referencedFileUrl(base: string, cwd: string, source: string) {
+    const path = resolveReferencedFile(cwd, source);
+    if (!path) throw new RpcError(rpcError.invalidParams, "Invalid local file path");
     const url = this.url(base, { path });
-    if (!preview) return { url };
     const file = await openReferencedFile(path).catch(() => {
       throw new RpcError(rpcError.notFound, "File unavailable");
     });

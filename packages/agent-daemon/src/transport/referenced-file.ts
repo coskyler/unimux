@@ -1,3 +1,6 @@
+import { localFilePath } from "@unimux/agent-protocol";
+import { resolve } from "node:path";
+import { homedir } from "node:os";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { fileTypeFromBuffer } from "file-type";
@@ -18,4 +21,15 @@ export async function openReferencedFile(path: string) {
     await handle.close();
     throw error;
   }
+}
+
+export function resolveReferencedFile(cwd: string, source: string) {
+  const reference = localFilePath(source);
+  if (!reference) return;
+  const path = /^~[\\/]/.test(reference)
+    ? resolve(homedir(), reference.slice(2))
+    : resolve(cwd, reference);
+  if (process.platform === "win32" && (path.startsWith("\\\\") ||
+    path.slice(2).split("\\").some(part => part.includes(":") || /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(?:\.|$)/i.test(part)))) return;
+  return path;
 }

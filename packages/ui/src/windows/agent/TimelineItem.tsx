@@ -26,7 +26,7 @@ function Message({item,online,nested}: {item:MessageItem;online:boolean;nested?:
           rejected:"Guidance was not delivered",uncertain:"Guidance delivery unconfirmed",
         } as const)[item.steering.status]}{item.steering.detail && ` — ${item.steering.detail}`}</small>}
       </> : <>
-        <AssistantProse text={item.text} citations={item.citations} itemId={item.id} sessionId={item.sessionId} online={online}/>
+        <AssistantProse text={item.text} citations={item.citations} sessionId={item.sessionId} online={online}/>
         {item.interrupted && <small className="agent-muted">Response incomplete</small>}
       </>}
       {!user && item.attachments?.map(file=><AttachmentPreview key={attachmentKey(file)} file={file} sessionId={item.sessionId} online={online}/>)}

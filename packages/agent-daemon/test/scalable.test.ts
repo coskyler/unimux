@@ -14,7 +14,7 @@ import { connect } from "./client.js";
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDh8AAAAASUVORK5CYII=","base64");
 const chunkSize = 128 * 1024;
 
-test("uploads and native media are durable while authorized Markdown references serve live file bytes", async t => {
+test("uploads and native media are durable while local paths serve live file bytes", async t => {
   const dir = await mkdtemp(join(tmpdir(),"unimux-media-"));
   const cwd = join(dir,"workspace");
   await mkdir(cwd);
@@ -98,12 +98,12 @@ test("uploads and native media are durable while authorized Markdown references 
   assert.equal(message.attachments, undefined);
   assert.equal("media" in message, false);
   const reference = async (source: string) => (await client.rpc<{url:string}>("session.file.url", {
-    sessionId, itemId:message.id, source,
+    sessionId, source,
   })).url;
   assert.deepEqual(Buffer.from(await (await fetch(await reference("local%20image.png"))).arrayBuffer()), png);
   if (process.platform !== "win32") assert.equal((await fetch(await reference("outside-link.png"))).status, 200);
   const preview = await client.rpc<{url:string; mimeType:string}>("session.file.url", {
-    sessionId, itemId:message.id, source:"drawing.jpg", preview:true,
+    sessionId, source:"drawing.jpg",
   });
   assert.equal(preview.mimeType, "image/png");
   const image = await fetch(preview.url);
@@ -132,11 +132,12 @@ test("uploads and native media are durable while authorized Markdown references 
   assert.equal((await fetch(outsideUrl)).status, 404);
   assert.equal(await (await fetch(await reference("clip.mp4"),{headers:{Range:"bytes=-7"}})).text(),"payload");
   assert.deepEqual(Buffer.from(await (await fetch(await reference(fileUrl))).arrayBuffer()), png);
-  for (const source of ["ignored.png", "unused.png", "file://example.test/share.png", "//example.test/share.png"]) {
-    await assert.rejects(reference(source), /reference unavailable/);
+  for (const source of ["file://example.test/share.png", "//example.test/share.png"]) {
+    await assert.rejects(reference(source), /Invalid local file path/);
   }
-  await assert.rejects(reference("unmentioned.png"), /reference unavailable/);
-  await assert.rejects(client.rpc("session.file.url",{sessionId:other,itemId:message.id,source:"clip.mp4"}), /unavailable/);
+  await assert.rejects(reference("missing.png"), /File unavailable/);
+  await writeFile(join(cwd, "unmentioned.png"), png);
+  assert.deepEqual(Buffer.from(await (await fetch(await reference("unmentioned.png"))).arrayBuffer()), png);
   const user=snapshot.timeline.find(e=>e.type==="message.user");
   assert.ok(user?.type==="message.user" && user.deferred && !user.attachments?.[0]?.draftKey);
   const parts:Buffer[]=[];
