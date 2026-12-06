@@ -253,8 +253,12 @@ export function App({ windows, headerActions, desktop }: {
       if (disposed) return;
       const id = store.getShell().activeId;
       activeBoard.current?.capture();
-      return host.ready(store.getBoard(id)).then(refreshWorkspaces);
-    }).catch(report);
+      return host.ready(store.getBoard(id)).then(() => refreshWorkspaces().catch(report));
+    }).catch(error => {
+      if (disposed) return;
+      report(error);
+      void host.startupFailed().catch(console.error);
+    });
     return () => {
       disposed = true;
       workspaceRefresh.current++;

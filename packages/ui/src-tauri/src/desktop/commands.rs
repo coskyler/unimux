@@ -433,6 +433,17 @@ pub async fn desktop_delete_workspace(
 }
 
 #[tauri::command]
+pub fn desktop_startup_failed(window: WebviewWindow, desktop: State<'_, Desktop>) -> Result<()> {
+    let mut state = desktop.state()?;
+    if let Some(pending) = state.pending_detaches.get_mut(window.label()) {
+        pending.ready.take();
+        return Ok(());
+    }
+    drop(state);
+    window.show().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub fn desktop_ready(
     window: WebviewWindow,
     desktop: State<'_, Desktop>,
@@ -652,17 +663,31 @@ pub async fn desktop_detach_pane(
 pub async fn desktop_new_window(window: WebviewWindow, desktop: State<'_, Desktop>) -> Result<()> {
     let app = window.app_handle();
     let label = format!("desktop-{}", Uuid::new_v4().simple());
+    create_registered_window(app, &desktop, &label, None, |catalog, bounds| {
+        catalog.open_next_window(window.label(), &label, bounds)
+    })
+}
+
+fn create_registered_window(
+    app: &AppHandle,
+    desktop: &Desktop,
+    label: &str,
+    bounds: Option<Bounds>,
+    register: impl FnOnce(&mut Catalog, Option<Bounds>) -> Result<()>,
+) -> Result<()> {
     let (registered, opening) = watch::channel(());
     {
         let mut state = desktop.state()?;
-        state.store.catalog.window(window.label())?;
         if state.quitting.is_some() || state.exiting {
             return Err("The desktop app is quitting".into());
         }
-        state.opening.insert(label.clone(), opening);
+        if state.opening.contains_key(label) {
+            return Ok(());
+        }
+        state.opening.insert(label.into(), opening);
     }
 
-    let target = windows::create(app, &label, None);
+    let target = windows::create(app, label, bounds);
     let result = {
         let bounds = target.as_ref().ok().and_then(windows::bounds);
         let mut state = desktop.state()?;
@@ -671,11 +696,9 @@ pub async fn desktop_new_window(window: WebviewWindow, desktop: State<'_, Deskto
             Ok(_) if state.quitting.is_some() || state.exiting => {
                 Err("The desktop app is quitting".into())
             }
-            Ok(_) => state
-                .store
-                .commit(|catalog| catalog.open_next_window(window.label(), &label, bounds)),
+            Ok(_) => state.store.commit(|catalog| register(catalog, bounds)),
         };
-        state.opening.remove(&label);
+        state.opening.remove(label);
         result
     };
     if let Err(error) = result {
@@ -869,19 +892,28 @@ pub fn focus_existing(app: &AppHandle) {
 #[cfg(target_os = "macos")]
 pub fn reopen(app: &AppHandle) -> Result<()> {
     let desktop = app.state::<Desktop>();
-    let mut state = desktop.state()?;
-    if !state.store.catalog.windows.is_empty() {
+    let state = desktop.state()?;
+    let existing = state.store.catalog.windows.iter().next();
+    if existing.is_some()
+        && state
+            .store
+            .catalog
+            .windows
+            .keys()
+            .any(|label| app.get_webview_window(label).is_some())
+    {
         drop(state);
         focus_existing(app);
         return Ok(());
     }
-    state.store.commit(|catalog| {
+    let (label, bounds) = existing
+        .map(|(label, window)| (label.clone(), window.bounds))
+        .unwrap_or_else(|| (super::catalog::FIRST_WINDOW.to_owned(), None));
+    drop(state);
+    create_registered_window(app, &desktop, &label, bounds, |catalog, _| {
         catalog.ensure_window();
         Ok(())
-    })?;
-    drop(state);
-    windows::create(app, super::catalog::FIRST_WINDOW, None)?;
-    Ok(())
+    })
 }
 
 #[cfg(test)]

@@ -44,6 +44,7 @@ fn main() {
             commands::desktop_rename_workspace,
             commands::desktop_delete_workspace,
             commands::desktop_ready,
+            commands::desktop_startup_failed,
             commands::desktop_new_window,
             commands::desktop_detach_pane,
             commands::desktop_close_window,

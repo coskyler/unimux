@@ -10,6 +10,23 @@ interface HostCall {
   };
 }
 
+test("a failed bootstrap asks the desktop host to present the startup error", async ({page}) => {
+  await page.addInitScript(() => {
+    const calls: string[] = [];
+    Object.assign(window, { desktopCalls: calls, __TAURI__: {
+      window: { getCurrentWindow: () => ({ label: "desktop-test" }) },
+      event: { listen: async () => () => {} },
+      core: { invoke: async (command: string) => {
+        calls.push(command);
+        if (command === "desktop_bootstrap") throw new Error("Catalog unavailable");
+      } },
+    } });
+  });
+  await page.goto("/");
+  await expect(page.getByRole("alert")).toContainText("Catalog unavailable");
+  expect(await page.evaluate(() => Reflect.get(window, "desktopCalls"))).toContain("desktop_startup_failed");
+});
+
 async function desktop(page: Page, failMove = false, workspaceId = "unimux") {
   await page.addInitScript(({ fail, id }) => {
     const calls: { command: string; arguments?: Record<string, unknown> }[] = [];

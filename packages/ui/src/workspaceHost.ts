@@ -55,6 +55,7 @@ export function getDesktopHost() {
       write: (id, revision, state, owner) => invoke("desktop_attention_write", { id, revision, value: state, owner }),
     } satisfies NoticeTransport,
     bootstrap: () => invoke<DesktopView>("desktop_bootstrap"),
+    startupFailed: () => invoke<void>("desktop_startup_failed"),
     workspaces: () => invoke<Workspace[]>("desktop_workspaces"),
     save: (patch: SavePatch) => invoke<number>("desktop_save", { patch }),
     openWorkspace: (id: string) => invoke<DesktopView | null>("desktop_open_workspace", { id }),
