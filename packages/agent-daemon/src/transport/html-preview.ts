@@ -19,6 +19,16 @@ export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><meta name=
   const {port1: port, port2} = new MessageChannel();
   const previewVideo = ${prepareVideoPreview.toString()};
   let observer, style;
+  function openLink(event) {
+    if (!event.isTrusted || event.defaultPrevented || event.button !== (event.type === 'auxclick' ? 1 : 0)) return;
+    const link = event.composedPath().find(node => node instanceof Element && node.matches('a[href], area[href]'));
+    if (!link || link.hasAttribute('download')) return;
+    const href = URL.parse(link.getAttribute('href'), link.baseURI);
+    if (!href || (href.protocol !== 'https:' && href.protocol !== 'http:')) return;
+    if (href.href.split('#')[0] === location.href.split('#')[0]) return;
+    event.preventDefault();
+    port.postMessage({type: 'openLink', href: href.href});
+  }
   function layout(theme) {
     if (!document.body) return;
     if (!style?.isConnected) { style = document.createElement('style'); document.head.prepend(style); }
@@ -41,6 +51,10 @@ export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><meta name=
     previewHtml = preview ? data.html : undefined;
     observer?.disconnect();
     document.open();
+    if (!preview) {
+      window.addEventListener('click', openLink);
+      window.addEventListener('auxclick', openLink);
+    }
     document.addEventListener('loadedmetadata', event => {
       const video = event.target;
       if (video instanceof HTMLVideoElement) requestAnimationFrame(() => previewVideo(video));

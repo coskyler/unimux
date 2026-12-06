@@ -1,4 +1,6 @@
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { webLinkUrl } from "@unimux/agent-protocol";
+import { errorText } from "../../agentClient/client";
 import { useAgentClient } from "../../agentClient/context";
 import { ItemLayoutSizesContext } from "./transcriptLayout";
 import { widgetMarkup, type WidgetSegment } from "./markdownHtml";
@@ -23,6 +25,13 @@ export function HtmlWidget({ widget, sessionId, online }: { widget: WidgetSegmen
 
   const [url, setUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
+  const [linkError, setLinkError] = useState<string>();
+  async function openLink(href: string) {
+    const link = webLinkUrl(href);
+    if (!link) return;
+    setLinkError(undefined);
+    try { await client.openExternalLink(link.href); } catch (failure) { setLinkError(errorText(failure)); }
+  }
   useEffect(() => {
     if (!online) return;
     let current = true;
@@ -48,17 +57,25 @@ export function HtmlWidget({ widget, sessionId, online }: { widget: WidgetSegmen
   }, [client, sessionId, url]);
   if (failed) return <span role="status">HTML preview unavailable</span>;
   // Activating scripts requires a fresh document after the inert streaming preview.
-  return <span className="agent-html-widget" ref={container}>
-    {url && <WidgetDocument key={url + (widget.complete ? ":complete" : ":preview")} url={url} widget={widget} resolveFile={resolveFile} onHeight={setHeight} onError={setFailed}/>}
-  </span>;
+  return <>
+    <span className="agent-html-widget" ref={container}>
+      {url && <WidgetDocument key={url + (widget.complete ? ":complete" : ":preview")} url={url} widget={widget} resolveFile={resolveFile} onHeight={setHeight} onOpenLink={openLink} onError={setFailed}/>}
+    </span>
+    {linkError && <span className="agent-error agent-link-error" role="alert">{linkError}</span>}
+  </>;
 }
 
-function WidgetDocument({ url, widget, resolveFile, onHeight, onError }: {
+function WidgetDocument({ url, widget, resolveFile, onHeight, onOpenLink, onError }: {
   url: string; widget: WidgetSegment; resolveFile: (source: string) => Promise<string>; onHeight(height: number): void; onError(failed: boolean): void;
+  onOpenLink(href: string): void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [port, setPort] = useState<MessagePort>();
-  const resize = useEffectEvent((data: unknown) => {
+  const receive = useEffectEvent((data: unknown) => {
+    if (data && typeof data === "object" && "type" in data && data.type === "openLink" && "href" in data && typeof data.href === "string") {
+      onOpenLink(data.href);
+      return;
+    }
     const iframe = frame.current;
     if (!iframe || typeof data !== "number" || !Number.isFinite(data) || data < 0) return;
     onHeight(Math.ceil(data));
@@ -66,14 +83,17 @@ function WidgetDocument({ url, widget, resolveFile, onHeight, onError }: {
   });
   useLayoutEffect(() => {
     let current: MessagePort | undefined;
+    let connectedWindow: Window | null = null;
     // Dockview can detach and reinsert the same iframe DOM node. Each new
     // browsing context announces its own port, even if React stayed mounted.
     function connect(event: MessageEvent) {
-      if (event.source !== frame.current?.contentWindow || event.data !== "unimux-html-preview" || !event.ports[0]) return;
+      const source = frame.current?.contentWindow;
+      if (!source || source === connectedWindow || event.source !== source || event.data !== "unimux-html-preview" || !event.ports[0]) return;
+      connectedWindow = source;
       current?.close();
       frame.current?.removeAttribute("data-painted");
       current = event.ports[0];
-      current.onmessage = message => resize(message.data);
+      current.onmessage = message => receive(message.data);
       setPort(current);
     }
     window.addEventListener("message", connect);

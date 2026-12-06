@@ -3108,6 +3108,33 @@ test("adjacent HTML streams with styling before its sibling script activates onc
   await expect(frame.getByRole("button", {name:/^[12]$/})).toBeVisible();
 });
 
+test("HTML links use the external opener and preserve in-document interactions", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.route("**/html-preview", route => route.fulfill({
+    contentType: "text/html", headers: {"Content-Security-Policy": htmlPreviewPolicy}, body: htmlPreviewPage,
+  }));
+  await page.goto("/");
+  await composer(page).fill("Show links");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+  const href = "https://example.test/article#part";
+  await daemon.emit({type:"message.assistant", turnId:"turn-1", itemId:"links", startSequence:5, startedAt:startAt,
+    text:`<div class="widget"><a href="#section">Jump</a><p id="section">Section</p>
+      <a href="${href}" onclick="event.preventDefault(); this.textContent='Handled'">Custom action</a>
+      <a href="${href}"><strong>Visit article</strong></a></div>`});
+  const frame = page.frameLocator('iframe[title="HTML output"]');
+  await frame.getByRole("link", {name:"Jump"}).click();
+  await expect(frame.locator(":target")).toHaveText("Section");
+  await frame.getByRole("link", {name:"Custom action"}).click();
+  await expect(frame.getByRole("link", {name:"Handled"})).toBeVisible();
+  const link = frame.getByRole("link", {name:"Visit article"});
+  await link.locator("strong").click();
+  await link.click({button:"middle"});
+  await link.press("Enter");
+  await expect.poll(() => daemon.openedLinks).toEqual([href, href, href]);
+  await expect(link).toBeVisible();
+});
+
 test("HTML videos show a paused preview and preserve authored posters and seeks", async ({page}) => {
   const daemon = await agentDaemon(page);
   await page.route("**/html-preview", route => route.fulfill({
