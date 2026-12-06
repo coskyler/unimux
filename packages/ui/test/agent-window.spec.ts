@@ -3019,10 +3019,9 @@ test("background work remains visible after foreground completion, reconnects, a
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/background-history.png`});
 });
 
-test("Markdown images and video use the same media presentation; external images require a user action",async({page})=>{
+test("Markdown renders local media and automatically loads external HTTPS images inline",async({page})=>{
   const daemon=await agentDaemon(page);
-  let remoteLoads=0;
-  await page.route("https://example.test/picture.png",route=>{remoteLoads++;return route.fulfill({contentType:"image/png",body:previewImage});});
+  await page.route("https://example.test/picture.png",route=>route.fulfill({contentType:"image/png",body:previewImage}));
   await page.goto("/");
   await composer(page).fill("Show images and a video");
   await sendButton(page).click();
@@ -3031,7 +3030,7 @@ test("Markdown images and video use the same media presentation; external images
   await page.route("**/fixture-media/clip",route=>route.fulfill({contentType:"video/webm",body:previewVideo}));
   await page.route("**/fixture-media/broken.png", route => route.fulfill({contentType:"image/png", body:"invalid"}));
   await daemon.emit({type:"message.assistant",turnId:"turn-1",itemId:"rich",startSequence:5,startedAt:startAt,text:
-    "![Local illustration](/tmp/screen.jpg)\n\n[Open full resolution](/tmp/screen.jpg)\n\n![Generated clip](clip)\n\n[Open clip](clip)\n\n![Report](report.bin)\n\n![Broken](broken.png)\n\n![External illustration](https://example.test/picture.png)"});
+    "![Local illustration](/tmp/screen.jpg)\n\n[Open full resolution](/tmp/screen.jpg)\n\n![Generated clip](clip)\n\n[Open clip](clip)\n\n![Report](report.bin)\n\n![Broken](broken.png)\n\n![External illustration](https://example.test/picture.png)\n\n[Open original](https://example.test/picture.png)"});
   const local=page.getByRole("img",{name:"Local illustration"});
   await expect(local).toHaveCount(1);
   await expect.poll(()=>local.evaluate((el:HTMLImageElement)=>el.naturalWidth)).toBe(320);
@@ -3048,25 +3047,23 @@ test("Markdown images and video use the same media presentation; external images
   await expect(openFile).toHaveCount(2);
   await expect(openFile.first()).toHaveAttribute("href", /report\.bin$/);
   await expect(openFile.last()).toHaveAttribute("href", /broken\.png$/);
-  const external=page.getByRole("button",{name:/External illustration.*Load image/});
-  await expect(external).toBeVisible();
-  expect(remoteLoads).toBe(0);
+  const external=page.getByRole("img",{name:"External illustration"});
+  await external.scrollIntoViewIfNeeded();
+  await expect(external).toHaveJSProperty("naturalWidth",320);
+  await expect(page.getByRole("link",{name:"Open original"})).toHaveAttribute("href","https://example.test/picture.png");
   if(process.env.UNIMUX_VISUAL_AUDIT_DIR) {
     await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/media.png`});
     await page.setViewportSize({width:490,height:680});
     await external.scrollIntoViewIfNeeded();
     await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/media-compact.png`});
   }
-  await external.click();
-  await expect(page.getByRole("img",{name:"External illustration"})).toBeVisible();
-  expect(remoteLoads).toBe(1);
   await composer(page).focus();
   for (let i=0; i<40; i++) await daemon.emit({type:"message.user", turnId:"media-"+i, text:"Follow-up "+i});
   const scroll = page.getByRole("region", {name:"Conversation"});
   await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
-  await expect(page.getByRole("img",{name:"External illustration"})).toHaveCount(0);
+  await expect(external).toHaveCount(0);
   await scroll.evaluate(el => { el.scrollTop = 0; });
-  await expect(page.getByRole("img",{name:"External illustration"})).toBeAttached();
+  await expect(external).toHaveJSProperty("naturalWidth",320);
   await page.reload();
   await expect(scroll).toBeVisible();
   await scroll.evaluate(el => { el.scrollTop = 0; });

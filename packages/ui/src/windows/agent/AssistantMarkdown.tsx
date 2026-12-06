@@ -1,10 +1,10 @@
-import { localFilePath, type WebCitation } from "@unimux/agent-protocol";
+import { localFilePath, webLinkUrl, type WebCitation } from "@unimux/agent-protocol";
 import { Check, Copy } from "lucide-react";
 import { isValidElement, lazy, Suspense, memo, useRef, useMemo, useState, type ReactNode, type ComponentProps } from "react";
 import Markdown, { defaultUrlTransform, type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { IconButton } from "../../design/Button";
-import { ExternalImage } from "./AttachmentPreview";
+import { TranscriptImage } from "./TranscriptImage";
 import { MarkdownFile } from "./MarkdownFile";
 import { CitationGroup, WebLink } from "./WebLink";
 
@@ -71,6 +71,14 @@ function markdownUrl(url: string) {
   return defaultUrlTransform(url) || (localFilePath(url) ? url : "");
 }
 
+function RemoteImage({url, alt}: {url: string; alt: string}) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <WebLink href={url}>{alt}</WebLink>;
+  return <span className="agent-image">
+    <TranscriptImage imageKey={url} url={url} alt={alt} referrerPolicy="no-referrer" onError={() => setFailed(true)}/>
+  </span>;
+}
+
 const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, itemId, online}:{text:string}&MarkdownMedia) {
   const renderers = useMemo<Components>(() => ({
     ...components,
@@ -78,8 +86,11 @@ const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, itemId, onli
       const local = src && localFilePath(src);
       if (local && sessionId && itemId) return <MarkdownFile key={src} sessionId={sessionId} itemId={itemId}
         source={src} alt={alt ?? ""} online={online}/>;
-      return itemId && src && /^https?:\/\//i.test(src) ? <ExternalImage key={src} itemId={itemId} src={src} alt={alt ?? ""}/> :
-        <span className="agent-muted">{alt || "Image"} — Media unavailable</span>;
+      const url = src && webLinkUrl(src);
+      const label = alt || "Image";
+      if (!url) return <span className="agent-muted">{label} — Media unavailable</span>;
+      return url.protocol === "https:" ? <RemoteImage key={url.href} url={url.href} alt={label}/> :
+        <WebLink href={url.href}>{label}</WebLink>;
     },
     a: props => {
       const local = props.href && localFilePath(props.href);
