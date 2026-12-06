@@ -1675,7 +1675,7 @@ for (const desktop of [false, true]) {
   });
 }
 
-test("a hidden tab receives completion through reconnect and acknowledges it when its tab is clicked", async ({ page }) => {
+test("a hidden tab receives completion through reconnect and flashes on tab press", async ({ page }) => {
   const daemon = await agentDaemon(page, { history: { pageSize: 1, ready: Promise.resolve() } });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/");
@@ -1690,9 +1690,13 @@ test("a hidden tab receives completion through reconnect and acknowledges it whe
   await daemon.emit({ type: "message.user", turnId: "turn-2", text: "Later update" });
   await expect.poll(() => daemon.calls.filter(({ method }) => method === "session.subscribe").length).toBe(2);
   await expect(page.locator(".window-attention-ring")).toHaveCount(0);
-  await page.getByRole("tab", { name: "Agent" }).first().click();
+  const tab = page.getByRole("tab", { name: "Agent" }).first();
+  await expect(tab).toHaveAccessibleDescription("1 unread notice");
+  await tab.hover();
+  await page.mouse.down();
   await expect(page.getByText("Later update", { exact: true })).toBeVisible();
   await expect(page.locator('[data-attention="flash"]')).toBeVisible();
+  await page.mouse.up();
   await expect(page.locator('[data-attention="flash"]')).toHaveCount(0);
 });
 
