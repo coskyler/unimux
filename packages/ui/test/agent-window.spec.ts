@@ -1701,6 +1701,7 @@ test("completion in an inactive OS window stays unread until the refocused pane 
 
 test("live activity shows deterministic summaries, reasoning, plans, waiting and completed timing", async ({ page }) => {
   const daemon = await agentDaemon(page, { parity: true });
+  await page.clock.install();
   await page.goto("/");
   await selectProvider(page, "Codex");
   await composer(page).fill("Inspect the project");
@@ -1737,6 +1738,16 @@ test("live activity shows deterministic summaries, reasoning, plans, waiting and
   await expect(page.getByText("Inspecting the layout.", { exact: true })).toBeVisible();
   await daemon.emit({ type: "activity.updated", category: "reasoning", itemId: "thought", name: "Reasoning", status: "completed", turnId: "turn-1", detail: "Inspecting the layout." });
   await daemon.emit({ type: "tool.updated", category: "read", itemId: "read", name: "Read", status: "completed", turnId: "turn-1", paths: ["app.ts"] });
+  await page.clock.pauseAt(new Date(Date.now() + 5000));
+  const quick = { type: "tool.updated", category: "command", itemId: "quick", name: "Command", turnId: "turn-1" } as const;
+  await daemon.emit({ ...quick, status: "running" });
+  await page.clock.runFor(10);
+  await expect(page.locator(".agent-work-title").filter({hasText:"Running command"})).toBeVisible();
+  await expect(status.getByRole("button", {name:"Working", exact:true})).toBeVisible();
+  await daemon.emit({ ...quick, status: "completed" });
+  await page.clock.runFor(250);
+  await expect(status.getByRole("button", {name:"Working", exact:true})).toBeVisible();
+  await page.clock.resume();
   await daemon.emit({ type: "tool.updated", category: "command", itemId: "test", name: "Command", status: "running", turnId: "turn-1", target: "npm test", detail: "npm test" });
   await daemon.emit({ type: "activity.delta", itemId: "test", channel: "output", delta: "Test started", turnId: "turn-1" });
   await expect(status).toContainText("Running command");

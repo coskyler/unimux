@@ -11,6 +11,7 @@ export interface WorkHeader {
   kind: "work";
   id: string;
   label: string;
+  activity?: { id: string; fallbackLabel: string };
   sequence: number;
   startedAt?: string;
   ticking?: boolean;
@@ -102,7 +103,7 @@ type Flags = { live: boolean; stopping: boolean; sending: boolean };
 type Turn = { items: ConversationItem[]; work: ConversationItem[]; outcome?: OutcomeItem };
 const EMPTY_ITEMS: readonly ConversationItem[] = [];
 
-function turnHeader(data: SessionState | undefined, turnId: string, turn: Turn, flags: Flags): Pick<WorkHeader, "label" | "startedAt" | "ticking" | "working"> {
+function turnHeader(data: SessionState | undefined, turnId: string, turn: Turn, flags: Flags): Pick<WorkHeader, "label" | "activity" | "startedAt" | "ticking" | "working"> {
   const active = data?.session.turnId === turnId;
   const startedAt = turn.outcome?.startedAt ?? (active ? data?.activeTurn?.startedAt : undefined) ??
     turn.items.find(item => item.type === "message.user")?.at;
@@ -121,10 +122,13 @@ function turnHeader(data: SessionState | undefined, turnId: string, turn: Turn, 
   const running = turn.items.reduce<ActivityItem | undefined>((latest, item) =>
     isActivity(item) && item.status === "running" && (!latest || item.revision > latest.revision) ? item : latest, undefined);
   const streaming = turn.items.findLast(item => item.type === "message.assistant" && item.streaming);
-  const label = running && (!streaming || running.sequence > streaming.sequence) ? activityLabel(running) :
-    streaming?.type === "message.assistant" ? streaming.phase === "commentary" ? "Thinking" : "Responding" :
+  const label = streaming?.type === "message.assistant" ? streaming.phase === "commentary" ? "Thinking" : "Responding" :
     data?.activeTurn?.phase === "starting" && !turn.items.some(isActivity) ? "Starting agent" : "Working";
-  return { label, startedAt, ticking: true, working: true };
+  const live = { startedAt, ticking: true, working: true };
+  if (running && (!streaming || running.sequence > streaming.sequence)) {
+    return { ...live, label: activityLabel(running), activity: { id: running.id, fallbackLabel: label } };
+  }
+  return { ...live, label };
 }
 
 /** Fold visibility, never chronology. A request's opening item remains its
