@@ -25,8 +25,9 @@ function colorProperty(name = "") {
   return /^--|color|^(background|border|outline|fill|stroke|shadow|boxShadow|textShadow|filter|textDecoration|textEmphasis)/i.test(name);
 }
 
-function checkValue(ast, reportColor) {
+function checkValue(ast, reportColor, skip = () => false) {
   walk(ast, (node) => {
+    if (skip(node)) return walk.skip;
     if (node.type === "Hash" && hex.test(node.value)) reportColor(node);
     if (node.type === "Function" && colorFunctions.includes(ident.decode(node.name).toLowerCase())) reportColor(node);
     if (node.type !== "Identifier") return;
@@ -108,6 +109,63 @@ function inspectScript(file, source) {
   visit(ast);
 }
 
+// The active Dockview theme inherits upstream geometry, but never its palette.
+// Check both theme variables and literal declarations in the shared stylesheet.
+function checkDockviewTheme() {
+  const source = file => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+  const sheet = file => parse(source(file), { positions: true, parseCustomProperty: true });
+  const tokens = new Set();
+  walk(sheet(tokensFile), { visit: "Declaration", enter: d => tokens.add(d.property) });
+  const mappings = new Map();
+  const overrides = new Map();
+  const scope = ":where(.unimux-dock-theme) ";
+  walk(sheet("src/dockview.css"), {
+    visit: "Declaration",
+    enter(d) {
+      this.rule?.prelude.children?.forEach(selector => {
+        const name = generate(selector);
+        if (name === ".unimux-dock-theme") mappings.set(d.property, d.value);
+        if (name.startsWith(scope)) {
+          overrides.set(`${name.slice(scope.length)}:${d.property}`, d.value);
+        }
+      });
+    },
+  });
+  function tokenBacked(value, seen = new Set()) {
+    if (!value) return false;
+    let found = false;
+    let resolved = true;
+    walk(value, node => {
+      if (node.type !== "Function" || node.name !== "var") return;
+      found = true;
+      const name = node.children.first?.name;
+      if (!tokens.has(name) && (seen.has(name) || !tokenBacked(mappings.get(name), new Set([...seen, name])))) resolved = false;
+    });
+    return found && resolved;
+  }
+  const file = "node_modules/dockview-react/dist/styles/dockview.css";
+  walk(sheet(file), {
+    visit: "Declaration",
+    enter(d) {
+      let hasLiteral = false;
+      checkValue(d.value, () => { hasLiteral = true; });
+      if (!hasLiteral) return;
+      this.rule?.prelude.children?.forEach(selector => {
+        const name = generate(selector);
+        // Unselected themes and unused debug rendering are not app UI.
+        if (name.includes(".dv-debug") || /\.dockview-theme-(?!dark\b)[\w-]+/.test(name)) return;
+        if (name === ".dockview-theme-dark" && tokenBacked(mappings.get(d.property))) return;
+        if (tokenBacked(overrides.get(`${name}:${d.property}`))) return;
+        // A literal fallback is unreachable when the theme supplies the variable.
+        let unresolved = false;
+        checkValue(d.value, () => { unresolved = true; }, node => node.type === "Function" && node.name === "var" &&
+          tokenBacked(mappings.get(node.children.first?.name)));
+        if (unresolved) report(file, d.loc.start.line, `${name} { ${d.property}: ${generate(d.value)} }`);
+      });
+    },
+  });
+}
+
 for (const path of globSync([
   "**/*.{css,html,svg,xml,jsx,tsx,js,mjs,cjs,ts,rs}",
   "src-tauri/**/*.json",
@@ -128,6 +186,8 @@ for (const path of globSync([
     default: inspectScript(file, source);
   }
 }
+
+checkDockviewTheme();
 
 if (failures.length) {
   console.error(failures.join("\n"));

@@ -19,6 +19,7 @@ input, textarea, [contenteditable]:not([contenteditable="false"]), [data-selecta
 button, input { font: inherit; }
 button { cursor: pointer; -webkit-user-select: none; user-select: none; }
 button:disabled { cursor: default; opacity: .45; }
+:focus-visible { outline-color: var(--text); }
 button:focus-visible, input:focus-visible { outline: 1px solid var(--text); outline-offset: -2px; }
 button svg { flex: none; }
 button, h1, h2, p { margin: 0; }

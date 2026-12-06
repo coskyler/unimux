@@ -21,9 +21,52 @@
   --dv-tabs-container-scrollbar-color: var(--scrollbar-thumb);
   --dv-scrollbar-background-color: var(--scrollbar-thumb);
   --dv-context-menu-background-color: var(--surface);
+  --dv-context-menu-color: var(--text);
   --dv-drag-over-background-color: var(--drop-fill);
+  --dv-drag-over-border-color: var(--transparent);
   --dv-drag-over-border: 2px solid var(--accent);
+  --dv-paneview-active-outline-color: var(--accent);
+  --dv-paneview-header-border-color: var(--border);
+  --dv-edge-dock-indicator-color: var(--accent);
+  --dv-floating-border: 1px solid var(--border);
+  --dv-floating-box-shadow: 0 8px 32px var(--scrim), 0 2px 8px var(--scrim);
+  --dv-dnd-compass-color: var(--accent);
+  --dv-dnd-compass-cell-color: var(--drop-fill);
+  --dv-dnd-compass-edge-cell-color: var(--surface-selected);
+  --dv-dnd-compass-active-cell-color: var(--accent);
+  --dv-smart-guides-color: var(--accent);
+  --dv-smart-guides-preview-color: var(--drop-fill);
+  --dv-tab-group-color-grey: var(--text-muted);
+  --dv-tab-group-color-blue: var(--accent);
+  --dv-tab-group-color-red: var(--syntax-deletion);
+  --dv-tab-group-color-yellow: var(--syntax-number);
+  --dv-tab-group-color-green: var(--syntax-string);
+  --dv-tab-group-color-pink: var(--syntax-deletion);
+  --dv-tab-group-color-purple: var(--syntax-keyword);
+  --dv-tab-group-color-cyan: var(--syntax-function);
+  --dv-tab-group-color-orange: var(--syntax-number);
 }
+
+/* Dockview also paints a few surfaces directly instead of through its theme variables. */
+:where(.unimux-dock-theme) .dv-tabs-container::-webkit-scrollbar-track,
+:where(.unimux-dock-theme) .dv-tabs-overflow-container::-webkit-scrollbar-track,
+:where(.unimux-dock-theme) .dv-edge-peek-header .dv-edge-peek-pin,
+:where(.unimux-dock-theme) .dv-edge-peek-header .dv-edge-peek-close,
+:where(.unimux-dock-theme) .dv-split-view-container .dv-sash-container > .dv-sash:not(.dv-disabled)::before {
+  background: var(--transparent);
+}
+
+:where(.unimux-dock-theme) .dv-tab-group-chip { color: var(--text); }
+:where(.unimux-dock-theme) .dv-tab-group-chip.dv-tab-group-chip--accent-off,
+:where(.unimux-dock-theme) .dv-tabs-overflow-container .dv-tabs-overflow-pinned-header:hover,
+:where(.unimux-dock-theme) .dv-pane-container .dv-view:not(:first-child)::before,
+:where(.unimux-dock-theme) .dv-scrollable .dv-scrollbar {
+  background-color: var(--transparent);
+}
+
+:where(.unimux-dock-theme) .dv-keyboard-docking-hint { box-shadow: 0 2px 8px var(--scrim); }
+:where(.unimux-dock-theme) .dv-edge-peek { box-shadow: 0 6px 16px var(--scrim); }
+:where(.unimux-dock-theme) .dv-context-menu-color-swatch { border: 2px solid var(--transparent); }
 
 /* Dockview owns tab scrolling, overflow detection and drag behavior. */
 .unimux-dock-theme :is(.dv-tabs-container, .dv-tabs-overflow-container, .dv-context-menu) {

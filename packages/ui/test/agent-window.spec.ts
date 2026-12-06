@@ -10,6 +10,7 @@ import { fromSnapshot, withEvent } from "../src/agentClient/session";
 import { projectTranscriptWindow } from "../src/windows/agent/transcriptWindow";
 import { projectTimeline, isActivity } from "../src/windows/agent/timelineModel";
 import { lookupCommand, resolveCommands, searchCommands } from "../src/windows/agent/commandCatalog";
+import { expectThemeRepaint } from "./theme";
 
 const previewImage = readFileSync(new URL("./fixtures/preview.png",import.meta.url));
 const previewVideo = readFileSync(new URL("./fixtures/preview.webm",import.meta.url));
@@ -427,6 +428,27 @@ function composer(page: Page) {
 function sendButton(page: Page) {
   return page.getByRole("button", { name: "Send", exact: true });
 }
+
+test("the agent transcript and composer repaint when every color token changes", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  await composer(page).fill("Show output");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  await daemon.emit({ type: "message.assistant", turnId: "turn-1", itemId: "code", startSequence: 5, startedAt: startAt,
+    text: "A **highlighted** example.\n\n```js\nconst value = 42;\n```" });
+  await expect(page.locator(".agent-code .hljs-keyword")).toHaveText("const");
+  await daemon.emit({ type: "session.status", status: "idle", turnId: "turn-1" });
+  await expect(sendButton(page)).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expectThemeRepaint(page);
+  await daemon.emit({ type: "request.opened", request: { id: "theme-form", turnId: null, kind: "form",
+    title: "Connector", description: "Choose a value", fields: [{ id: "enabled", type: "boolean", label: "Enabled", required: true }] } });
+  const field = page.getByRole("combobox", { name: "Enabled" });
+  await field.focus();
+  const text = await field.evaluate(element => getComputedStyle(element).color);
+  await expect(field).toHaveCSS("outline-color", text);
+});
 
 test("Claude sign-in from the first prompt keeps the draft until explicitly sent", async ({ page }) => {
   const daemon = await agentDaemon(page);

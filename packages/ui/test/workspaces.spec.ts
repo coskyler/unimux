@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expectThemeRepaint } from "./theme";
 
 const panels = ".dv-groupview";
 const titles = ".pane-tab-title";
@@ -68,6 +69,15 @@ async function useNativeWindow(page: Page, platform: string) {
 test.beforeEach(async ({ page }) => {
   await page.goto("/test/fixtures/layout.html");
   await expect(page.locator(panels)).toHaveCount(3);
+});
+
+test("the workspace and tab menu repaint when every color token changes", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await page.mouse.move(0, 0);
+  await expectThemeRepaint(page);
+  await tab(page, "Scratchpad").click({ button: "right" });
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expectThemeRepaint(page);
 });
 
 test("workspace navigation scrolls independently of the fixed dashboard", async ({ page }) => {
