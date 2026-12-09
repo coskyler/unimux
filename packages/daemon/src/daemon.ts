@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { PROTOCOL_VERSION } from "@unimux/daemon-protocol";
 import type { DaemonConfig } from "./config.js";
+import { createGitService } from "./services/git/service.js";
 import { openAgentService } from "./services/agent/service.js";
 import type { Provider } from "./services/agent/providers/types.js";
 import type { SessionTiming } from "./services/agent/sessions/manager.js";
@@ -27,10 +28,20 @@ export async function startDaemon(config: DaemonConfig, providers: readonly Prov
 
   const agent = await openAgentService(config.dataDir, providers, timing);
   startup.defer(() => agent.close());
+  const git = createGitService();
+  startup.defer(() => git.close());
   const token = makeToken();
   const instanceId = randomUUID();
   const socket = await openWebSocket({
-    port: config.port, origin: config.origin, token, instanceId, connect: agent.connect, serve: agent.serve,
+    port: config.port, origin: config.origin, token, instanceId, serve: agent.serve,
+    connect(send, origin) {
+      const agentClient = agent.connect(send, origin);
+      const gitClient = git.connect(send);
+      return {
+        handlers: { ...agentClient.handlers, ...gitClient.handlers },
+        close() { gitClient.close(); agentClient.close(); },
+      };
+    },
   });
   startup.defer(() => socket.close());
   const discoveryPath = join(config.dataDir, "discovery.json");

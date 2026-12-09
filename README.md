@@ -60,6 +60,10 @@ Read `discovery.json` in the data directory as the current user. It contains the
 
 | Method | Parameters |
 | --- | --- |
+| `git.resolve` | Absolute `cwd` with optional `ref` or `diff: {from, to}`. Resolves revision expressions to commit IDs. Each diff endpoint is `{ref}`, `workingTree`, `index`, or `emptyTree`. |
+| `git.open`, `git.close` | Open a resolved target and receive a connection-scoped `handle`. Live targets emit `git.changed` with that handle. Close it when the tab is hidden. Disconnect releases all handles. |
+| `git.directory`, `git.changes` | Read the children of one directory (optional relative `path`) or the scoped comparison’s changed paths and line counts. Both take a `handle`. |
+| `git.file`, `git.external` | Read the selected relative `path` on a handle, supplying `previousPath` for renamed patches. External open materializes a file from the chosen side (`from` or `to` in a comparison) under its original filename. |
 | `providers.list` | Empty. Reports whether each executable is installed and runnable, whether the provider has a sign-in flow, and its opted-in app command actions. |
 | `provider.details` | `provider`. Optional absolute `cwd`. Returns provider capabilities and a model catalog with typed option descriptors, native defaults, choice descriptions, and live-change support. Discovery sends no user prompt. |
 | `provider.usage.watch` | `provider`, `enabled`. A visible meter watches account usage and receives `provider.usage.changed` notifications with `{ provider, windows }`. Disabling the watch or disconnecting releases it. |

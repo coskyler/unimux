@@ -15,3 +15,4 @@ export * from "./agent/media.js";
 export * from "./agent/methods.js";
 export * from "./agent/runtime.js";
 export * from "./agent/settings.js";
+export * from "./git/source.js";
