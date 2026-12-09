@@ -12,6 +12,8 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@pierre/diffs": "1.7.3",
+    "@pierre/trees": "1.1.1",
     "@tanstack/react-virtual": "3.14.32",
     "@unimux/daemon-protocol": "workspace:*",
     "@ziloen/remark-math": "0.1.2",

@@ -1,12 +1,12 @@
 import type {
-  Attachment, ConnectionGroup, SessionTelemetry, ProviderDetails, QuotaWindow, MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
+  GitResults, Attachment, ConnectionGroup, SessionTelemetry, ProviderDetails, QuotaWindow, MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
 } from "@unimux/daemon-protocol";
 import { MessageFrames } from "@unimux/daemon-protocol";
 import { rpcError } from "@unimux/daemon-protocol/constants";
 import { fromSnapshot, withEvent, type HistoryPage, type SessionState } from "./session";
 import type { AgentConnection, AgentTransport } from "./transport";
 
-interface Results {
+interface Results extends GitResults {
   "providers.list": ProviderStatus[];
   "provider.details": ProviderDetails;
   "provider.usage.watch": null;
@@ -87,10 +87,15 @@ export class AgentClient {
   private demand = 0;
   private attempts = 0;
   private reconnect?: ReturnType<typeof setTimeout>;
-  private connectionChanges = new Map<string, Listener>();
+  private handleChanges = new Map<string, Listener>();
+  onHandleChanged(method: "git.changed" | "connections.changed", handle: string, listener: Listener) {
+    const key = method + "/" + handle;
+    this.handleChanges.set(key, listener);
+    return () => { this.handleChanges.delete(key); };
+  }
+
   onConnectionsChanged(handle: string, listener: Listener) {
-    this.connectionChanges.set(handle, listener);
-    return () => { this.connectionChanges.delete(handle); };
+    return this.onHandleChanged("connections.changed", handle, listener);
   }
 
   private authListeners = new Set<(id: string, state: ProviderAuthState) => void>();
@@ -341,7 +346,7 @@ export class AgentClient {
       void connection.send(JSON.stringify({ jsonrpc: "2.0", id, method, params })).then(() => {
         // Transmission time is not provider/daemon response time. Disk-backed
         // media acquisition can run as long as needed; disconnect still fails it.
-        if (!this.pending.has(id) || method === "connections.open" || method === "attachment.stage") return;
+        if (!this.pending.has(id) || method.startsWith("git.") || method === "connections.open" || method === "attachment.stage") return;
         timeout = setTimeout(() => {
           this.pending.get(id)?.fail(new AgentConnectionError("The daemon did not reply."));
         }, method === "connections.read" ? 35_000 : 15_000);
@@ -410,9 +415,9 @@ export class AgentClient {
       }
     } else if ("method" in packet && packet.method === "session.event" && "params" in packet) {
       this.event(packet.params as SessionEvent);
-    } else if ("method" in packet && packet.method === "connections.changed" && "params" in packet) {
+    } else if ("method" in packet && (packet.method === "connections.changed" || packet.method === "git.changed") && "params" in packet) {
       const { handle } = packet.params as { handle: string };
-      this.connectionChanges.get(handle)?.();
+      this.handleChanges.get(packet.method + "/" + handle)?.();
     } else if ("method" in packet && packet.method === "session.telemetry.changed" && "params" in packet) {
       const { sessionId, state } = packet.params as { sessionId: string; state: SessionTelemetry };
       this.telemetryChanged(sessionId, state);

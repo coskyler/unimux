@@ -1,0 +1,58 @@
+import { useCallback, useEffect, useState } from "react";
+import { PanelLeft } from "lucide-react";
+import { errorText } from "../../agentClient/client";
+import { Button, IconButton } from "../../design/Button";
+import type { WindowProps } from "../registry";
+import type { SourceState, SourceClient } from "./window";
+import { SourceDocument } from "./SourceDocument";
+import { SourceTree } from "./SourceTree";
+import { useSource, useSourceRead } from "./useSource";
+import "./source.css";
+
+export default function SourceViewer({ savedState: state, setSavedState, isVisible, client }: WindowProps<SourceState> & { client: SourceClient }) {
+  const { handle, revision, error } = useSource(client, state.target, isVisible);
+  const comparison = !!state.target.diff;
+  const list = useCallback(() => client.request("git.changes", { handle: handle! }), [client, handle]);
+  const changes = useSourceRead(comparison && handle ? list : undefined, revision);
+  const path = state.path ?? changes.value?.[0]?.path;
+  const change = changes.value?.find(c => c.path === path);
+  useEffect(() => {
+    if (path && !state.path) setSavedState(previous => previous.path ? previous : { ...previous, path });
+  }, [path, state.path, setSavedState]);
+  const previousPath = change?.previousPath;
+  const read = useCallback(() => client.request("git.file", { handle: handle!, path: path!, previousPath }), [client, handle, path, previousPath]);
+  const content = useSourceRead(handle && path && (!comparison || change && !change.binary) ? read : undefined, revision);
+  const file = content.value;
+  const [actionError, setActionError] = useState("");
+  useEffect(() => setActionError(""), [path, handle]);
+  const external = (side?: "from" | "to") => {
+    if (handle && path) void client.request("git.external", { handle, path: side === "from" ? previousPath ?? path : path, side }).catch(e => setActionError(errorText(e)));
+  };
+  const total = changes.value?.reduce((t, c) => ({ added: t.added + c.added, deleted: t.deleted + c.deleted }), { added: 0, deleted: 0 });
+  const toggle = () => setSavedState(previous => ({ ...previous, sidebarOpen: !previous.sidebarOpen }));
+  const failure = error ?? changes.error ?? content.error;
+  return <section className="source-viewer" aria-label="Source Viewer">
+    <header>
+      <IconButton aria-label="Toggle file sidebar" aria-expanded={state.sidebarOpen} onClick={toggle}><PanelLeft size={15} /></IconButton>
+      <strong>{state.title}</strong>
+      {total && <span className="source-count"><b>+{total.added}</b> <i>−{total.deleted}</i></span>}
+      {file?.kind === "text" && <span className="source-count">{file.lines} {file.lines === 1 ? "line" : "lines"}</span>}
+    </header>
+    <div className="source-body">
+      {state.sidebarOpen && <aside aria-label="File sidebar">
+        {handle && (!comparison || changes.value) && <SourceTree key={handle} client={client} handle={handle} revision={revision}
+          changes={changes.value} selected={path} onSelect={path => setSavedState(previous => previous.path === path ? previous : { ...previous, path })} />}
+      </aside>}
+      <main data-selectable="">
+        {path && (!comparison || change) && <div className="source-path">{path}</div>}
+        {failure ? <p role="alert">{failure}</p>
+          : !handle || comparison && !changes.value ? <p role="status">Loading…</p>
+          : comparison && !changes.value?.length ? <p>No changes in this folder.</p>
+          : !path ? <p>{state.sidebarOpen ? "Select a file." : <Button onClick={toggle}>Choose file</Button>}</p>
+          : comparison && !change ? <p>This file is no longer in the comparison.</p>
+          : <SourceDocument key={path} path={path} file={file} change={change} open={external} />}
+        {actionError && <p role="alert">{actionError}</p>}
+      </main>
+    </div>
+  </section>;
+}

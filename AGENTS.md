@@ -39,6 +39,9 @@ sessions started through unimux and can resume saved conversations.
   Background work is a canonical conversation item independent of foreground settlement;
   adapters own native task identity, lifecycle and scoped stop. The composer indicator
   projects active items from the same history rather than maintaining a second task store.
+- The [Git service](packages/daemon/src/services/git/service.ts) owns scoped source reads, revision resolution, and live directory/index watches.
+  The [Source Viewer](packages/ui/src/windows/source/window.tsx) pins refs before opening and persists its target, selected path, and sidebar state.
+  Visible tabs hold connection-scoped handles and release them when hidden.
 - [Providers](packages/daemon/src/services/agent/providers/types.ts) implement a common
   adapter interface. Claude uses the Agent SDK and Codex uses App Server
   over stdio. Adapters manage process and native conversation lifecycles

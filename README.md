@@ -24,6 +24,23 @@ Run `pnpm --filter @unimux/ui exec playwright install chromium webkit` once to i
 
 Run `pnpm --filter @unimux/ui check:colors` to check UI color usage. After editing the icon source or its color tokens, run `pnpm --filter @unimux/ui icons:generate` and commit the generated desktop icons.
 
+### Source Viewer
+
+Open a Source Viewer through the Window API. The [window definition](packages/ui/src/windows/source/window.tsx) creates a record asynchronously so named refs are pinned before the tab opens.
+
+```ts
+const viewer = createSourceWindow(client);
+windowApi.open(await viewer.create({
+  title: "Composer changes",
+  cwd: "/repo/src/composer",
+  diff: { from: { ref: "HEAD" }, to: "workingTree" },
+  path: "input.ts",
+  sidebarOpen: false,
+}));
+```
+
+Pass only `title` and an absolute `cwd` to browse disk, add `ref` to browse a commit, or add `diff: { from, to }` to compare endpoints. Endpoints are `{ ref }`, `"workingTree"`, `"index"`, or `"emptyTree"`. Git comparisons require Git on the daemon’s PATH. The folder scopes the tree, line totals, and optional relative `path`. The sidebar opens by default. Disk and staging follow changes while visible. Git revision expressions keep their launch commit across checkouts and tab restoration.
+
 ### Daemon
 
 ```sh
