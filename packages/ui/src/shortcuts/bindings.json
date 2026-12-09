@@ -1,0 +1,4 @@
+{
+  "toggleSidebar": { "label": "Toggle Sidebar", "menu": "View", "binding": "CmdOrCtrl+B" },
+  "closeFocusedTab": { "label": "Close Tab", "menu": "File", "binding": "CmdOrCtrl+W" }
+}

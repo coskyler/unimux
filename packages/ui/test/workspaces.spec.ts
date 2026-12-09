@@ -131,6 +131,33 @@ test("the compact window fills the area below its title strip and the sidebar ca
   await expect(titleStrip.getByRole("heading")).toHaveText("unimux");
 });
 
+test("workspace shortcuts toggle the sidebar and close only the active tab", async ({ page }) => {
+  const mod = await page.evaluate(() => /Mac/.test(navigator.platform) ? "Meta" : "Control");
+  const sidebar = page.locator(".sidebar-toggle");
+  await tab(page, "Notes").click();
+  await page.keyboard.press(mod + "+b");
+  await expect(sidebar).toHaveAttribute("aria-expanded", "false");
+
+  await page.evaluate(() => {
+    const modal = document.createElement("dialog");
+    document.body.append(modal);
+    modal.showModal();
+  });
+  await page.keyboard.press(mod + "+w");
+  await expect(tab(page, "Notes")).toBeVisible();
+  await page.evaluate(() => document.querySelector("dialog")!.remove());
+  await page.keyboard.press(mod + "+w");
+  await expect(tab(page, "Notes")).toHaveCount(0);
+  await expect(view(page, "Layout")).toBeVisible();
+  await expect(view(page, "Scratchpad")).toBeVisible();
+
+  await page.keyboard.press(mod + "+b");
+  await page.getByRole("button", { name: "Experiments", exact: true }).click();
+  await page.keyboard.press(mod + "+w");
+  await expect(page.getByRole("button", { name: "Experiments", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Scratch", exact: true })).toBeVisible();
+});
+
 test("panes fill the board before the first paint of each sidebar toggle", async ({ page }) => {
   const board = page.getByRole("main", { name: "Workspace layout" });
   const toggle = page.locator(".sidebar-toggle");

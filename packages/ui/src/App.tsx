@@ -1,3 +1,4 @@
+import { bindShortcuts, shortcutLabel } from "./shortcuts/commands";
 import { bindWorkspaceControl } from "./workspaceControl";
 import type { AgentClient } from "./agentClient/client";
 import { PanelLeft, PanelLeftClose } from "lucide-react";
@@ -121,16 +122,13 @@ export function App({ windows, headerActions, desktop, controlClient }: {
     store.updateShell((shell) => ({ ...shell, sidebarVisible: !shell.sidebarVisible }));
   }, [store]);
 
-  useEffect(() => {
-    function toggleSidebar(event: KeyboardEvent) {
-      if (event.code !== "KeyB" || event.repeat || event.defaultPrevented ||
-        event.altKey || event.shiftKey || (isMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return;
-      event.preventDefault();
-      changeSidebar();
-    }
-    window.addEventListener("keydown", toggleSidebar);
-    return () => window.removeEventListener("keydown", toggleSidebar);
-  }, [changeSidebar]);
+  useEffect(() => bindShortcuts({
+    toggleSidebar: changeSidebar,
+    closeFocusedTab() {
+      if (activeAction.current || exiting || document.querySelector("dialog[open]")) return;
+      activeBoard.current?.closeFocusedTab();
+    },
+  }, host), [changeSidebar, exiting, host]);
 
   const onBoardReady = useCallback((commands: WorkspaceCommands) => {
     activeBoard.current = commands;
@@ -333,7 +331,7 @@ export function App({ windows, headerActions, desktop, controlClient }: {
             aria-label={toggleLabel}
             aria-controls="workspace-sidebar"
             aria-expanded={sidebarVisible}
-            title={`${toggleLabel} (${isMac ? "⌘" : "Ctrl+"}B)`}
+            title={`${toggleLabel} (${shortcutLabel("toggleSidebar")})`}
             onClick={changeSidebar}
           >
             {sidebarVisible ? <PanelLeftClose size={14} /> : <PanelLeft size={14} />}

@@ -16,6 +16,7 @@ fn main() {
     builder
         .manage(agent_client::AgentConnections::default())
         .setup(|app| {
+            desktop::shortcuts::install(app.handle())?;
             let path = app.path().app_data_dir()?.join("workspaces-v3.json");
             let store = catalog::Store::open(path)?;
             let saved_windows = store.catalog.windows.clone();

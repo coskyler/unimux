@@ -25,6 +25,8 @@ pub fn create(app: &AppHandle, label: &str, bounds: Option<Bounds>) -> Result<We
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true);
     let window = builder.build().map_err(|error| error.to_string())?;
+    #[cfg(windows)]
+    window.hide_menu().map_err(|error| error.to_string())?;
     if let Some(bounds) = bounds {
         restore_bounds(&window, bounds);
     }

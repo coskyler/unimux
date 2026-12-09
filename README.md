@@ -10,7 +10,7 @@ Use Node 24.15 or later and pnpm 11. Install workspace dependencies with `pnpm i
 
 Run `pnpm ui` for the browser preview at `http://127.0.0.1:1420`. Run `pnpm ui:desktop` for the native dev app on macOS and Windows after installing the [Tauri prerequisites for your platform](https://v2.tauri.app/start/prerequisites/).
 
-Use the left sidebar to switch workspaces and the title strip to hide or show it. Drag a tab to a pane edge to split or onto a tab bar to stack it. The tab context menu also has split commands. Drag the empty space in a tab bar to move the whole pane. Each workspace remembers its layout locally.
+Use the left sidebar to switch workspaces. Toggle it with the title strip or ⌘B (Ctrl+B on Windows). In the desktop app, ⌘W (Ctrl+W on Windows) closes the focused pane’s active tab. Drag a tab to a pane edge to split or onto a tab bar to stack it. The tab context menu also has split commands. Drag the empty space in a tab bar to move the whole pane. Each workspace remembers its layout locally.
 
 Use the provider selector at the bottom of the sidebar to choose which providers appear in new chats. Each row shows its account quota windows or a sign-in action. Provider-reported model-specific limits are grouped separately. The composer shows the same sign-in action when its selected provider is signed out.
 

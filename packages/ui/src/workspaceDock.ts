@@ -80,6 +80,13 @@ export function createWorkspaceDock(
     return true;
   }
 
+  function close(windowId: string) {
+    const panel = api.getPanel(windowId);
+    if (!panel || requestLastTabClose()) return;
+    panel.api.close();
+    capture();
+  }
+
   return {
     api,
     workspaceId,
@@ -115,13 +122,11 @@ export function createWorkspaceDock(
         capture();
       }
     },
-    close(windowId: string) {
-      const panel = api.getPanel(windowId);
-      if (!panel || requestLastTabClose()) return;
-      panel.api.close();
-      capture();
+    close,
+    closeFocusedTab() {
+      if (api.activePanel) close(api.activePanel.id);
     },
   };
 }
 
-export type WorkspaceCommands = Pick<ReturnType<typeof createWorkspaceDock>, "open" | "capture" | "api" | "workspaceId">;
+export type WorkspaceCommands = Pick<ReturnType<typeof createWorkspaceDock>, "open" | "closeFocusedTab" | "capture" | "api" | "workspaceId">;

@@ -1,3 +1,4 @@
+import type { ShortcutCommand } from "./shortcuts/commands";
 import type { SerializedDockview, SerializedDockviewGroup } from "dockview-react";
 import type { NoticeRecord, NoticeTransport } from "./windows/attentionLedger";
 import type { Workspace, WorkspaceBoardState, WorkspaceShell } from "./workspaces";
@@ -30,6 +31,7 @@ interface DetachRequest {
 export type MovePane = (request: DetachRequest) => Promise<number>;
 
 interface DesktopEvents {
+  "desktop-shortcut": ShortcutCommand;
   "desktop-catalog-changed": null;
   "desktop-close-requested": null;
   "desktop-quit-requested": number;
