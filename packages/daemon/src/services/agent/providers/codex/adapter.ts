@@ -92,7 +92,7 @@ export function codexProvider(
       } catch (error) { await rpc.close(); throw error; }
     },
     open(config) {
-      return CodexSession.open(new CodexRpc(command, config.cwd, args), config);
+      return CodexSession.open(new CodexRpc(command, config.cwd, args, { ...process.env, ...config.shellEnv }), config);
     },
   };
 }
@@ -173,7 +173,12 @@ class CodexSession implements ProviderSession {
     try {
       await initialize(rpc);
       const { cwd, model, nativeSessionId } = config;
-      const thread = { cwd, model, developerInstructions: config.instructions };
+      // PATH is inherited from the App Server process so a configured shell PATH still wins.
+      const overrides = Object.entries(config.shellEnv ?? {}).filter(([key]) => key !== "PATH");
+      const thread = {
+        cwd, model, developerInstructions: config.instructions,
+        config: Object.fromEntries(overrides.map(([key, value]) => [`shell_environment_policy.set.${key}`, value])),
+      };
       const result = nativeSessionId
         ? await rpc.request("thread/resume", { ...thread, threadId: nativeSessionId, excludeTurns: true } satisfies ThreadResumeParams)
         : await rpc.request("thread/start", thread satisfies ThreadStartParams);

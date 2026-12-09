@@ -5,6 +5,7 @@
   "engines": { "node": ">=24.15.0" },
   "scripts": {
     "build": "tsc --build",
+    "unimux": "node packages/daemon/dist/src/cli/main.js",
     "start": "node packages/daemon/dist/src/main.js",
     "ui": "pnpm --filter @unimux/ui dev",
     "ui:desktop": "pnpm --filter @unimux/ui tauri dev",

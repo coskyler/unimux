@@ -363,6 +363,7 @@ class ClaudeSession implements ProviderSession {
         prompt: input(),
         options: {
           cwd: this.config.cwd,
+          env: { ...process.env, ...this.config.shellEnv },
           model: this.config.model,
           resume: this.config.nativeSessionId,
           pathToClaudeCodeExecutable: this.executable,

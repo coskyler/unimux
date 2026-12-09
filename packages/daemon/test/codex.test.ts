@@ -55,7 +55,7 @@ test("Codex discovers models signed out and applies shared conversation settings
   assert.deepEqual(peer.quotas.get("codex"), [{ label: "Session", used: 42 }, { label: "Weekly", used: 23 }]);
   assert.equal(client.quotas.size, 0);
   const developerInstructions = (await readFile(new URL(import.meta.resolve("#agent-instructions")), "utf8")).trim();
-  assert.deepEqual(JSON.parse(message.text), { developerInstructions, resumed: false, model: "fixture", effort: "high", speed: "flex", approval: "on-request", reviewer: "auto_review",
+  assert.deepEqual(JSON.parse(message.text), { developerInstructions, callerSessionId: sessionId, resumed: false, model: "fixture", effort: "high", speed: "flex", approval: "on-request", reviewer: "auto_review",
     mode: { mode: "plan", settings: { model: "fixture", reasoning_effort: "high", developer_instructions: null } } });
   await daemon.close();
   daemon = await start();
@@ -69,6 +69,7 @@ test("Codex discovers models signed out and applies shared conversation settings
   const resumedSettings = JSON.parse(next.text);
   assert.equal(resumedSettings.resumed, true);
   assert.equal(resumedSettings.developerInstructions, developerInstructions);
+  assert.equal(resumedSettings.callerSessionId, sessionId);
 });
 
 test("Codex discovery respects older servers, unknown versions and explicitly advertised tiers", async () => {

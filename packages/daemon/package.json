@@ -2,7 +2,10 @@
   "name": "@unimux/daemon",
   "private": true,
   "type": "module",
-  "imports": { "#agent-instructions": "./src/services/agent/agent-instructions.md" },
+  "imports": {
+    "#agent-instructions": "./src/services/agent/agent-instructions.md",
+    "#cli": "./bin/unimux"
+  },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.332",
     "@unimux/daemon-protocol": "workspace:*",
@@ -16,5 +19,8 @@
   "devDependencies": {
     "@types/mime-types": "3.0.1",
     "@types/ws": "8.18.1"
+  },
+  "bin": {
+    "unimux": "./bin/unimux"
   }
 }

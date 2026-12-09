@@ -24,6 +24,21 @@ Run `pnpm --filter @unimux/ui exec playwright install chromium webkit` once to i
 
 Run `pnpm --filter @unimux/ui check:colors` to check UI color usage. After editing the icon source or its color tokens, run `pnpm --filter @unimux/ui icons:generate` and commit the generated desktop icons.
 
+### Workspace CLI
+
+Managed Claude and Codex shells can run `unimux` directly. From a repository checkout, use `pnpm unimux` after `pnpm build`. Start the desktop app and daemon to inspect or open panes.
+
+```sh
+unimux identify
+unimux tree --all
+unimux open source --from HEAD --to workingTree --title "Current changes"
+unimux open source --ref HEAD --path README.md --pane WORKSPACE/GROUP --placement within
+```
+
+`identify` lists the open tabs displaying the caller’s session. `tree` shows their workspaces in split order. `tree --all` includes closed workspaces and works outside a managed session. Each command supports `--json`. Use the pane handle printed by the tree to target an open pane.
+
+`open source` defaults to the shell’s working directory and splits right beside the caller, preserving focus. Pass `--placement within|right|below` to choose the placement. If zero or multiple open tabs display the session, pass `--pane`. Use `--cwd`, `--title`, `--path`, and `--sidebar open|closed` for presentation, and either `--ref` or both `--from` and `--to` for Git sources. Comparison endpoints accept Git refs, `index`, `workingTree`, and `emptyTree`. Prefix a ref with `ref:` to disambiguate. Provider runtimes receive the existing session identity as `UNIMUX_SESSION_ID` when started or resumed. The CLI uses the daemon’s authenticated loopback connection. A restricted provider shell may require approval for the command.
+
 ### Source Viewer
 
 Open a Source Viewer through the Window API. The [window definition](packages/ui/src/windows/source/window.tsx) creates a record asynchronously so named refs are pinned before the tab opens.

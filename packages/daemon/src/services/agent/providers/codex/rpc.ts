@@ -22,8 +22,8 @@ export class CodexRpc {
   private buffer = "";
   private readonly decoder = new StringDecoder("utf8");
 
-  constructor(command: string, cwd: string, args: readonly string[] = ["app-server"]) {
-    this.child = spawn(command, args, { cwd, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+  constructor(command: string, cwd: string, args: readonly string[] = ["app-server"], env?: NodeJS.ProcessEnv) {
+    this.child = spawn(command, args, { cwd, env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
     this.peer = new JSONRPCServerAndClient(this.server, new JSONRPCClient((frame) => {
       if (this.failure) return Promise.reject(this.failure);
       const { jsonrpc: _, ...native } = frame;

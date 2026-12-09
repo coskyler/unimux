@@ -94,6 +94,7 @@ export class SessionManager {
     private readonly timing: SessionTiming = {},
     private readonly attachments?: AttachmentStore,
     private readonly instructions?: string,
+    private readonly shellEnv?: Record<string, string>,
   ) {
     store.recoverSteering();
     store.recoverBackgroundWork();
@@ -797,6 +798,7 @@ export class SessionManager {
     const opening = provider.open({
       cwd: session.summary.cwd,
       instructions: this.instructions,
+      shellEnv: { ...this.shellEnv, UNIMUX_SESSION_ID: session.summary.id },
       onUsage: this.registry.usage(provider.id).observer(),
       onContext: context => {
         if (session.runtimeLifetime === lifetime && !lifetime.signal.aborted) this.telemetry(session).context({

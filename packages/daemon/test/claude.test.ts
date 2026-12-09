@@ -342,6 +342,7 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
   const response = client.events.find((event) => event.type === "message.assistant" && event.turnId === first.turnId);
   assert.equal(response?.type === "message.assistant" && response.text, "Hello");
   assert.equal(options[0]?.cwd, cwd);
+  assert.equal(options[0]?.env?.UNIMUX_SESSION_ID, sessionId);
   const instructions = (await readFile(new URL(import.meta.resolve("#agent-instructions")), "utf8")).trim();
   const expectedPrompt = { type: "preset", preset: "claude_code", append: instructions };
   assert.deepEqual(options[0]?.systemPrompt, expectedPrompt);
@@ -400,6 +401,7 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
   const again = await send("Again");
   await settled(again.turnId);
   assert.equal(options[1]?.resume, "claude-fixture");
+  assert.equal(options[1]?.env?.UNIMUX_SESSION_ID, sessionId);
   assert.deepEqual(options[1]?.systemPrompt, expectedPrompt);
 });
 

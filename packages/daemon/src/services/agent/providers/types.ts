@@ -14,6 +14,7 @@ export interface SteeringInput {
 export class SteeringRejected extends Error {}
 
 export interface ProviderConfig {
+  shellEnv?: Record<string, string>;
   cwd: string;
   instructions?: string;
   model?: string;

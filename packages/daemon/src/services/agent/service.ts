@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { RequestListener } from "node:http";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { ProviderRegistry } from "./providers/registry.js";
 import type { Provider } from "./providers/types.js";
 import { SessionManager, type SessionTiming } from "./sessions/manager.js";
@@ -17,7 +18,10 @@ export async function openAgentService(dataDir: string, providers: readonly Prov
   startup.defer(() => store.close());
   const registry = new ProviderRegistry(providers);
   startup.defer(() => registry.shutdown());
-  const manager = new SessionManager(registry, store, timing, new AttachmentStore(join(dataDir, "attachments")), instructions);
+  const manager = new SessionManager(registry, store, timing, new AttachmentStore(join(dataDir, "attachments")), instructions, {
+    PATH: [dirname(fileURLToPath(import.meta.resolve("#cli"))), process.env.PATH].filter(Boolean).join(delimiter),
+    UNIMUX_DATA_DIR: dataDir,
+  });
   startup.defer(() => manager.shutdown());
   const media = new MediaAccess(manager);
   const routes = createAgentRoutes(manager, registry, media);
