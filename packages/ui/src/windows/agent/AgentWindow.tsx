@@ -150,6 +150,7 @@ export function createAgentWindow(homeDirectory: string, client: AgentClient) {
     kind: "agent",
     version: 1,
     title: "Agent",
+    sessionId: state => state.mode === "session" ? state.sessionId : undefined,
     attention: state => state.mode === "session" ? agentAttention(client, state.sessionId) : undefined,
     maxStateKiB: null,
     Component: props => <AgentWindow {...props} homeDirectory={homeDirectory}

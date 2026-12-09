@@ -16,3 +16,4 @@ export * from "./agent/methods.js";
 export * from "./agent/runtime.js";
 export * from "./agent/settings.js";
 export * from "./git/source.js";
+export * from "./desktop.js";

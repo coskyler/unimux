@@ -33,10 +33,12 @@ interface WindowDefinition<State extends JsonValue> {
   Component: ComponentType<WindowProps<State>>;
   readState(value: JsonValue): State | undefined;
   getTitle?(state: State): string;
+  sessionId?(state: State): string | undefined;
   attention?(state: State): WindowAttentionSource | undefined;
 }
 
 interface ResolvedWindow {
+  sessionId?: string;
   title: string;
   attention?: WindowAttentionSource;
   render(view: WindowView, save: (update: StateUpdate<JsonValue>) => boolean): ReactNode;
@@ -72,6 +74,7 @@ export function defineWindow<State extends JsonValue>(definition: WindowDefiniti
       const label = getTitle?.(state);
       return {
         title: typeof label === "string" ? label : title,
+        sessionId: definition.sessionId?.(state),
         attention: attention?.(state),
         render(view, save) {
           return createElement(Component, {

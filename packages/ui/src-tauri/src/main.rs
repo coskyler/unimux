@@ -36,6 +36,7 @@ fn main() {
             agent_client::agent_open_sign_in_page,
             commands::desktop_bootstrap,
             commands::desktop_workspaces,
+            commands::desktop_layout_catalog,
             commands::desktop_attention_snapshot,
             commands::desktop_attention_write,
             commands::desktop_save,

@@ -1,12 +1,12 @@
 import type {
-  GitResults, Attachment, ConnectionGroup, SessionTelemetry, ProviderDetails, QuotaWindow, MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
+  DesktopResults, DesktopRequest, DesktopReply, GitResults, Attachment, ConnectionGroup, SessionTelemetry, ProviderDetails, QuotaWindow, MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
 } from "@unimux/daemon-protocol";
 import { MessageFrames } from "@unimux/daemon-protocol";
 import { rpcError } from "@unimux/daemon-protocol/constants";
 import { fromSnapshot, withEvent, type HistoryPage, type SessionState } from "./session";
 import type { AgentConnection, AgentTransport } from "./transport";
 
-interface Results extends GitResults {
+interface Results extends GitResults, DesktopResults {
   "providers.list": ProviderStatus[];
   "provider.details": ProviderDetails;
   "provider.usage.watch": null;
@@ -102,6 +102,24 @@ export class AgentClient {
   onAuth(listener: (id: string, state: ProviderAuthState) => void) {
     this.authListeners.add(listener);
     return () => { this.authListeners.delete(listener); };
+  }
+
+  private desktopHandler?: (command: DesktopRequest["command"]) => Promise<DesktopReply>;
+
+  serveDesktop(handler: NonNullable<AgentClient["desktopHandler"]>) {
+    this.desktopHandler = handler;
+    const register = () => {
+      if (this.status.phase === "ready") void this.request("desktop.host", { enabled: true }).catch(error => console.warn("Desktop registration failed", error));
+    };
+    const release = this.retain();
+    const stop = this.listen(register);
+    register();
+    return () => {
+      stop();
+      this.desktopHandler = undefined;
+      if (this.status.phase === "ready") void this.request("desktop.host", { enabled: false }).catch(() => {});
+      release();
+    };
   }
 
   private providerList?: Promise<ProviderStatus[]>;
@@ -413,6 +431,12 @@ export class AgentClient {
       } else {
         request?.finish("result" in packet ? packet.result : undefined);
       }
+    } else if ("method" in packet && packet.method === "desktop.request" && "params" in packet) {
+      const { id, command } = packet.params as DesktopRequest;
+      const generation = this.generation;
+      void this.desktopHandler?.(command).catch(error => ({ error: errorText(error) })).then(result => {
+        if (generation === this.generation) return this.request("desktop.reply", { id, result });
+      }).catch(error => console.warn("Desktop reply failed", error));
     } else if ("method" in packet && packet.method === "session.event" && "params" in packet) {
       this.event(packet.params as SessionEvent);
     } else if ("method" in packet && (packet.method === "connections.changed" || packet.method === "git.changed") && "params" in packet) {

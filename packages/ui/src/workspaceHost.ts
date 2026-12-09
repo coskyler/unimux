@@ -49,6 +49,8 @@ export function getDesktopHost() {
   const { invoke } = bridge.core;
   const target = bridge.window.getCurrentWindow().label;
   return {
+    label: target,
+    layoutCatalog: (includeClosed: boolean) => invoke<{ open: string[]; closed: {id: string; name: string; layout: SerializedDockview | null}[] }>("desktop_layout_catalog", { includeClosed }),
     attention: {
       snapshot: () => invoke<NoticeRecord[]>("desktop_attention_snapshot"),
       listen: receive => bridge.event.listen<NoticeRecord>("desktop-attention-changed", event => receive(event.payload), { target }),

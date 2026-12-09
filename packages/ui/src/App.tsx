@@ -1,3 +1,5 @@
+import { bindWorkspaceControl } from "./workspaceControl";
+import type { AgentClient } from "./agentClient/client";
 import { PanelLeft, PanelLeftClose } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button, IconButton } from "./design/Button";
@@ -24,10 +26,11 @@ const nativeWindow = (window as Window & { __TAURI__?: TauriWindowApi }).__TAURI
 const nativeChrome = nativeWindow && isMac ? "macos" :
   nativeWindow && /^Win/.test(navigator.platform) ? "windows" : undefined;
 
-export function App({ windows, headerActions, desktop }: {
+export function App({ windows, headerActions, desktop, controlClient }: {
   windows: WindowConfiguration;
   headerActions?: ReactNode;
   desktop?: DesktopWorkspace;
+  controlClient?: AgentClient;
 }) {
   const [store] = useState(() => createWorkspaceStore(desktop));
   const host = desktop?.host;
@@ -45,6 +48,9 @@ export function App({ windows, headerActions, desktop }: {
   const pendingRename = useRef(Promise.resolve());
   const workspaceRefresh = useRef(0);
   const activeBoard = useRef<WorkspaceCommands | undefined>(undefined);
+  useEffect(() => {
+    if (host && controlClient) return bindWorkspaceControl(controlClient, host, store, windows, () => activeBoard.current);
+  }, [controlClient, host, store, windows]);
   const active = workspaces.find(({ id }) => id === activeId);
   const appTitle = active?.name ?? "unimux";
 

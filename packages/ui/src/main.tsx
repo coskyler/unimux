@@ -29,7 +29,7 @@ const desktop = getDesktopHost();
 void Promise.all([transport?.homeDirectory() ?? "~", desktop?.bootstrap()]).then(([homeDirectory, view]) => {
   const windows = createAppWindows(homeDirectory, agentClient);
   const workspace: DesktopWorkspace | undefined = desktop && view ? { host: desktop, view } : undefined;
-  client.render(<AgentClientContext value={agentClient}><Providers><App windows={windows} desktop={workspace} /></Providers></AgentClientContext>);
+  client.render(<AgentClientContext value={agentClient}><Providers><App controlClient={agentClient} windows={windows} desktop={workspace} /></Providers></AgentClientContext>);
 }).catch((error: unknown) => {
   void desktop?.startupFailed().catch(console.error);
   client.render(<p className="pane-content scroll-y scroll-isolated" role="alert">Unable to open unimux. {String(error)}</p>);

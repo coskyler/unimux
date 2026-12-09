@@ -150,7 +150,11 @@ sessions started through unimux and can resume saved conversations.
 - Dockview owns pane and tab placement. Each panel ID identifies a window
   record, and the window host renders its registered React component. Keep
   window kinds out of workspace and tab code. App features open registered
-  types through `useWindowApi().open`. Any window type can call
+  types through `useWindowApi().open`. The [workspace CLI](README.md#workspace-cli) locates
+  a provider shell by its Unimux session ID against live tabs. The desktop catalog
+  identifies open workspaces, and each webview owns its live layout and applies
+  placement. Qualify Dockview group IDs with their workspace ID for external callers.
+  Any window type can call
   `useWindowApi().requestAttention(windowId)`; the shared controller owns unread state and the
   window host reports focus to suppress new notices in the active pane. Clicking a pane’s content or its tab
   acknowledges that tab’s existing notices. Tabs and workspace badges project the same unread notices.

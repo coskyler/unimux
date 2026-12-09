@@ -1,3 +1,4 @@
+import { createDesktopService } from "./services/desktop/service.js";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -28,6 +29,7 @@ export async function startDaemon(config: DaemonConfig, providers: readonly Prov
 
   const agent = await openAgentService(config.dataDir, providers, timing);
   startup.defer(() => agent.close());
+  const desktop = createDesktopService();
   const git = createGitService();
   startup.defer(() => git.close());
   const token = makeToken();
@@ -36,10 +38,11 @@ export async function startDaemon(config: DaemonConfig, providers: readonly Prov
     port: config.port, origin: config.origin, token, instanceId, serve: agent.serve,
     connect(send, origin) {
       const agentClient = agent.connect(send, origin);
+      const desktopClient = desktop.connect(send);
       const gitClient = git.connect(send);
       return {
-        handlers: { ...agentClient.handlers, ...gitClient.handlers },
-        close() { gitClient.close(); agentClient.close(); },
+        handlers: { ...agentClient.handlers, ...gitClient.handlers, ...desktopClient.handlers },
+        close() { desktopClient.close(); gitClient.close(); agentClient.close(); },
       };
     },
   });

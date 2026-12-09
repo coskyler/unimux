@@ -198,6 +198,41 @@ pub fn desktop_workspaces(
     Ok(workspace_list(&state.store.catalog, window.label()))
 }
 
+#[derive(Serialize)]
+pub struct ClosedLayout {
+    id: String,
+    name: String,
+    layout: Option<Value>,
+}
+
+#[derive(Default, Serialize)]
+pub struct LayoutCatalog {
+    open: Vec<String>,
+    closed: Vec<ClosedLayout>,
+}
+
+#[tauri::command]
+pub fn desktop_layout_catalog(
+    desktop: State<'_, Desktop>,
+    include_closed: bool,
+) -> Result<LayoutCatalog> {
+    let state = desktop.state()?;
+    let catalog = &state.store.catalog;
+    let mut result = LayoutCatalog::default();
+    for w in &catalog.workspaces {
+        if catalog.open_window(&w.id).is_some() {
+            result.open.push(w.id.clone());
+        } else if include_closed {
+            result.closed.push(ClosedLayout {
+                id: w.id.clone(),
+                name: w.name.clone(),
+                layout: w.board.layout.clone(),
+            });
+        }
+    }
+    Ok(result)
+}
+
 #[tauri::command]
 pub fn desktop_attention_snapshot(desktop: State<'_, Desktop>) -> Result<Vec<NoticeRecord>> {
     Ok(desktop.state()?.store.catalog.notice_snapshot())

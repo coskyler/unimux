@@ -1,3 +1,4 @@
+import { desktopMethods } from "./desktop.js";
 import { z } from "zod";
 import { gitMethods } from "./git/source.js";
 import { agentMethods } from "./agent/methods.js";
@@ -10,6 +11,6 @@ export const requestEnvelope = z.object({
 }).strict();
 
 export const hello = z.object({ version: z.number().int(), token: z.string().max(128) }).strict();
-export const methods = { hello, ...agentMethods, ...gitMethods };
+export const methods = { hello, ...agentMethods, ...gitMethods, ...desktopMethods };
 
 export type MethodParameters<Method extends keyof typeof methods> = z.input<(typeof methods)[Method]>;

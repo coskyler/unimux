@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { sourcePath, sourceTarget, type SourceTarget, type GitResults, type MethodParameters } from "@unimux/daemon-protocol";
+import { sourcePath, sourceTarget, type SourceViewerLaunch, type SourceTarget, type GitResults, type MethodParameters } from "@unimux/daemon-protocol";
 import { defineWindow, isObject } from "../registry";
 
 export interface SourceClient {
@@ -8,7 +8,6 @@ export interface SourceClient {
   listen(listener: () => void): () => void;
   getConnection(): { phase: string; error?: string };
 }
-export type SourceViewerLaunch = SourceTarget & ({ ref?: never } | { diff?: never }) & { title: string; path?: string; sidebarOpen?: boolean };
 export type SourceState = { title: string; target: SourceTarget; path?: string; sidebarOpen: boolean };
 const Viewer = lazy(() => import("./SourceViewer"));
 

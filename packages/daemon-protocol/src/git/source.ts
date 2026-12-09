@@ -6,6 +6,10 @@ const endpoint = z.union([z.enum(["index", "workingTree", "emptyTree"]), z.stric
 export const sourceTarget = z.strictObject({
   cwd: name, ref: name.optional(), diff: z.strictObject({ from: endpoint, to: endpoint }).optional(),
 }).refine(t => !(t.ref && t.diff), "Choose either a revision or a comparison");
+export const sourceLaunch = sourceTarget.safeExtend({
+  title: name.refine(s => !!s.trim()), path: sourcePath.optional(), sidebarOpen: z.boolean().optional(),
+});
+export type SourceViewerLaunch = z.infer<typeof sourceLaunch>;
 export type SourceTarget = z.infer<typeof sourceTarget>;
 export type SourceEndpoint = z.infer<typeof endpoint>;
 export type SourceChange = { path: string; previousPath?: string; status: "renamed" | "added" | "modified" | "deleted" | "conflicted"; added: number; deleted: number; binary: boolean };

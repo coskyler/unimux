@@ -1,9 +1,11 @@
+import type { WindowLaunch } from "@unimux/daemon-protocol";
 import type { WindowRecord, WindowRegistry } from "./registry";
 
 export type WindowDirection = "within" | "right" | "below";
 
 export interface WindowPlacement {
   groupId?: string;
+  inactive?: boolean;
   direction?: WindowDirection;
 }
 
@@ -12,4 +14,5 @@ export type OpenWindow = (record: WindowRecord, placement?: WindowPlacement) => 
 export interface WindowConfiguration {
   registry: WindowRegistry;
   newWindow(): WindowRecord;
+  createForLaunch?(launch: WindowLaunch): Promise<WindowRecord>;
 }

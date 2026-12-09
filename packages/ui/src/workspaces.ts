@@ -110,7 +110,7 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
   let staged = desktop?.view.staged ?? false;
   let switching = false;
   let stagedGroup = desktop?.view.stagedGroup;
-  const tasks = new Set<Promise<void>>();
+  const tasks = new Set<Promise<unknown>>();
   let departing = false;
   let inFlight: Promise<boolean> | undefined;
   let saveError = !desktop && lastSaved === undefined ? SAVE_FAILED : undefined;
@@ -290,13 +290,13 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
       notify();
     },
     applyDesktopView,
-    async runTask(workspaceId: string, work: (checkpoint: () => Promise<void>) => Promise<void>) {
+    async runTask<T>(workspaceId: string, work: (checkpoint: () => Promise<void>) => Promise<T>) {
       if (departing || switching || workspaceId !== catalog.shell.activeId) throw new Error("Workspace is changing");
       const task = work(async () => {
         if (!await flush()) throw new Error("Could not save tab state");
       });
       tasks.add(task);
-      try { await task; } finally { tasks.delete(task); }
+      try { return await task; } finally { tasks.delete(task); }
     },
     async settle() {
       while (tasks.size) await Promise.allSettled([...tasks]);

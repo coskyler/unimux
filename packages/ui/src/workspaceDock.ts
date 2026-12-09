@@ -10,9 +10,10 @@ export function createWorkspaceDock(
   api: DockviewApi, workspaceId: string, store: WorkspaceStore, windows: WindowConfiguration, onCloseLastTab: (id: string) => void,
 ) {
   let transferring = false;
-  function mount(id: string, title: string, { groupId, direction = "within" }: WindowPlacement) {
+  function mount(id: string, title: string, { groupId, inactive, direction = "within" }: WindowPlacement) {
     return api.addPanel({
       id,
+      inactive,
       component: WINDOW_HOST_COMPONENT,
       title,
       minimumWidth: 150,
@@ -65,8 +66,8 @@ export function createWorkspaceDock(
     if (!transferring && store.getShell().activeId === workspaceId) store.setLayout(workspaceId, api.toJSON());
   }
 
-  function open(record: WindowRecord, { groupId = api.activeGroup?.id, direction }: WindowPlacement = {}) {
-    const panel = add(record, { groupId, direction });
+  function open(record: WindowRecord, { groupId = api.activeGroup?.id, direction, inactive }: WindowPlacement = {}) {
+    const panel = add(record, { groupId, direction, inactive });
     capture();
     return panel.id;
   }
@@ -81,6 +82,7 @@ export function createWorkspaceDock(
 
   return {
     api,
+    workspaceId,
     capture,
     open,
     requestLastTabClose,
@@ -122,4 +124,4 @@ export function createWorkspaceDock(
   };
 }
 
-export type WorkspaceCommands = Pick<ReturnType<typeof createWorkspaceDock>, "open" | "capture">;
+export type WorkspaceCommands = Pick<ReturnType<typeof createWorkspaceDock>, "open" | "capture" | "api" | "workspaceId">;
