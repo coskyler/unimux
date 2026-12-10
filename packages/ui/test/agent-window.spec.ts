@@ -92,7 +92,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; providerListReady?: Promise<void>; detailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; providerListReady?: Promise<void>; detailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -140,12 +140,13 @@ async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void
 
   const workspaces = ["unimux", "Experiments"].map(name => ({ id: name.toLowerCase(), name }));
   const boards = new Map<string, WorkspaceBoardState>();
-  let activeId = "unimux";
+  let activeId = options.windowWorkspace ?? "unimux";
   let revision = 0;
   const notices = new Map<string, import("../src/windows/attentionLedger").NoticeRecord>();
   const workspaceList = () => workspaces.map(workspace => ({
     ...workspace, tabIds: Object.keys(boards.get(workspace.id)?.windows ?? {}),
-    observedWindows: workspace.id === activeId ? undefined : boards.get(workspace.id)?.windows ?? {},
+    observer: options.windowWorkspace ? workspace.id : "test-window",
+    observedWindows: workspace.id === activeId || options.windowWorkspace ? undefined : boards.get(workspace.id)?.windows ?? {},
   }));
   await page.exposeBinding("agentFixtureInvoke", async (_, command: string, args?: {
     frame?: string; url?: string; id?: string; revision?: number; value?: import("../src/windows/attentionLedger").NoticeState | null; patch?: { workspace?: { id: string; board: WorkspaceBoardState } };
@@ -388,7 +389,7 @@ async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void
     }
   });
 
-  await page.addInitScript((desktop) => {
+  await page.addInitScript(({ desktop, label }) => {
     class Channel {
       constructor(readonly receive: (packet: unknown) => void) {}
     }
@@ -399,7 +400,7 @@ async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void
     Object.assign(host, {
       deliverAgentPacket: (id: string, packet: unknown) => channels.get(id)?.receive(packet),
       __TAURI__: {
-        window: { getCurrentWindow: () => ({ label: "test-window", setTitle: async () => {} }) },
+        window: { getCurrentWindow: () => ({ label, setTitle: async () => {} }) },
         ...(desktop && { event: { listen: async () => () => {} } }),
         core: {
           Channel,
@@ -411,7 +412,7 @@ async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void
         },
       },
     });
-  }, !!options.desktop);
+  }, { desktop: !!options.desktop, label: options.windowWorkspace ?? "test-window" });
 
   return {
     calls, emit, usage, boards, openedSignInPages, openedLinks, folderPicks: () => folderPicks,
@@ -1507,10 +1508,58 @@ test("the first send uses the home folder without prompting and keeps the compos
   await expect(message).toHaveValue("");
 });
 
+test("working counts follow a running session between workspaces as tabs are retargeted", async ({ page }) => {
+  await agentDaemon(page);
+  await page.goto("/");
+  await composer(page).fill("Start work");
+  await sendButton(page).click();
+  const nav = page.getByRole("navigation", { name: "Workspaces" });
+  const original = nav.getByRole("button", { name: "unimux", exact: true });
+  const destination = nav.getByRole("button", { name: "Experiments", exact: true });
+  await expect(original).toHaveAccessibleDescription("1 working agent");
+  await destination.click();
+  await composer(page).fill("/resume");
+  await composer(page).press("Enter");
+  await page.getByRole("dialog", { name: "Recent sessions" }).getByRole("button", { name: /Claude Code · running/ }).click();
+  await expect(destination).toHaveAccessibleDescription("1 working agent");
+  await original.click();
+  await page.getByRole("button", { name: "New tab in Agent pane" }).click();
+  await page.getByRole("button", { name: "Close Agent", exact: true }).first().click();
+  await expect(original.locator(".workspace-working")).toBeHidden();
+  await expect(destination).toHaveAccessibleDescription("1 working agent");
+  await expect(page.locator("header .workspace-working")).toBeHidden();
+  await destination.click();
+  await expect(page.locator("header .workspace-working")).toBeVisible();
+});
+
+test("a newly opened desktop window receives live working counts from the workspace owner", async ({ page, context }) => {
+  const daemon = await agentDaemon(page, { desktop: true, windowWorkspace: "unimux" });
+  await page.goto("/");
+  await composer(page).fill("Start work");
+  await sendButton(page).click();
+  await expect(page.locator("header .workspace-working")).toHaveText("1");
+
+  const other = await context.newPage();
+  const peer = await agentDaemon(other, { desktop: true, windowWorkspace: "experiments" });
+  await other.goto("/");
+  const row = other.getByRole("button", { name: "unimux", exact: true });
+  await expect(row).toHaveAccessibleDescription(/1 working agent/);
+  await expect(other.locator("header .workspace-working")).toBeHidden();
+  await daemon.emit({ type: "session.status", status: "idle", turnId: "turn-1" });
+  await expect(row.locator(".workspace-working")).toBeHidden();
+  expect(peer.calls.some(call => call.method === "session.subscribe")).toBe(false);
+});
+
 test("two panes follow one session, resolve a shared approval, stop, and restore after reload", async ({ page }) => {
   const responseReady = Promise.withResolvers<void>();
   const daemon = await agentDaemon(page,{responseReady:responseReady.promise});
   await page.goto("/");
+  const working = page.locator("header .workspace-working");
+  const nav = page.getByRole("navigation", { name: "Workspaces" });
+  const newWorkspace = page.locator("header").getByRole("button", { name: "New workspace" });
+  await expect(page.locator("header .workspace-indicators")).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
+  const before = await newWorkspace.boundingBox();
   await composer(page).fill("Explain the layout.");
   await sendButton(page).click();
   await expect(page.getByRole("article", { name: "You" })).toHaveText("Explain the layout.");
@@ -1522,6 +1571,10 @@ test("two panes follow one session, resolve a shared approval, stop, and restore
   await page.getByRole("dialog", { name: "Recent sessions" }).getByRole("button", { name: /Claude Code · running/ }).click();
   await expect(composer(page)).toHaveCount(2);
   await expect(page.getByText("Explain the layout.", { exact: true })).toHaveCount(2);
+  await expect(working).toHaveText("1");
+  await expect(nav.locator(".workspace-working:visible")).toHaveText("1");
+  await expect(page.locator('header button[aria-label="New workspace"] + .workspace-indicators')).toHaveText("1");
+  expect(await newWorkspace.boundingBox()).toEqual(before);
   expect(daemon.calls.filter(({ method }) => method === "session.subscribe")).toHaveLength(1);
 
   await daemon.emit({ type: "message.delta", itemId: "answer", turnId: "turn-1", delta: "A shared " });
@@ -1531,6 +1584,9 @@ test("two panes follow one session, resolve a shared approval, stop, and restore
     kind: "approval", id: "approval-1", turnId: "turn-1", title: "Read the project", detail: { kind: "tool", tool: "Read", input: JSON.stringify({ path: "app.ts" }) },
     choices: [{ id: "allow", label: "Approve once", effect: "allow" as const, scope: "once" as const }],
   } });
+  await expect(working).toBeHidden();
+  await expect(page.locator("header .workspace-notices")).toBeVisible();
+  expect(await newWorkspace.boundingBox()).toEqual(before);
   await expect(page.getByRole("region", { name: "Approval request" })).toHaveCount(2);
   await page.getByRole("button", { name: "Approve once" }).last().click();
   const submitting = page.getByRole("button", { name: "Approving…" });
@@ -1543,6 +1599,7 @@ test("two panes follow one session, resolve a shared approval, stop, and restore
   // Return to the collapsed state so resolved rows are hidden.
   await page.locator('.agent-work-summary > button').first().click();
   responseReady.resolve();
+  await expect(working).toBeVisible();
   await expect(page.getByRole("region", { name: "Approval request" })).toHaveCount(0);
 
   await daemon.emit({ type: "session.status", status: "waiting", turnId: "turn-1" });

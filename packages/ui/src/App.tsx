@@ -11,7 +11,10 @@ import { ResizeDivider } from "./design/ResizeDivider";
 import { WorkspaceBoard } from "./WorkspaceBoard";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import type { OpenWindow, WindowConfiguration } from "./windows/configuration";
-import { bindWindowAttention, WindowAttention } from "./windows/attention";
+import { bindWorkspaceObservers } from "./workspace/observation";
+import { WorkspaceWorkingAgents } from "./workspace/workingAgents";
+import { WorkspaceIndicators } from "./workspace/WorkspaceIndicators";
+import { WindowAttention } from "./windows/attention";
 import { WindowApiContext } from "./windows/api";
 import type { WorkspaceCommands } from "./workspaceDock";
 import type { DesktopView, DesktopWorkspace, MovePane } from "./workspaceHost";
@@ -31,11 +34,11 @@ const nativeWindow = (window as Window & { __TAURI__?: TauriWindowApi }).__TAURI
 const nativeChrome = nativeWindow && isMac ? "macos" :
   nativeWindow && /^Win/.test(navigator.platform) ? "windows" : undefined;
 
-export function App({ windows, headerActions, desktop, controlClient }: {
+export function App({ windows, headerActions, desktop, agentClient }: {
   windows: WindowConfiguration;
   headerActions?: ReactNode;
   desktop?: DesktopWorkspace;
-  controlClient?: AgentClient;
+  agentClient?: AgentClient;
 }) {
   const [store] = useState(() => createWorkspaceStore(desktop));
   const host = desktop?.host;
@@ -47,7 +50,12 @@ export function App({ windows, headerActions, desktop, controlClient }: {
   useLayoutEffect(() => focus.observeWindow(nativeWindow), [focus]);
   const focused = useSyncExternalStore(focus.subscribe, focus.isWindowFocused);
   const [attention] = useState(() => new WindowAttention(focus.getActiveTabId, store.noticeTransport, store.previewNotices, desktop?.view.notices));
-  useLayoutEffect(() => bindWindowAttention(attention, store, windows.registry, !!desktop), [attention, store, windows.registry, desktop]);
+  const [workingCounts, setWorkingCounts] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const noticeCounts = useSyncExternalStore(attention.subscribe, attention.workspaceTotals);
+  useLayoutEffect(() => {
+    const working = agentClient && new WorkspaceWorkingAgents(agentClient, windows.registry, setWorkingCounts, host?.label);
+    return bindWorkspaceObservers(attention, store, windows.registry, !!host, working);
+  }, [attention, store, windows.registry, agentClient, host]);
   const { workspaces, activeId, sidebarVisible, sidebarWidth } = useSyncExternalStore(store.subscribe, store.getShell);
   const sidebar = useRef<HTMLElement>(null);
   const [dragWidth, setDragWidth] = useState<number>();
@@ -61,8 +69,8 @@ export function App({ windows, headerActions, desktop, controlClient }: {
   const pendingRename = useRef(Promise.resolve());
   const workspaceRefresh = useRef(0);
   useEffect(() => {
-    if (host && controlClient) return bindWorkspaceControl(controlClient, host, store, windows, () => activeBoard.current);
-  }, [controlClient, host, store, windows]);
+    if (host && agentClient) return bindWorkspaceControl(agentClient, host, store, windows, () => activeBoard.current);
+  }, [agentClient, host, store, windows]);
   const active = workspaces.find(({ id }) => id === activeId);
   const appTitle = active?.name ?? "unimux";
 
@@ -370,6 +378,7 @@ export function App({ windows, headerActions, desktop, controlClient }: {
           <IconButton aria-label="New workspace" onClick={createWorkspace}>
             <Plus size={14}/>
           </IconButton>
+          <WorkspaceIndicators working={workingCounts.get(activeId) ?? 0} notices={noticeCounts.get(activeId) ?? 0} />
           {headerActions}
           <div className="app-chrome-end">
             <ProviderUsage />
@@ -378,7 +387,8 @@ export function App({ windows, headerActions, desktop, controlClient }: {
         </header>
         <WorkspaceSidebar
           ref={sidebar}
-          attention={attention}
+          workingCounts={workingCounts}
+          noticeCounts={noticeCounts}
           workspaces={workspaces}
           activeId={activeId}
           visible={sidebarVisible}

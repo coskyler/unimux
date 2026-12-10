@@ -13,6 +13,7 @@ export interface Workspace {
   id: string;
   name: string;
   open?: boolean;
+  observer?: string | null;
   tabIds?: string[];
   observedWindows?: Record<string, WindowRecord>;
 }

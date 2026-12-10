@@ -171,7 +171,7 @@ test("moving the only pane deletes the source and shows the create page", async 
   await expect(page.getByRole("button", { name: "scratch", exact: true })).toHaveCount(0);
 });
 
-test("desktop windows share open folders and highlight only their own workspace", async ({ page, context }) => {
+test("desktop windows mark all open workspaces and highlight only their own", async ({ page, context }) => {
   const second = await context.newPage();
   const active = new Map([[page, "unimux"], [second, "experiments"]]);
   const names = new Map([["unimux", "unimux"], ["experiments", "Experiments"], ["scratch", "Scratch"]]);
@@ -239,23 +239,26 @@ test("desktop windows share open folders and highlight only their own workspace"
 
   const link = (window: Page, name: string) => window.getByRole("navigation", { name: "Workspaces" })
     .getByRole("button", { name, exact: true });
+  const expectMarker = (window: Page, name: string, open: boolean) =>
+    expect(window.locator(".workspace-row").filter({ has: window.getByRole("button", { name, exact: true }) }))
+      .toHaveCSS("content", open ? '""' : "none", { pseudo: "before" });
 
   for (const window of [page, second]) {
-    await expect(link(window, "unimux").locator(".lucide-folder-open")).toHaveCount(1);
-    await expect(link(window, "Experiments").locator(".lucide-folder-open")).toHaveCount(1);
-    await expect(link(window, "Scratch").locator(".lucide-folder")).toHaveCount(1);
+    await expectMarker(window, "unimux", true);
+    await expectMarker(window, "Experiments", true);
+    await expectMarker(window, "Scratch", false);
     await expect(link(window, "Open workspace")).toHaveCount(0);
   }
   await expect(link(page, "unimux")).toHaveAttribute("aria-current", "page");
   await expect(link(second, "Experiments")).toHaveAttribute("aria-current", "page");
 
-  await link(page, "Experiments").click();
+  await page.keyboard.press("ControlOrMeta+2");
   await expect.poll(() => focused).toBe(second);
   await expect(link(page, "unimux")).toHaveAttribute("aria-current", "page");
   await link(page, "Scratch").click();
   await expect(link(page, "Scratch")).toHaveAttribute("aria-current", "page");
-  await expect(link(second, "Scratch").locator(".lucide-folder-open")).toHaveCount(1);
-  await expect(link(second, "unimux").locator(".lucide-folder")).toHaveCount(1);
+  await expectMarker(second, "Scratch", true);
+  await expectMarker(second, "unimux", false);
 
   await link(second, "unimux").click({ button: "right" });
   await second.getByRole("menuitem", { name: "Rename", exact: true }).click();
@@ -276,7 +279,7 @@ test("desktop windows share open folders and highlight only their own workspace"
   await page.close();
   active.delete(page);
   await emitChange();
-  await expect(link(second, "Main").locator(".lucide-folder")).toHaveCount(1);
+  await expectMarker(second, "Main", false);
   await expect(second.getByRole("heading", { name: "Create a workspace", exact: true })).toBeVisible();
 });
 

@@ -131,13 +131,13 @@ button, h1, h2, p { margin: 0; }
 .workspace-row:hover { background: var(--surface-hover); }
 .workspace-row[data-selected="true"] { background: var(--surface-selected); }
 
-.workspace-row[data-selected="true"]::before {
+.workspace-row[data-open="true"]::before {
   content: "";
   position: absolute;
   inset-block: 0;
   inset-inline-start: 0;
   width: 2px;
-  height: 14px;
+  height: 20px;
   margin-block: auto;
   border-radius: var(--radius-round);
   background: var(--text-muted);
@@ -156,9 +156,9 @@ button, h1, h2, p { margin: 0; }
 }
 
 .workspace-link, .workspace-editor { width: 100%; }
+.workspace-row .workspace-indicators { margin-inline-start: auto; }
 
 .workspace-editor { color: var(--text-muted); }
-.workspace-editor > svg { flex: none; }
 
 .workspace-name-field {
   display: grid;
@@ -183,7 +183,7 @@ button, h1, h2, p { margin: 0; }
   height: var(--field-height);
 }
 
-.workspace-link span {
+.workspace-link > span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -335,25 +335,32 @@ button, h1, h2, p { margin: 0; }
   background: var(--surface); color: var(--text); box-shadow: 0 4px 14px var(--scrim);
 }
 
-.workspace-notices {
-  flex: none;
-  margin-inline-start: auto;
+.workspace-indicators {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 7px;
+  flex: none;
   color: var(--text);
   font-size: var(--font-size-small);
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   pointer-events: none;
 }
-
-.workspace-notices::before {
+.workspace-indicator { display: inline-flex; align-items: center; gap: 4px; }
+.workspace-indicator::before {
   content: "";
+  flex: 0 0 5px;
   width: 5px;
   height: 5px;
   border-radius: var(--radius-round);
-  background: var(--attention-ring);
+  background: var(--accent);
+}
+.workspace-working::before { background: var(--text-muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-working::before { animation: workspace-working-pulse 0.7s ease-in-out infinite alternate; }
+}
+@keyframes workspace-working-pulse {
+  to { background: var(--text); }
 }
 
 .sr-only {

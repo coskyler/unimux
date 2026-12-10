@@ -148,6 +148,11 @@ impl Catalog {
             .map(|(label, _)| label.as_str())
     }
 
+    pub fn observer(&self, workspace: &str) -> Option<&str> {
+        self.open_window(workspace)
+            .or_else(|| self.windows.keys().next().map(String::as_str))
+    }
+
     pub fn select(&mut self, label: &str, id: &str) -> Result<()> {
         self.window(label)?;
         if self.open_window(id).is_some() {

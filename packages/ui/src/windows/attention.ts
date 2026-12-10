@@ -1,5 +1,5 @@
 import type { WindowRecord, WindowRegistry } from "./registry";
-import { createLayoutId, type WorkspaceStore } from "../workspaces";
+import { createLayoutId } from "../workspaces";
 import { AttentionLedger, type NoticeRecord, type NoticeState, type NoticeTransport, type PreviewNotices } from "./attentionLedger";
 
 /** A source publishes its current conditions and the sequence of its latest one-shot notice. */
@@ -187,30 +187,4 @@ export class WindowAttention {
     this.lifetimes.clear();
     this.ledger.dispose();
   }
-}
-
-export function bindWindowAttention(attention: WindowAttention, store: WorkspaceStore, registry: WindowRegistry, desktop: boolean) {
-  let previousList: ReturnType<WorkspaceStore["getShell"]>["workspaces"] | undefined;
-  const sync = () => {
-    if (store.isStaged()) return;
-    const { activeId, workspaces } = store.getShell();
-    const owned = new Set<string>();
-    const membership = previousList !== workspaces ? new Map<string, string>() : undefined;
-    for (const workspace of workspaces) {
-      if (membership) for (const id of workspace.tabIds ?? []) membership.set(id, workspace.id);
-      if (!desktop || workspace.id === activeId || workspace.observedWindows) owned.add(workspace.id);
-    }
-    if (membership) attention.setMembership(membership);
-    previousList = workspaces;
-    attention.retainWorkspaces(owned);
-    for (const workspace of workspaces) {
-      if (!owned.has(workspace.id)) continue;
-      const records = desktop && workspace.id !== activeId ? workspace.observedWindows! : store.getBoard(workspace.id).windows;
-      attention.reconcile(workspace.id, records, registry);
-    }
-  };
-  attention.start();
-  sync();
-  const unsubscribe = store.subscribe(sync);
-  return () => { unsubscribe(); attention.dispose(); };
 }

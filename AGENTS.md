@@ -162,6 +162,8 @@ sessions started through unimux and can resume saved conversations.
   The desktop host saves unread notices and observation cursors by tab ID in the workspace
   catalog. Notice and board revisions are independent so a layout save cannot undo an acknowledgment.
   Each open workspace observes its own sources. One native window observes the unopened workspaces.
+  That same observer publishes live workspace working counts from distinct sessions with daemon status
+  `running`. The sidebar and title bar share those counts independently of durable notices.
   An optional abort signal withdraws a notice when
   its condition ends; acknowledging attention never resolves the underlying operation.
   Window components save small JSON values

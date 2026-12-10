@@ -2,12 +2,6 @@ use super::catalog::{Catalog, Result, Store, Workspace};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-pub fn observer<'a>(catalog: &'a Catalog, workspace: &str) -> Option<&'a str> {
-    catalog
-        .open_window(workspace)
-        .or_else(|| catalog.windows.keys().next().map(String::as_str))
-}
-
 // A notice revision is independent of the workspace layout revision: each writer
 // replaces only the state it owns. Workspace membership comes from the catalog.
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -112,7 +106,7 @@ impl Store {
         };
         let current = workspace.notices.get(&id).cloned().unwrap_or_default();
         let outcome = if owner.is_some_and(|owner| {
-            owner != workspace.id || observer(&self.catalog, owner) != Some(label)
+            owner != workspace.id || self.catalog.observer(owner) != Some(label)
         }) {
             "retired"
         } else if revision != current.revision {

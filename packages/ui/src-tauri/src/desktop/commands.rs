@@ -1,5 +1,5 @@
 use super::{
-    attention::{observer, NoticeRecord, NoticeWrite},
+    attention::{NoticeRecord, NoticeWrite},
     catalog::{Board, Bounds, Catalog, DesktopWindow, Result, Store, Workspace},
     windows,
 };
@@ -71,6 +71,7 @@ pub struct WorkspaceInfo {
     id: String,
     name: String,
     open: bool,
+    observer: Option<String>,
     tab_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     observed_windows: Option<BTreeMap<String, Value>>,
@@ -102,15 +103,19 @@ fn workspace_list(catalog: &Catalog, label: &str) -> Vec<WorkspaceInfo> {
     catalog
         .workspaces
         .iter()
-        .map(|workspace| WorkspaceInfo {
-            id: workspace.id.clone(),
-            name: workspace.name.clone(),
-            open: catalog.open_window(&workspace.id).is_some(),
-            tab_ids: workspace.board.windows.keys().cloned().collect(),
-            // The first native window observes unopened workspaces, even before a visit.
-            observed_windows: (catalog.open_window(&workspace.id).is_none()
-                && observer(catalog, &workspace.id) == Some(label))
-            .then(|| workspace.board.windows.clone()),
+        .map(|workspace| {
+            let observer = catalog.observer(&workspace.id);
+            let open = catalog.open_window(&workspace.id).is_some();
+            WorkspaceInfo {
+                id: workspace.id.clone(),
+                name: workspace.name.clone(),
+                open,
+                observer: observer.map(str::to_owned),
+                tab_ids: workspace.board.windows.keys().cloned().collect(),
+                // The first native window observes unopened workspaces, even before a visit.
+                observed_windows: (!open && observer == Some(label))
+                    .then(|| workspace.board.windows.clone()),
+            }
         })
         .collect()
 }
@@ -177,6 +182,7 @@ pub async fn desktop_bootstrap(window: WebviewWindow, desktop: State<'_, Desktop
             id: pending.workspace.id.clone(),
             name: pending.workspace.name.clone(),
             open: true,
+            observer: Some(label.into()),
             tab_ids: pending.workspace.board.windows.keys().cloned().collect(),
             observed_windows: None,
         });
@@ -1233,6 +1239,8 @@ mod tests {
         assert_eq!(second.shell.active_id, "unimux");
         let first_list = serde_json::to_value(first.shell.workspaces).unwrap();
         let second_list = serde_json::to_value(second.shell.workspaces).unwrap();
+        assert_eq!(first_list[0]["observer"], "desktop-other");
+        assert_eq!(first_list[1]["observer"], FIRST_WINDOW);
         assert_eq!(first_list[1]["observedWindows"], serde_json::json!({}));
         assert!(second_list[1].get("observedWindows").is_none());
         for (first, second) in first_list
@@ -1241,7 +1249,7 @@ mod tests {
             .iter()
             .zip(second_list.as_array().unwrap())
         {
-            for field in ["id", "name", "open", "tabIds"] {
+            for field in ["id", "name", "open", "tabIds", "observer"] {
                 assert_eq!(first[field], second[field]);
             }
         }
