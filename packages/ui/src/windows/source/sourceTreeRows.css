@@ -1,5 +1,7 @@
-[data-item-section='content']:has([data-item-section='decoration']:not(:empty)) + [data-item-section='git'] {
-  display: none;
+[data-item-section='content']:has([data-item-section='decoration']:not(:empty)) {
+  column-gap: 12px;
+
+  & + [data-item-section='git'] { display: none; }
 }
 
 [data-item-section='decoration']:not(:empty) {
