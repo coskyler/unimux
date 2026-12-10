@@ -195,7 +195,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
             </ComposerOptions>
             {!closed && <>
               {chat.canSteer && canSubmit && !slash && <Button variant="secondary" onClick={() => submit("steer")} title="Send guidance to the active turn">Steer</Button>}
-              {chat.busy && chat.data?.session.turnId && <IconButton variant="secondary" className="agent-turn-button" title="Stop" aria-label="Stop"
+              {chat.busy && chat.data?.session.turnId && <IconButton className="agent-turn-button" title="Stop" aria-label="Stop"
                 disabled={!live || chat.stopping || chat.data?.settlementPending} onClick={() => void chat.stop()}>
                 <Square size={13} fill="currentColor" aria-hidden="true" />
               </IconButton>}
@@ -208,10 +208,10 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
               <span className="agent-control-label">{folderName}</span>
             </Button>}
             {closed && command?.kind !== "action" ? (
-              <IconButton variant="primary" className="agent-turn-button" title="Resume session" aria-label="Resume session"
+              <IconButton className="agent-turn-button" title="Resume session" aria-label="Resume session"
                 disabled={!live || !!chat.operation} onClick={() => void chat.resume()}><Play size={14} aria-hidden="true" /></IconButton>
             ) : (!chat.busy || canSubmit) && (
-              <IconButton variant="primary" type="submit" className="agent-turn-button agent-send-button" title={sendLabel}
+              <IconButton type="submit" className="agent-turn-button agent-send-button" title={sendLabel}
                 aria-label={sendLabel} disabled={!canSubmit}>
                 <ArrowUp size={16} aria-hidden="true" />
               </IconButton>
