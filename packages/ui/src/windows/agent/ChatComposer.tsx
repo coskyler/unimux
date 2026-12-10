@@ -40,6 +40,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
   const closePopup = useCallback(() => setPopup(undefined), []);
   const closed = chat.data?.session.status === "closed";
   const live = chat.ready && chat.session?.phase === "ready";
+  const hasModel = !!(chat.model || chat.settings.model);
   const folderName = chat.cwd === chat.homeDirectory ? "~" : chat.cwd ? directoryName(chat.cwd) : undefined;
   const provider = chat.provider ? providerName(chat.provider) : "Provider";
   const slash = chat.draftIntent && "literal" in chat.draftIntent ? undefined : parseSlash(chat.draft);
@@ -187,11 +188,8 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
               disabled={!chat.canAttach}
               onClick={() => void chat.chooseAttachments()}><Paperclip size={16} /></IconButton>}
             <ComposerOptions chat={chat} telemetry={telemetry} visible={visible} focus={() => input.current?.focus({ preventScroll: true })}>
-            {(chat.model || chat.settings.model) && <>
-              <ContextMeter sessionId={chat.id} state={telemetry}/>
-              <Connections key={JSON.stringify([chat.provider, chat.cwd, chat.id])} provider={chat.provider}
-                cwd={chat.cwd} sessionId={chat.id} ready={chat.ready} visible={visible}/>
-            </>}
+              {hasModel && <Connections key={JSON.stringify([chat.provider, chat.cwd, chat.id])} provider={chat.provider}
+                cwd={chat.cwd} sessionId={chat.id} ready={chat.ready} visible={visible}/>}
             </ComposerOptions>
             {!closed && <>
               {chat.canSteer && canSubmit && !slash && <Button variant="secondary" onClick={() => submit("steer")} title="Send guidance to the active turn">Steer</Button>}
@@ -207,6 +205,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
               <Folder size={14} aria-hidden="true" />
               <span className="agent-control-label">{folderName}</span>
             </Button>}
+            {hasModel && <ContextMeter sessionId={chat.id} state={telemetry}/>}
             {closed && command?.kind !== "action" ? (
               <IconButton className="agent-turn-button" title="Resume session" aria-label="Resume session"
                 disabled={!live || !!chat.operation} onClick={() => void chat.resume()}><Play size={14} aria-hidden="true" /></IconButton>

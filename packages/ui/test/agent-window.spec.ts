@@ -1225,7 +1225,7 @@ test("the composer folder selector shows the selected project and stays fixed af
   await expect(selected).toHaveText("checkout");
   await expect(selected).toHaveAttribute("title", "checkout");
   const tools = page.locator(".agent-composer-tools");
-  await expect(tools.locator(":scope > :nth-last-child(2)")).toHaveClass(/agent-folder/);
+  await expect(tools.locator(".agent-folder + .agent-context-meter + .agent-send-button")).toBeVisible();
   const send = sendButton(page);
   await expect(tools.locator(":scope > :last-child")).toHaveClass(/agent-send-button/);
   await expect(send).toHaveCSS("border-radius", "9999px");
@@ -2974,7 +2974,9 @@ for (const provider of ["Claude", "Codex"]) test(`${provider} Connections loads 
   await expect.poll(() => daemon.calls.filter(call => call.method === "session.telemetry.watch" && call.params.enabled).length).toBe(1);
   const context = { used: 43000, max: 100000, model: provider === "Claude" ? "sonnet" : "codex-test" };
   await daemon.telemetry({ context: { status: "ready", value: context } });
-  await expect(meter).toHaveAttribute("value", "43");
+  await expect(meter).toHaveText("");
+  await expect(meter.locator("circle[pathLength]")).toHaveAttribute("stroke-dashoffset", "57");
+  await expect(meter).toHaveAttribute("aria-valuenow", "43");
   await mcp.click();
   await expect(popup).toContainText("Codex Apps · Available");
   await expect(popup).toContainText("Direct MCP · Sign-in required");
@@ -2984,10 +2986,10 @@ for (const provider of ["Claude", "Codex"]) test(`${provider} Connections loads 
   await expect(popup).toBeVisible();
   await expect(meter).toBeVisible();
   await expect.poll(() => daemon.calls.filter(call => call.method === "session.telemetry.watch" && call.params.enabled).length).toBe(2);
-  await expect(meter).toHaveAttribute("value", "43");
+  await expect(meter).toHaveAttribute("aria-valuenow", "43");
   await expect(mcp).toBeVisible();
   await page.reload();
-  await expect(meter).toHaveAttribute("value", "43");
+  await expect(meter).toHaveAttribute("aria-valuenow", "43");
   await expect(mcp).toBeVisible();
 });
 
@@ -3023,7 +3025,7 @@ test("provider options, context meter, model quotas, MCP and rate-limit recovery
   await composer(page).fill("Review component layout");
   await sendButton(page).click();
   await expect(page.getByRole("progressbar",{name:"Context window utilization"})).toBeVisible();
-  await expect(page.getByRole("progressbar",{name:"Context window utilization"})).toHaveAttribute("value","43");
+  await expect(page.getByRole("progressbar",{name:"Context window utilization"})).toHaveAttribute("aria-valuenow","43");
   await daemon.usage("claude",[{label:"Session",used:14},{label:"Weekly",used:29},
     {label:"Weekly",used:58,bucket:{id:"model:opus",name:"Opus"}},
     {label:"Session",used:17,bucket:{id:"model:opus",name:"Opus"}},

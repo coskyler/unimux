@@ -527,12 +527,7 @@
 .agent-diff [data-diff="add"] { color: var(--syntax-string); }
 .agent-diff [data-diff="delete"] { color: var(--syntax-deletion); }
 
-.agent-context-meter {
-  display: flex; align-items: center; gap: 4px; flex: none;
-  color: var(--text-muted); font-size: var(--font-size-compact); font-variant-numeric: tabular-nums;
-}
-.agent-context-meter .usage-progress { width: 24px; }
-@container (max-width: 340px) { .agent-context-meter .usage-progress { width: 14px; } }
+.agent-context-meter { display: flex; flex: none; }
 .agent-mcp-message { padding: 6px 8px; color: var(--text-muted); font-size: var(--font-size-compact); }
 .popup-surface.agent-mcp-popup {
   width: min(240px, calc(100dvw - 8px));
