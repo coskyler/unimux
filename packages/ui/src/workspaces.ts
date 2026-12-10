@@ -20,6 +20,7 @@ export interface WorkspaceShell {
   workspaces: Workspace[];
   activeId: string;
   sidebarVisible: boolean;
+  sidebarWidth?: number;
 }
 
 export interface WorkspaceBoardState {
@@ -62,7 +63,7 @@ function readCatalog(raw: string | null | undefined): WorkspaceCatalog {
   try {
     const saved: unknown = JSON.parse(raw ?? "null");
     if (!isObject(saved) || !isObject(saved.shell) || !Array.isArray(saved.shell.workspaces) || !isObject(saved.boards)) return fallback;
-    const { workspaces: entries, activeId, sidebarVisible } = saved.shell;
+    const { workspaces: entries, activeId, sidebarVisible, sidebarWidth } = saved.shell;
     const workspaces = Array.from(new Map(entries.filter(isWorkspace).map((workspace) => [workspace.id, workspace])).values());
     const active = workspaces.find(({ id }) => id === activeId) ?? workspaces[0];
     if (!active && entries.length) return fallback;
@@ -82,7 +83,8 @@ function readCatalog(raw: string | null | undefined): WorkspaceCatalog {
     if (isObject(saved.notices)) for (const [id, state] of Object.entries(saved.notices)) {
       if (isNoticeState(state) && Object.hasOwn(boards[state.workspaceId]?.windows ?? {}, id)) notices[id] = state;
     }
-    return { shell: { workspaces, activeId: active?.id ?? "", sidebarVisible: sidebarVisible !== false }, boards, notices };
+    return { shell: { workspaces, activeId: active?.id ?? "", sidebarVisible: sidebarVisible !== false,
+      sidebarWidth: typeof sidebarWidth === "number" && Number.isSafeInteger(sidebarWidth) && sidebarWidth > 0 ? sidebarWidth : undefined }, boards, notices };
   } catch {
     return fallback;
   }
@@ -153,11 +155,11 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
     if (staged || switching) return Promise.resolve(false);
     if (inFlight) return inFlight.then((saved) => saved ? flushDesktop(connection) : false);
     if (!dirty) return Promise.resolve(true);
-    const { activeId, sidebarVisible } = catalog.shell;
+    const { activeId, sidebarVisible, sidebarWidth } = catalog.shell;
     const board = getBoard(activeId);
     const workspace = activeId && board !== savedBoard ? { id: activeId, revision, board } : undefined;
     dirty = false;
-    inFlight = connection.host.save({ sidebarVisible, workspace }).then((saved) => {
+    inFlight = connection.host.save({ sidebarVisible, sidebarWidth, workspace }).then((saved) => {
       revision = saved;
       if (workspace) savedBoard = workspace.board;
       setSaveError(undefined);

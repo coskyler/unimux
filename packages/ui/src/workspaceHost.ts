@@ -14,6 +14,7 @@ export interface DesktopView {
 
 interface SavePatch {
   sidebarVisible: boolean;
+  sidebarWidth?: number;
   workspace?: {
     id: string;
     revision: number;

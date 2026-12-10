@@ -29,7 +29,7 @@ button, h1, h2, p { margin: 0; }
   display: grid;
   grid-template:
     "chrome chrome" var(--title-bar-height, 24px)
-    "sidebar workspace" minmax(0, 1fr) / clamp(152px, 17vw, 186px) minmax(0, 1fr);
+    "sidebar workspace" minmax(0, 1fr) / clamp(min(152px, 50%), var(--workspace-sidebar-width, clamp(152px, 17vw, 186px)), 50%) minmax(0, 1fr);
   height: 100%;
   overflow: clip;
 }
@@ -89,6 +89,7 @@ button, h1, h2, p { margin: 0; }
 .provider-quota span:first-of-type { text-align: right; }
 
 .sidebar[hidden] { display: none; }
+.workspace-divider { grid-area: sidebar; justify-self: end; }
 
 .workspace-list {
   flex: 1;

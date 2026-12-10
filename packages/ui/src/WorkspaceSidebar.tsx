@@ -1,5 +1,5 @@
 import { AppWindow, Folder, FolderOpen, Plus } from "lucide-react";
-import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import { Button } from "./design/Button";
 import { ProviderFooter } from "./providers/ProviderFooter";
 import { Input } from "./design/Input";
@@ -8,9 +8,10 @@ import type { WindowAttention } from "./windows/attention";
 import type { Workspace, WorkspaceShell } from "./workspaces";
 
 export function WorkspaceSidebar({
-  attention, workspaces, activeId, visible, moving, editingId, onEdit, onRename, onSelect, onCreate, onNewWindow,
+  attention, workspaces, activeId, visible, moving, editingId, onEdit, onRename, onSelect, onCreate, onNewWindow, ref,
 }: {
   attention: WindowAttention;
+  ref: RefObject<HTMLElement | null>;
   workspaces: Workspace[];
   activeId: WorkspaceShell["activeId"];
   visible: boolean;
@@ -64,7 +65,7 @@ export function WorkspaceSidebar({
   }
 
   return (
-    <aside id="workspace-sidebar" className="sidebar" aria-label="Workspace sidebar" hidden={!visible}>
+    <aside ref={ref} id="workspace-sidebar" className="sidebar" aria-label="Workspace sidebar" hidden={!visible}>
       <nav aria-label="Workspaces" className="workspace-list scroll-y scroll-isolated">
         {workspaces.map((workspace) => {
           const selected = workspace.id === activeId;

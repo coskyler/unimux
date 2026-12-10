@@ -131,6 +131,36 @@ test("the compact window fills the area below its title strip and the sidebar ca
   await expect(titleStrip.getByRole("heading")).toHaveText("unimux");
 });
 
+test("dragging the workspace sidebar resizes the board and remembers its width", async ({page}) => {
+  const sidebar = page.getByRole("complementary", {name:"Workspace sidebar"});
+  const divider = page.getByRole("separator", {name:"Resize workspace sidebar"});
+  const board = page.getByRole("main", {name:"Workspace layout"});
+  const width = () => sidebar.evaluate(node => Math.round(node.getBoundingClientRect().width));
+  const initial = await width();
+  const bounds = (await divider.boundingBox())!;
+  await page.mouse.move(bounds.x + bounds.width/2, bounds.y + bounds.height/2);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width/2 + 110, bounds.y + bounds.height/2, {steps:8});
+  await page.mouse.up();
+  const desired = initial + 110;
+  await expect.poll(width).toBeCloseTo(desired, 0);
+  await expect.poll(() => board.evaluate(node=>Math.round(node.getBoundingClientRect().left))).toBeCloseTo(desired, 0);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("unimux.workspaces.v3")!).shell.sidebarWidth)).toBe(desired);
+  await page.getByRole("button", {name:"Hide sidebar"}).click();
+  await expect(divider).toHaveCount(0);
+  await page.getByRole("button", {name:"Show sidebar"}).click();
+  await expect.poll(width).toBe(desired);
+  await page.getByRole("button", {name:"Experiments",exact:true}).click();
+  await expect.poll(width).toBe(desired);
+  await page.reload();
+  await expect.poll(width).toBe(desired);
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({width:480,height:viewport.height});
+  await expect.poll(width).toBeLessThanOrEqual(240);
+  await page.setViewportSize(viewport);
+  await expect.poll(width).toBe(desired);
+});
+
 test("workspace shortcuts toggle the sidebar and close only the active tab", async ({ page }) => {
   const mod = await page.evaluate(() => /Mac/.test(navigator.platform) ? "Meta" : "Control");
   const sidebar = page.locator(".sidebar-toggle");

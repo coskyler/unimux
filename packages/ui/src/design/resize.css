@@ -1,0 +1,17 @@
+/* Keep the drag target wider than the visible separator. */
+.resize-divider {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 8px;
+  width: 8px;
+  margin-inline: -4px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.resize-divider:is(:hover, :active)::after {
+  content: "";
+  position: absolute;
+  inset: 0 50% 0 auto;
+  width: 1px;
+  background: var(--border-strong);
+}

@@ -2,8 +2,9 @@ import { bindShortcuts, shortcutLabel } from "./shortcuts/commands";
 import { bindWorkspaceControl } from "./workspaceControl";
 import type { AgentClient } from "./agentClient/client";
 import { PanelLeft, PanelLeftClose } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type CSSProperties } from "react";
 import { Button, IconButton } from "./design/Button";
+import { ResizeDivider } from "./design/ResizeDivider";
 import { WorkspaceBoard } from "./WorkspaceBoard";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import type { OpenWindow, WindowConfiguration } from "./windows/configuration";
@@ -38,7 +39,9 @@ export function App({ windows, headerActions, desktop, controlClient }: {
   const [attention] = useState(() => new WindowAttention(store.noticeTransport, store.previewNotices, desktop?.view.notices));
   useLayoutEffect(() => bindWindowAttention(attention, store, windows.registry, !!desktop), [attention, store, windows.registry, desktop]);
   const focused = useWindowFocus(nativeWindow);
-  const { workspaces, activeId, sidebarVisible } = useSyncExternalStore(store.subscribe, store.getShell);
+  const { workspaces, activeId, sidebarVisible, sidebarWidth } = useSyncExternalStore(store.subscribe, store.getShell);
+  const sidebar = useRef<HTMLElement>(null);
+  const [dragWidth, setDragWidth] = useState<number>();
   const saveError = useSyncExternalStore(store.subscribe, store.getSaveError);
   const [editingId, setEditingId] = useState<string>();
   const [boardReady, setBoardReady] = useState(() => !store.getShell().activeId);
@@ -321,9 +324,11 @@ export function App({ windows, headerActions, desktop, controlClient }: {
   }
 
   const toggleLabel = sidebarVisible ? "Hide sidebar" : "Show sidebar";
+  const width = dragWidth ?? sidebarWidth;
   return (
     <WindowApiContext value={windowApi}>
-      <div className="app" data-window-focused={focused} data-sidebar={sidebarVisible ? "visible" : "hidden"} data-native-chrome={nativeChrome} inert={moving || exiting}>
+      <div className="app" data-window-focused={focused} data-sidebar={sidebarVisible ? "visible" : "hidden"} data-native-chrome={nativeChrome} inert={moving || exiting}
+        style={width === undefined ? undefined : { "--workspace-sidebar-width": `${width}px` } as CSSProperties}>
         <header className="app-chrome" data-tauri-drag-region="">
           <h1 title={appTitle} data-tauri-drag-region="">{appTitle}</h1>
           <IconButton
@@ -339,6 +344,7 @@ export function App({ windows, headerActions, desktop, controlClient }: {
           {headerActions}
         </header>
         <WorkspaceSidebar
+          ref={sidebar}
           attention={attention}
           workspaces={workspaces}
           activeId={activeId}
@@ -351,6 +357,10 @@ export function App({ windows, headerActions, desktop, controlClient }: {
           onCreate={createWorkspace}
           onNewWindow={host ? () => runAction(host.newWindow) : undefined}
         />
+        {sidebarVisible && <ResizeDivider className="workspace-divider" target={sidebar} label="Resize workspace sidebar"
+          onPreview={setDragWidth} onCommit={width => {
+            if (!activeAction.current && !exiting) store.updateShell(shell => ({ ...shell, sidebarWidth: Math.round(width) }));
+          }}/>}
         {active ? (
           <WorkspaceBoard
             key={active.id}

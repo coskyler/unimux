@@ -82,6 +82,8 @@ struct Shell {
     workspaces: Vec<WorkspaceInfo>,
     active_id: String,
     sidebar_visible: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sidebar_width: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -117,6 +119,7 @@ fn view(
     active: Option<&Workspace>,
     workspaces: Vec<WorkspaceInfo>,
     sidebar_visible: bool,
+    sidebar_width: Option<u32>,
     staged_group: Option<Value>,
     staged: bool,
 ) -> View {
@@ -127,6 +130,7 @@ fn view(
                 .map(|workspace| workspace.id.clone())
                 .unwrap_or_default(),
             sidebar_visible,
+            sidebar_width,
         },
         board: active
             .map(|workspace| workspace.board.clone())
@@ -151,6 +155,7 @@ fn current_view(catalog: &Catalog, label: &str) -> Result<View> {
         active,
         workspace_list(catalog, label),
         window.sidebar_visible,
+        window.sidebar_width,
         None,
         false,
     ))
@@ -179,6 +184,7 @@ pub async fn desktop_bootstrap(window: WebviewWindow, desktop: State<'_, Desktop
             Some(&pending.workspace),
             workspaces,
             true,
+            None,
             Some(pending.group.clone()),
             true,
         ));
@@ -266,6 +272,7 @@ pub fn desktop_attention_write(
 #[serde(rename_all = "camelCase")]
 pub struct SavePatch {
     sidebar_visible: bool,
+    sidebar_width: Option<u32>,
     workspace: Option<WorkspaceUpdate>,
 }
 
@@ -312,11 +319,9 @@ fn apply_patch(
         entry.board = update.board;
         entry.revision += 1;
     }
-    catalog
-        .windows
-        .get_mut(label)
-        .expect("window validated")
-        .sidebar_visible = patch.sidebar_visible;
+    let window = catalog.windows.get_mut(label).expect("window validated");
+    window.sidebar_visible = patch.sidebar_visible;
+    window.sidebar_width = patch.sidebar_width;
     let revision = active_id
         .as_deref()
         .map(|id| catalog.workspace(id).map(|entry| entry.revision))
@@ -975,6 +980,7 @@ mod tests {
     ) -> Result<(u64, Vec<NoticeRecord>, bool)> {
         let patch = SavePatch {
             sidebar_visible: true,
+            sidebar_width: None,
             workspace: Some(WorkspaceUpdate {
                 id: "unimux".into(),
                 revision,
@@ -1104,6 +1110,30 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_width_belongs_to_the_desktop_window() {
+        let mut catalog = Catalog::default();
+        catalog.windows.insert(
+            "desktop-other".into(),
+            DesktopWindow::new(Some("experiments".into())),
+        );
+        let patch = SavePatch {
+            sidebar_visible: false,
+            sidebar_width: Some(280),
+            workspace: None,
+        };
+        apply_patch(&mut catalog, FIRST_WINDOW, patch).unwrap();
+        catalog.select(FIRST_WINDOW, "scratch").unwrap();
+        let restored: Catalog =
+            serde_json::from_value(serde_json::to_value(&catalog).unwrap()).unwrap();
+        let first = current_view(&restored, FIRST_WINDOW).unwrap();
+        let second = current_view(&restored, "desktop-other").unwrap();
+        assert!(!first.shell.sidebar_visible);
+        assert_eq!(first.shell.sidebar_width, Some(280));
+        assert!(second.shell.sidebar_visible);
+        assert_eq!(second.shell.sidebar_width, None);
+    }
+
+    #[test]
     fn reject_save_from_another_window_or_an_old_revision() {
         let mut catalog = Catalog::default();
         catalog.windows.insert(
@@ -1112,6 +1142,7 @@ mod tests {
         );
         let patch = |revision| SavePatch {
             sidebar_visible: true,
+            sidebar_width: None,
             workspace: Some(WorkspaceUpdate {
                 id: "unimux".into(),
                 revision,

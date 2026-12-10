@@ -70,6 +70,8 @@ pub struct Bounds {
 pub struct DesktopWindow {
     pub active_id: Option<String>,
     pub sidebar_visible: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_width: Option<u32>,
     pub bounds: Option<Bounds>,
 }
 
@@ -78,6 +80,7 @@ impl DesktopWindow {
         Self {
             active_id,
             sidebar_visible: true,
+            sidebar_width: None,
             bounds: None,
         }
     }
