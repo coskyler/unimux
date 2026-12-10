@@ -6,8 +6,20 @@ export type ShortcutCommand = keyof typeof bindings;
 type Actions = Record<ShortcutCommand, () => void>;
 
 export function shortcutLabel(command: ShortcutCommand) {
-  const binding = bindings[command].binding;
-  return isMac ? binding.replace("CmdOrCtrl+", "⌘").replace("Shift+", "⇧").replace("Alt+", "⌥") : binding.replace("CmdOrCtrl", "Ctrl");
+  return bindingLabel(bindings[command].binding);
+}
+
+export function bindingLabel(binding: string) {
+  return isMac ? binding.replace("CmdOrCtrl+", "⌘").replace("Ctrl+", "⌃").replace("Shift+", "⇧").replace("Alt+", "⌥") : binding.replace("CmdOrCtrl", "Ctrl");
+}
+
+export function matchesShortcut(event: KeyboardEvent, binding: string) {
+  const parts = binding.split("+");
+  const key = parts.pop()!;
+  const primary = parts.includes("CmdOrCtrl");
+  return event.key.toLowerCase() === key.toLowerCase() && event.metaKey === (isMac && primary) &&
+    event.ctrlKey === (parts.includes("Ctrl") || (!isMac && primary)) &&
+    event.shiftKey === parts.includes("Shift") && event.altKey === parts.includes("Alt");
 }
 
 export function bindShortcuts(actions: Actions, host?: DesktopHost) {
@@ -23,11 +35,7 @@ export function bindShortcuts(actions: Actions, host?: DesktopHost) {
   function onKeyDown(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing) return;
     for (const command of Object.keys(actions) as ShortcutCommand[]) {
-      const parts = bindings[command].binding.split("+");
-      const key = parts.pop();
-      const primary = parts.includes("CmdOrCtrl");
-      if (event.key.toUpperCase() !== key || event.metaKey !== (isMac && primary) || event.ctrlKey !== (!isMac && primary) ||
-        event.shiftKey !== parts.includes("Shift") || event.altKey !== parts.includes("Alt")) continue;
+      if (!matchesShortcut(event, bindings[command].binding)) continue;
       event.preventDefault();
       if (!event.repeat) actions[command]();
       return;

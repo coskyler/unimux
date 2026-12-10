@@ -179,6 +179,8 @@ sessions started through unimux and can resume saved conversations.
   `data-selectable` and own any pane-specific Select All behavior. Keep shell text and controls unselectable.
   The shell clears selection on a plain primary press, on leaving a pane, and on window blur.
   Window components receive `isActive` only for the selected tab of the focused OS window.
+  Register pane-scoped keyboard commands with `useWindowCommands`. The host routes unhandled keys
+  to the active tab. A command set can opt its own editor into shortcut handling.
   The window host routes clipboard and file-drop events to an opt-in intake hook; each window declares
   accepted file types and owns its handling. Keep non-file drag events available to Dockview.
 

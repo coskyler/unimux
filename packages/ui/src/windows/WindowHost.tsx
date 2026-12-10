@@ -2,6 +2,7 @@ import type { IDockviewPanelProps } from "dockview-react";
 import { X } from "lucide-react";
 import { Component, createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { EmbeddedContentPress } from "./api";
+import { useWindowCommandScope, WindowCommandsContext } from "./commands";
 import { WindowFileIntake } from "./fileIntake";
 import { IconButton } from "../design/Button";
 import type { WorkspaceStore } from "../workspaces";
@@ -56,6 +57,7 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
   }, [api, containerApi]);
   const selected = useSyncExternalStore(subscribeToActivation, () => api.isActive && api.isGroupActive);
   const isActive = windowFocused && selected;
+  const commands = useWindowCommandScope(host, !staged && isActive && isVisible);
   const attentionView = useSyncExternalStore(attention.subscribe, () => attention.get(api.id));
   useLayoutEffect(() => {
     if (staged || !isVisible || !isActive) return;
@@ -88,17 +90,19 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
       if (event.button === 0 && event.currentTarget.contains(event.target as Node)) attention.acknowledge(api.id);
     }}>
       <WindowBoundary>
-        <WindowFileIntake visible={isVisible} active={isActive}>
-        <EmbeddedContentPress value={pressEmbeddedContent}>{window.render({ windowId: api.id, isVisible, isActive, runTask: work => store.runTask(workspaceId, work) }, (update) => {
-          try {
-            store.updateWindow(workspaceId, api.id, update);
-            return true;
-          } catch (error) {
-            setSaveError(error instanceof Error ? error.message : "Unable to save this tab's state.");
-            return false;
-          }
-        })}</EmbeddedContentPress>
-        </WindowFileIntake>
+        <WindowCommandsContext value={commands}>
+          <WindowFileIntake visible={isVisible} active={isActive}>
+            <EmbeddedContentPress value={pressEmbeddedContent}>{window.render({ windowId: api.id, isVisible, isActive, runTask: work => store.runTask(workspaceId, work) }, (update) => {
+              try {
+                store.updateWindow(workspaceId, api.id, update);
+                return true;
+              } catch (error) {
+                setSaveError(error instanceof Error ? error.message : "Unable to save this tab's state.");
+                return false;
+              }
+            })}</EmbeddedContentPress>
+          </WindowFileIntake>
+        </WindowCommandsContext>
         {saveError && (
           <div className="window-save-error">
             <p role="alert">{saveError}</p>
