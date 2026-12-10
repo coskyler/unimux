@@ -325,7 +325,7 @@ button, h1, h2, p { margin: 0; }
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: var(--text-muted);
+  color: var(--text);
   font-size: var(--font-size-small);
   font-variant-numeric: tabular-nums;
   font-weight: 500;
