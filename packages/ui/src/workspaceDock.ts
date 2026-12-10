@@ -64,7 +64,7 @@ export function createWorkspaceDock(
   } else if (Object.keys(records).length) {
     restoreStack();
   }
-  if (!api.panels.length) add(windows.newWindow());
+  if (!api.panels.length) openDefault();
 
   function restoreStack() {
     for (const [id, record] of Object.entries(records)) {
@@ -81,6 +81,21 @@ export function createWorkspaceDock(
     if (!inactive) focusPanelTab(panel);
     capture();
     return panel.id;
+  }
+
+  function openDefault(placement?: WindowPlacement) {
+    const group = placement?.groupId ? api.getGroup(placement.groupId) : api.activeGroup;
+    const tab = group?.activePanel;
+    const record = windows.newWindow(tab && store.getWindow(workspaceId, tab.id));
+    function show(next: WindowRecord) {
+      if (group) open(next, { ...placement, groupId: group.id });
+      else add(next);
+    }
+    if (record instanceof Promise) {
+      void record.then(next => {
+        if (store.getShell().activeId === workspaceId && (!group || api.getGroup(group.id) === group)) show(next);
+      });
+    } else show(record);
   }
 
   function activate(panel?: IDockviewPanel) {
@@ -124,9 +139,7 @@ export function createWorkspaceDock(
     focusPane,
     cycleTab,
     requestLastTabClose,
-    openDefault(placement?: WindowPlacement) {
-      open(windows.newWindow(), placement);
-    },
+    openDefault,
     async detach(groupId: string, move: MovePane) {
       const group = api.getGroup(groupId);
       if (!group || transferring) throw new Error("The pane is unavailable.");

@@ -10,6 +10,6 @@ export function createAppWindows(homeDirectory: string, client: AgentClient): Wi
   return {
     registry: createWindowRegistry(agentWindow, sourceWindow),
     createForLaunch: launch => sourceWindow.create(launch.options),
-    newWindow: () => agentWindow.create({ mode: "setup", cwd: homeDirectory }),
+    newWindow: agentWindow.newWindow,
   };
 }

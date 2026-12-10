@@ -18,7 +18,7 @@ import { BackgroundWorkPanel } from "./BackgroundWork";
 import { QueuedFollowups } from "./QueuedFollowups";
 import { SignInCard } from "./ProviderSignIn";
 import { Transcript, type TranscriptHandle } from "./Transcript";
-import { providerName, readAttachments, readDraftIntent, readPending, readWithdrawal, useAgentChat, type AgentState } from "./useAgentChat";
+import { newAgentSetup, providerName, readAttachments, readDraftIntent, readPending, readWithdrawal, useAgentChat, type AgentState } from "./useAgentChat";
 import "./agent.css";
 
 function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, homeDirectory, sessionRecord }: WindowProps<AgentState> & {
@@ -184,5 +184,18 @@ export function createAgentWindow(homeDirectory: string, client: AgentClient) {
       }
     },
   });
-  return definition;
+  function newWindow(source?: WindowRecord): WindowRecord | Promise<WindowRecord> {
+    const state = definition.read(source);
+    if (state?.mode !== "session") return definition.create(newAgentSetup(homeDirectory, state));
+    const session = () => client.getSession(state.sessionId).data?.session;
+    const current = session();
+    if (current) return definition.create(newAgentSetup(homeDirectory, current));
+    // A restored tab can be split before its first session snapshot arrives.
+    return client.waitUntilSubscribed(state.sessionId).then(release => {
+      try { return definition.create(newAgentSetup(homeDirectory, session())); }
+      finally { release(); }
+    }, () => definition.create(newAgentSetup(homeDirectory)));
+  }
+
+  return { ...definition, newWindow };
 }

@@ -64,14 +64,17 @@ export function defineWindow<State extends JsonValue>(definition: WindowDefiniti
     return state;
   }
 
+  function read(record?: WindowRecord) {
+    if (record?.kind === kind && record.version === version) return readState(record.state);
+  }
+
   return {
-    kind,
+    kind, read,
     create(state: State): WindowRecord {
       return { kind, version, state: validate(state) };
     },
     resolve(record: WindowRecord): ResolvedWindow | undefined {
-      if (record.version !== version) return;
-      const state = readState(record.state);
+      const state = read(record);
       if (state === undefined) return;
       const label = getTitle?.(state);
       return {

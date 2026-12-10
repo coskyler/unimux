@@ -10,10 +10,15 @@ import { isObject, type JsonValue, type WindowProps } from "../registry";
 import { useProviderCatalogs } from "../../providers/catalog";
 import { useAccounts } from "../../providers/Providers";
 import { builtInProviders } from "../../providers/icons";
-import { rememberModel, useLastModel } from "../../providers/preferences";
+import { lastAgentConfiguration, rememberAgentConfiguration } from "../../providers/preferences";
 import { commandScope, providerCommandKey, type DraftIntent } from "./commandCatalog";
 
 export type AgentSetup = ChatSettings & { mode: "setup"; provider?: string; cwd: string };
+export function newAgentSetup(home: string, config: Omit<AgentSetup, "mode"> | undefined = lastAgentConfiguration()): AgentSetup {
+  const { cwd = home, provider, model, options } = config ?? {};
+  return { mode: "setup", cwd, ...(provider && { provider }), ...(model && { model }), ...(options && { options }) };
+}
+
 export type AgentState = (AgentSetup | { mode: "session"; sessionId: string }) & { draft?: string; draftIntent?: DraftIntent; attachments?: Attachment[]; pending?: Prompt; withdrawal?: Withdrawal; questionDraft?: SavedQuestionDraft };
 type Withdrawal = { clientMessageId: string; withdrawalId: string; text: string; attachments?: Attachment[]; mode?: SendMode };
 export function readWithdrawal(value: JsonValue | undefined): Withdrawal | undefined {
@@ -93,7 +98,6 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     });
   }
   const accounts = useAccounts();
-  const last = useLastModel();
   const setupProviders = savedState.mode === "setup" && savedState.provider ? [...new Set([...accounts.selected, savedState.provider])] : accounts.selected;
   const providers = useProviderCatalogs(accounts.entries, savedState.mode === "setup" ? setupProviders :
     session?.data ? [session.data.session.provider] : [], dataDirectory(savedState, session?.data?.session.cwd), connection.phase === "ready");
@@ -113,20 +117,15 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const eligible = providers.filter(p => setup ? setupProviders.includes(p.id) : p.id === fixedProvider);
   const models = eligible.flatMap(p => (p.details?.models ?? []).map(model => ({ ...model, provider: p.id, group: p.name })));
   const wanted = setup ?? data?.session;
-  const wantedProvider = fixedProvider ?? (eligible.some(p => p.id === setup?.provider) ? setup?.provider : undefined);
+  const wantedProvider = fixedProvider ?? (eligible.some(p => p.id === setup?.provider && p.available && (!p.details || p.details.models.length) && !p.error) ? setup?.provider : undefined);
   const candidates = models.filter(m => !wantedProvider || m.provider === wantedProvider);
-  const preferred = candidates.find(m => m.id === wanted?.model) ?? candidates.find(m => wanted?.model && m.resolvedModel === wanted.model) ??
-    (setup ? candidates.find(m => m.provider === last?.provider && m.id === last?.model) : undefined);
-  const awaitingPreference = setup && !preferred && eligible.some(p => p.available && !p.details && !p.error &&
-    (p.id === wantedProvider || (setup.model && !wantedProvider) || p.id === last?.provider));
-  const model = awaitingPreference || (!setup && wanted?.model) ? preferred :
-    preferred ?? candidates.find(m => m.isDefault) ?? candidates[0];
+  const wantedModel = !setup?.provider || wantedProvider ? wanted?.model : undefined;
+  const preferred = wantedModel ? candidates.find(m => m.id === wantedModel) ?? candidates.find(m => m.resolvedModel === wantedModel) : undefined;
+  const model = !setup && wantedModel ? preferred : preferred ?? candidates.find(m => m.isDefault) ?? candidates[0];
   const provider = fixedProvider ?? model?.provider ?? wantedProvider;
   const selectedProvider = providers.find((entry) => entry.id === provider);
-  const reasoning = model?.options.find(option => option.role === "reasoning");
-  const preferredOptions = setup ? { ...(reasoning && last && last.effort !== undefined ? { [reasoning.id]: last.effort } : {}), ...wanted?.options } : wanted?.options;
   const settings: ChatSettings = { model: setup ? model?.id : data?.session.model ?? model?.id,
-    options: setup && model ? modelOptions(model, preferredOptions) : wanted?.options ?? modelOptions(model) };
+    options: setup ? modelOptions(model, setup.provider === provider ? setup.options : undefined) : wanted?.options ?? modelOptions(model) };
   const available = selectedProvider?.available === true;
   const canSignIn = selectedProvider?.canSignIn === true;
   const cwd = data?.session.cwd ?? setup?.cwd;
@@ -260,6 +259,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
           if (!mounted.current) return;
           release = await client.waitUntilSubscribed(targetId);
           if (!mounted.current) return;
+          const sentSession = client.getSession(targetId).data?.session;
           const { clientMessageId, mode, text, delivery, attachments, expectedTurnId } = prompt;
           if (mode && "command" in mode) {
             await client.request("session.command", { sessionId: targetId, clientMessageId, commandId: mode.command.id, text, ...(delivery === "queue" && { delivery }), ...(attachments?.length && { attachments }) });
@@ -272,7 +272,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
             const keepDraft = current.draft !== undefined;
             return { ...next, draft: keepDraft ? current.draft ?? "" : "", ...(keepDraft && draftIntent && { draftIntent }), attachments: (current.attachments ?? []).filter(file => !attachments?.some(sent => attachmentKey(sent) === attachmentKey(file))) };
           });
-          if (provider && settings.model) rememberModel(provider, settings.model, reasoning && typeof settings.options?.[reasoning.id] === "string" ? settings.options[reasoning.id] as string : undefined);
+          if (sentSession) rememberAgentConfiguration(sentSession);
         } catch (failure) {
           // A transport error can follow admission. Keep its receipt for explicit retry.
           if (failure instanceof AgentRpcError) {
@@ -418,7 +418,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
       return false;
     },
     resetMissing: () => {
-      setSavedState(current => ({ mode: "setup", cwd: homeDirectory, draft: current.draft ?? current.pending?.text ?? "", attachments: current.attachments ?? [] }));
+      setSavedState(current => ({ ...newAgentSetup(homeDirectory), draft: current.draft ?? current.pending?.text ?? "", attachments: current.attachments ?? [] }));
       setError(undefined);
     },
     sendDraft: (mode?: SendMode, delivery?: Delivery) => {

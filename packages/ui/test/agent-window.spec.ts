@@ -92,7 +92,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void>; desktop?: boolean; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; detailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; detailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -281,6 +281,7 @@ async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void
       }
       case "session.history":
       case "session.subscribe": {
+        if (method === "session.subscribe") await options.sessionSnapshotReady;
         const items = projectConversation(target!.timeline).filter(item => (params.before == null || item.sequence < Number(params.before)) && (params.after == null || item.sequence > Number(params.after)));
         const timeline = !options.history ? items : params.after == null ? items.slice(-options.history.pageSize) : items.slice(0, options.history.pageSize);
         const historyBefore = timeline.length < items.length ? timeline[0]!.sequence : null;
@@ -881,6 +882,73 @@ test("the model picker shows only a message when no providers are selected", asy
   await expect(trigger).toBeFocused();
 });
 
+test("new Agent tabs inherit their source settings while new workspaces use the last send", async ({ page }) => {
+  const daemon = await agentDaemon(page, { advanced: true });
+  await page.goto("/");
+  await selectProvider(page, "Claude", "High");
+  await page.getByRole("button", { name: "Folder: ~" }).click();
+  await page.getByRole("button", { name: /^Permissions:/ }).click();
+  await page.getByRole("menuitemradio", { name: "Auto-review" }).click();
+  await page.getByRole("button", { name: /^Speed:/ }).click();
+  await page.getByRole("menuitemradio", { name: "Fast" }).click();
+  await page.getByRole("button", { name: "Plan mode" }).click();
+  await page.getByRole("button", { name: "Ultracode" }).click();
+  await composer(page).fill("Private draft");
+
+  const active = page.locator('.agent-window[data-active="true"]');
+  await page.keyboard.press("ControlOrMeta+d");
+  await expect(active.getByRole("textbox", { name: "Message" })).toHaveValue("");
+  await expect(active.getByRole("button", { name: "Folder: checkout" })).toBeEnabled();
+  await expect(active.getByRole("button", { name: "Ultracode", pressed: true })).toBeVisible();
+  await active.getByRole("textbox", { name: "Message" }).fill("Start session");
+  await active.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(active.getByRole("article", { name: "You" })).toHaveText("Start session");
+  expect(daemon.calls.find(call => call.method === "session.create")?.params).toMatchObject({
+    cwd: directory, provider: "claude", model: "sonnet",
+    options: { effort: "high", speed: "fast", permissions: "auto", agentMode: "plan", ultracode: true },
+  });
+  await active.getByRole("button", { name: "Ultracode", pressed: true }).click();
+  await expect(active.getByRole("button", { name: "Ultracode", pressed: false })).toBeVisible();
+
+  const tabs = page.getByRole("button", { name: "New tab in Agent pane" });
+  await tabs.first().click();
+  await expect(active.getByRole("button", { name: "Ultracode", pressed: true })).toBeVisible();
+  await tabs.last().click();
+  await expect(active.getByRole("button", { name: "Ultracode", pressed: false })).toBeVisible();
+  await expect(active.getByRole("button", { name: "Folder: checkout" })).toBeEnabled();
+  await expect(active.getByRole("article", { name: "You" })).toHaveCount(0);
+  await page.getByRole("button", { name: "New workspace", exact: true }).click();
+  await expect(active.getByRole("button", { name: "Ultracode", pressed: true })).toBeVisible();
+  await expect(active.getByRole("button", { name: "Model: Sonnet High" })).toBeVisible();
+  await expect(active.getByRole("button", { name: "Speed: Fast" })).toBeVisible();
+  await expect(active.getByRole("button", { name: "Folder: checkout" })).toBeEnabled();
+  await active.getByRole("button", { name: "Plan mode", pressed: true }).click();
+  await expect(active.getByRole("button", { name: "Permissions: Auto-review" })).toBeEnabled();
+  expect(daemon.calls.filter(call => call.method === "session.create")).toHaveLength(1);
+});
+
+test("opening a tab during restore inherits the incoming session snapshot", async ({ page }) => {
+  const options: { sessionSnapshotReady?: Promise<void> } = {};
+  await agentDaemon(page, options);
+  await page.goto("/");
+  await selectProvider(page, "Codex", "High");
+  await composer(page).fill("Original conversation");
+  await composer(page).press("Enter");
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  await page.getByRole("button", { name: "Plan mode", pressed: false }).click();
+  await expect(page.getByRole("button", { name: "Plan mode", pressed: true })).toBeVisible();
+  const snapshot = Promise.withResolvers<void>();
+  options.sessionSnapshotReady = snapshot.promise;
+  try {
+    await page.reload();
+    await page.getByRole("button", { name: "New tab in Agent pane" }).click();
+  } finally { snapshot.resolve(); }
+  await expect(page.getByRole("tab", { name: "Agent", exact: true })).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Folder: ~" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Plan mode", pressed: true })).toBeVisible();
+  await expect(page.getByRole("article", { name: "You" })).toHaveCount(0);
+});
+
 test("split shortcuts open fresh Agent panes relative to the focused pane", async ({ page }) => {
   await page.goto("/");
   await composer(page).fill("Draft in the original pane");
@@ -1039,8 +1107,8 @@ test("draft launch settings override last use, and provider selection syncs acro
   const daemon = await agentDaemon(page);
   await page.goto("/");
   await selectProvider(page, "Codex");
-  await page.evaluate(() => localStorage.setItem("unimux.lastModel", JSON.stringify({
-    provider: "claude", model: "sonnet", effort: "high" })));
+  await page.evaluate(() => localStorage.setItem("unimux.lastAgentConfiguration", JSON.stringify({
+    provider: "claude", model: "sonnet", cwd: "/other", options: { effort: "high" } })));
   await page.reload();
   await expect(page.getByRole("button", { name: "Model: Codex model Low" })).toBeVisible();
   const other = await context.newPage();
