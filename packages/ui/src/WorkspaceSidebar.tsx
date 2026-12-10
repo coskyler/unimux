@@ -1,7 +1,6 @@
 import { Folder, FolderOpen } from "lucide-react";
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import { Button } from "./design/Button";
-import { ProviderFooter } from "./providers/ProviderFooter";
 import { Input } from "./design/Input";
 import { PopupMenu, type PopupAnchor } from "./design/PopupMenu";
 import type { WindowAttention } from "./windows/attention";
@@ -109,7 +108,6 @@ export function WorkspaceSidebar({
           );
         })}
       </nav>
-      {visible && <ProviderFooter />}
       {menuOpen && menu && (
         <PopupMenu
           anchor={menu.anchor}

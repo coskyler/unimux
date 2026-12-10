@@ -110,7 +110,8 @@ test("workspace navigation scrolls independently of the fixed dashboard", async 
 test("the compact window fills the area below its title strip and the sidebar can disappear", async ({ page }) => {
   const titleStrip = page.locator(".app-chrome");
   await expect(titleStrip).toHaveCSS("height", "24px");
-  await expect(titleStrip.getByRole("button")).toHaveCount(2);
+  await expect(titleStrip.getByRole("button")).toHaveCount(3);
+  await expect(titleStrip.locator("button").last()).toHaveAccessibleName("Settings");
   await expect(titleStrip.locator(".sidebar-toggle + button")).toHaveAttribute("aria-label", "New workspace");
   await expect(page.getByRole("navigation", {name:"Workspaces"}).getByRole("button", {name:"New workspace",exact:true})).toHaveCount(0);
   await expect(titleStrip.getByRole("heading")).toHaveText("unimux");

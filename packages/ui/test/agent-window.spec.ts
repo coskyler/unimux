@@ -92,7 +92,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void>; desktop?: boolean; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void>; desktop?: boolean; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; detailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -230,7 +230,7 @@ async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void
           options: modelOptions(), isDefault: true }, ...(params.provider === "codex" ? [{ id: "codex-mini", name: "Codex mini", options: modelOptions(true) }] : [])] });
       case "provider.usage.watch":
         if (params.enabled) {
-          await options.detailsReady;
+          await options.usageReady;
           await usage(String(params.provider), options.singleQuota ? [{ label: "Weekly", used: 28 }] :
             [{ label: "Session", used: 8 }, { label: "Weekly", used: 28 }]);
         }
@@ -430,6 +430,15 @@ async function selectProvider(page: Page, provider: string, effort = "Low") {
   await page.getByRole("button", { name: /^Model:/ }).click();
   await page.getByRole("menuitemradio", { name: provider === "Claude" ? "Sonnet" : "Codex model", exact: true }).click();
   await page.getByRole("dialog", { name: "Effort" }).getByRole("menuitemradio", { name: effort, exact: true }).click();
+}
+
+async function providerSettings(page: Page) {
+  const [settings] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("button", { name: "Settings", exact: true }).click(),
+  ]);
+  await settings.getByRole("button", { name: "Providers", exact: true }).click();
+  return settings;
 }
 
 function composer(page: Page) {
@@ -772,6 +781,8 @@ test("provider selection filters drafts, while an existing chat keeps its provid
   };
   await pick("Speed", "Flex");
   const flex = page.getByRole("button", { name: "Speed: Flex" });
+  await flex.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Speed: Flex");
   await expect(flex).toHaveText("");
   await expect(flex.locator(".lucide-clock")).toBeVisible();
   await pick("Permissions", "Auto-review");
@@ -781,11 +792,11 @@ test("provider selection filters drafts, while an existing chat keeps its provid
   await expect(page.getByRole("article", { name: "You" })).toBeVisible();
   expect(daemon.calls.find(c => c.method === "session.create")?.params).toMatchObject({
     provider: "codex", model: "codex-test", options: { effort: "high", speed: "flex", permissions: "auto", agentMode: "plan" } });
-  await page.getByRole("button", { name: "Select providers" }).click();
-  const codex = page.getByRole("menuitemcheckbox", { name: "Codex", exact: true });
+  const settings = await providerSettings(page);
+  const codex = settings.getByRole("checkbox", { name: "Codex", exact: true });
   await codex.click();
   await expect(codex).not.toBeChecked();
-  await codex.press("Escape");
+  await settings.close();
   await expect(page.getByRole("progressbar", { name: "Codex Weekly usage" })).toHaveCount(0);
   await page.getByRole("button", { name: /^Model:/ }).click();
   await expect(page.getByRole("menuitemradio", { name: "Sonnet" })).toHaveCount(0);
@@ -855,10 +866,10 @@ for (const [provider, nativeMode] of [["Claude", "bypassPermissions"], ["Codex",
 test("the model picker shows only a message when no providers are selected", async ({ page }) => {
   await agentDaemon(page);
   await page.goto("/");
-  await page.getByRole("button", { name: "Select providers" }).click();
-  await page.getByRole("menuitemcheckbox", { name: "Claude Code" }).click();
-  await page.getByRole("menuitemcheckbox", { name: "Codex" }).click();
-  await page.keyboard.press("Escape");
+  const settings = await providerSettings(page);
+  await settings.getByRole("checkbox", { name: "Claude Code" }).uncheck();
+  await settings.getByRole("checkbox", { name: "Codex" }).uncheck();
+  await settings.close();
 
   const trigger = page.getByRole("button", { name: /^Model:/ });
   await trigger.click();
@@ -934,24 +945,37 @@ for (const platform of ["MacIntel", "Win32"]) {
   });
 }
 
-test("the sidebar renders pushed usage and releases its watch when hidden", async ({ page }) => {
+test("title-bar usage follows window visibility independently of the sidebar", async ({ page }) => {
   const daemon = await agentDaemon(page);
   await page.goto("/");
-  const weekly = page.getByRole("progressbar", { name: "Claude Code Weekly usage" });
+  const weekly = page.getByRole("banner").getByRole("progressbar", { name: "Claude Code Weekly usage" });
   await expect(weekly).toHaveAttribute("value", "28");
-  await daemon.usage("claude", [{ label: "Weekly", used: 37 }]);
-  await expect(weekly).toHaveAttribute("value", "37");
+  const session = page.getByRole("banner").getByRole("progressbar", { name: "Claude Code Session usage" });
+  await daemon.usage("claude", [{ label: "Session", used: 79 }, { label: "Weekly", used: 80 }]);
+  await expect(session).toHaveAttribute("value", "79");
+  await expect(session).not.toHaveAttribute("data-warning");
+  await expect(weekly).toHaveAttribute("data-warning", "true");
   await page.getByRole("button", { name: "Hide sidebar" }).click();
   const watches = () => daemon.calls.filter(c => c.method === "provider.usage.watch" && c.params.provider === "claude");
+  await expect(weekly).toHaveAttribute("value", "80");
+  expect(watches()).toHaveLength(1);
+  async function setHidden(hidden: boolean) {
+    await page.evaluate(hidden => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  }
+  await setHidden(true);
   await expect.poll(() => watches().at(-1)?.params.enabled).toBe(false);
-  await page.getByRole("button", { name: "Show sidebar" }).click();
+  await setHidden(false);
   await expect(weekly).toHaveAttribute("value", "28");
+  await expect(weekly).not.toHaveAttribute("data-warning");
   expect(watches().at(-1)?.params.enabled).toBe(true);
 });
 
-test("sidebar provider row keeps its height across loading, one quota and sign-in", async ({ page }) => {
+test("title-bar provider keeps its height across loading, one quota and sign-in", async ({ page }) => {
   const details = Promise.withResolvers<void>();
-  const daemon = await agentDaemon(page, { detailsReady: details.promise, singleQuota: true });
+  const daemon = await agentDaemon(page, { usageReady: details.promise, singleQuota: true });
   await page.goto("/");
   const row = page.getByRole("region", { name: "Claude Code", exact: true });
   await expect(row.getByText("Loading…")).toBeVisible();
@@ -965,9 +989,8 @@ test("sidebar provider row keeps its height across loading, one quota and sign-i
   const signIn = row.getByRole("button", { name: "Sign in to Claude Code" });
   await expect(signIn).toBeVisible();
   expect(await row.evaluate(el => el.getBoundingClientRect().height)).toBe(height);
-  expect(await signIn.evaluate(el => el.getBoundingClientRect().right)).toBe(
-    await row.locator(".provider-readout").evaluate(el => el.getBoundingClientRect().right));
-  await expect(signIn).toHaveCSS("font-weight", "400");
+  await signIn.click();
+  await expect(page.getByRole("dialog", { name: "Sign in to Claude Code" })).toBeVisible();
 });
 
 test("provider rows stack quota windows beside one icon and model browsing can be cancelled", async ({ page }) => {
@@ -983,7 +1006,15 @@ test("provider rows stack quota windows beside one icon and model browsing can b
   expect(mark!.x + mark!.width).toBeLessThan(first!.x);
   expect(first!.x).toBe(second!.x);
   expect(first!.y).toBeLessThan(second!.y);
-  await expect(page.getByRole("region", { name: "Codex", exact: true })).toHaveCSS("border-top-width", "1px");
+  await page.setViewportSize({ width: 650, height: 500 });
+  const header = page.getByRole("banner");
+  const [bar, left, right, gear] = await Promise.all([header.boundingBox(), claude.boundingBox(),
+    header.getByRole("region", { name: "Codex", exact: true }).boundingBox(),
+    header.getByRole("button", { name: "Settings", exact: true }).boundingBox()]);
+  expect([24, 32]).toContain(bar!.height);
+  expect(left!.x + left!.width).toBeLessThan(right!.x);
+  expect(right!.x + right!.width).toBeLessThan(gear!.x);
+  expect(gear!.x + gear!.width).toBeLessThanOrEqual(650);
 
   const trigger = page.getByRole("button", { name: "Model: Sonnet Low" });
   await expect(trigger.locator(".provider-icon")).toHaveCSS("mask-image", await icon.evaluate(e => getComputedStyle(e).maskImage));
@@ -999,9 +1030,9 @@ test("provider rows stack quota windows beside one icon and model browsing can b
 
   await selectProvider(page, "Codex", "High");
   const pickerIcon = page.getByRole("button", { name: "Model: Codex model High" }).locator(".provider-icon");
-  const sidebarIcon = page.getByRole("region", { name: "Codex", exact: true }).locator(".provider-icon");
+  const headerIcon = page.getByRole("region", { name: "Codex", exact: true }).locator(".provider-icon");
   await expect(pickerIcon).toHaveAttribute("data-provider", "codex");
-  await expect(pickerIcon).toHaveCSS("mask-image", await sidebarIcon.evaluate(e => getComputedStyle(e).maskImage));
+  await expect(pickerIcon).toHaveCSS("mask-image", await headerIcon.evaluate(e => getComputedStyle(e).maskImage));
 });
 
 test("draft launch settings override last use, and provider selection syncs across windows", async ({ page, context }) => {
@@ -1015,10 +1046,11 @@ test("draft launch settings override last use, and provider selection syncs acro
   const other = await context.newPage();
   await agentDaemon(other);
   await other.goto("/");
-  await page.getByRole("button", { name: "Select providers" }).click();
-  await page.getByRole("menuitemcheckbox", { name: "Claude Code" }).click();
-  await other.getByRole("button", { name: "Select providers" }).click();
-  await expect(other.getByRole("menuitemcheckbox", { name: "Claude Code" })).not.toBeChecked();
+  const settings = await providerSettings(page);
+  await settings.getByRole("checkbox", { name: "Claude Code" }).uncheck();
+  await expect(other.getByRole("progressbar", { name: "Claude Code Weekly usage" })).toHaveCount(0);
+  await expect(page.getByRole("progressbar", { name: "Claude Code Weekly usage" })).toHaveCount(0);
+  await settings.close();
   expect(daemon.calls.some(c => c.method === "session.create")).toBe(false);
   await other.close();
 });

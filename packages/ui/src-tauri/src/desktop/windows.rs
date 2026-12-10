@@ -85,7 +85,7 @@ pub fn bounds(window: &WebviewWindow) -> Option<Bounds> {
     })
 }
 
-pub fn focus(window: &WebviewWindow) {
+pub fn focus<R: tauri::Runtime>(window: &WebviewWindow<R>) {
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();

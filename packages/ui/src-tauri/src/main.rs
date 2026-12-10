@@ -14,6 +14,7 @@ fn main() {
     let builder = builder.plugin(tauri_plugin_window_controls::init());
 
     builder
+        .manage(desktop::settings::Settings::default())
         .manage(agent_client::AgentConnections::default())
         .setup(|app| {
             desktop::shortcuts::install(app.handle())?;
@@ -48,6 +49,9 @@ fn main() {
             commands::desktop_ready,
             commands::desktop_startup_failed,
             commands::desktop_new_window,
+            desktop::settings::desktop_open_settings,
+            desktop::settings::desktop_settings_ready,
+            desktop::settings::desktop_remember_settings_section,
             commands::desktop_detach_pane,
             commands::desktop_close_window,
             commands::desktop_quit,

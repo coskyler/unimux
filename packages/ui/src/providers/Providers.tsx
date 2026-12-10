@@ -1,14 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ProviderAuthAction, ProviderAuthState, ProviderStatus } from "@unimux/daemon-protocol";
-import { useAgentClient, useAgentConnection } from "../agentClient/context";
+import { useAgentClient } from "../agentClient/context";
 import { errorText } from "../agentClient/client";
 import { ProviderSignInDialog } from "../windows/agent/ProviderSignIn";
-import { builtInProviders } from "./icons";
-import { useSelectedProviders } from "./preferences";
+import { useProviderList } from "./useProviderList";
 
 export type Catalog = ProviderStatus & { auth?: ProviderAuthState };
 type Accounts = {
-  entries: Catalog[]; selected: string[]; ready: boolean;
+  entries: Catalog[]; selected: string[]; ready: boolean; listSettled: boolean;
   signIn(id: string): void;
   refreshAuth(id: string): Promise<ProviderAuthState>;
   watch(id: string): () => void;
@@ -32,9 +31,12 @@ function ProviderMonitor({ id, refreshAuth }: { id: string; refreshAuth: Account
 
 export function Providers({ children }: { children: ReactNode }) {
   const client = useAgentClient();
-  const ready = useAgentConnection().phase === "ready";
-  const [entries, setEntries] = useState<Catalog[]>(() => builtInProviders.map(p => ({ ...p, available: false })));
-  const selected = useSelectedProviders(entries.map(entry => entry.id));
+  const { entries: providers, ready, listSettled, selected } = useProviderList();
+  const [auth, setAuth] = useState<Record<string, ProviderAuthState>>({});
+  const entries = providers.map(provider => ({ ...provider, auth: auth[provider.id] }));
+  const update = useCallback((id: string, state: ProviderAuthState) => {
+    setAuth(previous => ({ ...previous, [id]: state }));
+  }, []);
   const [dialog, setDialog] = useState<string>();
   const [observed, setObserved] = useState<Record<string, number>>({});
   const focusFallback = useRef<HTMLElement | null>(null);
@@ -43,31 +45,19 @@ export function Providers({ children }: { children: ReactNode }) {
     setObserved(old => ({ ...old, [id]: (old[id] ?? 0) + 1 }));
     return () => setObserved(old => ({ ...old, [id]: (old[id] ?? 1) - 1 }));
   }, []);
-  const update = useCallback((id: string, patch: Partial<Catalog>) => {
-    setEntries(old => old.map(entry => entry.id === id ? { ...entry, ...patch } : entry));
-  }, []);
   const act = useCallback(async (id: string, input: ProviderAuthAction) => {
     const revision = (revisions.current.get(id) ?? 0) + 1;
     revisions.current.set(id, revision);
     const state = await client.request("provider.auth", { provider: id, ...input });
-    if (revisions.current.get(id) === revision) update(id, { auth: state });
+    if (revisions.current.get(id) === revision) update(id, state);
     return state;
   }, [client, update]);
   const refreshAuth = useCallback((id: string) => act(id, { action: "status" }), [act]);
 
   useEffect(() => client.onAuth((id, state) => {
     revisions.current.set(id, (revisions.current.get(id) ?? 0) + 1);
-    update(id, { auth: state });
+    update(id, state);
   }), [client, update]);
-  useEffect(() => client.retain(), [client]);
-  useEffect(() => {
-    if (!ready) return;
-    let current = true;
-    void client.providers().then(items => {
-      if (current) setEntries(old => items.map(item => ({ ...old.find(entry => entry.id === item.id), ...item })));
-    }).catch(() => {});
-    return () => { current = false; };
-  }, [client, ready]);
   const watched = entries.filter(e => e.available && (selected.includes(e.id) || observed[e.id] || dialog === e.id));
   const account = entries.find(e => e.id === dialog);
   useEffect(() => {
@@ -87,14 +77,14 @@ export function Providers({ children }: { children: ReactNode }) {
   function signIn(id: string) {
     focusFallback.current = document.activeElement as HTMLElement | null;
     setDialog(id);
-    update(id, { auth: { status: "signing_in" } });
+    update(id, { status: "signing_in" });
     void act(id, { action: "start" }).then(state => {
       if (state.status === "signing_in" && state.browserUrl && state.openBrowser) {
         void client.openSignInPage(state.browserUrl).catch(() => {});
       }
-    }, failure => update(id, { auth: { status: "failed", message: errorText(failure) } }));
+    }, failure => update(id, { status: "failed", message: errorText(failure) }));
   }
-  return <AccountsContext value={{ entries, selected, signIn, watch, refreshAuth, ready }}>
+  return <AccountsContext value={{ entries, selected, signIn, watch, refreshAuth, ready, listSettled }}>
     {ready && watched.filter(e => e.canSignIn && dialog !== e.id).map(e => <ProviderMonitor key={e.id} id={e.id} refreshAuth={refreshAuth} />)}
     {children}
     {dialog && account && <ProviderSignInDialog key={dialog} name={account.name} state={account.auth} online={ready}

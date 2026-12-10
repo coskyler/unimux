@@ -1,8 +1,10 @@
 import { TooltipProvider } from "./design/Tooltip";
 import { bindShortcuts } from "./shortcuts/commands";
+import { ProviderUsage } from "./providers/ProviderUsage";
+import { openSettings } from "./settings/host";
 import { bindWorkspaceControl } from "./workspaceControl";
 import type { AgentClient } from "./agentClient/client";
-import { PanelLeft, PanelLeftClose, Plus } from "lucide-react";
+import { PanelLeft, PanelLeftClose, Plus, Settings } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type CSSProperties } from "react";
 import { Button, IconButton } from "./design/Button";
 import { ResizeDivider } from "./design/ResizeDivider";
@@ -284,11 +286,16 @@ export function App({ windows, headerActions, desktop, controlClient }: {
     setEditingId(workspace.id);
   }, [exiting, host, leaveWorkspace, store, switchDesktop]);
 
+  const showSettings = useCallback(() => {
+    void openSettings().catch(error => setActionError(String(error)));
+  }, []);
+
   const shortcutsEnabled = useCallback(() =>
     !activeAction.current && !exiting && !document.querySelector("dialog[open]"), [exiting]);
   const boardForShortcut = useCallback(() => shortcutsEnabled() ? activeBoard.current : undefined, [shortcutsEnabled]);
 
   useEffect(() => bindShortcuts({
+    openSettings: showSettings,
     quit: host && !exiting ? () => void host.quit().catch(error => setActionError(String(error))) : undefined,
     toggleSidebar: changeSidebar,
     closeFocusedTab: () => boardForShortcut()?.closeFocusedTab(),
@@ -299,7 +306,7 @@ export function App({ windows, headerActions, desktop, controlClient }: {
       if (!host || exiting || document.querySelector("dialog[open]")) return;
       runAction(host.newWindow);
     },
-  }, { host }), [boardForShortcut, changeSidebar, createWorkspace, exiting, host, runAction]);
+  }, { host }), [boardForShortcut, changeSidebar, createWorkspace, exiting, host, runAction, showSettings]);
 
   useEffect(() => {
     function cycleWorkspace(offset: -1 | 1) {
@@ -358,6 +365,10 @@ export function App({ windows, headerActions, desktop, controlClient }: {
             <Plus size={14}/>
           </IconButton>
           {headerActions}
+          <div className="app-chrome-end">
+            <ProviderUsage />
+            <IconButton aria-label="Settings" onClick={showSettings}><Settings size={14} /></IconButton>
+          </div>
         </header>
         <WorkspaceSidebar
           ref={sidebar}

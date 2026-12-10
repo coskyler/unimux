@@ -14,5 +14,6 @@
   "closeFocusedTab": { "label": "Close Tab", "menu": "File", "binding": "CmdOrCtrl+W" },
   "newWorkspace": { "label": "New Workspace", "menu": "File", "binding": "CmdOrCtrl+N" },
   "newWindow": { "label": "New Window", "menu": "File", "binding": "CmdOrCtrl+Shift+N" },
+  "openSettings": { "label": "Settings…", "menu": "App", "binding": "CmdOrCtrl+," },
   "quit": { "label": "Quit unimux", "menu": null, "binding": "CmdOrCtrl+Q" }
 }

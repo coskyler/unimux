@@ -99,6 +99,8 @@ test("native workspace and window shortcuts dispatch through the shared registry
   const calls = () => page.evaluate(() => (window as Window & {desktopCalls?: HostCall[]}).desktopCalls ?? []);
   await expect.poll(async()=> (await calls()).some(call=>call.command === "desktop_ready")).toBe(true);
   const trigger = (command:string) => page.evaluate(command=>window.dispatchEvent(new CustomEvent("desktop-shortcut",{detail:command})),command);
+  await trigger("openSettings");
+  await expect.poll(async()=> (await calls()).some(call=>call.command === "desktop_open_settings")).toBe(true);
   await trigger("newWindow");
   await expect.poll(async()=> (await calls()).filter(call=>call.command === "desktop_new_window").length).toBe(1);
   await expect(page.locator(".app")).not.toHaveAttribute("inert", "");

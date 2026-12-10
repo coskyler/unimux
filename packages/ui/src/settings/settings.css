@@ -1,0 +1,38 @@
+.settings-window {
+  display: grid;
+  grid-template-columns: clamp(128px, 26%, 176px) minmax(0, 1fr);
+  height: 100%;
+  font-size: var(--font-size-compact);
+}
+.settings-nav {
+  padding: 16px 8px;
+  background: var(--surface);
+  border-inline-end: 1px solid var(--border);
+}
+.settings-nav-item {
+  display: flex;
+  width: 100%;
+  justify-content: start;
+  gap: 9px;
+  padding: 8px 10px;
+}
+.settings-nav-item:enabled:hover, .settings-provider:hover { background: var(--surface-hover); }
+.settings-nav-item[aria-current="page"], .settings-nav-item[aria-current="page"]:hover {
+  color: var(--text);
+  background: var(--surface-selected);
+}
+.settings-page { min-width: 0; padding: 24px clamp(16px, 4vw, 32px); }
+.settings-page h1 { font-size: 20px; font-weight: 600; margin-block-end: 20px; }
+.settings-shortcuts + .settings-shortcuts { margin-block-start: 22px; }
+.settings-shortcuts h2 { margin-block-end: 6px; color: var(--text-muted); font-size: var(--font-size-compact); }
+.settings-list { margin: 0; }
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  border-block-end: 1px solid var(--border);
+}
+.settings-row dd, .settings-provider input { margin: 0; margin-inline-start: auto; }
+.settings-row kbd { font: inherit; color: var(--text-muted); }
+.settings-provider { min-height: 46px; padding-inline: 8px; cursor: pointer; }
