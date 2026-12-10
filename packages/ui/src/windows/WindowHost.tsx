@@ -75,6 +75,18 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
     activatePane();
     attention.acknowledge(api.id);
   }, [api, activatePane, attention]);
+  useLayoutEffect(() => {
+    if (staged || !isVisible || !window?.keepMounted) return;
+    const overlay = host.current?.closest<HTMLElement>(".dv-render-overlay");
+    const destination = document.getElementById(api.group.model.contentContainerId);
+    if (!overlay || !destination || overlay.style.visibility !== "hidden") return;
+    // Dockview positions retained panels on its next frame. A panel already in
+    // its destination can be shown in the same paint that hides the outgoing tab.
+    const from = overlay.getBoundingClientRect(), to = destination.getBoundingClientRect();
+    if (to.width && to.height && from.x === to.x && from.y === to.y && from.width === to.width && from.height === to.height) {
+      overlay.style.visibility = "";
+    }
+  }, [api, isVisible, staged, window?.keepMounted]);
   const title = window?.title;
 
   useLayoutEffect(() => {

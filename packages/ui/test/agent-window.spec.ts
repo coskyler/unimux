@@ -3561,7 +3561,20 @@ test("adjacent HTML streams with styling before its sibling script activates onc
   await delta(" and more prose.");
   await expect(frame.getByRole("button",{name:"1"})).toBeVisible();
   await page.getByRole("button", {name:"New tab in Agent pane"}).click();
-  await page.getByRole("tab").first().click();
+  const firstTab = page.getByRole("tab").first();
+  const paint = await firstTab.evaluateHandle(tab => {
+    const frame = document.querySelector<HTMLIFrameElement>('iframe[title="HTML output"]')!;
+    return {result: new Promise<string>(resolve => {
+      const sample = () => {
+        if (tab.getAttribute("aria-selected") === "true") resolve(getComputedStyle(frame).visibility);
+        else requestAnimationFrame(sample);
+      };
+      // Register before the press so the sample includes the first transition frame.
+      tab.addEventListener("pointerdown", () => requestAnimationFrame(sample), {once:true});
+    })};
+  });
+  await firstTab.click();
+  expect(await paint.evaluate(value => value.result)).toBe("visible");
   await frame.getByRole("button", {name:"1", exact:true}).click();
   await expect(frame.getByRole("button", {name:"2", exact:true})).toBeVisible();
 });
@@ -3834,6 +3847,7 @@ test("a remounted Markdown image reserves its height at the current table-cell w
   await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
   await expect(frame).toHaveCount(0);
   await page.setViewportSize({ width: 480, height: 680 });
+  await expect.poll(() => scroll.evaluate(el => el.clientWidth)).toBeLessThan(480);
   const pending = Promise.withResolvers<void>();
   options.fileReady = pending.promise;
   await scroll.evaluate(el => { el.scrollTop = 0; });
