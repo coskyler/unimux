@@ -74,6 +74,7 @@ export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><meta name=
       // Keep the host's reserved height while the document's initial resources load.
       port.postMessage(document.readyState === 'complete' ? height : Math.max(innerHeight, height));
     }
+    reportSize();
     observer = new ResizeObserver(reportSize);
     if (document.readyState !== 'complete') window.addEventListener('load', reportSize, {once:true});
     observer.observe(document.body);

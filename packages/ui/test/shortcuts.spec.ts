@@ -4,7 +4,7 @@ import bindings from "../src/shortcuts/bindings.json" with { type: "json" };
 import { matchesShortcut } from "../src/shortcuts/commands";
 
 test("workspace creation shortcuts distinguish the shift modifier", () => {
-  const event = (shiftKey: boolean, altKey = false) => ({key:"n",metaKey:isMac,ctrlKey:!isMac,shiftKey,altKey}) as KeyboardEvent;
+  const event = (shiftKey: boolean, altKey = false) => ({key:"n",metaKey:isMac,ctrlKey:!isMac,shiftKey,altKey,getModifierState:() => false}) as KeyboardEvent;
   expect(matchesShortcut(event(false),bindings.newWorkspace.binding)).toBe(true);
   expect(matchesShortcut(event(true),bindings.newWorkspace.binding)).toBe(false);
   expect(matchesShortcut(event(true),bindings.newWindow.binding)).toBe(true);
