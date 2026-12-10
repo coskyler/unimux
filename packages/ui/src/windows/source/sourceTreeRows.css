@@ -1,3 +1,7 @@
+[data-type='item']:not(:focus-visible)::before {
+  outline: none;
+}
+
 [data-item-section='content']:has([data-item-section='decoration']:not(:empty)) {
   column-gap: var(--source-filename-diff-gap);
 
