@@ -38,7 +38,20 @@
 }
 .source-body p, .source-details { padding: 8px; margin: 0; font-size: var(--font-size-compact); color: var(--text-muted); }
 .source-details { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.source-code { flex: 1; min-height: 0; overflow: auto; --diffs-bg-context-override: var(--canvas); --diffs-bg-context-gutter-override: var(--canvas); --diffs-fg-number-override: var(--text-muted); --diffs-addition-color-override: var(--syntax-string); --diffs-deletion-color-override: var(--syntax-deletion); }
+.source-code {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  --diffs-bg-context-override: var(--canvas);
+  --diffs-bg-context-gutter-override: var(--canvas);
+  --diffs-fg-number-override: var(--text-muted);
+  --diffs-addition-color-override: var(--syntax-string);
+  --diffs-deletion-color-override: var(--syntax-deletion);
+  --diffs-bg-addition-override: var(--diff-addition-tint);
+  --diffs-bg-addition-number-override: var(--diff-addition-tint);
+  --diffs-bg-deletion-override: var(--diff-deletion-tint);
+  --diffs-bg-deletion-number-override: var(--diff-deletion-tint);
+}
 .source-code diffs-container { --diffs-bg: var(--canvas); }
 .source-code pre { margin: 0; padding: var(--surface-padding) 8px; font-size: var(--font-size-compact); }
 .source-image { padding: 8px; }

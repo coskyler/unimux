@@ -13,6 +13,8 @@
   --syntax-number: #e8bd82;
   --syntax-function: #91c5ff;
   --syntax-deletion: #eea0a0;
+  --diff-addition-tint: #2da44e;
+  --diff-deletion-tint: #f85149;
   --transparent: transparent;
   --scrim: rgb(0 0 0 / 50%);
   --accent: #579fff;
