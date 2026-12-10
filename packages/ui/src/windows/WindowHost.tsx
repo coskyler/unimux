@@ -1,6 +1,6 @@
 import type { IDockviewPanelProps } from "dockview-react";
 import { X } from "lucide-react";
-import { Component, createContext, useCallback, useContext, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Component, createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { EmbeddedContentPress } from "./api";
 import { WindowFileIntake } from "./fileIntake";
 import { IconButton } from "../design/Button";
@@ -35,6 +35,7 @@ export function useWindow(windowId: string | undefined) {
 
 export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
   const { store, workspaceId, windowFocused, attention } = useWorkspaceWindows();
+  const host = useRef<HTMLDivElement>(null);
   const window = useWindow(api.id);
   const staged = useSyncExternalStore(store.subscribe, store.isStaged);
   const [saveError, setSaveError] = useState<string>();
@@ -61,11 +62,17 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
     attention.focus(api.id, true);
     return () => attention.focus(api.id, false);
   }, [attention, api.id, staged, isVisible, isActive]);
+  const activatePane = useCallback(() => {
+    if (!api.isVisible || api.isGroupActive) return;
+    api.setActive();
+    const node = host.current;
+    if (node && !node.contains(node.ownerDocument.activeElement)) node.focus({ preventScroll: true });
+  }, [api]);
   const pressEmbeddedContent = useCallback(() => {
     if (!api.isVisible) return;
-    if (!api.isGroupActive) api.setActive();
+    activatePane();
     attention.acknowledge(api.id);
-  }, [api, attention]);
+  }, [api, activatePane, attention]);
   const title = window?.title;
 
   useLayoutEffect(() => {
@@ -75,7 +82,9 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
   if (staged) return null;
   if (!window) return <UnavailableWindow />;
   return (
-    <div className="window-host" onClickCapture={event => {
+    <div ref={host} className="window-host" tabIndex={-1} onPointerDownCapture={event => {
+      if (event.isPrimary && event.button === 0 && event.currentTarget.contains(event.target as Node)) activatePane();
+    }} onClickCapture={event => {
       if (event.button === 0 && event.currentTarget.contains(event.target as Node)) attention.acknowledge(api.id);
     }}>
       <WindowBoundary>

@@ -256,6 +256,18 @@ test("the active tab marker follows pane focus on the shared canvas", async ({ p
   await expect(layout).toHaveCSS("background-color", canvas);
 });
 
+test("a control can cancel a drag press while its pane takes keyboard focus", async ({ page }) => {
+  const previous = pane(page, "Layout");
+  await previous.locator('[role="tabpanel"]').focus();
+  const target = view(page, "Scratchpad");
+  await target.evaluate(el => el.addEventListener("pointerdown", event => event.preventDefault(), { once: true }));
+  await target.hover();
+  await page.mouse.down();
+  await expect(pane(page, "Scratchpad")).toHaveClass(/dv-active-group/);
+  await expect(pane(page, "Scratchpad").locator(".window-host")).toBeFocused();
+  await page.mouse.up();
+});
+
 test("keyboard focus leaves the selected tab's blue top edge visible", async ({ page }) => {
   await page.goto("/test/fixtures/windows.html");
   await page.getByRole("button", { name: "Open draft", exact: true }).click();
