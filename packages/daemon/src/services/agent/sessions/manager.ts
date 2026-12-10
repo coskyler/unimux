@@ -971,7 +971,7 @@ export class SessionManager {
   private update(session: ManagedSession, turn: ActiveTurn, update: ProviderUpdate): void {
     if (session.active !== turn || turn.settlement) return;
     if (update.type === "media.output") {
-      const base = {type:"tool.updated" as const,category:"media" as const,itemId:update.itemId,name:update.name ?? "Media"};
+      const base = {type:"tool.updated" as const,category:update.category ?? "media",itemId:update.itemId,name:update.name ?? (update.category === "image" ? "Image" : "Media")};
       this.update(session,turn,{...base,status:"running"});
       turn.mediaTail = (turn.mediaTail ?? Promise.resolve()).then(async () => {
         if (!this.attachments) throw new Error("Media storage unavailable");

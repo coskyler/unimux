@@ -205,6 +205,7 @@ lines.on("line", (line) => {
         break;
       }
       case "image output fixture": {
+        notify("item/started",{item:{id:"generated",type:"imageGeneration",status:"inProgress"}});
         notify("item/completed",{item:{id:"generated",type:"imageGeneration",status:"completed",failure:null,result:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDh8AAAAASUVORK5CYII="}});
         notify("item/completed",{item:{id:"edit",type:"fileChange",status:"completed",changes:[{path:"settings.txt",kind:{type:"update"},diff:"-old\n+new"}]}});
         finish("Image generated.");

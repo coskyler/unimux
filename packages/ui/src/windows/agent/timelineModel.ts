@@ -47,8 +47,14 @@ function isPendingQuestion(item: ConversationItem): boolean {
   return item.type === "request.opened" && item.request.kind === "question" && !item.resolution;
 }
 
+/** Media results stay visible even when their activity is folded. */
+export function mediaOutput(item: ConversationItem) {
+  return isActivity(item) && (item.category === "image" || item.category === "media") && item.attachments?.length
+    ? item.attachments : undefined;
+}
+
 function isWork(item: ConversationItem): boolean {
-  return item.type === "background.updated" || isActivity(item) && item.category !== "image" && item.category !== "media" ||
+  return item.type === "background.updated" || isActivity(item) ||
     item.type === "request.opened" && !isPendingQuestion(item) ||
     item.type === "message.assistant" && item.phase === "commentary" && !item.attachments?.length;
 }
@@ -75,7 +81,8 @@ function fileTarget(activity: ActivityUpdate, fallback: string) {
 export function activityLabel(activity: ActivityUpdate): string {
   const running = activity.status === "running";
   switch (activityCategory(activity)) {
-    case "image": case "media": return running ? "Saving media" : "Media";
+    case "image": return running ? "Generating image" : activity.status === "completed" ? "Generated image" : "Image generation";
+    case "media": return running ? "Saving media" : "Media";
     case "reasoning": return running ? "Thinking" : "Reasoning";
     case "plan": return activity.steps ? "Task plan" : activity.name;
     case "compaction": return running ? "Compacting context" : "Context compaction";
@@ -209,7 +216,7 @@ export function projectTimeline(data: SessionState | undefined, expanded: Readon
       const id = `work:${turnId}`;
       const turn = facts.get(turnId);
       const liveWork = turnId === data?.session.turnId && !turn?.outcome && !turn?.answer;
-      const essential = item.type === "request.opened" && !item.resolution ||
+      const essential = !!mediaOutput(item) || item.type === "request.opened" && !item.resolution ||
         liveWork && (item.type === "message.assistant" || isActivity(item) && item.category === "plan");
       nested = expanded.has(id);
       if (!nested && !essential) {

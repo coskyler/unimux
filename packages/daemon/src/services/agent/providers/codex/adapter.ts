@@ -658,17 +658,18 @@ class CodexSession implements ProviderSession {
       return;
     }
     if (item.type === "imageGeneration") {
-      const activity = {type:"tool.updated" as const,itemId,category:"media" as const,name:"Image"};
+      const media = {itemId,category:"image" as const};
+      const activity = {type:"tool.updated" as const,...media,name:"Image"};
       if (!complete) { active.context.update({...activity,status:"running"}); return; }
       if (item.status === "completed" && !item.failure) {
         if (typeof item.savedPath === "string") {
-          active.context.update({type:"media.output",itemId,source:{path:item.savedPath}});
+          active.context.update({type:"media.output",...media,source:{path:item.savedPath}});
           return;
         }
         if (typeof item.result === "string") {
           const data = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=]+)$/.exec(item.result);
           if (data) {
-            active.context.update({type:"media.output",itemId,source:{mimeType:data[1]!,data:data[2]!}});
+            active.context.update({type:"media.output",...media,source:{mimeType:data[1]!,data:data[2]!}});
             return;
           }
         }

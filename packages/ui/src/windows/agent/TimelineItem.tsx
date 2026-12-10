@@ -8,7 +8,7 @@ import { Button } from "../../design/Button";
 import { TurnFailure } from "./TurnFailure";
 import { BackgroundHistoryRow } from "./BackgroundWork";
 import { ActivityRow, RequestRow } from "./WorkRow";
-import type { MessageItem, ItemEntry } from "./timelineModel";
+import { mediaOutput, type MessageItem, type ItemEntry } from "./timelineModel";
 
 function Message({item,online,nested}: {item:MessageItem;online:boolean;nested?:boolean}) {
   const user = item.type === "message.user";
@@ -53,12 +53,14 @@ const ItemRow = memo(function ItemRow({item,nested,blocked,online,stopping,stopT
     case "message.assistant":
       return <Message item={item} online={online} nested={nested}/>;
     case "tool.updated":
-    case "activity.updated":
-      if ((item.category === "image" || item.category === "media")) return <div data-chat-row={item.id}>
-        {item.attachments?.length ? item.attachments.map(file=><AttachmentPreview key={attachmentKey(file)} sessionId={item.sessionId} file={file} online={online}/>) :
-          <p className="agent-muted">{item.status === "running" ? "Saving media…" : item.detail ?? "Media unavailable"}</p>}
+    case "activity.updated": {
+      const media = mediaOutput(item);
+      if (!media) return <ActivityRow item={item} nested={nested} blocked={blocked}/>;
+      return <div data-chat-row={item.id}>
+        {nested && <ActivityRow item={item} nested blocked={blocked} embedded/>}
+        {media.map(file=><AttachmentPreview key={attachmentKey(file)} sessionId={item.sessionId} file={file} online={online}/>)}
       </div>;
-      return <ActivityRow item={item} nested={nested} blocked={blocked}/>;
+    }
     case "background.updated":
       return <BackgroundHistoryRow item={item} nested={nested}/>;
     case "request.opened":

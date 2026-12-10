@@ -531,6 +531,29 @@ test("async answers queue when the active provider cannot steer, then drain norm
   assert.equal(manager.snapshot(id).queued?.length, 0);
 });
 
+test("native image generation retains its activity category through media settlement", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-image-activity-"));
+  const store = new SessionStore(join(dataDir, "sessions.sqlite"));
+  const manager = new SessionManager(new ProviderRegistry([codexProvider(process.execPath, [fixture])]), store,
+    {}, new AttachmentStore(join(dataDir, "attachments")));
+  t.after(async () => { await manager.shutdown(); store.close(); await rm(dataDir, {recursive:true,force:true}); });
+  const {id} = await manager.create({provider:"codex",cwd:dataDir});
+  const completed = Promise.withResolvers<void>();
+  const statuses: string[] = [];
+  const unlisten = manager.listen(event => {
+    if (event.type === "tool.updated" && event.itemId === "generated") statuses.push(`${event.category}:${event.status}`);
+    if (event.type === "session.status" && event.outcome) completed.resolve();
+  });
+  t.after(unlisten);
+  await manager.send(id, "output", "image output fixture");
+  await completed.promise;
+  assert.ok(statuses.includes("image:running"));
+  assert.equal(statuses.at(-1), "image:completed");
+  assert.ok(statuses.every(status=>status.startsWith("image:")));
+  const item = manager.snapshot(id).timeline.find(item=>item.type === "tool.updated" && item.category === "image");
+  assert.ok(item?.type === "tool.updated" && item.status === "completed" && item.attachments?.length);
+});
+
 test("native image and file change output are durable and image reads require a conversation reference",async t=>{
   const dataDir = await mkdtemp(join(tmpdir(),"unimux-output-"));
   const start=()=>startDaemon({dataDir,port:0},[codexProvider(process.execPath,[fixture])]);
@@ -540,12 +563,13 @@ test("native image and file change output are durable and image reads require a 
   const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{provider:"codex",cwd:dataDir});
   await client.rpc("session.subscribe",{sessionId});
   await client.rpc("session.send",{sessionId,clientMessageId:"output",text:"image output fixture"});
+  await client.event(e=>e.type === "tool.updated" && e.category === "image" && e.status === "running");
   await client.event(e=>e.type === "session.status" && e.outcome === "completed");
   await daemon.close();
   daemon=await start();
   client=await connect(daemon.discovery);
   const snapshot=await client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
-  const image=snapshot.timeline.find(e=>e.type === "tool.updated" && e.category === "media");
+  const image=snapshot.timeline.find(e=>e.type === "tool.updated" && e.category === "image");
   assert.ok(image?.type === "tool.updated" && image.attachments?.length);
   const file=image.attachments[0]!;
   const {url}=await client.rpc<{url:string}>("attachment.url",{sessionId,file});
