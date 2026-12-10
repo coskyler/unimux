@@ -1,5 +1,5 @@
 [data-item-section='content']:has([data-item-section='decoration']:not(:empty)) {
-  column-gap: 12px;
+  column-gap: var(--source-filename-diff-gap);
 
   & + [data-item-section='git'] { display: none; }
 }

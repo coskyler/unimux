@@ -23,6 +23,7 @@
 .source-tree {
   display: block;
   height: 100%;
+  --source-filename-diff-gap: clamp(12px, 14%, 16px);
   --trees-padding-inline-override: var(--surface-padding);
   --trees-bg-override: var(--surface);
   --trees-fg-override: var(--text);
