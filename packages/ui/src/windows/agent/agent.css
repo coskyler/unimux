@@ -302,9 +302,9 @@
 .agent-composer textarea {
   display: block;
   width: 100%;
-  min-height: 37px;
-  max-height: clamp(37px, calc(35cqh + 8px), 133px);
-  padding: 9px calc(var(--surface-pill-padding) + 5px) 7px;
+  min-height: 30px;
+  max-height: clamp(30px, calc(35cqh + 8px), 133px);
+  padding: 5px calc(var(--surface-pill-padding) + 5px);
   box-sizing: border-box;
   border: 0;
   outline: none;
@@ -317,7 +317,7 @@
 
 .agent-composer textarea::placeholder { color: var(--text-muted); }
 .agent-composer-tools, .agent-context { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.agent-composer-tools { padding: 0 var(--surface-pill-padding) 4px; }
+.agent-composer-tools { border-top: 1px solid var(--border); padding: 0 var(--surface-pill-padding) 4px; }
 .agent-context { flex: 1; flex-wrap: wrap; }
 @container (max-width: 560px) { .agent-context .agent-control:not(:first-child) > .agent-control-label { display: none; } }
 @container (max-width: 420px) {
@@ -488,7 +488,7 @@
 
 @container (max-height: 110px) {
   .agent-dock { max-height: 100%; }
-  .agent-composer textarea { min-height: 26px; max-height: 30px; padding-block: 3px 5px; }
+  .agent-composer textarea { min-height: 26px; max-height: 30px; padding-block: 3px; }
   .agent-composer-tools { padding-block-end: 2px; }
   .agent-composer .agent-turn-button { width: 24px; height: 24px; }
 }
