@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { SourceEndpoint, SourceTarget } from "@unimux/daemon-protocol";
+import type { SourceEndpoint } from "@unimux/daemon-protocol";
 import { File, PanelLeft } from "lucide-react";
 import { errorText } from "../../agentClient/client";
 import { Button, IconButton } from "../../design/Button";
@@ -11,13 +11,18 @@ import { SourceTree } from "./SourceTree";
 import { useSource, useSourceRead } from "./useSource";
 import "./source.css";
 
-const endpointLabels = { index: "Index", workingTree: "Working tree", emptyTree: "Empty tree" };
+const endpointLabels = { index: "Staged", workingTree: "Working tree", emptyTree: "Empty tree" };
 
-function sourceLabel(target: SourceTarget, full = false) {
-  const revision = (ref: string) => full ? ref : ref.slice(0, 8);
-  const endpoint = (side: SourceEndpoint) => typeof side === "string" ? endpointLabels[side] : revision(side.ref);
-  if (target.diff) return `${endpoint(target.diff.from)} → ${endpoint(target.diff.to)}`;
-  if (target.ref) return `Commit ${revision(target.ref)}`;
+function revisionLabel(pinned: string, requested?: string) {
+  if (requested && (requested.length < 4 || !pinned.startsWith(requested.toLowerCase()))) return requested;
+  return pinned.slice(0, 8);
+}
+
+function sourceLabel({ target, requestedRefs }: SourceState) {
+  const endpoint = (side: SourceEndpoint, requested?: string) =>
+    typeof side === "string" ? endpointLabels[side] : revisionLabel(side.ref, requested);
+  if (target.diff) return `${endpoint(target.diff.from, requestedRefs?.from)} → ${endpoint(target.diff.to, requestedRefs?.to)}`;
+  if (target.ref) return `Commit ${revisionLabel(target.ref, requestedRefs?.ref)}`;
   return "Working folder";
 }
 
@@ -58,7 +63,7 @@ export default function SourceViewer({ savedState: state, setSavedState, isVisib
         <span className="source-deleted">−{total.deleted.toLocaleString()}</span>
       </span>}
       {file?.kind === "text" && <span className="source-count">{file.lines.toLocaleString()} {file.lines === 1 ? "line" : "lines"}</span>}
-      <span className="source-target" title={`${sourceLabel(state.target, true)} · ${state.target.cwd}`}>{sourceLabel(state.target)}</span>
+      <span className="source-target">{sourceLabel(state)}</span>
       {path && <span className="source-path" title={path} data-selectable><bdi>{path}</bdi></span>}
     </header>
     {fitting && <p className="source-loading" role="status">Loading…</p>}

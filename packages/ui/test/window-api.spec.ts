@@ -2,6 +2,29 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 const storageKey = "unimux.workspaces.v3";
 
+test("a restored Source Viewer labels its pinned comparison with the requested refs", async ({ page }) => {
+  await page.goto("/");
+  const sha = "0123456789abcdef".repeat(2) + "01234567";
+  const pinned = { cwd: "/repo", diff: { from: { ref: sha }, to: { ref: sha } } };
+  const storedTarget = await page.evaluate(async ({ storageKey, pinned }) => {
+    const modulePath = "/src/windows/source/window.tsx";
+    const { createSourceWindow } = await import(modulePath);
+    const viewer = createSourceWindow({ request: async () => pinned });
+    const record = await viewer.create({ title: "Changes", cwd: pinned.cwd,
+      diff: { from: { ref: "HEAD" }, to: { ref: "feature/long-branch-name" } } });
+    localStorage.setItem(storageKey, JSON.stringify({
+      shell: { activeId: "project", sidebarVisible: true, workspaces: [{ id: "project", name: "Project" }] },
+      boards: { project: { windows: { changes: record } } },
+    }));
+    return record.state.target;
+  }, { storageKey, pinned });
+  expect(storedTarget).toEqual(pinned);
+  await page.reload();
+  const label = page.locator(".source-target");
+  await expect(label).toHaveText("HEAD → feature/long-branch-name");
+  expect(await label.getAttribute("title")).toBeNull();
+});
+
 function tab(page: Page, title: string) {
   return page.locator(".dv-tab").filter({ has: page.getByText(title, { exact: true }).and(page.locator(".pane-tab-title")) });
 }

@@ -8,7 +8,10 @@ export interface SourceClient {
   listen(listener: () => void): () => void;
   getConnection(): { phase: string; error?: string };
 }
-export type SourceState = { title: string; target: SourceTarget; path?: string; sidebarOpen: boolean; sidebarWidth?: number };
+export type SourceState = {
+  title: string; target: SourceTarget; requestedRefs?: { ref?: string; from?: string; to?: string };
+  path?: string; sidebarOpen: boolean; sidebarWidth?: number;
+};
 const Viewer = lazy(() => import("./SourceViewer"));
 
 export function createSourceWindow(client: SourceClient) {
@@ -18,6 +21,8 @@ export function createSourceWindow(client: SourceClient) {
     readState(value) {
       if (!isObject(value) || typeof value.title !== "string" || !value.title.trim() || typeof value.sidebarOpen !== "boolean") return;
       if (value.sidebarWidth !== undefined && (typeof value.sidebarWidth !== "number" || !Number.isFinite(value.sidebarWidth) || value.sidebarWidth <= 0)) return;
+      if (value.requestedRefs !== undefined && (!isObject(value.requestedRefs) ||
+        !Object.values(value.requestedRefs).every(ref => typeof ref === "string" && ref.length > 0))) return;
       const target = sourceTarget.safeParse(value.target);
       if (!target.success || (value.path !== undefined && !sourcePath.safeParse(value.path).success)) return;
       return value as SourceState;
@@ -29,7 +34,12 @@ export function createSourceWindow(client: SourceClient) {
     async create({ title, path, sidebarOpen = true, ...source }: SourceViewerLaunch) {
       // Pin named refs before saving the record, including when the tab opens in the background.
       const target = await client.request("git.resolve", source);
-      return definition.create({ title, target, sidebarOpen, ...(path !== undefined && { path }) });
+      const requestedRefs = {
+        ...(source.ref && { ref: source.ref }),
+        ...(typeof source.diff?.from === "object" && { from: source.diff.from.ref }),
+        ...(typeof source.diff?.to === "object" && { to: source.diff.to.ref }),
+      };
+      return definition.create({ title, target, requestedRefs, sidebarOpen, ...(path !== undefined && { path }) });
     },
   };
 }
