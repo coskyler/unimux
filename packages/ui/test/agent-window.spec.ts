@@ -717,8 +717,8 @@ test("clear leaves a shared conversation and its work intact, and the next promp
   await expect(composer(page)).toHaveValue("");
   await page.getByRole("tab", { name: "Agent" }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Split right" }).click();
-  await composer(page).last().fill("/resume");
-  await composer(page).last().press("Enter");
+  await composer(page).nth(1).fill("/resume");
+  await composer(page).nth(1).press("Enter");
   await page.getByRole("dialog", { name: "Recent sessions" }).getByRole("button", { name: /Codex · running/ }).click();
   const left = page.locator(".agent-window").first();
   const right = page.locator(".agent-window").last();
@@ -1309,7 +1309,7 @@ test("two panes follow one session, resolve a shared approval, stop, and restore
   await expect(page.getByRole("article", { name: "You" })).toHaveText("Explain the layout.");
   await page.getByRole("tab", { name: "Agent" }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Split right" }).click();
-  const second = composer(page).last();
+  const second = composer(page).nth(1);
   await second.fill("/resume");
   await second.press("Enter");
   await page.getByRole("dialog", { name: "Recent sessions" }).getByRole("button", { name: /Claude Code · running/ }).click();
