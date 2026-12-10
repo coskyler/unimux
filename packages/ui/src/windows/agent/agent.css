@@ -208,7 +208,7 @@
 .agent-jump { position: absolute; inset-inline: 0; inset-block-end: 6px; display: flex; justify-content: center; pointer-events: none; }
 .agent-jump .button { pointer-events: auto; box-shadow: 0 2px 7px var(--scrim); }
 
-.agent-dock { padding-inline: 12px; flex: 0 1 auto; min-height: 0; max-height: 78%; display: flex; }
+.agent-dock { padding: 0 12px 3px; flex: 0 1 auto; min-height: 0; max-height: 78%; display: flex; }
 .agent-dock > .agent-lane { display: flex; flex-direction: column; }
 .agent-composer {
   position: relative;
@@ -304,9 +304,9 @@
 .agent-composer textarea {
   display: block;
   width: 100%;
-  min-height: 30px;
-  max-height: clamp(30px, calc(35cqh + 8px), 133px);
-  padding: 5px calc(var(--surface-pill-padding) + 4px);
+  min-height: 27px;
+  max-height: clamp(27px, calc(35cqh + 5px), 130px);
+  padding: 5px calc(var(--surface-pill-padding) + 4px) 2px;
   box-sizing: border-box;
   border: 0;
   outline: none;
@@ -495,7 +495,7 @@
 
 @container (max-height: 110px) {
   .agent-dock { max-height: 100%; }
-  .agent-composer textarea { min-height: 26px; max-height: 30px; padding-block: 3px; }
+  .agent-composer textarea { min-height: 23px; max-height: 27px; padding-block: 3px 0; }
 }
 
 .agent-attachments { display: flex; flex: none; gap: 4px; padding: 4px var(--surface-pill-padding); min-width: 0; }
