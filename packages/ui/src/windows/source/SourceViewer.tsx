@@ -45,10 +45,13 @@ export default function SourceViewer({ savedState: state, setSavedState, isVisib
   return <section className="source-viewer" aria-label="Source Viewer">
     <header>
       <IconButton aria-label="Toggle file sidebar" aria-expanded={state.sidebarOpen} onClick={toggle}><PanelLeft size={15} /></IconButton>
-      {path && <strong className="source-path" title={path} data-selectable><bdi>{path}</bdi></strong>}
+      {path && <span className="source-path" title={path} data-selectable><bdi>{path}</bdi></span>}
       <span className="source-target" title={`${sourceLabel(state.target, true)} · ${state.target.cwd}`}>{sourceLabel(state.target)}</span>
-      {total && <span className="source-count"><b>+{total.added}</b> <i>−{total.deleted}</i></span>}
-      {file?.kind === "text" && <span className="source-count">{file.lines} {file.lines === 1 ? "line" : "lines"}</span>}
+      {total && <span className="source-count">
+        <span className="source-added">+{total.added.toLocaleString()}</span>
+        <span className="source-deleted">−{total.deleted.toLocaleString()}</span>
+      </span>}
+      {file?.kind === "text" && <span className="source-count">{file.lines.toLocaleString()} {file.lines === 1 ? "line" : "lines"}</span>}
     </header>
     <div className="source-body">
       {state.sidebarOpen && <aside aria-label="File sidebar">
