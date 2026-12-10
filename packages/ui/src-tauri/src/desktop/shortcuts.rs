@@ -8,7 +8,7 @@ use tauri::{
 #[derive(Deserialize)]
 struct Shortcut {
     label: String,
-    menu: String,
+    menu: Option<String>,
     binding: String,
 }
 
@@ -39,10 +39,18 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         }
     }
     for (id, shortcut) in &bindings {
-        if !submenus.contains_key(&shortcut.menu) {
-            let submenu = Submenu::new(app, &shortcut.menu, true)?;
+        let Some(menu_name) = shortcut.menu.as_deref() else {
+            continue;
+        };
+        let menu_name = match menu_name {
+            "App" if cfg!(target_os = "macos") => app.package_info().name.as_str(),
+            "App" => "File",
+            name => name,
+        };
+        if !submenus.contains_key(menu_name) {
+            let submenu = Submenu::new(app, menu_name, true)?;
             menu.append(&submenu)?;
-            submenus.insert(shortcut.menu.clone(), submenu);
+            submenus.insert(menu_name.to_owned(), submenu);
         }
         let item = MenuItem::with_id(
             app,
@@ -51,7 +59,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             true,
             Some(&shortcut.binding),
         )?;
-        submenus[&shortcut.menu].append(&item)?;
+        submenus[menu_name].append(&item)?;
     }
     app.set_menu(menu)?;
     app.on_menu_event(move |app, event| {

@@ -38,15 +38,8 @@ const splitActions = [
   { label: "Split right", placement: "right" },
   { label: "Split down", placement: "below" },
 ] as const;
-const directions = {
-  ArrowLeft: "left",
-  ArrowRight: "right",
-  ArrowUp: "up",
-  ArrowDown: "down",
-} as const;
-
 export function WorkspaceBoard({
-  workspaceId, windowFocused, store, windows, attention, onReady, onCloseLastTab, moving, detachPane, runAction,
+  workspaceId, windowFocused, store, windows, attention, onReady, onCloseLastTab, detachPane, runAction,
 }: {
   workspaceId: string;
   windowFocused: boolean;
@@ -55,7 +48,6 @@ export function WorkspaceBoard({
   attention: WindowAttention;
   onReady(commands: WorkspaceCommands): void;
   onCloseLastTab(id: string): void;
-  moving: boolean;
   detachPane?: MovePane;
   runAction(action: () => Promise<unknown>): void;
 }) {
@@ -129,34 +121,6 @@ export function WorkspaceBoard({
     const layout = api.onDidLayoutChange(capture);
     return () => layout.dispose();
   }, [dock]);
-
-  useEffect(() => {
-    if (!api || moving) return;
-    function navigate(event: KeyboardEvent) {
-      if (!api || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.defaultPrevented) return;
-      if (event.target instanceof HTMLElement &&
-        (event.target.isContentEditable || event.target.matches("input, textarea, select"))) return;
-      const pane = api.activeGroup;
-      if (!pane) return;
-      let next;
-      if (event.code in directions) {
-        next = api.adjacentGroupInDirection(pane, directions[event.code as keyof typeof directions])?.activePanel;
-      } else if (event.code === "BracketLeft" || event.code === "BracketRight") {
-        if (!pane.panels.length) return;
-        const index = pane.panels.findIndex((panel) => panel.id === pane.activePanel?.id);
-        const offset = event.code === "BracketLeft" ? -1 : 1;
-        next = pane.panels[(index + offset + pane.panels.length) % pane.panels.length];
-      } else return;
-      event.preventDefault();
-      event.stopPropagation();
-      next?.api.setActive();
-      next?.view.tab.element.closest<HTMLElement>('[role="tab"]')?.focus({ preventScroll: true });
-    }
-    // Modified arrow keys are app shortcuts. Dockview retains plain arrow
-    // handling for keyboard focus within individual tab bars.
-    window.addEventListener("keydown", navigate, true);
-    return () => window.removeEventListener("keydown", navigate, true);
-  }, [api, moving]);
 
   return (
     <main

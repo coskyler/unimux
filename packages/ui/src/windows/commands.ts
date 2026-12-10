@@ -31,15 +31,15 @@ export function useWindowCommandScope(host: RefObject<HTMLElement | null>, activ
   return commands;
 }
 
-export function useWindowCommands<K extends string>(bindings: Record<K, string>, actions: Record<K, Action>, editor?: RefObject<HTMLElement | null>) {
+export function useWindowCommands<K extends string>(bindings: Record<K, { binding: string }>, actions: Partial<Record<NoInfer<K>, Action>>, editor?: RefObject<HTMLElement | null>) {
   const commands = useContext(WindowCommandsContext);
   useLayoutEffect(() => {
     if (!commands) return;
-    const ids = Object.keys(bindings) as K[];
+    const ids = Object.keys(actions) as K[];
     for (const id of ids) {
       if (commands.has(id)) throw new Error(`Duplicate window command: ${id}`);
     }
-    for (const id of ids) commands.set(id, { ...actions[id], binding: bindings[id], editor });
+    for (const id of ids) commands.set(id, { ...actions[id]!, binding: bindings[id].binding, editor });
     return () => { for (const id of ids) commands.delete(id); };
   }, [commands, bindings, actions, editor]);
 }

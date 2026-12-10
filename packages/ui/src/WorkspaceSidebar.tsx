@@ -50,11 +50,7 @@ export function WorkspaceSidebar({
   }
 
   function workspaceKey(id: string, event: KeyboardEvent<HTMLButtonElement>) {
-    if (event.key === "F2") {
-      event.preventDefault();
-      closeMenu();
-      onEdit(id);
-    } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
       event.preventDefault();
       const element = event.currentTarget;
       const rect = element.getBoundingClientRect();

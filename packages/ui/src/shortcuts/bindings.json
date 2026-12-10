@@ -1,6 +1,18 @@
 {
   "toggleSidebar": { "label": "Toggle Sidebar", "menu": "View", "binding": "CmdOrCtrl+B" },
+  "splitRight": { "label": "Split Pane Right", "menu": "View", "binding": "CmdOrCtrl+D" },
+  "splitBelow": { "label": "Split Pane Below", "menu": "View", "binding": "CmdOrCtrl+Shift+D" },
+  "focusPaneLeft": { "label": "Focus Pane Left", "menu": null, "binding": "CmdOrCtrl+Alt+ArrowLeft" },
+  "focusPaneRight": { "label": "Focus Pane Right", "menu": null, "binding": "CmdOrCtrl+Alt+ArrowRight" },
+  "focusPaneUp": { "label": "Focus Pane Up", "menu": null, "binding": "CmdOrCtrl+Alt+ArrowUp" },
+  "focusPaneDown": { "label": "Focus Pane Down", "menu": null, "binding": "CmdOrCtrl+Alt+ArrowDown" },
+  "previousTab": { "label": "Previous Tab in Pane", "menu": null, "binding": "CmdOrCtrl+Alt+[" },
+  "nextTab": { "label": "Next Tab in Pane", "menu": null, "binding": "CmdOrCtrl+Alt+]" },
+  "previousWorkspace": { "label": "Previous Workspace", "menu": null, "binding": "CmdOrCtrl+[" },
+  "nextWorkspace": { "label": "Next Workspace", "menu": null, "binding": "CmdOrCtrl+]" },
+  "workspaceByNumber": { "label": "Switch to Workspace by Number", "menu": null, "binding": "CmdOrCtrl+1–9" },
   "closeFocusedTab": { "label": "Close Tab", "menu": "File", "binding": "CmdOrCtrl+W" },
   "newWorkspace": { "label": "New Workspace", "menu": "File", "binding": "CmdOrCtrl+N" },
-  "newWindow": { "label": "New Window", "menu": "File", "binding": "CmdOrCtrl+Shift+N" }
+  "newWindow": { "label": "New Window", "menu": "File", "binding": "CmdOrCtrl+Shift+N" },
+  "quit": { "label": "Quit unimux", "menu": null, "binding": "CmdOrCtrl+Q" }
 }

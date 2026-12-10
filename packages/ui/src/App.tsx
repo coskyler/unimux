@@ -197,15 +197,15 @@ export function App({ windows, headerActions, desktop, controlClient }: {
     return result.revision;
   }, [attention, host, store]);
 
-  function selectWorkspace(id: string) {
-    if (id === activeId) return;
+  const selectWorkspace = useCallback((id: string) => {
+    if (id === store.getShell().activeId) return;
     if (host) {
       switchDesktop(() => host.openWorkspace(id));
     } else {
       leaveWorkspace();
       store.updateShell((shell) => ({ ...shell, activeId: id }));
     }
-  }
+  }, [host, leaveWorkspace, store, switchDesktop]);
 
   useEffect(() => {
     if (!host || !boardReady) return;
@@ -266,21 +266,6 @@ export function App({ windows, headerActions, desktop, controlClient }: {
     };
   }, [attention, boardReady, host, refreshWorkspaces, store]);
 
-  useEffect(() => {
-    if (!host) return;
-    function quitShortcut(event: KeyboardEvent) {
-      if (exiting || !host || event.defaultPrevented || event.repeat || event.altKey ||
-        (isMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return;
-      const key = event.key.toLowerCase();
-      if (!event.shiftKey && key === "q") {
-        event.preventDefault();
-        void host.quit().catch((error: unknown) => setActionError(String(error)));
-      }
-    }
-    window.addEventListener("keydown", quitShortcut);
-    return () => window.removeEventListener("keydown", quitShortcut);
-  }, [exiting, host]);
-
   const createWorkspace = useCallback(() => {
     if (activeAction.current || exiting || document.querySelector("dialog[open]")) return;
     if (host) {
@@ -299,18 +284,44 @@ export function App({ windows, headerActions, desktop, controlClient }: {
     setEditingId(workspace.id);
   }, [exiting, host, leaveWorkspace, store, switchDesktop]);
 
+  const shortcutsEnabled = useCallback(() =>
+    !activeAction.current && !exiting && !document.querySelector("dialog[open]"), [exiting]);
+  const boardForShortcut = useCallback(() => shortcutsEnabled() ? activeBoard.current : undefined, [shortcutsEnabled]);
+
   useEffect(() => bindShortcuts({
+    quit: host && !exiting ? () => void host.quit().catch(error => setActionError(String(error))) : undefined,
     toggleSidebar: changeSidebar,
-    closeFocusedTab() {
-      if (activeAction.current || exiting || document.querySelector("dialog[open]")) return;
-      activeBoard.current?.closeFocusedTab();
-    },
+    closeFocusedTab: () => boardForShortcut()?.closeFocusedTab(),
+    splitRight: () => boardForShortcut()?.openDefault({ direction: "right" }),
+    splitBelow: () => boardForShortcut()?.openDefault({ direction: "below" }),
     newWorkspace: createWorkspace,
     newWindow() {
       if (!host || exiting || document.querySelector("dialog[open]")) return;
       runAction(host.newWindow);
     },
-  }, host), [changeSidebar, createWorkspace, exiting, host, runAction]);
+  }, { host }), [boardForShortcut, changeSidebar, createWorkspace, exiting, host, runAction]);
+
+  useEffect(() => {
+    function cycleWorkspace(offset: -1 | 1) {
+      const { activeId, workspaces } = store.getShell();
+      const index = workspaces.findIndex(workspace => workspace.id === activeId);
+      if (index >= 0) selectWorkspace(workspaces[(index + offset + workspaces.length) % workspaces.length]!.id);
+    }
+    return bindShortcuts({
+      focusPaneLeft: () => activeBoard.current?.focusPane("left"),
+      focusPaneRight: () => activeBoard.current?.focusPane("right"),
+      focusPaneUp: () => activeBoard.current?.focusPane("up"),
+      focusPaneDown: () => activeBoard.current?.focusPane("down"),
+      previousTab: () => activeBoard.current?.cycleTab(-1),
+      nextTab: () => activeBoard.current?.cycleTab(1),
+      previousWorkspace: () => cycleWorkspace(-1),
+      nextWorkspace: () => cycleWorkspace(1),
+      workspaceByNumber: key => {
+        const workspace = store.getShell().workspaces[Number(key) - 1];
+        if (workspace) selectWorkspace(workspace.id);
+      },
+    }, { capture: true, enabled: () => shortcutsEnabled() && !store.isStaged() && !document.querySelector(".popup-surface") });
+  }, [selectWorkspace, shortcutsEnabled, store]);
 
   function renameWorkspace(id: string, name: string) {
     if (host) {
@@ -374,7 +385,6 @@ export function App({ windows, headerActions, desktop, controlClient }: {
             attention={attention}
             onReady={onBoardReady}
             onCloseLastTab={closeLastTab}
-            moving={moving}
             detachPane={host ? movePane : undefined}
             runAction={runAction}
           />

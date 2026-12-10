@@ -1,10 +1,14 @@
-import type { DockviewApi, SerializedDockview } from "dockview-react";
+import type { DockviewApi, IDockviewPanel, SerializedDockview } from "dockview-react";
 import type { WindowConfiguration, WindowPlacement } from "./windows/configuration";
 import type { WindowRecord } from "./windows/registry";
 import type { MovePane } from "./workspaceHost";
 import { createLayoutId, type WorkspaceStore } from "./workspaces";
 
 export const WINDOW_HOST_COMPONENT = "window";
+
+function focusPanelTab(panel: IDockviewPanel) {
+  panel.view.tab.element.closest<HTMLElement>('[role="tab"]')?.focus({ preventScroll: true });
+}
 
 export function createWorkspaceDock(
   api: DockviewApi, workspaceId: string, store: WorkspaceStore, windows: WindowConfiguration, onCloseLastTab: (id: string) => void,
@@ -74,8 +78,27 @@ export function createWorkspaceDock(
 
   function open(record: WindowRecord, { groupId = api.activeGroup?.id, direction, inactive }: WindowPlacement = {}) {
     const panel = add(record, { groupId, direction, inactive });
+    if (!inactive) focusPanelTab(panel);
     capture();
     return panel.id;
+  }
+
+  function activate(panel?: IDockviewPanel) {
+    if (!panel || panel === api.activePanel) return;
+    panel.api.setActive();
+    focusPanelTab(panel);
+  }
+
+  function focusPane(direction: "left" | "right" | "up" | "down") {
+    const group = api.activeGroup;
+    if (group) activate(api.adjacentGroupInDirection(group, direction)?.activePanel);
+  }
+
+  function cycleTab(offset: -1 | 1) {
+    const group = api.activeGroup;
+    if (!group?.activePanel) return;
+    const tabs = group.panels;
+    activate(tabs[(tabs.indexOf(group.activePanel) + offset + tabs.length) % tabs.length]);
   }
 
   function requestLastTabClose() {
@@ -98,6 +121,8 @@ export function createWorkspaceDock(
     workspaceId,
     capture,
     open,
+    focusPane,
+    cycleTab,
     requestLastTabClose,
     openDefault(placement?: WindowPlacement) {
       open(windows.newWindow(), placement);
@@ -135,4 +160,4 @@ export function createWorkspaceDock(
   };
 }
 
-export type WorkspaceCommands = Pick<ReturnType<typeof createWorkspaceDock>, "open" | "closeFocusedTab" | "capture" | "api" | "workspaceId">;
+export type WorkspaceCommands = Pick<ReturnType<typeof createWorkspaceDock>, "open" | "openDefault" | "focusPane" | "cycleTab" | "closeFocusedTab" | "capture" | "api" | "workspaceId">;

@@ -284,10 +284,10 @@ test("a control can cancel a drag press while its pane takes keyboard focus", as
 test("keyboard focus leaves the selected tab's blue top edge visible", async ({ page }) => {
   await page.goto("/test/fixtures/windows.html");
   await page.getByRole("button", { name: "Open draft", exact: true }).click();
-  await page.keyboard.press("Alt+BracketRight");
+  await page.keyboard.press("ControlOrMeta+Alt+BracketRight");
   await page.getByRole("button", { name: "Request attention for first draft" }).click();
   await page.keyboard.press("Tab");
-  await page.keyboard.press("Alt+BracketRight");
+  await page.keyboard.press("ControlOrMeta+Alt+BracketRight");
   await expect(tab(page, "Draft 1")).toHaveAccessibleDescription("1 unread notice");
   const selected = page.locator(".dv-active-group").getByRole("tab", { selected: true });
   await expect(selected).toBeFocused();
@@ -533,11 +533,11 @@ test("resizing and keyboard focus follow the split layout", async ({ page }) => 
   await expect.poll(async () => (await pane(page, "Layout").boundingBox())?.width).toBeGreaterThan(before.width + 60);
 
   await tab(page, "Layout").click();
-  await page.keyboard.press("Alt+BracketRight");
+  await page.keyboard.press("ControlOrMeta+Alt+BracketRight");
   await expect(view(page, "Notes")).toBeVisible();
-  await page.keyboard.press("Alt+ArrowRight");
+  await page.keyboard.press("ControlOrMeta+Alt+ArrowRight");
   await expect(pane(page, "Notes")).not.toHaveClass(/dv-active-group/);
-  await page.keyboard.press("Alt+ArrowLeft");
+  await page.keyboard.press("ControlOrMeta+Alt+ArrowLeft");
   await expect(pane(page, "Notes")).toHaveClass(/dv-active-group/);
   await page.reload();
   await expect(view(page, "Notes")).toBeVisible();
@@ -607,16 +607,19 @@ test("inline workspace rename supports cancel, blur, and keyboard menu focus", a
   await expect(rename).toBeFocused();
   await rename.press("Escape");
   await expect(workspace).toBeFocused();
-  await workspace.press("F2");
+  await workspace.press("Shift+F10");
+  await rename.press("Enter");
   await expect(name).toBeFocused();
   await name.fill("Discard this");
   await name.press("Escape");
   await expect(workspace).toBeFocused();
-  await workspace.press("F2");
+  await workspace.click({ button: "right" });
+  await rename.click();
   await name.fill("    ");
   await name.press("Enter");
   await expect(workspace).toBeVisible();
-  await workspace.press("F2");
+  await workspace.click({ button: "right" });
+  await rename.click();
   await name.fill("Persist this");
   await page.getByRole("main").click({ position: { x: 50, y: 40 } });
   await expect(sidebar.getByRole("button", { name: "Persist this", exact: true })).toBeVisible();
@@ -634,7 +637,8 @@ test("workspace rename highlights the name and keeps the active marker centered"
   await scratch.click();
   expect(await markerOffset()).toBeCloseTo(0);
 
-  await scratch.press("F2");
+  await scratch.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
   const name = sidebar.getByRole("textbox", { name: "Workspace name" });
   await expect(name).toBeFocused();
   expect(await markerOffset()).toBeCloseTo(0);

@@ -870,6 +870,70 @@ test("the model picker shows only a message when no providers are selected", asy
   await expect(trigger).toBeFocused();
 });
 
+test("split shortcuts open fresh Agent panes relative to the focused pane", async ({ page }) => {
+  await page.goto("/");
+  await composer(page).fill("Draft in the original pane");
+  const agents = page.getByRole("tab", { name: "Agent", exact: true });
+  const active = page.locator(".dv-active-group");
+  const original = await active.boundingBox();
+  await page.keyboard.press("ControlOrMeta+d");
+  await page.keyboard.type("right");
+  await expect(agents).toHaveCount(2);
+  const right = await active.boundingBox();
+  expect(right!.x).toBeGreaterThan(original!.x);
+  expect(right!.y).toBe(original!.y);
+  await page.keyboard.press("ControlOrMeta+Shift+d");
+  await page.keyboard.type("below");
+  await expect(agents).toHaveCount(3);
+  const below = await active.boundingBox();
+  expect(Math.abs(below!.x - right!.x)).toBeLessThanOrEqual(1);
+  expect(below!.y).toBeGreaterThan(right!.y);
+  await expect(composer(page)).toHaveCount(3);
+  await expect(page.locator('.agent-window[data-active="true"] textarea')).toBeFocused();
+  expect(await composer(page).evaluateAll(fields => fields.map(field => (field as HTMLTextAreaElement).value).sort()))
+    .toEqual(["Draft in the original pane", "below", "right"]);
+});
+
+for (const platform of ["MacIntel", "Win32"]) {
+  test(`workspace navigation from the composer preserves drafts and wraps on ${platform}`, async ({ page }) => {
+    await page.addInitScript(platform => Object.defineProperty(navigator, "platform", { value: platform }), platform);
+    await page.goto("/");
+    const primary = platform === "MacIntel" ? "Meta" : "Control";
+    const field = page.locator('.agent-window[data-active="true"] textarea[aria-label="Message"]');
+    await field.fill("original");
+    await page.getByRole("button", { name: "New tab in Agent pane" }).click();
+    await field.fill("second tab");
+    if (platform === "Win32") {
+      const allowed = await field.evaluate(el => el.dispatchEvent(new KeyboardEvent("keydown", {
+        bubbles: true, cancelable: true, key: "[", code: "BracketLeft", ctrlKey: true, altKey: true, modifierAltGraph: true,
+      })));
+      expect(allowed).toBe(true);
+      await expect(field).toBeFocused();
+    }
+    await field.press(`${primary}+Alt+BracketRight`);
+    await expect(field).toHaveValue("original");
+    await field.press(`${primary}+Alt+BracketLeft`);
+    await expect(field).toHaveValue("second tab");
+    await field.press(`${primary}+d`);
+    await field.fill("right pane");
+    await field.press(`${primary}+Alt+ArrowRight`);
+    await expect(field).toBeFocused();
+    await field.press(`${primary}+Alt+ArrowLeft`);
+    await expect(field).toHaveValue("second tab");
+    await field.press(`${primary}+BracketLeft`);
+    await expect(page.locator("header h1")).toHaveText("Scratch");
+    await field.press(`${primary}+BracketRight`);
+    await expect(page.locator("header h1")).toHaveText("unimux");
+    await expect(field).toHaveValue("second tab");
+    await field.press(`${primary}+2`);
+    await expect(page.locator("header h1")).toHaveText("Experiments");
+    await field.press(`${primary}+9`);
+    await expect(page.locator("header h1")).toHaveText("Experiments");
+    await field.press(`${primary}+1`);
+    await expect(field).toHaveValue("second tab");
+  });
+}
+
 test("the sidebar renders pushed usage and releases its watch when hidden", async ({ page }) => {
   const daemon = await agentDaemon(page);
   await page.goto("/");
@@ -2481,7 +2545,7 @@ test("the composer footer keeps one row and restores controls when widened", asy
   await expect(options).toHaveCount(allOptions);
 });
 
-test("clear draft is one undoable edit scoped to the active pane", async ({ page }) => {
+test("clearing the active draft keeps attachments and leaves undo and redo to the editor", async ({ page }) => {
   await agentDaemon(page, { parity:true });
   await page.goto("/");
   await selectProvider(page,"Claude");
@@ -2499,12 +2563,15 @@ test("clear draft is one undoable edit scoped to the active pane", async ({ page
   await expect(field).toHaveValue("");
   await expect(field).toBeFocused();
   await expect(right.getByRole("button",{name:"Remove diagram.png"})).toBeVisible();
-  await page.keyboard.press("ControlOrMeta+z");
-  await expect(field).toHaveValue("Right\ndraft");
-  await field.press("ControlOrMeta+Shift+z");
-  await expect(field).toHaveValue("");
-  await field.press("ControlOrMeta+z");
-  await expect(field).toHaveValue("Right\ndraft");
+  for (const shiftKey of [false, true]) {
+    const handledByApp = await field.evaluate((element, shiftKey) => {
+      const mac = /Mac/.test(navigator.platform);
+      const event = new KeyboardEvent("keydown", { key: "z", metaKey: mac, ctrlKey: !mac, shiftKey, bubbles: true, cancelable: true });
+      element.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, shiftKey);
+    expect(handledByApp).toBe(false);
+  }
   await expect(composer(page).first()).toHaveValue("Left draft");
 });
 

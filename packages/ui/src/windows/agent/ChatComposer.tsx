@@ -4,9 +4,10 @@ import { parseSlash, type AppCommandAction, type Delivery, type SessionSummary }
 import { ArrowUp, ArrowUpRight, Folder, Paperclip, Play, Square } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
 import { useAgentClient } from "../../agentClient/context";
+import { agentShortcuts as shortcuts } from "./shortcuts";
 import { bindingLabel } from "../../shortcuts/commands";
 import { useWindowCommands } from "../commands";
-import { useClearDraftCommands } from "./composerInput";
+import { isMac } from "../../keyboard";
 import { Button, IconButton } from "../../design/Button";
 import { Connections } from "./Connections";
 import { ContextMeter, type useSessionTelemetry } from "./ContextMeter";
@@ -19,8 +20,6 @@ import { lookupCommand, searchCommands, type DraftIntent, type SlashCommand } fr
 import { directoryName, providerName, type useAgentChat } from "./useAgentChat";
 
 type Chat = ReturnType<typeof useAgentChat>;
-
-const shortcuts = { submit: "Enter", queue: "CmdOrCtrl+Enter", stop: "Escape" };
 
 function fitInput(field: HTMLTextAreaElement) {
   field.style.height = "0px";
@@ -79,7 +78,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
   const SubmitIcon = chat.busy && !localCommand ? ArrowUpRight : ArrowUp;
   const sendLabel = localCommand ? "Run command" : chat.busy ? "Steer" : delivery === "queue" ? "Queue follow-up" : "Send";
   const enterQueues = chat.busy && !localCommand && delivery === "queue";
-  const queueKeys = enterQueues ? `Enter or ${bindingLabel(shortcuts.queue)}` : bindingLabel(shortcuts.queue);
+  const queueKeys = enterQueues ? `${bindingLabel(shortcuts.submit.binding)} or ${bindingLabel(shortcuts.queue.binding)}` : bindingLabel(shortcuts.queue.binding);
   const canQueue = chat.busy && !localCommand && canSubmit;
   const canUsePrimary = canSubmit && (!chat.busy || localCommand || delivery === "steer");
   const canStop = !!(chat.busy && chat.data?.session.turnId && live && !chat.stopping && !chat.data.settlementPending);
@@ -145,11 +144,25 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
     chat.sendDraft({ command: { id: command.id } }, delivery);
   }
 
-  useClearDraftCommands(input, chat, edit);
   useWindowCommands(shortcuts, {
     submit: { run: () => submit() },
     queue: { when: () => canQueue, run: () => submit("queue") },
     stop: { when: () => canStop, run: chat.stop },
+    clearDraft: {
+      when: () => {
+        const field = input.current;
+        if (!field || field.disabled || !field.value) return false;
+        return isMac || (!window.getSelection()?.toString() &&
+          (document.activeElement !== field || field.selectionStart === field.selectionEnd));
+      },
+      run: () => {
+        const field = input.current;
+        if (!field) return;
+        field.focus({ preventScroll: true });
+        field.select();
+        document.execCommand("delete");
+      },
+    },
   }, input);
 
   return (
@@ -218,7 +231,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
             </Button>}
             {hasModel && <ContextMeter state={telemetry}/>}
             {chat.busy && <>
-              <Tooltip content={`Stop (${bindingLabel(shortcuts.stop)})`}>
+              <Tooltip content={`Stop (${bindingLabel(shortcuts.stop.binding)})`}>
                 <IconButton className="agent-turn-button" aria-label="Stop"
                   disabled={!canStop} onClick={() => void chat.stop()}>
                   <Square size={13} fill="currentColor" aria-hidden="true" />
@@ -235,7 +248,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
               <IconButton className="agent-turn-button" aria-label="Resume session"
                 disabled={!live || !!chat.operation} onClick={() => void chat.resume()}><Play size={14} aria-hidden="true" /></IconButton>
             ) : (
-              <Tooltip content={enterQueues ? "Steering unavailable for this turn" : `${sendLabel} (${bindingLabel(shortcuts.submit)})`}>
+              <Tooltip content={enterQueues ? "Steering unavailable for this turn" : `${sendLabel} (${bindingLabel(shortcuts.submit.binding)})`}>
                 <IconButton type="submit" className="agent-turn-button agent-send-button"
                   aria-label={sendLabel} disabled={!canUsePrimary}>
                   <SubmitIcon size={16} aria-hidden="true" />
