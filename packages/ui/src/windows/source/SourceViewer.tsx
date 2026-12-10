@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { SourceEndpoint, SourceTarget } from "@unimux/daemon-protocol";
-import { PanelLeft } from "lucide-react";
+import { File, PanelLeft } from "lucide-react";
 import { errorText } from "../../agentClient/client";
 import { Button, IconButton } from "../../design/Button";
 import type { WindowProps } from "../registry";
@@ -46,6 +46,10 @@ export default function SourceViewer({ savedState: state, setSavedState, isVisib
   return <section className="source-viewer" aria-label="Source Viewer">
     <header>
       <IconButton aria-label="Toggle file sidebar" aria-expanded={state.sidebarOpen} onClick={toggle}><PanelLeft size={15} /></IconButton>
+      {changes.value && <span className="source-count" title="Files changed">
+        <File size={12} aria-hidden="true" />
+        {changes.value.length.toLocaleString()}<span className="sr-only"> {changes.value.length === 1 ? "file" : "files"} changed</span>
+      </span>}
       {total && <span className="source-count">
         <span className="source-added">+{total.added.toLocaleString()}</span>
         <span className="source-deleted">−{total.deleted.toLocaleString()}</span>
