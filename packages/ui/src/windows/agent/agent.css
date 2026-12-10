@@ -60,7 +60,7 @@
 .agent-message--assistant { padding-inline: 1px; }
 .agent-message--commentary { color: var(--text-muted); }
 .agent-message--notice { color: var(--text-muted); font-size: var(--font-size-compact); }
-.agent-message--notice pre, .agent-prose-fallback { white-space: pre-wrap; }
+.agent-message--notice pre { white-space: pre-wrap; }
 
 .agent-markdown > :first-child { margin-block-start: 0; }
 .agent-markdown > :last-child { margin-block-end: 0; }

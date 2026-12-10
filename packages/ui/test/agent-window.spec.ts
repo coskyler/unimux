@@ -3408,7 +3408,7 @@ test("closed Mermaid fences render diagrams and preserve their source", async ({
 test("a Mermaid diagram loading above the reader preserves the anchor and reserves space on remount", async ({page}) => {
   const daemon = await agentDaemon(page);
   const pending = Promise.withResolvers<void>();
-  await page.route(/\/MermaidDiagram\.tsx(?:\?|$)/, async route => { await pending.promise; await route.continue(); });
+  await page.route(/\/renderMermaid\.ts(?:\?|$)/, async route => { await pending.promise; await route.continue(); });
   await page.goto("/");
   await composer(page).fill("Show a diagram");
   await sendButton(page).click();
@@ -3451,6 +3451,33 @@ test("a Mermaid diagram loading above the reader preserves the anchor and reserv
   await resume.evaluate(resolve => resolve());
   await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
   expect(Math.abs((await img.boundingBox())!.height - height)).toBeLessThan(1);
+});
+
+test("a restored transcript first shows the measured HTML and Mermaid layout", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  let pauseShell = false;
+  const shell = Promise.withResolvers<void>();
+  await page.route("**/html-preview", async route => {
+    if (pauseShell) await shell.promise;
+    await route.fulfill({contentType:"text/html", headers:{"Content-Security-Policy":htmlPreviewPolicy}, body:htmlPreviewPage});
+  });
+  await page.goto("/");
+  await composer(page).fill("Show both");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+  await daemon.emit({type:"message.assistant", turnId:"turn-1", itemId:"rich", startSequence:4, startedAt:startAt,
+    text:'<div style="height:126px">Widget</div>\n\n```mermaid\nflowchart LR\nA --> B\n```'});
+  await expect(page.getByRole("img", {name:"Mermaid diagram"})).toBeVisible();
+  pauseShell = true;
+  await page.reload();
+  const lane = page.locator(".agent-transcript-messages");
+  try {
+    await expect(lane.locator("iframe")).toBeAttached();
+    await expect(lane).toHaveCSS("visibility","hidden");
+  } finally { shell.resolve(); }
+  await expect(lane).toBeVisible();
+  await expect(lane.locator(".agent-html-widget")).toHaveCSS("height","126px");
+  await expect(lane.getByRole("img", {name:"Mermaid diagram"})).toBeVisible();
 });
 
 test("assistant math renders in streaming Markdown alongside HTML, code and prices", async ({page}) => {
@@ -3505,7 +3532,8 @@ test("streaming HTML hides an unfinished tag until the browser can render it", a
   const before = "Before. 2 < 3.";
   try {
     await delta(before + ' <span title="hot > cold" style="font-si');
-    await expect(page.locator(".agent-prose-fallback")).toHaveText(before);
+    await expect(page.locator("[data-incomplete-body]").first()).toBeAttached();
+    await expect(page.locator(".agent-transcript")).not.toContainText("font-si");
   } finally {
     markdown.resolve();
   }

@@ -18,6 +18,7 @@ import { createTranscriptLayoutSizes, ItemLayoutSizesContext } from "./transcrip
 import { TimelineItem } from "./TimelineItem";
 import { WorkDisclosure } from "./WorkDisclosure";
 import { TranscriptHistory } from "./transcriptHistory";
+import { useTranscriptReveal } from "./useTranscriptReveal";
 import { useTimelineScroll } from "./useTimelineScroll";
 
 export interface TranscriptHandle {
@@ -73,6 +74,7 @@ export function Transcript({
     return projectTranscriptWindow(data, history?.pages ?? [], expanded, { live, stopping, sending });
   }, [history, revision, data, expanded, live, stopping, sending]);
   const scroll = useTimelineScroll(rows, history, visible, live, onError, syncScroll);
+  const revealed = useTranscriptReveal(scroll.viewport, visible, rows.length > 0, !!data);
   const reviewed = useRef<string>(undefined);
   useImperativeHandle(ref, () => ({
     reviewRequest() {
@@ -159,6 +161,7 @@ export function Transcript({
             data-selectable
             tabIndex={-1}
             style={{
+              visibility: revealed ? undefined : "hidden",
               height: scroll.virtual.getTotalSize(),
               // Even a fully folded page can scroll upward to reveal earlier history.
               minHeight: history?.before != null ? "calc(100% + 2px)" : undefined,

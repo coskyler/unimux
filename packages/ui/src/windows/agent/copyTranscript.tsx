@@ -6,6 +6,7 @@ import type { AgentClient } from "../../agentClient/client";
 import { AgentClientContext } from "../../agentClient/context";
 import { readCompleteItem } from "../../agentClient/content";
 import type { SessionState } from "../../agentClient/session";
+import { TranscriptCopyContext } from "./AssistantProse";
 import { TimelineItem } from "./TimelineItem";
 import { collectTurnFacts, itemTurn, projectTimeline } from "./timelineModel";
 import type { TranscriptHistory } from "./transcriptHistory";
@@ -80,9 +81,7 @@ export async function copyRevealedText(
           );
         }
       }
-      flushSync(() => root.render(<AgentClientContext value={client}>{nodes}</AgentClientContext>));
-      // Lazy Markdown may still be showing its plain-text fallback, which also
-      // contains the complete message.
+      flushSync(() => root.render(<AgentClientContext value={client}><TranscriptCopyContext value>{nodes}</TranscriptCopyContext></AgentClientContext>));
       if (host.innerText) parts.push(new Blob([host.innerText, "\n"]));
     }
     return new Blob(parts, { type: "text/plain" });

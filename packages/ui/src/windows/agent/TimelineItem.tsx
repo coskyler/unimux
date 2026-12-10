@@ -39,7 +39,7 @@ export const TimelineItem = memo(function TimelineItem(props: RowProps) {
   const body = useConversationBody(props.item,props.online);
   return <>
     <ItemRow {...props} item={body.item}/>
-    {body.loading && <p className="agent-muted" data-incomplete-body hidden={props.online && props.item.type === "message.assistant" && props.item.streaming}>
+    {body.loading && <p className="agent-muted" data-incomplete-body data-layout-pending={props.online || undefined} hidden={props.online && props.item.type === "message.assistant" && props.item.streaming}>
       {props.online ? "Loading full content…" : "Full content unavailable while disconnected."}
     </p>}
     {body.failed && <Button data-incomplete-body variant="ghost" onClick={body.retry}>Retry loading content</Button>}

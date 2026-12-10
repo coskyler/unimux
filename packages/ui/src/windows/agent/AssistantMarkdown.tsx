@@ -1,6 +1,6 @@
 import { localFilePath, webLinkUrl, type WebCitation } from "@unimux/daemon-protocol";
 import { Check, Copy } from "lucide-react";
-import { isValidElement, lazy, Suspense, memo, useRef, useMemo, useState, type ReactNode, type ComponentProps } from "react";
+import { createContext, useContext, isValidElement, lazy, Suspense, memo, useRef, useMemo, useState, type ReactNode, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
 import type { Plugin } from "unified";
 import type {} from "remark-parse";
@@ -17,12 +17,15 @@ import { IconButton } from "../../design/Button";
 import { TranscriptImage, type ImageDimensions } from "./TranscriptImage";
 import { MarkdownFile, MarkdownFileLink } from "./MarkdownFile";
 import { CitationGroup, WebLink } from "./WebLink";
+import { PendingMarkdown } from "./AssistantProse";
+import MermaidDiagram from "./MermaidDiagram";
 
+const Streaming = createContext(false);
 const TranscriptMath = lazy(() => import("./TranscriptMath"));
-const MermaidDiagram = lazy(() => import("./MermaidDiagram"));
 const CodeHighlight = lazy(() => import("./CodeHighlight"));
 
 function CodeBlock({ children }: { children: ReactNode }) {
+  const streaming = useContext(Streaming);
   const code = useRef<HTMLPreElement>(null);
   const [copyStatus, setCopyStatus] = useState<"copied" | "failed">();
   const classes = isValidElement<{ className?: string; children?: ReactNode }>(children)
@@ -64,8 +67,8 @@ function CodeBlock({ children }: { children: ReactNode }) {
           {copyStatus === "copied" ? <Check size={13} /> : <Copy size={13} />}
         </IconButton>
       </div>
-      {diagram && text && copyStatus !== "failed"
-        ? <Suspense fallback={source}><MermaidDiagram key={text} source={text}>{source}</MermaidDiagram></Suspense>
+      {language === "mermaid" && (diagram || streaming) && text && copyStatus !== "failed"
+        ? <MermaidDiagram key={text} source={text} complete={!!diagram}>{source}</MermaidDiagram>
         : source}
     </div>
   );
@@ -124,7 +127,7 @@ const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, online, sett
     span: ({node, ...props}) => {
       if (node?.data?.htmlWidget) return <HtmlWidget widget={node.data.htmlWidget} sessionId={sessionId} online={online}/>;
       if ((props.className === "math-inline" || props.className === "math-display") && typeof props.children === "string") {
-        return <Suspense fallback={props.children}><TranscriptMath tex={props.children} display={props.className === "math-display"}/></Suspense>;
+        return <Suspense fallback={<PendingMarkdown source={props.children}/>}><TranscriptMath tex={props.children} display={props.className === "math-display"}/></Suspense>;
       }
       return <span {...props}/>;
     },
@@ -146,8 +149,8 @@ const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, online, sett
   }), [sessionId, online]);
   const html = !!sessionId && htmlStart.test(text);
   const plugins = /\$|\\\(|\\\[/.test(text) ? mathExtensions : extensions;
-  return <Markdown skipHtml={!html} remarkRehypeOptions={mathOptions} remarkPlugins={html ? [...plugins, [remarkHtmlWidgets, { settled, streaming }]] : plugins}
-    rehypePlugins={html ? [rehypeRaw, rehypeTranscriptHtml] : undefined} components={renderers} urlTransform={markdownUrl}>{text}</Markdown>;
+  return <Streaming.Provider value={streaming}><Markdown skipHtml={!html} remarkRehypeOptions={mathOptions} remarkPlugins={html ? [...plugins, [remarkHtmlWidgets, { settled, streaming }]] : plugins}
+    rehypePlugins={html ? [rehypeRaw, rehypeTranscriptHtml] : undefined} components={renderers} urlTransform={markdownUrl}>{text}</Markdown></Streaming.Provider>;
 });
 
 // Only split unambiguous top-level blocks. Complex CommonMark constructs retain

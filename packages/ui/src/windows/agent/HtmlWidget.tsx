@@ -14,15 +14,20 @@ export function HtmlWidget({ widget, sessionId, online }: { widget: WidgetSegmen
   const sizeKey = widget.start;
   useLayoutEffect(() => {
     const node = container.current, cached = sizes?.get(sizeKey);
-    if (node && cached && Math.abs(cached.width - node.clientWidth) < 1)
+    if (!node) return;
+    if (cached && Math.abs(cached.width - node.clientWidth) < 1) {
       node.style.height = cached.height + "px";
-  }, [sizes, sizeKey]);
+      delete node.dataset.layoutPending;
+    } else if (online && !node.querySelector("iframe[data-painted]")) node.dataset.layoutPending = "";
+    else delete node.dataset.layoutPending;
+  }, [sizes, sizeKey, online]);
 
   function setHeight(height: number) {
     const node = container.current;
-    if (!node) return;
+    if (!node?.clientWidth) return;
+    delete node.dataset.layoutPending;
     node.style.height = height + "px";
-    if (node.clientWidth) sizes?.set(sizeKey, { width: node.clientWidth, height });
+    sizes?.set(sizeKey, { width: node.clientWidth, height });
   }
 
   const [url, setUrl] = useState<string>();

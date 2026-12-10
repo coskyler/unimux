@@ -43,5 +43,5 @@ export function MarkdownFile({ sessionId, source, online, alt, dimensions }: Pro
         caption={kind === "video"} onError={() => setFailedPreview(url)}/>;
     }
   }
-  return <span className={kind === "video" ? "agent-image agent-media-video" : "agent-image"}>{content}</span>;
+  return <span data-layout-pending={online && file === undefined || undefined} className={kind === "video" ? "agent-image agent-media-video" : "agent-image"}>{content}</span>;
 }
