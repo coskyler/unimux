@@ -4,6 +4,10 @@ import type { SourceChange } from "@unimux/daemon-protocol";
 import type { SourceClient } from "./window";
 import { useSourceRead } from "./useSource";
 import rowStyles from "./sourceTreeRows.css?raw";
+import associations from "./seti/associations.json";
+import spriteSheet from "./seti/icons.svg?raw";
+
+const icons = { ...associations, spriteSheet, set: "none" } as const;
 
 function parents(path?: string) {
   const parts = path?.split("/") ?? [];
@@ -19,7 +23,7 @@ export function SourceTree({ client, handle, revision, changes, selected, onSele
   selectRef.current = onSelect;
   const changesByPath = useRef(new Map<string, SourceChange>());
   const { model } = useFileTree({
-    paths: [], density: "compact", initialExpansion: changes ? "open" : "closed",
+    paths: [], icons, density: "compact", initialExpansion: changes ? "open" : "closed",
     unsafeCSS: rowStyles,
     renderRowDecoration: ({ item }) => {
       const change = changesByPath.current.get(item.path);
