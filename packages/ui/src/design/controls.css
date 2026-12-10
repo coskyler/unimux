@@ -20,6 +20,8 @@
 .button--primary:disabled { color: var(--text-muted); background: var(--surface-hover); opacity: 1; }
 .button--ghost { color: var(--text-muted); background: var(--transparent); font-weight: inherit; }
 .button--ghost:not(:disabled):hover { color: var(--text); background: var(--surface-hover); }
+.button--text { all: unset; cursor: pointer; text-decoration: underline; }
+.button--text:enabled:hover { color: var(--text); }
 .button--pill {
   min-height: var(--button-pill-height);
   padding: 5px 14px;

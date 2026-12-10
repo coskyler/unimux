@@ -39,6 +39,8 @@
 }
 .source-body p, .source-details { padding: 8px; margin: 0; font-size: var(--font-size-compact); color: var(--text-muted); }
 .source-details { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.source-binary-file { flex-wrap: nowrap; white-space: nowrap; }
+.source-binary-file > span { overflow: hidden; text-overflow: ellipsis; }
 .source-code {
   flex: 1;
   min-height: 0;

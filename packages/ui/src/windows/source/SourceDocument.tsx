@@ -27,10 +27,13 @@ export function SourceDocument({ path, change, file, open }: {
   </div>;
   if (!file) return <p role="status">Loading…</p>;
   if (file.kind === "image") return <div className="source-image scroll-y"><SourceImage file={file} path={path} /></div>;
-  if (file.kind === "binary") return <div className="source-details">
-    <span>{file.mime} · {file.size.toLocaleString()} bytes</span>
-    <Button onClick={() => open()}>Open externally</Button>
-  </div>;
+  if (file.kind === "binary") {
+    const details = `${file.mime} · ${file.size.toLocaleString()} bytes`;
+    return <div className="source-details source-binary-file">
+      <span title={details}>{details}</span>
+      <Button variant="text" onClick={() => open()}>Open externally</Button>
+    </div>;
+  }
   return <Virtualizer className="source-code scroll-isolated">
     {file.kind === "text" ? <File file={{ name: path, contents: file.text }} options={options} />
       : file.patch.includes("\n@@ ") && !file.patch.includes("\ndiff --git ")
