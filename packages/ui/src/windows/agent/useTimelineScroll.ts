@@ -1,5 +1,5 @@
-import { defaultRangeExtractor, observeElementOffset, useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { defaultRangeExtractor, observeElementOffset, observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { errorText } from "../../agentClient/client";
 import type { TranscriptRow } from "./transcriptWindow";
 import type { HistoryRange, TranscriptHistory } from "./transcriptHistory";
@@ -7,6 +7,10 @@ import type { HistoryRange, TranscriptHistory } from "./transcriptHistory";
 const GAP = 13;
 const PREFETCH = 300;
 const END_THRESHOLD = 32;
+
+function awayFromLatest(list: HTMLDivElement) {
+  return list.scrollHeight - list.clientHeight - list.scrollTop > END_THRESHOLD;
+}
 
 function useInteractionPins(viewport: React.RefObject<HTMLDivElement | null>) {
   const [pins, setPins] = useState<string[]>([]);
@@ -46,8 +50,9 @@ export function useTimelineScroll(
   syncScroll: React.RefObject<(() => void) | undefined>,
 ) {
   const viewport = useRef<HTMLDivElement>(null);
-  const [detached, setDetached] = useState(false);
+  const [canJumpToLatest, setCanJumpToLatest] = useState(false);
   const readingRow = useRef<{ id: string; inset: number; clampedAt?: number } | null>(null);
+  const detached = readingRow.current !== null;
   const needsRestore = useRef(true);
   const canLoad = visible && live;
   const pins = useInteractionPins(viewport);
@@ -77,6 +82,10 @@ export function useTimelineScroll(
     followOnAppend: true,
     // While reading history, a partially measured resize batch can briefly appear to reach the end.
     scrollEndThreshold: detached ? -1 : END_THRESHOLD,
+    observeElementRect: (instance, notify) => observeElementRect(instance, rect => {
+      notify(rect);
+      if (!needsRestore.current && rect.height > 0) restorePosition();
+    }),
     observeElementOffset: useCallback(
       (instance, callback) => {
         // A page may arrive after wheel input but before the browser dispatches scroll.
@@ -103,9 +112,10 @@ export function useTimelineScroll(
       row.end <= (instance.scrollOffset ?? 0);
   }, [virtual]);
   const mounted = virtual.getVirtualItems();
+  const totalSize = virtual.getTotalSize();
   const element = viewport.current;
   const atEndBeforeCommit = !detached && element && element.clientHeight > 0 &&
-    element.scrollHeight - element.scrollTop - element.clientHeight <= END_THRESHOLD;
+    !awayFromLatest(element);
 
   function readingOffset() {
     const anchor = readingRow.current;
@@ -114,6 +124,25 @@ export function useTimelineScroll(
     const measurement = virtual.measurementsCache[index];
     if (measurement) return measurement.start + Math.min(anchor.inset, measurement.size - 1);
   }
+
+  const restorePosition = useEffectEvent(() => {
+    const list = viewport.current;
+    if (!visible || !list?.clientHeight || !rows.length) return;
+    const anchor = readingRow.current;
+    if (anchor) {
+      const target = readingOffset();
+      if (target === undefined) return;
+      const max = list.scrollHeight - list.clientHeight;
+      const top = Math.min(target, max);
+      anchor.clampedAt = target > max + 1 ? max : undefined;
+      if (Math.abs(list.scrollTop - top) > 1) list.scrollTop = top;
+    } else {
+      list.scrollTop = list.scrollHeight;
+    }
+    // Moving the same pane element can reset scrollTop without a scroll event.
+    syncScroll.current?.();
+    setCanJumpToLatest(awayFromLatest(list));
+  });
 
   useLayoutEffect(() => {
     if (!visible) {
@@ -124,14 +153,13 @@ export function useTimelineScroll(
     if (needsRestore.current) {
       needsRestore.current = false;
       if (!readingRow.current) virtual.scrollToEnd();
-      else {
-        const target = readingOffset();
-        if (target !== undefined && Math.abs(viewport.current.scrollTop - target) > 1) virtual.scrollToOffset(target);
-      }
-    } else if (atEndBeforeCommit) {
-      viewport.current.scrollTop = viewport.current.scrollHeight;
+      restorePosition();
+    } else if (atEndBeforeCommit || readingRow.current?.clampedAt !== undefined) {
+      restorePosition();
+    } else {
+      setCanJumpToLatest(awayFromLatest(viewport.current));
     }
-  }, [rows, virtual, visible, virtual.scrollRect?.height]);
+  }, [rows, virtual, visible, totalSize, virtual.scrollRect?.height]);
 
   const list = viewport.current;
   const offset = list?.scrollTop ?? 0;
@@ -176,48 +204,38 @@ export function useTimelineScroll(
       if (!currentKeys.has(String(id))) virtual.itemSizeCache.delete(id);
   }, [rows, measurements, virtual]);
 
-  function rememberPosition() {
+  const onScroll = () => {
     const list = viewport.current;
     if (!visible || needsRestore.current || !list?.clientHeight) return;
+    // A browser clamp can dispatch scroll before the viewport resize is delivered.
+    if (list.clientHeight !== virtual.scrollRect?.height || list.clientWidth !== virtual.scrollRect?.width) return;
+    const away = awayFromLatest(list);
+    setCanJumpToLatest(away);
     const max = list.scrollHeight - list.clientHeight;
-    // Reflow can temporarily make the reading row unreachable. Keep its anchor until
-    // the sizer catches up, or the reader scrolls away from the clamped position.
     const anchor = readingRow.current;
     if (anchor && (list.scrollTop >= max - 1 || list.scrollTop === anchor.clampedAt)) {
       const target = readingOffset();
-      if (target !== undefined) {
-        if (anchor.clampedAt !== undefined) list.scrollTop = Math.min(target, max);
-        if (target > max + 1) {
-          anchor.clampedAt = list.scrollTop;
-          return;
-        }
+      if (target !== undefined && target > max + 1) {
+        anchor.clampedAt = list.scrollTop;
+        return;
       }
     }
     const remaining = max - list.scrollTop;
-    const away = remaining > END_THRESHOLD;
     let row = away ? virtual.getVirtualItemForOffset(list.scrollTop) : undefined;
     // In the gap between rows, anchor the first row the reader can see.
     if (row && row.end <= list.scrollTop) row = virtual.measurementsCache[row.index + 1] ?? row;
     const entry = row && rows[row.index]?.entry;
     readingRow.current = row ? { id: String(row.key), inset: list.scrollTop - row.start } : null;
     history?.holdReadingRow(entry?.kind === "item" ? entry.item.sequence : entry?.sequence);
-    if (away !== detached) setDetached(away);
-  }
-  // Row measurements can settle without the browser firing another scroll event.
-  useLayoutEffect(rememberPosition);
-  const onScroll = () => {
-    const list = viewport.current;
-    if (!visible || needsRestore.current || !list?.clientHeight) return;
-    rememberPosition();
-    const remaining = list.scrollHeight - list.scrollTop - list.clientHeight;
     if (canLoad && history?.before != null && list.scrollTop <= PREFETCH && remaining >= 1) {
       void history.load().catch((error) => onError(errorText(error)));
     }
   };
   function jumpToLatest() {
     readingRow.current = null;
-    setDetached(false);
+    history?.holdReadingRow(undefined);
+    setCanJumpToLatest(false);
     virtual.scrollToEnd();
   }
-  return { viewport, virtual, mounted, detached, onScroll, jumpToLatest };
+  return { viewport, virtual, mounted, canJumpToLatest, onScroll, jumpToLatest };
 }

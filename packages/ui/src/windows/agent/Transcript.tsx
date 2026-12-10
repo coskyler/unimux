@@ -204,7 +204,7 @@ export function Transcript({
           </div>
         )}
       </div>
-      {scroll.detached && (
+      {scroll.canJumpToLatest && (
         <div className="agent-jump">
           <Button onClick={scroll.jumpToLatest}>
             <ArrowDown size={13} aria-hidden="true" />

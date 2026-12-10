@@ -1896,6 +1896,54 @@ test("scrolling near the top loads earlier messages and preserves the reading po
   expect(requests()).toBe(2);
 });
 
+for (const position of ["latest", "history"] as const) {
+  test(`splitting and resizing a pane preserves the transcript at ${position}`, async ({ page }) => {
+    const daemon = await agentDaemon(page);
+    await page.goto("/");
+    await composer(page).fill("Start");
+    await sendButton(page).click();
+    await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+    for (let i = 0; i < 60; i++) {
+      await daemon.emit({ type: "message.user", turnId: `line-${i}`, text: `Message ${i}` });
+    }
+    const list = page.getByRole("region", { name: "Conversation" }).first();
+    const latest = list.getByText("Message 59", { exact: true });
+    await expect(latest).toBeInViewport();
+    if (position === "history") {
+      await list.evaluate(el => { el.scrollTop = Math.floor(el.scrollHeight / 2); });
+      await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+    }
+    const readingPosition = () => list.evaluate(el => {
+      const top = el.getBoundingClientRect().top;
+      const row = [...el.querySelectorAll<HTMLElement>("[data-transcript-key]")]
+        .find(node => node.getBoundingClientRect().bottom > top);
+      return row && { id: row.dataset.transcriptKey, inset: Math.round(top - row.getBoundingClientRect().top) };
+    });
+    const anchor = await readingPosition();
+    expect(anchor).toBeDefined();
+    const checkPosition = async () => {
+      if (position === "latest") {
+        await expect(latest).toBeInViewport();
+        await expect.poll(() => list.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
+      } else {
+        await expect.poll(readingPosition).toEqual(anchor);
+      }
+    };
+
+    await page.getByRole("tab", { name: "Agent" }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Split down", exact: true }).click();
+    await checkPosition();
+    const sash = await page.locator(".dv-vertical > .dv-sash-container > .dv-sash.dv-enabled").first().boundingBox();
+    if (!sash) throw new Error("Missing pane divider");
+    const x = sash.x + sash.width / 2;
+    await page.mouse.move(x, sash.y + sash.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x, sash.y - 90, { steps: 5 });
+    await page.mouse.up();
+    await checkPosition();
+  });
+}
+
 test("a pane resize can temporarily clamp the transcript without losing its reading position", async ({page}) => {
   const daemon = await agentDaemon(page);
   await page.setViewportSize({ width: 800, height: 480 });
@@ -1912,11 +1960,14 @@ test("a pane resize can temporarily clamp the transcript without losing its read
     el.scrollTop = el.scrollHeight - el.clientHeight - 150;
     return el.scrollTop;
   });
-  await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+  const jump = page.getByRole("button", { name: "Jump to latest" });
+  await expect(jump).toBeVisible();
   await page.setViewportSize({ width: 800, height: 820 });
-  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeLessThan(offset);
+  await expect.poll(() => list.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
+  await expect(jump).toBeHidden();
   await page.setViewportSize({ width: 800, height: 480 });
   await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeCloseTo(offset, 0);
+  await expect(jump).toBeVisible();
 });
 
 test("a folded latest page waits for an upward scroll before fetching older work", async ({page}) => {
