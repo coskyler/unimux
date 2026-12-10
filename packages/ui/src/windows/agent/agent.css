@@ -316,13 +316,13 @@
 }
 
 .agent-composer textarea::placeholder { color: var(--text-muted); }
-.agent-composer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; }
+.agent-composer-tools, .agent-context { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .agent-composer-tools { border-top: 1px solid var(--border); padding: 0 var(--surface-pill-padding) 2px; color: var(--text-subtle); }
 .agent-composer-tools .button { gap: inherit; padding-inline: 0; font-size: var(--font-size-small); color: inherit; }
 .agent-composer-tools .icon-button { width: auto; height: auto; }
 .agent-composer-tools .provider-icon { color: inherit; }
 .agent-composer-tools svg { width: 12px; height: 12px; }
-.agent-context { display: contents; gap: inherit; }
+.agent-context { flex: 1; flex-wrap: wrap; }
 @container (max-width: 560px) { .agent-context .agent-control:not(:first-child) > .agent-control-label { display: none; } }
 @container (max-width: 420px) {
   .agent-context .agent-control:first-child { max-width: 45%; }
