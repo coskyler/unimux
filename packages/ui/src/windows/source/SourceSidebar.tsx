@@ -12,7 +12,6 @@ export function SourceSidebar({ width, onResize, children }: {
     <div className="source-divider" role="separator" aria-label="Resize file sidebar" aria-orientation="vertical"
       onPointerDown={event => {
         if (!event.isPrimary || event.button !== 0) return;
-        event.preventDefault();
         dragOffset.current = event.clientX - sidebar.current!.getBoundingClientRect().width;
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
