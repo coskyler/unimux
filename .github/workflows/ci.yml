@@ -48,6 +48,12 @@ jobs:
           require-lockfile: true
       - run: pnpm --filter @unimux/ui exec playwright install ${{ matrix.browser }}
       - run: pnpm --filter @unimux/ui test --project ${{ matrix.browser }}
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: playwright-failures-${{ matrix.browser }}
+          path: packages/ui/test-results
+          retention-days: 3
       - if: matrix.os == 'windows-latest'
         run: pnpm --filter @unimux/ui icons:check
       - run: rustup toolchain install stable --profile minimal

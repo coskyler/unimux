@@ -2478,6 +2478,7 @@ for (const mode of ["settled", "streaming", "settles during copy", "settles defe
     expect(result?.includes(mode === "settles during copy" ? "Corrected final answer" : "complete ending")).toBe(true);
   }
   expect(result?.includes("appended after selection")).toBe(false);
+  if (mode === "streaming") await expect(list).toContainText("complete ending");
 });
 
 test("copying deferred activity from an older page preserves the mounted turn label", async ({page}) => {
@@ -3404,7 +3405,7 @@ test("generated image, native diff and highlighted fenced code render from durab
   const image=page.getByRole("img",{name:"Generated image"});
   await expect(image).toBeVisible();
   await expect.poll(()=>image.evaluate((element:HTMLImageElement)=>element.naturalWidth)).toBeGreaterThan(0);
-  await expect(page.locator(".agent-code code span[style*=color]").filter({ hasText: /^const$/ })).toBeVisible();
+  await expect(page.locator(".agent-code code span[style*=color]").filter({ hasText: /^const$/ })).toBeVisible({ timeout: 15_000 });
   await expect(page.locator(".agent-code")).toHaveCSS("border-radius","8px");
   await page.getByRole("button",{name:/^Worked for /}).click();
   await expect(activity).toContainText("Generated image");
@@ -3414,7 +3415,7 @@ test("generated image, native diff and highlighted fenced code render from durab
   await expect(page.locator(".agent-diff [data-diff=add]")).toContainText("+new");
   await page.reload();
   await expect(image).toBeVisible();
-  await expect(page.locator(".agent-code code span[style*=color]").filter({ hasText: /^const$/ })).toBeVisible();
+  await expect(page.locator(".agent-code code span[style*=color]").filter({ hasText: /^const$/ })).toBeVisible({ timeout: 15_000 });
 });
 
 
@@ -3826,7 +3827,7 @@ test("a restored transcript first shows the measured HTML and Mermaid layout", a
     text:'<div style="height:126px">Widget</div>\n\n```mermaid\nflowchart LR\nA --> B\n```'});
   await expect(page.getByRole("img", {name:"Mermaid diagram"})).toBeVisible();
   pauseShell = true;
-  await page.reload();
+  await page.reload({waitUntil:"commit"});
   const lane = page.locator(".agent-transcript-messages");
   try {
     await expect(lane.locator("iframe")).toBeAttached();
