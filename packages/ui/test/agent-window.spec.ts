@@ -3950,6 +3950,13 @@ test("adjacent HTML streams with styling before its sibling script activates onc
   await button.click();
   await delta(" and more prose.");
   await expect(frame.getByRole("button",{name:"1"})).toBeVisible();
+  const settings = await page.context().newPage();
+  await settings.goto("/settings.html");
+  await settings.getByText("Ember", { exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-unimux-theme", "Ember");
+  await expect(frame.locator("output")).toHaveCSS("color", await preview.evaluate(el => getComputedStyle(el).color));
+  await expect(frame.getByRole("button", { name: "1", exact: true })).toBeVisible();
+  await settings.close();
   await page.getByRole("button", {name:"New tab in Agent pane"}).click();
   const firstTab = page.getByRole("tab").first();
   const paint = await firstTab.evaluateHandle(tab => {

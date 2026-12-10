@@ -8,6 +8,7 @@ import { App } from "./App";
 import { createAppWindows } from "./windows/appWindows";
 import { getDesktopHost, type DesktopWorkspace } from "./workspaceHost";
 import "./design/tokens.css";
+import { initializeTheme } from "./design/theme";
 import "./design/scroll.css";
 import "./design/controls.css";
 import "./design/dialog.css";
@@ -15,8 +16,7 @@ import "./styles.css";
 import "./design/popup.css";
 import "./dockview.css";
 
-const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-if (themeColor) themeColor.content = getComputedStyle(document.documentElement).getPropertyValue("--surface").trim();
+initializeTheme();
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing app root");

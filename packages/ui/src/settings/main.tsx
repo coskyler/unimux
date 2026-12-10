@@ -4,11 +4,13 @@ import { AgentClientContext } from "../agentClient/context";
 import { getAgentTransport } from "../agentClient/transport";
 import { Settings } from "./Settings";
 import "../design/tokens.css";
+import { initializeTheme } from "../design/theme";
 import "../design/scroll.css";
 import "../design/controls.css";
 import "../styles.css";
 import "./settings.css";
 
+initializeTheme();
 createRoot(document.getElementById("root")!).render(
   <AgentClientContext value={new AgentClient(getAgentTransport())}><Settings /></AgentClientContext>,
 );

@@ -1,4 +1,4 @@
-:root {
+:root, [data-unimux-theme] {
   --canvas: #1a1a1a;
   --surface: #232323;
   --surface-hover: #2e2e2e;
@@ -59,4 +59,69 @@
   --field-height: 22px;
   --tab-bar-height: 20px;
   --popup-row-height: 22px;
+}
+
+[data-unimux-theme="Vanta"] {
+  --canvas: #000000;
+  --surface: #090909;
+  --surface-hover: #151515;
+  --surface-selected: #222222;
+  --border: #343434;
+  --border-strong: #797979;
+  --text: #f2f2f2;
+  --text-muted: #a5a5a5;
+  --accent: #58bfff;
+  --attention-ring: #26acff;
+}
+
+[data-unimux-theme="Midnight"] {
+  --canvas: #0a1020;
+  --surface: #10192e;
+  --surface-hover: #19263e;
+  --surface-selected: #24354f;
+  --border: #2e405c;
+  --border-strong: #718199;
+  --text: #e2ebfc;
+  --text-muted: #a2b1ca;
+  --accent: #ff90a5;
+  --attention-ring: #ff708f;
+}
+
+[data-unimux-theme="Grove"] {
+  --canvas: #09150f;
+  --surface: #102117;
+  --surface-hover: #182e21;
+  --surface-selected: #243f30;
+  --border: #304b3b;
+  --border-strong: #7d9383;
+  --text: #e9eee7;
+  --text-muted: #acb8ae;
+  --accent: #b6a4ff;
+  --attention-ring: #a78aff;
+}
+
+[data-unimux-theme="Ember"] {
+  --canvas: #1a100c;
+  --surface: #271912;
+  --surface-hover: #35241a;
+  --surface-selected: #453024;
+  --border: #523b2d;
+  --border-strong: #91796b;
+  --text: #f2eae3;
+  --text-muted: #beafa5;
+  --accent: #55d8ca;
+  --attention-ring: #26c9ba;
+}
+
+[data-unimux-theme="Iris"] {
+  --canvas: #160e1e;
+  --surface: #211529;
+  --surface-hover: #2e1f39;
+  --surface-selected: #3e2c49;
+  --border: #493651;
+  --border-strong: #8e7b9d;
+  --text: #eee9f2;
+  --text-muted: #b8aebf;
+  --accent: #c8e579;
+  --attention-ring: #addc4f;
 }

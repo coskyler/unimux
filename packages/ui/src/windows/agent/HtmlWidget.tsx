@@ -3,6 +3,7 @@ import { EmbeddedContentPress } from "../api";
 import { webLinkUrl } from "@unimux/daemon-protocol";
 import { errorText } from "../../agentClient/client";
 import { useAgentClient } from "../../agentClient/context";
+import { subscribeTheme } from "../../design/theme";
 import { ItemLayoutSizesContext } from "./transcriptLayout";
 import { WidgetTextInput } from "./composerInput";
 import { widgetMarkup, type WidgetSegment } from "./markdownHtml";
@@ -72,6 +73,11 @@ export function HtmlWidget({ widget, sessionId, online }: { widget: WidgetSegmen
   </>;
 }
 
+function widgetTheme(frame: HTMLIFrameElement) {
+  const style = getComputedStyle(frame);
+  return { color: style.color, font: style.font || style.fontSize + " " + style.fontFamily, scheme: style.colorScheme };
+}
+
 function WidgetDocument({ url, widget, resolveFile, onHeight, onOpenLink, onError }: {
   url: string; widget: WidgetSegment; resolveFile: (source: string) => Promise<string>; onHeight(height: number): void; onError(failed: boolean): void;
   onOpenLink(href: string): void;
@@ -126,15 +132,19 @@ function WidgetDocument({ url, widget, resolveFile, onHeight, onOpenLink, onErro
   }, []);
   const { source, start, complete, document } = widget;
   useEffect(() => {
+    if (!port) return;
+    return subscribeTheme(() => {
+      if (frame.current) port.postMessage({ type: "theme", theme: widgetTheme(frame.current) });
+    });
+  }, [port]);
+  useEffect(() => {
     if (!port || !frame.current) return;
     let current = true;
-    const style = getComputedStyle(frame.current);
-    const theme = { color: style.color, font: style.font || style.fontSize + " " + style.fontFamily, scheme: style.colorScheme };
     void widgetMarkup({ source, start, complete, document }, resolveFile).then(html => {
-      if (!current) return;
+      if (!current || !frame.current) return;
       // Standards mode allows the measured body to shrink below the frame's previous height.
       if (complete && !/^\s*<!doctype\s/i.test(html)) html = "<!doctype html>" + html;
-      port.postMessage({ html, complete, theme });
+      port.postMessage({ html, complete, theme: widgetTheme(frame.current) });
     }, () => { if (current) onError(true); });
     return () => { current = false; };
   }, [port, source, start, complete, document, resolveFile, onError]);

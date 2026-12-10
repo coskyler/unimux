@@ -58,10 +58,15 @@ export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><meta name=
       if (!event.defaultPrevented) port.postMessage({type: 'openLink', href: href.href});
     }, 0);
   }
-  function layout(theme) {
-    if (!document.body) return;
+  let theme;
+  function applyTheme() {
+    if (!document.head) return;
     if (!style?.isConnected) { style = document.createElement('style'); document.head.prepend(style); }
     style.textContent = ':where(html){color-scheme:' + theme.scheme + ';color:' + theme.color + ';font:' + theme.font + '} :where(body){margin:0;display:flow-root}';
+  }
+  function layout() {
+    if (!document.body) return;
+    applyTheme();
     observer?.disconnect();
     function reportSize() {
       const body = document.body, css = getComputedStyle(body);
@@ -75,6 +80,8 @@ export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><meta name=
   }
   let previewHtml;
   port.onmessage = ({data}) => {
+    theme = data.theme;
+    if (data.type === 'theme') { applyTheme(); return; }
     const preview = !data.complete;
     if (preview && data.html === previewHtml) return;
     previewHtml = preview ? data.html : undefined;
@@ -97,8 +104,8 @@ export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><meta name=
     document.write(data.html);
     document.close();
     if (preview) document.documentElement.inert = true;
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => layout(data.theme), {once:true});
-    layout(data.theme);
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', layout, {once:true});
+    layout();
   };
   parent.postMessage('unimux-html-preview', '*', [port2]);
 }

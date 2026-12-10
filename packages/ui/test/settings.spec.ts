@@ -2,6 +2,35 @@ import { expect, test } from "@playwright/test";
 import { bindingLabel } from "../src/shortcuts/commands";
 import { shortcutGroups } from "../src/shortcuts/catalog";
 
+test("theme previews match live windows and the choice survives reopening", async ({ page, context }) => {
+  await page.goto("/");
+  const [settings] = await Promise.all([page.waitForEvent("popup"), page.getByRole("button", { name: "Settings", exact: true }).click()]);
+  const picker = settings.getByRole("group", { name: "Themes" });
+  const choices = picker.getByRole("radio");
+  await expect(choices).toHaveCount(6);
+  await expect(choices.first()).toBeChecked();
+  const canvases = new Set<string>();
+  for (const choice of await choices.all()) {
+    const label = choice.locator("..");
+    const preview = label.locator(".theme-preview");
+    const canvas = await preview.evaluate(el => getComputedStyle(el).backgroundColor);
+    canvases.add(canvas);
+    await label.click();
+    await expect(choice).toBeChecked();
+    await expect(page.locator("html")).toHaveCSS("background-color", canvas);
+    await expect(settings.locator("html")).toHaveCSS("background-color", canvas);
+  }
+  expect(canvases.size).toBe(6);
+  await picker.getByText("Vanta", { exact: true }).click();
+  const fresh = await context.newPage();
+  await fresh.goto("/");
+  await expect(fresh.locator("html")).toHaveAttribute("data-unimux-theme", "Vanta");
+  const vanta = picker.locator('[data-unimux-theme="Vanta"]');
+  await expect(fresh.locator("html")).toHaveCSS("background-color", await vanta.evaluate(el => getComputedStyle(el).backgroundColor));
+  await settings.reload();
+  await expect(picker.getByRole("radio", { name: "Vanta" })).toBeChecked();
+});
+
 test("Settings opens once, keeps its section, and lists the registered shortcuts", async ({ page, context }) => {
   await page.goto("/");
   const gear = page.getByRole("button", { name: "Settings", exact: true });
