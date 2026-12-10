@@ -4094,7 +4094,7 @@ test("the Source Viewer presents its tree and diff together and keeps them on ta
   const viewer = page.locator(".source-viewer");
   try {
     await expect.poll(() => daemon.calls.some(call => call.method === "git.file")).toBe(true);
-    await expect(viewer.getByRole("status")).toHaveText("Loading…");
+    await expect(viewer.getByText("Loading…", {exact: true})).toHaveCount(0);
     await expect(viewer.locator("header")).toBeHidden();
   } finally { file.resolve(); }
   const line = viewer.locator("diffs-container").getByText("after", {exact:true});

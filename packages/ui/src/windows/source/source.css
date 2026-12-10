@@ -1,6 +1,5 @@
-.source-viewer { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--canvas); color: var(--text); }
+.source-viewer { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--canvas); color: var(--text); }
 .source-viewer[data-preparing] > :is(header, .source-body) { visibility: hidden; }
-.source-viewer > .source-loading { position: absolute; inset: 0; }
 .source-viewer > header {
   display: flex;
   flex: none;
@@ -37,7 +36,7 @@
   --trees-font-family-override: var(--font-ui);
   --trees-font-size-override: var(--font-size-compact);
 }
-.source-loading, .source-body p, .source-details { padding: 8px; margin: 0; font-size: var(--font-size-compact); color: var(--text-muted); }
+.source-body p, .source-details { padding: 8px; margin: 0; font-size: var(--font-size-compact); color: var(--text-muted); }
 .source-details { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .source-binary-file { flex-wrap: nowrap; white-space: nowrap; }
 .source-binary-file > span { overflow: hidden; text-overflow: ellipsis; }

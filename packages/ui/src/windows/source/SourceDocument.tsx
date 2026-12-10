@@ -29,7 +29,7 @@ export function SourceDocument({ path, change, file, open, onReady }: {
     {change.status !== "added" && <Button onClick={() => open("from")}>Open before</Button>}
     {change.status !== "deleted" && <Button onClick={() => open("to")}>Open after</Button>}
   </div>;
-  if (!file) return <p role="status">Loading…</p>;
+  if (!file) return null;
   if (file.kind === "image") return <div className="source-image scroll-y"><SourceImage file={file} path={path} onReady={ready} /></div>;
   if (file.kind === "binary") {
     const details = `${file.mime} · ${file.size.toLocaleString()} bytes`;

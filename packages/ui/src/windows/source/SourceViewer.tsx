@@ -71,7 +71,6 @@ export default function SourceViewer({ savedState: state, setSavedState, isVisib
       <span className="source-target">{sourceLabel(state)}</span>
       {path && <span className="source-path" title={path} data-selectable><bdi>{path}</bdi></span>}
     </header>
-    {preparing && <p className="source-loading" role="status">Loading…</p>}
     <div className="source-body">
       {state.sidebarOpen && <SourceSidebar width={state.sidebarWidth} initialWidth={initialWidth}
         onResize={sidebarWidth => setSavedState(previous => ({ ...previous, sidebarWidth }))}>
@@ -80,7 +79,7 @@ export default function SourceViewer({ savedState: state, setSavedState, isVisib
       </SourceSidebar>}
       <main data-selectable="">
         {failure ? <p role="alert">{failure}</p>
-          : comparison && !changes.value ? <p role="status">Loading…</p>
+          : comparison && !changes.value ? null
           : comparison && !changes.value?.length ? <p>No changes in this folder.</p>
           : !path ? <p>{state.sidebarOpen ? "Select a file." : <Button onClick={toggle}>Choose file</Button>}</p>
           : comparison && !change ? <p>This file is no longer in the comparison.</p>
