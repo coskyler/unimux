@@ -59,7 +59,7 @@ export default function SourceViewer({ savedState: state, setSavedState, isVisib
   return <section className="source-viewer" data-preparing={preparing || undefined} aria-label="Source Viewer">
     <header>
       <IconButton aria-label="Toggle file sidebar" aria-expanded={state.sidebarOpen} onClick={toggle}><PanelLeft size={15} /></IconButton>
-      {changes.value && <span className="source-count" title="Files changed">
+      {changes.value && <span className="source-count">
         <File size={12} aria-hidden="true" />
         {changes.value.length.toLocaleString()}<span className="sr-only"> {changes.value.length === 1 ? "file" : "files"} changed</span>
       </span>}
@@ -69,7 +69,7 @@ export default function SourceViewer({ savedState: state, setSavedState, isVisib
       </span>}
       {file?.kind === "text" && <span className="source-count">{file.lines.toLocaleString()} {file.lines === 1 ? "line" : "lines"}</span>}
       <span className="source-target">{sourceLabel(state)}</span>
-      {path && <span className="source-path" title={path} data-selectable><bdi>{path}</bdi></span>}
+      {path && <span className="source-path" data-selectable><bdi>{path}</bdi></span>}
     </header>
     <div className="source-body">
       {state.sidebarOpen && <SourceSidebar width={state.sidebarWidth} initialWidth={initialWidth}

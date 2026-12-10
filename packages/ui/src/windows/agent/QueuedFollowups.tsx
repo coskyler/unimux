@@ -17,13 +17,13 @@ export function QueuedFollowups({ chat, live, onRestore }: { chat: QueueControls
     {queued.map(item => {
       const text = item.text || item.attachments?.map(file => file.name).join(", ");
       return <div key={item.clientMessageId} className="agent-queue-row">
-        <span className="agent-queued-text" title={text}>{text}</span>
+        <span className="agent-queued-text">{text}</span>
         <div className="agent-queue-actions">
-          <IconButton aria-label="Return to composer" title={!chat.canRestore ? "Clear the composer draft before returning this message" : "Return to composer"}
+          <IconButton aria-label="Return to composer" aria-description={!chat.canRestore ? "Clear the composer draft before returning this message" : undefined}
             disabled={!live || !chat.canRestore} onClick={() => void chat.restoreQueued(item).then(onRestore)}><CornerUpLeft size={14}/></IconButton>
-          {chat.canSteer && !item.command && <Button variant="ghost" aria-label="Steer now" title="Steer now"
+          {chat.canSteer && !item.command && <Button variant="ghost" aria-label="Steer now"
             className="agent-queue-steer" disabled={!live} onClick={() => void chat.steerQueued(item)}><ArrowUpRight size={14}/><span>Steer now</span></Button>}
-          <IconButton aria-label="Remove" title="Remove" disabled={disabled} onClick={() => void chat.queueAction(item.clientMessageId)}><X size={14}/></IconButton>
+          <IconButton aria-label="Remove" disabled={disabled} onClick={() => void chat.queueAction(item.clientMessageId)}><X size={14}/></IconButton>
         </div>
       </div>;
     })}

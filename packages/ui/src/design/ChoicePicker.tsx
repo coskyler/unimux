@@ -1,3 +1,4 @@
+import { Tooltip } from "./Tooltip";
 import { ArrowLeft, Check, TriangleAlert } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "./Button";
@@ -33,7 +34,7 @@ export function ChoicePicker({ title, anchor, choices, selected, multiple, searc
       const i = rows.indexOf(document.activeElement as HTMLButtonElement);
       rows[(i + rows.length + (e.key === "ArrowDown" ? 1 : i < 0 ? 0 : -1)) % rows.length]?.focus();
     }}>
-      {back && <Button className="choice-back" variant="ghost" aria-label={back.label} title={back.label} onClick={back.run}>
+      {back && <Button className="choice-back" variant="ghost" aria-label={back.label} onClick={back.run}>
         <ArrowLeft size={13} aria-hidden="true" /> {back.current}
       </Button>}
       {searchable && <Input aria-label={`Search ${title.toLowerCase()}`} placeholder="Search models…" value={search}
@@ -41,13 +42,15 @@ export function ChoicePicker({ title, anchor, choices, selected, multiple, searc
       <div role="menu" aria-label={title}>
         {shown.map((choice, i) => <div key={choice.id}>
           {choice.group && choice.group !== shown[i-1]?.group && <div className="choice-group">{choice.group}</div>}
-          <Button variant="ghost" role={multiple ? "menuitemcheckbox" : "menuitemradio"} aria-checked={selected.includes(choice.id)}
-            className="popup-action" title={choice.description} onClick={() => onPick(choice.id)}>
-            <PopupRow leading={choice.leading} label={choice.name} trailing={<>
-              {choice.caution && <TriangleAlert size={13} aria-hidden="true" />}
-              {selected.includes(choice.id) && <Check size={13} aria-hidden="true" />}
-            </>} />
-          </Button>
+          <Tooltip content={choice.description}>
+            <Button variant="ghost" role={multiple ? "menuitemcheckbox" : "menuitemradio"} aria-checked={selected.includes(choice.id)}
+              className="popup-action" onClick={() => onPick(choice.id)}>
+              <PopupRow leading={choice.leading} label={choice.name} trailing={<>
+                {choice.caution && <TriangleAlert size={13} aria-hidden="true" />}
+                {selected.includes(choice.id) && <Check size={13} aria-hidden="true" />}
+              </>} />
+            </Button>
+          </Tooltip>
         </div>)}
       </div>
       {!shown.length && <div className="choice-group">{empty ?? "No matching choices"}</div>}

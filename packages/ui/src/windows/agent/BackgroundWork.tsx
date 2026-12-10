@@ -66,7 +66,7 @@ export function BackgroundWorkPanel({ sessionId, items, online, visible, onError
           <div className="agent-background-main">
             <div className="agent-background-heading">
               <span className="agent-background-title">{item.title}</span>
-              {item.canStop && item.status === "running" && <Button variant="ghost" title={`Stop ${item.title}`}
+              {item.canStop && item.status === "running" && <Button variant="ghost"
                 aria-label={`Stop ${item.title}`} disabled={!online || stopping.has(item.id)} onClick={() => void stop(item)}>
                 {stopping.has(item.id) ? "Stopping" : "Stop"}
               </Button>}

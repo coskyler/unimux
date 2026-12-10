@@ -138,6 +138,6 @@ function WidgetDocument({ url, widget, resolveFile, onHeight, onOpenLink, onErro
     }, () => { if (current) onError(true); });
     return () => { current = false; };
   }, [port, source, start, complete, document, resolveFile, onError]);
-  return <iframe key={documentKey} ref={frame} title="HTML output"
+  return <iframe key={documentKey} ref={frame} aria-label="HTML output"
     sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" src={url}/>;
 }

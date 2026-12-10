@@ -1,0 +1,13 @@
+.tooltip {
+  z-index: 1100;
+  pointer-events: none;
+  max-width: min(32ch, calc(100vw - 12px));
+  padding: var(--surface-padding) var(--surface-pill-padding);
+  border: var(--surface-border-width) solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 2px 8px var(--scrim);
+  font: var(--font-size-compact)/1.4 var(--font-ui);
+  overflow-wrap: anywhere;
+}

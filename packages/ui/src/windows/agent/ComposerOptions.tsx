@@ -1,6 +1,7 @@
+import { Tooltip } from "../../design/Tooltip";
 import { Ban, Clock, CodeXml, FastForward, Gauge, ListChecks, LockKeyhole, PenLine, Settings2, Shield, ShieldAlert, ShieldCheck, Waypoints, Zap, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { modelOptions, type ChatSettings, type ProviderOption, type OptionSelections, type SessionTelemetry, type SettingIcon, type OptionValue } from "@unimux/daemon-protocol";
+import { modelOptions, type ChatSettings, type ProviderOption, type OptionSelections, type SettingIcon, type OptionValue } from "@unimux/daemon-protocol";
 import { Button, IconButton } from "../../design/Button";
 import { above, ChoicePicker } from "../../design/ChoicePicker";
 import type { PopupAnchor } from "../../design/PopupMenu";
@@ -34,7 +35,7 @@ function toggleState(option: ProviderOption, value: OptionValue | undefined) {
   const off = option.choices.find(choice => choice.id !== option.toggleChoice);
   if (on) return { pressed: value === on.id, next: value === on.id ? off?.id : on.id, icon: on.icon };
 }
-export function ComposerOptions({ chat, telemetry, visible, focus, children }: { chat: ReturnType<typeof useAgentChat>; telemetry?: SessionTelemetry; children?: ReactNode; visible: boolean; focus(): void }) {
+export function ComposerOptions({ chat, visible, focus, children }: { chat: ReturnType<typeof useAgentChat>; children?: ReactNode; visible: boolean; focus(): void }) {
   const [open, setOpen] = useState<Panel>();
   const close = useCallback(() => setOpen(undefined), []);
   useEffect(() => { if (!visible) close(); }, [visible, close]);
@@ -62,7 +63,7 @@ export function ComposerOptions({ chat, telemetry, visible, focus, children }: {
     else apply({ model: next.id, options: modelOptions(next, next.provider === chat.provider ? options : {}) }, next.provider);
   }
   return <div className="agent-context">
-    <Button variant="ghost" className="agent-control" title={modelLabel} aria-label={`Model: ${modelLabel}`}
+    <Button variant="ghost" className="agent-control" aria-label={`Model: ${modelLabel}`}
       aria-haspopup="dialog" aria-expanded={open?.field === "model"} disabled={disabled}
       onClick={e => setOpen(open?.field === "model" ? undefined : {field:"model",anchor:above(e.currentTarget)})}>
       <ProviderIcon provider={chat.provider} size={12} /><span className="agent-control-label">{modelLabel}</span>
@@ -76,21 +77,23 @@ export function ComposerOptions({ chat, telemetry, visible, focus, children }: {
       const icon = !overridden && (toggle?.icon ?? selected?.icon);
       const Icon = icon ? settingIcons[icon] : option.role ? roleIcons[option.role] : Settings2;
       const value = overridden ? option.overriddenBy!.label : optionLabel(option, options);
-      const label = toggle ? option.name : `${option.name}: ${value}`;
-      const tooltip = [toggle ? `${label}: ${toggle.pressed ? "On" : "Off"}` : label, !overridden && selected?.description, option.description, option.role === "permissions" ? telemetry?.permissionSummary ?? chat.selectedProvider?.details?.permissionSummary : undefined,
-        chat.busy && (!option.live || telemetry?.activeSettings && telemetry.activeSettings.options?.[option.id] !== options[option.id]) ? "Applies to the next turn" : undefined].filter(Boolean).join(" — ");
-      if (toggle) return <IconButton key={option.id} className="agent-control" title={tooltip} aria-label={label}
-        aria-pressed={toggle.pressed} disabled={disabled || !!overridden || toggle.next === undefined}
-        onClick={() => { if (toggle.next !== undefined) apply({ options: { [option.id]: toggle.next } }); }}>
-        <Icon size={14} aria-hidden="true" />
-      </IconButton>;
+      if (toggle) return <Tooltip key={option.id} content={`${option.name}: ${toggle.pressed ? "On" : "Off"}`}>
+        <IconButton className="agent-control" aria-label={option.name}
+          aria-pressed={toggle.pressed} disabled={disabled || !!overridden || toggle.next === undefined}
+          onClick={() => { if (toggle.next !== undefined) apply({ options: { [option.id]: toggle.next } }); }}>
+          <Icon size={14} aria-hidden="true" />
+        </IconButton>
+      </Tooltip>;
       const compact = option.role === "permissions" || option.role === "speed";
       const Trigger = compact ? IconButton : Button;
-      return <Trigger key={option.id} variant="ghost" className="agent-control" title={tooltip} aria-label={label}
-        aria-haspopup="dialog" aria-expanded={open?.field === "option" && open.id === option.id}
-        disabled={disabled || !!overridden} onClick={e => setOpen(open?.field === "option" && open.id === option.id ? undefined : {field:"option",id:option.id,anchor:above(e.currentTarget)})}>
-        <Icon size={14} aria-hidden="true"/>{!compact && <span className="agent-control-label">{value}</span>}
-      </Trigger>;
+      const label = `${option.name}: ${value}`;
+      return <Tooltip key={option.id} content={label}>
+        <Trigger variant="ghost" className="agent-control" aria-label={label}
+          aria-haspopup="dialog" aria-expanded={open?.field === "option" && open.id === option.id}
+          disabled={disabled || !!overridden} onClick={e => setOpen(open?.field === "option" && open.id === option.id ? undefined : {field:"option",id:option.id,anchor:above(e.currentTarget)})}>
+          <Icon size={14} aria-hidden="true"/>{!compact && <span className="agent-control-label">{value}</span>}
+        </Trigger>
+      </Tooltip>;
     })}
     {open?.field === "model" && (candidate && candidateReasoning ?
       <ChoicePicker key="reasoning" title={candidateReasoning.name} anchor={open.anchor}

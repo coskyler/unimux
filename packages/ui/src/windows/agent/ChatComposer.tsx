@@ -1,3 +1,4 @@
+import { Tooltip } from "../../design/Tooltip";
 import { AttachmentStrip } from "./AttachmentPreview";
 import { parseSlash, type AppCommandAction, type Delivery, type SessionSummary } from "@unimux/daemon-protocol";
 import { ArrowUp, ArrowUpRight, Folder, Paperclip, Play, Square } from "lucide-react";
@@ -201,39 +202,45 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
               }
             }} />
           <div className="agent-composer-tools">
-            {!!chat.attachmentTypes.length && <IconButton aria-label="Attach files" title="Attach files"
+            {!!chat.attachmentTypes.length && <IconButton aria-label="Attach files"
               disabled={!chat.canAttach}
               onClick={() => void chat.chooseAttachments()}><Paperclip size={16} /></IconButton>}
-            <ComposerOptions chat={chat} telemetry={telemetry} visible={visible} focus={() => input.current?.focus({ preventScroll: true })}>
+            <ComposerOptions chat={chat} visible={visible} focus={() => input.current?.focus({ preventScroll: true })}>
               {hasModel && <Connections key={JSON.stringify([chat.provider, chat.cwd, chat.id])} provider={chat.provider}
                 cwd={chat.cwd} sessionId={chat.id} ready={chat.ready} visible={visible}/>}
             </ComposerOptions>
             {folderName && <Button variant="ghost" className="agent-control agent-folder"
-              title={folderName} aria-label={`Folder: ${folderName}`}
+              aria-label={`Folder: ${folderName}`}
               disabled={!chat.setup || !chat.ready || !!chat.operation || chat.attaching || !!chat.unconfirmed}
               onClick={() => void chat.chooseFolder()}>
               <Folder size={14} aria-hidden="true" />
               <span className="agent-control-label">{folderName}</span>
             </Button>}
-            {hasModel && <ContextMeter sessionId={chat.id} state={telemetry}/>}
+            {hasModel && <ContextMeter state={telemetry}/>}
             {chat.busy && <>
-              <IconButton className="agent-turn-button" title={`Stop (${bindingLabel(shortcuts.stop)})`} aria-label="Stop"
-                disabled={!canStop} onClick={() => void chat.stop()}>
-                <Square size={13} fill="currentColor" aria-hidden="true" />
-              </IconButton>
-              <IconButton className="agent-turn-button" aria-label="Queue follow-up" title={`Queue follow-up (${queueKeys})`}
-                disabled={!canQueue} onClick={() => submit("queue")}>
-                <ArrowUp size={16} aria-hidden="true" />
-              </IconButton>
+              <Tooltip content={`Stop (${bindingLabel(shortcuts.stop)})`}>
+                <IconButton className="agent-turn-button" aria-label="Stop"
+                  disabled={!canStop} onClick={() => void chat.stop()}>
+                  <Square size={13} fill="currentColor" aria-hidden="true" />
+                </IconButton>
+              </Tooltip>
+              <Tooltip content={`Queue follow-up (${queueKeys})`}>
+                <IconButton className="agent-turn-button" aria-label="Queue follow-up"
+                  disabled={!canQueue} onClick={() => submit("queue")}>
+                  <ArrowUp size={16} aria-hidden="true" />
+                </IconButton>
+              </Tooltip>
             </>}
             {closed && !localCommand ? (
-              <IconButton className="agent-turn-button" title="Resume session" aria-label="Resume session"
+              <IconButton className="agent-turn-button" aria-label="Resume session"
                 disabled={!live || !!chat.operation} onClick={() => void chat.resume()}><Play size={14} aria-hidden="true" /></IconButton>
             ) : (
-              <IconButton type="submit" className="agent-turn-button agent-send-button" title={enterQueues ? "Steering unavailable for this turn" : `${sendLabel} (${bindingLabel(shortcuts.submit)})`}
-                aria-label={sendLabel} disabled={!canUsePrimary}>
-                <SubmitIcon size={16} aria-hidden="true" />
-              </IconButton>
+              <Tooltip content={enterQueues ? "Steering unavailable for this turn" : `${sendLabel} (${bindingLabel(shortcuts.submit)})`}>
+                <IconButton type="submit" className="agent-turn-button agent-send-button"
+                  aria-label={sendLabel} disabled={!canUsePrimary}>
+                  <SubmitIcon size={16} aria-hidden="true" />
+                </IconButton>
+              </Tooltip>
             )}
           </div>
         </form>

@@ -1,4 +1,5 @@
-import { bindShortcuts, shortcutLabel } from "./shortcuts/commands";
+import { TooltipProvider } from "./design/Tooltip";
+import { bindShortcuts } from "./shortcuts/commands";
 import { bindWorkspaceControl } from "./workspaceControl";
 import type { AgentClient } from "./agentClient/client";
 import { PanelLeft, PanelLeftClose, Plus } from "lucide-react";
@@ -328,22 +329,21 @@ export function App({ windows, headerActions, desktop, controlClient }: {
   const toggleLabel = sidebarVisible ? "Hide sidebar" : "Show sidebar";
   const width = dragWidth ?? sidebarWidth;
   return (
-    <WindowApiContext value={windowApi}>
+    <TooltipProvider><WindowApiContext value={windowApi}>
       <div className="app" data-window-focused={focused} data-sidebar={sidebarVisible ? "visible" : "hidden"} data-native-chrome={nativeChrome} inert={moving || exiting}
         style={width === undefined ? undefined : { "--workspace-sidebar-width": `${width}px` } as CSSProperties}>
         <header className="app-chrome" data-tauri-drag-region="">
-          <h1 title={appTitle} data-tauri-drag-region="">{appTitle}</h1>
+          <h1 data-tauri-drag-region="">{appTitle}</h1>
           <IconButton
             className="sidebar-toggle"
             aria-label={toggleLabel}
             aria-controls="workspace-sidebar"
             aria-expanded={sidebarVisible}
-            title={`${toggleLabel} (${shortcutLabel("toggleSidebar")})`}
             onClick={changeSidebar}
           >
             {sidebarVisible ? <PanelLeftClose size={14} /> : <PanelLeft size={14} />}
           </IconButton>
-          <IconButton aria-label="New workspace" title={`New workspace (${shortcutLabel("newWorkspace")})`} onClick={createWorkspace}>
+          <IconButton aria-label="New workspace" onClick={createWorkspace}>
             <Plus size={14}/>
           </IconButton>
           {headerActions}
@@ -388,6 +388,6 @@ export function App({ windows, headerActions, desktop, controlClient }: {
         )}
         {(actionError ?? saveError) && <p className="workspace-save-error" role="alert">{actionError ?? saveError}</p>}
       </div>
-    </WindowApiContext>
+    </WindowApiContext></TooltipProvider>
   );
 }

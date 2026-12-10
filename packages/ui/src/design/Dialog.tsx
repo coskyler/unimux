@@ -62,7 +62,7 @@ export function Dialog({ title, titleAlign = "start", description, children, lea
           <h2 id={titleId} ref={heading} tabIndex={-1}>{title}</h2>
           {description && <div className="dialog-description" id={descriptionId}>{description}</div>}
         </div>
-        <IconButton aria-label="Close dialog" title="Close" onClick={onDismiss}><X size={15} /></IconButton>
+        <IconButton aria-label="Close dialog" onClick={onDismiss}><X size={15} /></IconButton>
       </header>
       {children && <div className="dialog-body">{children}</div>}
       <footer className="dialog-actions">

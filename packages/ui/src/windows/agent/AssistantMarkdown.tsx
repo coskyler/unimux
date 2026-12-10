@@ -64,7 +64,7 @@ function CodeBlock({ children }: { children: ReactNode }) {
       <div className="agent-code-header">
         <span>{language ?? "Code"}</span>
         {copyStatus === "failed" && <span role="status">Code selected. Press your copy shortcut.</span>}
-        <IconButton aria-label={copyStatus === "copied" ? "Code copied" : "Copy code"} title="Copy code" onClick={() => void copy()}>
+        <IconButton aria-label={copyStatus === "copied" ? "Code copied" : "Copy code"} onClick={() => void copy()}>
           {copyStatus === "copied" ? <Check size={13} /> : <Copy size={13} />}
         </IconButton>
       </div>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Plug } from "lucide-react";
 import type { ConnectionAction, ConnectionGroup, ProviderConnection } from "@unimux/daemon-protocol";
 import { Button, IconButton } from "../../design/Button";
+import { Tooltip } from "../../design/Tooltip";
 import { above } from "../../design/ChoicePicker";
 import { PopupSurface, type PopupAnchor } from "../../design/PopupMenu";
 import { useAgentClient } from "../../agentClient/context";
@@ -19,10 +20,12 @@ export function Connections({ visible, ready, ...scope }: Scope & { visible: boo
   const close = useCallback(() => setAnchor(undefined), []);
   useEffect(() => { if (!visible) close(); }, [visible, close]);
   return <>
-    <IconButton className="agent-control" aria-label="Connections" title="Connections"
-      aria-expanded={!!anchor} onClick={event => setAnchor(anchor ? undefined : above(event.currentTarget))}>
-      <Plug size={14} aria-hidden="true"/>
-    </IconButton>
+    <Tooltip content="Connections">
+      <IconButton className="agent-control" aria-label="Connections"
+        aria-expanded={!!anchor} onClick={event => setAnchor(anchor ? undefined : above(event.currentTarget))}>
+        <Plug size={14} aria-hidden="true"/>
+      </IconButton>
+    </Tooltip>
     {visible && anchor && <PopupSurface anchor={anchor} label="Connections" onClose={close} className="agent-mcp-popup">
       {ready ? <Inventory {...scope}/> : <LoadingConnections/>}
     </PopupSurface>}

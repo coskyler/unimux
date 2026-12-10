@@ -801,7 +801,9 @@ test("provider selection filters drafts, while an existing chat keeps its provid
   await page.getByRole("button", { name: "Plan mode", pressed: true }).click();
   await expect(page.getByRole("button", { name: "Plan mode", pressed: false })).toBeVisible();
   await page.getByRole("button", { name: "New tab in Agent pane" }).click();
-  await expect(page.getByRole("button", { name: "Model: Sonnet High" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Model: Codex mini Low" })).toBeVisible();
+  await page.getByRole("button", { name: "New workspace", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Model: Sonnet Low" })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("progressbar", { name: "Codex Weekly usage" })).toHaveCount(0);
 });
@@ -828,11 +830,14 @@ for (const [provider, nativeMode] of [["Claude", "bypassPermissions"], ["Codex",
     const full = page.getByRole("menuitemradio", { name: "Full access" });
     await expect(full).not.toBeChecked();
     await expect(full.locator(".lucide-shield-alert")).toHaveCount(1);
-    await expect(full).toHaveAttribute("title", "Provider-managed restrictions still apply.");
+    await full.hover();
+    await expect(page.getByRole("tooltip")).toHaveText("Provider-managed restrictions still apply.");
     if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ scale: "css", path: `${process.env.UNIMUX_VISUAL_AUDIT_DIR}/${provider.toLowerCase()}-permissions.png` });
     await full.click();
     const selected = page.getByRole("button", { name: "Permissions: Full access" });
     await expect(selected).toBeVisible();
+    await selected.hover();
+    await expect(page.getByRole("tooltip")).toHaveText("Permissions: Full access");
     await expect(selected.locator("svg.lucide-shield-alert")).toHaveCount(1);
     await page.reload();
     await expect(selected).toBeVisible();
@@ -1116,9 +1121,9 @@ test("text selection stays in the active conversation or the field being edited"
   await page.keyboard.press(shortcut);
   await expect.poll(selected).toMatch(/^First message\s+Worked for 0s\s+Second message$/);
 
-  await page.keyboard.press("Alt+ArrowRight");
+  await page.keyboard.press("ControlOrMeta+Alt+ArrowRight");
   await expect.poll(selected).toBe("");
-  await page.keyboard.press("Alt+ArrowLeft");
+  await page.keyboard.press("ControlOrMeta+Alt+ArrowLeft");
   await page.keyboard.press(shortcut);
   await expect.poll(selected).toMatch(/^First message\s+Worked for 0s\s+Second message$/);
 
@@ -1255,7 +1260,7 @@ test("the composer folder selector shows the selected project and stays fixed af
   await folder.click();
   const selected = page.getByRole("button", { name: "Folder: checkout" });
   await expect(selected).toHaveText("checkout");
-  await expect(selected).toHaveAttribute("title", "checkout");
+  await expect(selected).not.toHaveAttribute("title");
   const tools = page.locator(".agent-composer-tools");
   await expect(tools.locator(".agent-folder + .agent-context-meter + .agent-send-button")).toBeVisible();
   const send = sendButton(page);
@@ -2366,7 +2371,7 @@ A footnote.[^1]
   const article = page.getByRole("article", { name: "Assistant" });
   const ordinary = article.getByRole("link", { name: "Read documentation" });
   await expect(ordinary).toHaveAttribute("href", url);
-  await expect(ordinary).toHaveAttribute("title", url);
+  await expect(ordinary).not.toHaveAttribute("title");
   await expect(article.getByRole("group", { name: "Citations" })).toHaveCount(0);
   await expect(article.getByRole("link", { name: "Unsafe" })).toHaveCount(0);
   await expect(article.getByRole("link", { name: "Credentials" })).toHaveCount(0);
@@ -2442,7 +2447,10 @@ test("turn controls keep their positions and shortcuts target the current turn",
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", {name:"Connections"})).toHaveCount(0);
   expect(daemon.calls.some(call => call.method === "session.interrupt")).toBe(false);
+  await stop.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Stop (Escape)");
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
   await expect(stop).toHaveCount(0);
   expect(daemon.calls.filter(call => call.method === "session.interrupt").map(call => call.params.turnId)).toEqual(["turn-1"]);
 });
@@ -3285,6 +3293,8 @@ for (const provider of ["Claude", "Codex"]) test(`${provider} Connections loads 
   const popup = page.getByRole("dialog", { name: "Connections" });
   await expect(meter).toBeVisible();
   await expect(meter).toHaveAttribute("aria-valuetext", "Not yet reported");
+  await mcp.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Connections");
   await mcp.click();
   await expect(popup).toContainText("Direct MCP · Sign-in required");
   expect(daemon.calls.some(call => call.method === "session.create")).toBe(false);
@@ -3299,6 +3309,10 @@ for (const provider of ["Claude", "Codex"]) test(`${provider} Connections loads 
   await expect(meter).toHaveText("");
   await expect(meter.locator("circle[pathLength]")).toHaveAttribute("stroke-dashoffset", "57");
   await expect(meter).toHaveAttribute("aria-valuenow", "43");
+  await meter.hover();
+  const tip = page.getByRole("tooltip");
+  await expect(tip).toHaveText("43,000 / 100,000");
+  await expect(tip.locator("code")).toHaveCSS("font-family", /mono/i);
   await mcp.click();
   await expect(popup).toContainText("Codex Apps · Available");
   await expect(popup).toContainText("Direct MCP · Sign-in required");
@@ -3335,7 +3349,10 @@ test("provider options, context meter, model quotas, MCP and rate-limit recovery
   } else await selectProvider(page,"Claude","High");
   await page.getByRole("button", {name:"Ultracode", pressed:false}).click();
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/options.png`});
-  await expect(page.getByRole("button", {name:"Ultracode", pressed:true})).toBeVisible();
+  await page.getByRole("button", {name:"Plan mode", pressed:false}).hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Plan mode: Off");
+  await page.getByRole("button", {name:"Ultracode", pressed:true}).hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Ultracode: On");
   await page.setViewportSize({width:490,height:680});
   await expect.poll(() => page.locator(".agent-window").evaluate(node => node.clientWidth)).toBeLessThanOrEqual(350);
   const toolbar = page.locator(".agent-context");
@@ -3349,12 +3366,15 @@ test("provider options, context meter, model quotas, MCP and rate-limit recovery
   await expect(page.getByRole("progressbar",{name:"Context window utilization"})).toBeVisible();
   await expect(page.getByRole("progressbar",{name:"Context window utilization"})).toHaveAttribute("aria-valuenow","43");
   await daemon.usage("claude",[{label:"Session",used:14},{label:"Weekly",used:29},
-    {label:"Weekly",used:58,bucket:{id:"model:opus",name:"Opus"}},
+    {label:"Weekly",used:58,resetsAt:"2026-12-14T00:00:00Z",bucket:{id:"model:opus",name:"Opus"}},
     {label:"Session",used:17,bucket:{id:"model:opus",name:"Opus"}},
     {label:"Weekly",used:15,bucket:{id:"model:sonnet",name:"Sonnet"}}]);
-  const quota=page.getByRole("button",{name:"Claude Code model limits"});
-  await quota.click();
-  await expect(page.getByRole("progressbar",{name:"Claude Code Opus Weekly usage"})).toBeVisible();
+  const quota=page.getByRole("region",{name:"Claude Code",exact:true});
+  await quota.locator(".provider-icon").hover();
+  const limits=page.getByRole("tooltip");
+  await expect(limits.locator("section").filter({hasText:"Opus"})).toContainText(/Weekly58%Resets/);
+  await expect(limits).toContainText("Sonnet");
+  expect((await limits.boundingBox())!.y).toBeGreaterThanOrEqual((await page.getByRole("banner").boundingBox())!.height);
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/quotas.png`});
   await page.keyboard.press("Escape");
   const mcp=page.getByRole("button",{name:/Connections/});
@@ -3463,7 +3483,7 @@ test("a Mermaid diagram loading above the reader preserves the anchor and reserv
   await expect(page.getByRole("article", {name:"You"})).toBeVisible();
   const text = "```mermaid\nsequenceDiagram\nAlice->>Bob: Hello\nBob-->>Alice: Hello\n```";
   await daemon.emit({type:"message.assistant", itemId:"diagram", turnId:"turn-1", startSequence:5, startedAt:startAt, text});
-  for (let i=0; i<40; i++) await daemon.emit({type:"message.user", turnId:"later-"+i, text:"Later "+i});
+  for (let i=0; i<72; i++) await daemon.emit({type:"message.user", turnId:"later-"+i, text:"Later "+i});
   const list = page.getByRole("region", {name:"Conversation"});
   const anchor = list.locator('[data-transcript-key="user:later-3"]');
   const img = page.getByRole("img", {name:"Mermaid diagram"});
@@ -3560,7 +3580,7 @@ test("assistant math renders in streaming Markdown alongside HTML, code and pric
   await expect(prose.locator("small")).toHaveText("$literal$");
   await expect(prose.locator("p code")).toHaveText("$inline$");
   await expect(prose.locator("pre code")).toContainText("\\[literal\\]");
-  await expect(page.frameLocator('iframe[title="HTML output"]').locator("math mfrac")).toBeVisible();
+  await expect(page.frameLocator('iframe[aria-label="HTML output"]').locator("math mfrac")).toBeVisible();
   const largeFormula = prose.locator(".agent-math-display").last();
   expect(await largeFormula.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
   expect(await prose.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
@@ -3592,7 +3612,7 @@ test("streaming HTML hides an unfinished tag until the browser can render it", a
   }
   await expect(prose).toHaveText(before);
   await delta('ze:27px;">Lava mode 🌋');
-  const lava = page.frameLocator('iframe[title="HTML output"]').getByText("Lava mode 🌋");
+  const lava = page.frameLocator('iframe[aria-label="HTML output"]').getByText("Lava mode 🌋");
   await expect(lava).toHaveCSS("font-size", "27px");
   await delta('</span>\n\n`<span` and 2 < 3.\n\n~~~txt\n<span style="color:');
   await expect(prose.locator("p code")).toHaveText("<span");
@@ -3617,14 +3637,14 @@ test("adjacent HTML streams with styling before its sibling script activates onc
   await expect(page.getByRole("article", {name:"You"})).toBeVisible();
   const delta = (text:string) => daemon.emit({type:"message.delta",turnId:"turn-1",itemId:"widget",delta:text});
   await delta('Before\n\n<div id="counter"><button id="plus" style="font-size:32px">Count</button>');
-  const preview = page.locator('iframe[title="HTML output"]');
+  const preview = page.locator('iframe[aria-label="HTML output"]');
   try {
     await expect(preview).toBeAttached();
     await expect(preview).toHaveCSS("visibility", "hidden");
   } finally {
     shell.resolve();
   }
-  const frame = page.frameLocator('iframe[title="HTML output"]');
+  const frame = page.frameLocator('iframe[aria-label="HTML output"]');
   const button = frame.locator("#plus");
   await expect(button).toBeVisible();
   await expect(button).toHaveCSS("font-size", "32px");
@@ -3644,7 +3664,7 @@ test("adjacent HTML streams with styling before its sibling script activates onc
   await page.getByRole("button", {name:"New tab in Agent pane"}).click();
   const firstTab = page.getByRole("tab").first();
   const paint = await firstTab.evaluateHandle(tab => {
-    const frame = document.querySelector<HTMLIFrameElement>('iframe[title="HTML output"]')!;
+    const frame = document.querySelector<HTMLIFrameElement>('iframe[aria-label="HTML output"]')!;
     return {result: new Promise<string>(resolve => {
       const sample = () => {
         if (tab.getAttribute("aria-selected") === "true") resolve(getComputedStyle(frame).visibility);
@@ -3679,7 +3699,7 @@ test("HTML links use the external opener and preserve in-document interactions",
       });</script>
       <button onclick="location.reload()">Reload widget</button>
       <span onclick="event.stopPropagation()"><a href="${href}" target="_self"><strong>Visit article</strong></a></span></div>`});
-  const frame = page.frameLocator('iframe[title="HTML output"]');
+  const frame = page.frameLocator('iframe[aria-label="HTML output"]');
   await frame.getByRole("link", {name:"Jump"}).click();
   await expect(frame.locator(":target")).toHaveText("Section");
   await frame.getByRole("link", {name:"Custom action"}).click();
@@ -3709,7 +3729,7 @@ test("pressing inside a widget activates its pane and preserves input focus", as
   await expect(page.getByRole("article", {name:"You"})).toBeVisible();
   await daemon.emit({type:"message.assistant",turnId:"turn-1",itemId:"widget",startSequence:5,startedAt:startAt,
     text:'<div><input placeholder="Widget field"></div>'});
-  const field = page.frameLocator('iframe[title="HTML output"]').getByPlaceholder("Widget field");
+  const field = page.frameLocator('iframe[aria-label="HTML output"]').getByPlaceholder("Widget field");
   await expect(field).toBeVisible();
   await page.getByRole("tab").first().click({button:"right"});
   await page.getByRole("menuitem", {name:"Split right"}).click();
@@ -3740,7 +3760,7 @@ test("widgets forward unclaimed typing and paste to the active draft", async ({p
       });
     </script></div>`});
   await draft.fill("existing ");
-  const frame = page.frameLocator('iframe[title="HTML output"]');
+  const frame = page.frameLocator('iframe[aria-label="HTML output"]');
   const board = frame.getByText("Game board");
   await board.click();
   await page.keyboard.type("ad");
@@ -3781,7 +3801,7 @@ test("HTML videos show a paused preview and preserve authored posters and seeks"
     text:`<div><video id="plain" controls preload="metadata"><source src="${src}" type="video/webm"></video>
       <video id="poster" controls preload="metadata" poster="cover.png" src="${src}"></video>
       <video id="scripted" controls preload="metadata" src="${src}" onloadedmetadata="this.currentTime=0.5"></video></div>`});
-  const frame = page.frameLocator('iframe[title="HTML output"]');
+  const frame = page.frameLocator('iframe[aria-label="HTML output"]');
   const plain = frame.locator("#plain");
   await expect.poll(() => plain.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(2);
   await expect(plain).toHaveJSProperty("currentTime", 0.1);
@@ -3807,7 +3827,7 @@ test("Markdown renders local media and automatically loads external HTTPS images
   await expect(local).toHaveCount(1);
   await expect.poll(()=>local.evaluate((el:HTMLImageElement)=>el.naturalWidth)).toBe(320);
   const full = page.getByRole("link",{name:"Open full resolution"});
-  await expect(full).toHaveAttribute("title", "/tmp/screen.jpg");
+  await expect(full).toHaveAttribute("href", "/tmp/screen.jpg");
   const screenRequests = () => daemon.calls.filter(call => call.method === "session.file.url" && call.params.source === "/tmp/screen.jpg").length;
   expect(screenRequests()).toBe(1);
   await full.click();
@@ -3833,7 +3853,7 @@ test("Markdown renders local media and automatically loads external HTTPS images
     await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/media-compact.png`});
   }
   await composer(page).focus();
-  for (let i=0; i<40; i++) await daemon.emit({type:"message.user", turnId:"media-"+i, text:"Follow-up "+i});
+  for (let i=0; i<72; i++) await daemon.emit({type:"message.user", turnId:"media-"+i, text:"Follow-up "+i});
   const scroll = page.getByRole("region", {name:"Conversation"});
   await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
   await expect(external).toHaveCount(0);
@@ -3860,9 +3880,9 @@ test("playing audio stays mounted when its transcript row leaves the viewport", 
   const audio = page.locator("audio");
   await audio.evaluate(async (el: HTMLAudioElement) => { el.muted = true; el.loop = true; await el.play(); });
   await composer(page).focus();
-  for (let i=0; i<40; i++) await daemon.emit({type:"message.user",turnId:"audio-"+i,text:"Later "+i});
+  for (let i=0; i<72; i++) await daemon.emit({type:"message.user",turnId:"audio-"+i,text:"Later "+i});
   await page.getByRole("region", {name:"Conversation"}).evaluate(el => { el.scrollTop = el.scrollHeight; });
-  await expect(page.getByText("Later 39", {exact:true})).toBeInViewport();
+  await expect(page.getByText("Later 71", {exact:true})).toBeInViewport();
   await expect(audio).not.toBeInViewport();
   await expect(audio).toHaveJSProperty("paused", false);
   await audio.evaluate((el: HTMLAudioElement) => el.pause());
@@ -3921,7 +3941,7 @@ test("a remounted Markdown image reserves its height at the current table-cell w
   await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(320);
   const wide = (await frame.boundingBox())!;
 
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 72; i++) {
     await daemon.emit({ type: "message.user", turnId: "later-" + i, text: "Later message " + i });
   }
   const scroll = page.getByRole("region", { name: "Conversation" });

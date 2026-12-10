@@ -35,12 +35,12 @@ export function AttachmentCard({file,sessionId,online=true,onRemove,disabled,rem
   const {image,video,url,failed,onError} = useMediaPreview(file,sessionId,online);
   const Placeholder = fileIcon(file.mimeType);
   return <span className="agent-attachment">
-    <span className="agent-attachment-thumb" title={file.mimeType}>
+    <span className="agent-attachment-thumb">
       {url && !failed && image ? <img src={url} alt="" decoding="async" onError={onError}/> :
         url && !failed && video ? <><video src={url} preload="metadata" onLoadedMetadata={event => prepareVideoPreview(event.currentTarget)} muted playsInline onError={onError}/><Play className="agent-attachment-play" size={13}/></> :
         <Placeholder size={16} aria-hidden="true"/>}
     </span>
-    <span className="agent-attachment-name" title={file.name}>{file.name}</span>
+    <span className="agent-attachment-name">{file.name}</span>
     {onRemove && <IconButton aria-label={`Remove ${file.name}${removeSuffix ?? ""}`} disabled={disabled} onClick={onRemove}><X size={12}/></IconButton>}
   </span>;
 }

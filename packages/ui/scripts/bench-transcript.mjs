@@ -155,7 +155,7 @@ async function measure(engine, origin, daemon, size, rpc) {
     await field.press("Enter");
     const session = page
       .getByRole("dialog", { name: "Recent sessions" })
-      .getByTitle(join(dir, engine.name() + "-" + size), { exact: true });
+      .getByRole("button").filter({ has: page.getByText(engine.name() + "-" + size, { exact: true }) });
     await expect(session).toBeVisible();
     const seeks = [];
     for (const after of [0, Math.floor(size / 2), size - 100]) {

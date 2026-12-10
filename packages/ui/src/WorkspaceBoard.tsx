@@ -263,7 +263,6 @@ function Tab({ api, tabLocation }: IDockviewPanelHeaderProps) {
     <IconButton
       className="tab-close"
       aria-label={`Close ${title}`}
-      title={`Close ${title}`}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => {
         event.stopPropagation();
@@ -286,16 +285,10 @@ function Tab({ api, tabLocation }: IDockviewPanelHeaderProps) {
 
 function PaneActions({ group, activePanel }: IDockviewHeaderActionsProps) {
   const { openDefault } = useWorkspaceWindows();
-  const actions = useRef<HTMLDivElement>(null);
   const activeTitle = useWindow(activePanel?.id)?.title ?? activePanel?.title ?? "pane";
-  useLayoutEffect(() => {
-    // Dockview gives the empty part of the tab strip whole-group drag semantics.
-    const grip = actions.current?.closest(".dv-tabs-and-actions-container")?.querySelector(".dv-void-container");
-    grip?.setAttribute("title", `Drag pane containing ${activeTitle}`);
-  }, [activeTitle]);
   return (
-    <div ref={actions} className="pane-actions">
-      <IconButton aria-label={`New tab in ${activeTitle} pane`} title="New tab in this pane"
+    <div className="pane-actions">
+      <IconButton aria-label={`New tab in ${activeTitle} pane`}
         onClick={() => openDefault({ groupId: group.id })}>
         <Plus size={13} />
       </IconButton>

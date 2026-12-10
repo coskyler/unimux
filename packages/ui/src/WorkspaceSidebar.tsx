@@ -105,7 +105,7 @@ export function WorkspaceSidebar({
                   onKeyDown={(event) => workspaceKey(workspace.id, event)}
                 >
                   <Icon size={13} aria-hidden="true" />
-                  <span title={workspace.name}>{workspace.name}</span>
+                  <span>{workspace.name}</span>
                   {badge}
                 </Button>
               )}

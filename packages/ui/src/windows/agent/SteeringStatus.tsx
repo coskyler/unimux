@@ -11,7 +11,7 @@ export function SteeringStatus({delivery}: {delivery: SteeringDelivery}) {
   const {status, detail} = delivery;
   if (status === "applied") return null;
   const delivering = status === "pending" || status === "accepted";
-  return <small className="agent-steering-status" role="status" title={detail}
+  return <small className="agent-steering-status" role="status"
     data-delivering={delivering || undefined} data-warning={!delivering || undefined}>
     {labels[status]}{detail && ` — ${detail}`}
   </small>;

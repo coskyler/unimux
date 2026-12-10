@@ -81,7 +81,6 @@ export function ApprovalActions({sessionId, request, online, stopping, stopTurn}
         const Icon = choice.effect === "allow" ? Check : choice.effect === "deny" ? X : Square;
         const progress = choice.effect === "allow" ? "Approving…" : choice.effect === "deny" ? "Denying…" : "Stopping…";
         return <Button key={choice.id} shape="pill" variant={choice === approve ? "primary" : "secondary"}
-          title={choice.effect === "deny" ? "Reject this requested action" : undefined}
           disabled={disabled} onClick={()=>void respond({choice:choice.id})}>
           <Icon size={14} aria-hidden="true"/>{selected(choice) ? progress : choice.label}
         </Button>;

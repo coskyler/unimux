@@ -34,7 +34,7 @@ export function SourceDocument({ path, change, file, open, onReady }: {
   if (file.kind === "binary") {
     const details = `${file.mime} · ${file.size.toLocaleString()} bytes`;
     return <div className="source-details source-binary-file" ref={node => { if (node) ready?.(); }}>
-      <span title={details}>{details}</span>
+      <span>{details}</span>
       <Button variant="text" onClick={() => open()}>Open externally</Button>
     </div>;
   }

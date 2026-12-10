@@ -26,12 +26,13 @@ export function SourceTree({ client, handle, revision, changes, selected, onSele
   const { model } = useFileTree({
     paths: [], icons, density: "compact", initialExpansion: changes ? "open" : "closed",
     unsafeCSS: rowStyles,
+    labels: { containsGitStatusTitle: "", gitStatusTitles: { added: "", deleted: "", ignored: "", modified: "", renamed: "", untracked: "" } },
     renderRowDecoration: ({ item }) => {
       if (item.kind !== "file") return null;
       const parts = diffCounts(changesByPath.current.get(item.path));
       if (!parts.length) return null;
       const text = parts.map(part => part.text).join(" ");
-      return { text, title: text, parts };
+      return { text, parts };
     },
     onSelectionChange: paths => {
       const path = paths.at(-1);

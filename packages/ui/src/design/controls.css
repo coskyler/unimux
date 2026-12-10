@@ -13,13 +13,12 @@
   font-weight: 600;
 }
 
-.button--secondary:not(:disabled):hover { background: var(--border); }
 .button--primary { color: var(--canvas); background: var(--accent); }
 .button--primary:not(:disabled):hover { filter: brightness(1.1); }
 .button--primary:focus-visible { outline-color: var(--canvas); }
 .button--primary:disabled { color: var(--text-muted); background: var(--surface-hover); opacity: 1; }
 .button--ghost { color: var(--text-muted); background: var(--transparent); font-weight: inherit; }
-.button--ghost:not(:disabled):hover { color: var(--text); background: var(--surface-hover); }
+.button--ghost:not(:disabled):hover { color: var(--text); }
 .button--text { all: unset; cursor: pointer; text-decoration: underline; }
 .button--text:enabled:hover { color: var(--text); }
 .button--pill {

@@ -216,8 +216,8 @@ function QuestionForm({ sessionId, request, online, active, pendingCount, saved,
       <header className="agent-question-header">
         <span>{questions.length === 1 ? "Agent question" : "Agent questions"}</span>
         {pendingCount > 1 && <span aria-live="polite">{pendingCount} pending</span>}
-        {!!attachmentTypes.length && <IconButton aria-label="Attach to answers" title="Attach to answers" disabled={!enabled} onClick={()=>void attachFiles()}><Paperclip size={14}/></IconButton>}
-        <IconButton aria-label={dismissLabel} title={dismissLabel} disabled={!enabled}
+        {!!attachmentTypes.length && <IconButton aria-label="Attach to answers" disabled={!enabled} onClick={()=>void attachFiles()}><Paperclip size={14}/></IconButton>}
+        <IconButton aria-label={dismissLabel} disabled={!enabled}
           onClick={() => void respond({ cancel: true })}><X size={14} aria-hidden="true"/></IconButton>
       </header>
       <div className="agent-question-body scroll-y scroll-isolated" key={question.id}>
@@ -231,7 +231,7 @@ function QuestionForm({ sessionId, request, online, active, pendingCount, saved,
         {hasNavigation ? <QuestionNavigation questions={questions} answers={answers} index={activeIndex}
           disabled={!enabled} onSelect={goToStep} canAdvance={canAdvance} onAdvance={()=>advance(drafts)}/> :
           <IconButton className="agent-question-confirm"
-            aria-label="Confirm selections" title="Confirm selections" disabled={!enabled || !allAnswered}
+            aria-label="Confirm selections" disabled={!enabled || !allAnswered}
             onClick={()=>advance(drafts)}><ChevronRight size={16} aria-hidden="true"/></IconButton>}
       </div>}
       {error && <p role="alert" className="agent-error">{error}</p>}
@@ -250,7 +250,7 @@ function QuestionNavigation({ questions, answers, index, disabled, onSelect, can
 }) {
   const forwardLabel=questions.every(q=>answers[q.id]!.length) ? "Finish questions" : "Next question";
   return <div className="agent-question-progress" role="group" aria-label="Question navigation">
-    <IconButton aria-label="Previous question" title="Previous question" aria-keyshortcuts="ArrowLeft" disabled={disabled || index === 0}
+    <IconButton aria-label="Previous question" aria-keyshortcuts="ArrowLeft" disabled={disabled || index === 0}
       onClick={() => onSelect(index - 1)}><ChevronLeft size={16} aria-hidden="true"/></IconButton>
     <div className="agent-question-dots">
       {questions.map((q,i)=>{
@@ -258,12 +258,12 @@ function QuestionNavigation({ questions, answers, index, disabled, onSelect, can
         return <IconButton key={q.id} className="agent-question-dot"
           aria-label={`Question ${i + 1} of ${questions.length}${answered ? ", answered" : ""}`}
           aria-current={i === index ? "step" : undefined} data-answered={answered || undefined}
-          title={`Question ${i + 1}`} disabled={disabled} onClick={() => onSelect(i)}/>;
+          disabled={disabled} onClick={() => onSelect(i)}/>;
       })}
     </div>
     <span className="agent-question-count" aria-live="polite"
       style={{ minWidth: `${String(questions.length).length * 2 + 1}ch` }}>{index + 1}/{questions.length}</span>
-    <IconButton aria-label={forwardLabel} title={forwardLabel} aria-keyshortcuts={forwardLabel === "Next question" ? "ArrowRight" : "Enter"}
+    <IconButton aria-label={forwardLabel} aria-keyshortcuts={forwardLabel === "Next question" ? "ArrowRight" : "Enter"}
       disabled={disabled || !canAdvance} onClick={onAdvance}><ChevronRight size={16} aria-hidden="true"/></IconButton>
   </div>;
 }

@@ -1,3 +1,4 @@
+import { Tooltip } from "../../design/Tooltip";
 import type { SessionSummary } from "@unimux/daemon-protocol";
 import { useEffect, useState } from "react";
 import { errorText } from "../../agentClient/client";
@@ -57,14 +58,16 @@ export function RecentSessions({ anchor, onClose, onSelect }: {
       {items.length > 0 && <ul>
         {items.map((session) => (
           <li key={session.id}>
-            <Button className="popup-action" variant="ghost" title={session.cwd}
-              onClick={() => { onSelect(session); onClose(); }}>
-              <span>{directoryName(session.cwd)}</span>
-              <span className="agent-recent-meta">
-                <span>{providerName(session.provider)} · {session.status}</span>
-                <time dateTime={session.createdAt}>{new Date(session.createdAt).toLocaleDateString()}</time>
-              </span>
-            </Button>
+            <Tooltip content={session.cwd}>
+              <Button className="popup-action" variant="ghost"
+                onClick={() => { onSelect(session); onClose(); }}>
+                <span>{directoryName(session.cwd)}</span>
+                <span className="agent-recent-meta">
+                  <span>{providerName(session.provider)} · {session.status}</span>
+                  <time dateTime={session.createdAt}>{new Date(session.createdAt).toLocaleDateString()}</time>
+                </span>
+              </Button>
+            </Tooltip>
           </li>
         ))}
       </ul>}

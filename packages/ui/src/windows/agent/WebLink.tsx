@@ -33,7 +33,7 @@ export function WebLink({ href, children, source, resolveHref, kind = "link" }: 
   const [error, setError] = useState<string>();
   const closeMenu = useCallback(() => setMenu(undefined), []);
   const linkHref = resolveHref ? source : url?.href;
-  if (!linkHref) return <span title={href}>{children}</span>;
+  if (!linkHref) return <span>{children}</span>;
 
   function requestIcon() {
     if (iconStates.get(host) === "missing" || !faviconUrl(host)) return;
@@ -58,7 +58,7 @@ export function WebLink({ href, children, source, resolveHref, kind = "link" }: 
 
   return <>
     <a className={kind === "citation" ? "agent-link agent-citation" : "agent-link"}
-      href={linkHref} title={source ?? linkHref} rel="noopener noreferrer"
+      href={linkHref} rel="noopener noreferrer"
       onClick={activate} onAuxClick={event => { if (event.button === 1) activate(event); }}
       onPointerEnter={requestIcon} onFocus={requestIcon}
       onContextMenu={event => {
