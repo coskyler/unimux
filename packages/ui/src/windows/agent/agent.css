@@ -298,7 +298,7 @@
   visibility: hidden;
 }
 
-.agent-window[data-active="true"] .agent-composer { border-top-color: var(--accent); }
+.agent-window[data-active="true"] :is(.agent-composer, .agent-composer-tools) { border-top-color: var(--accent); }
 .agent-composer textarea {
   display: block;
   width: 100%;
