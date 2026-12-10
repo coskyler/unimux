@@ -3492,16 +3492,21 @@ test("assistant math renders in streaming Markdown alongside HTML, code and pric
   await expect(page.getByRole("article", {name: "You"})).toBeVisible();
   const delta = (text: string) => daemon.emit({type: "message.delta", turnId: "turn-1", itemId: "equations", delta: text});
   const prose = page.locator(".agent-markdown");
+  await delta("Value: $2x+\\frac{1}{");
+  await expect(prose).toHaveText("Value:");
+  await delta("2}$\n\n");
+  await expect(prose.locator("math mfrac")).toHaveCount(1);
   await delta("Prices are $5 and $10. **Result**: $x_1$ and \\(x_2\\).\n\n\\[\n\\frac{");
-  await expect(prose.locator("math")).toHaveCount(2);
+  await expect(prose.locator("math")).toHaveCount(3);
   await expect(prose.locator("strong")).toHaveText("Result");
   await expect(prose).toContainText("Prices are $5 and $10.");
+  await expect(prose.locator("p").last()).not.toContainText("\\frac{");
   const wide = Array(50).fill("x^2").join("+");
   await delta("1}{2}\n\\]\n\n$$\n" + wide + "\n$$\n\n" +
     "`$inline$`\n\n~~~math\n\\[literal\\]\n~~~\n\n" +
     "An HTML label: <small>$literal$</small>.\n\n<math><mfrac><mi>a</mi><mi>b</mi></mfrac></math>\n\n" +
     "A final inequality $x<y + z$");
-  await expect(prose.locator("math")).toHaveCount(5);
+  await expect(prose.locator("math")).toHaveCount(6);
   await expect(prose.locator("math annotation").last()).toHaveText("x<y + z");
   await expect(prose.locator("math[display=block] mfrac")).toHaveCount(1);
   await expect(prose.locator("small")).toHaveText("$literal$");

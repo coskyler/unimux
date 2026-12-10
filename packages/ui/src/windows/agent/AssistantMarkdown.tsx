@@ -19,6 +19,7 @@ import { MarkdownFile, MarkdownFileLink } from "./MarkdownFile";
 import { CitationGroup, WebLink } from "./WebLink";
 import { PendingMarkdown } from "./AssistantProse";
 import MermaidDiagram from "./MermaidDiagram";
+import { remarkStreamingMath } from "./streamingMath";
 
 const Streaming = createContext(false);
 const TranscriptMath = lazy(() => import("./TranscriptMath"));
@@ -96,6 +97,7 @@ const remarkMermaidFence: Plugin = function () {
 };
 const extensions = [remarkGfm, remarkMermaidFence];
 const mathExtensions = [...extensions, remarkMath];
+const streamingMathExtensions = [...mathExtensions, remarkStreamingMath];
 
 function mathElement(_state: unknown, node: Extract<Nodes, {type: "inlineMath" | "math"}>): Element {
   return {
@@ -148,7 +150,7 @@ const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, online, sett
     },
   }), [sessionId, online]);
   const html = !!sessionId && htmlStart.test(text);
-  const plugins = /\$|\\\(|\\\[/.test(text) ? mathExtensions : extensions;
+  const plugins = /\$|\\\(|\\\[/.test(text) ? (streaming ? streamingMathExtensions : mathExtensions) : extensions;
   return <Streaming.Provider value={streaming}><Markdown skipHtml={!html} remarkRehypeOptions={mathOptions} remarkPlugins={html ? [...plugins, [remarkHtmlWidgets, { settled, streaming }]] : plugins}
     rehypePlugins={html ? [rehypeRaw, rehypeTranscriptHtml] : undefined} components={renderers} urlTransform={markdownUrl}>{text}</Markdown></Streaming.Provider>;
 });
