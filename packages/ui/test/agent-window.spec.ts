@@ -1965,13 +1965,21 @@ for (const position of ["latest", "history"] as const) {
     await page.getByRole("tab", { name: "Agent" }).click({ button: "right" });
     await page.getByRole("menuitem", { name: "Split down", exact: true }).click();
     await checkPosition();
-    const sash = await page.locator(".dv-vertical > .dv-sash-container > .dv-sash.dv-enabled").first().boundingBox();
+    const divider = page.locator(".dv-vertical > .dv-sash-container > .dv-sash").first();
+    const sash = await divider.boundingBox();
     if (!sash) throw new Error("Missing pane divider");
+    const selection = await page.evaluateHandle(() => {
+      const result = { started: false };
+      document.addEventListener("selectstart", () => { result.started = true; }, { once: true });
+      return result;
+    });
     const x = sash.x + sash.width / 2;
     await page.mouse.move(x, sash.y + sash.height / 2);
     await page.mouse.down();
-    await page.mouse.move(x, sash.y - 90, { steps: 5 });
+    await page.mouse.move(x - 96, sash.y - 90, { steps: 8 });
     await page.mouse.up();
+    expect(await selection.evaluate(result => result.started)).toBe(false);
+    await expect.poll(() => divider.evaluate(el => el.getBoundingClientRect().y)).toBeLessThan(sash.y - 60);
     await checkPosition();
   });
 }

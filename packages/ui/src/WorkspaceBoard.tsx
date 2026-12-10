@@ -162,6 +162,11 @@ export function WorkspaceBoard({
       className="workspace-board"
       style={workspaceStyle}
       aria-label="Workspace layout"
+      onPointerDownCapture={event => {
+        if (event.button === 0 && event.isPrimary && event.target instanceof Element && event.target.closest(".dv-sash")) {
+          event.preventDefault();
+        }
+      }}
       onKeyDownCapture={(event) => {
         const tab = event.target instanceof HTMLElement && event.target.getAttribute("role") === "tab";
         if (tab && (event.key === "Delete" || event.key === "Backspace") && dock?.requestLastTabClose()) {
