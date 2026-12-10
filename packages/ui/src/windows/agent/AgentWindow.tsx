@@ -4,6 +4,7 @@ import type { AgentClient } from "../../agentClient/client";
 import { agentAttention } from "./attention";
 import { useAgentClient } from "../../agentClient/context";
 import { isSelectAll, isTextField } from "../../keyboard";
+import { isWindowInputTarget } from "../inputTarget";
 import { useWindowFileIntake } from "../fileIntake";
 import { useWindowApi } from "../api";
 import { defineWindow, isObject, type WindowProps, type WindowRecord } from "../registry";
@@ -45,20 +46,22 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
 
   useEffect(() => {
     if (!isActive || !isVisible || focused.current || savedState.mode !== "setup") return;
-    focused.current = true;
-    if (input.current) focusDraftEnd(input.current);
+    const frame = requestAnimationFrame(() => {
+      focused.current = true;
+      if (input.current && document.activeElement === document.body) focusDraftEnd(input.current);
+    });
+    return () => cancelAnimationFrame(frame);
   }, [isActive, isVisible, savedState.mode]);
 
   useEffect(() => {
     const field = input.current;
-    const panel = field?.closest('[role="tabpanel"]');
+    const panel = field?.closest<HTMLElement>(".window-host");
     if (!isActive || !isVisible || !field || !panel) return;
 
     const paneTarget = (event: Event) => {
       const target = event.target;
       if (!(target instanceof HTMLElement) || event.defaultPrevented || target.closest("dialog, [role=dialog], [role=menu]")) return;
-      const onTab = target.matches('[role="tab"][aria-selected="true"]') && target.getAttribute("aria-controls") === panel.id;
-      if (onTab || target === document.body || panel.contains(target)) return target;
+      if (isWindowInputTarget(panel, target)) return target;
     };
     const acceptsText = (target: HTMLElement) => !isTextField(target) && !target.closest('button, a, summary, [role="button"]');
 

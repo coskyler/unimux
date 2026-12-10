@@ -269,7 +269,7 @@ function Tab({ api, tabLocation }: IDockviewPanelHeaderProps) {
   const label = <>{title}{description && <span className="sr-only">, {description}</span>}</>;
   if (tabLocation === "headerOverflow") return <PopupRow onClick={acknowledge} label={label} trailing={closeButton} className={count ? "tab-unread" : undefined} />;
   return (
-    <div className="pane-tab" ref={header} data-unread={count > 0 || undefined}
+    <div className="pane-tab" data-panel-id={api.id} ref={header} data-unread={count > 0 || undefined}
       onPointerDown={event => { if (event.button === 0) acknowledge(); }}>
       <span className="pane-tab-title">{title}</span>
       {closeButton}

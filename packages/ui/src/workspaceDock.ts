@@ -1,4 +1,4 @@
-import type { DockviewApi } from "dockview-react";
+import type { DockviewApi, SerializedDockview } from "dockview-react";
 import type { WindowConfiguration, WindowPlacement } from "./windows/configuration";
 import type { WindowRecord } from "./windows/registry";
 import type { MovePane } from "./workspaceHost";
@@ -10,12 +10,13 @@ export function createWorkspaceDock(
   api: DockviewApi, workspaceId: string, store: WorkspaceStore, windows: WindowConfiguration, onCloseLastTab: (id: string) => void,
 ) {
   let transferring = false;
-  function mount(id: string, title: string, { groupId, inactive, direction = "within" }: WindowPlacement) {
+  function mount(id: string, view: ReturnType<typeof windows.registry.resolve>, { groupId, inactive, direction = "within" }: WindowPlacement) {
     return api.addPanel({
       id,
       inactive,
       component: WINDOW_HOST_COMPONENT,
-      title,
+      title: view?.title ?? "Unavailable tab",
+      renderer: view?.keepMounted ? "always" : "onlyWhenVisible",
       minimumWidth: 150,
       minimumHeight: 88,
       position: groupId ? { referenceGroup: groupId, direction } : undefined,
@@ -28,7 +29,7 @@ export function createWorkspaceDock(
     const id = createLayoutId();
     store.setWindow(workspaceId, id, record);
     try {
-      return mount(id, window.title, placement);
+      return mount(id, window, placement);
     } catch (error) {
       api.getPanel(id)?.api.close();
       store.setWindow(workspaceId, id, undefined);
@@ -38,14 +39,20 @@ export function createWorkspaceDock(
 
   const { layout, windows: records } = store.getBoard(workspaceId);
   const stagedGroup = store.getStagedGroup();
+  function withWindowRenderers<T extends Pick<SerializedDockview, "panels">>(layout: T): T {
+    const panels = Object.fromEntries(Object.entries(layout.panels).map(([id, panel]) => [id, {
+      ...panel, renderer: windows.registry.resolve(records[id])?.keepMounted ? "always" : "onlyWhenVisible",
+    }]));
+    return { ...layout, panels };
+  }
   if (stagedGroup) {
-    api.addGroupFromJSON(stagedGroup);
+    api.addGroupFromJSON(withWindowRenderers(stagedGroup));
   } else if (layout && Object.keys(layout.panels ?? {}).length) {
     try {
       if (Object.values(layout.panels).some((panel) => panel.contentComponent !== WINDOW_HOST_COMPONENT)) {
         throw new Error("Invalid window host in workspace layout");
       }
-      api.fromJSON(layout);
+      api.fromJSON(withWindowRenderers(layout));
     } catch {
       api.clear();
       restoreStack();
@@ -57,8 +64,7 @@ export function createWorkspaceDock(
 
   function restoreStack() {
     for (const [id, record] of Object.entries(records)) {
-      const title = windows.registry.resolve(record)?.title ?? "Unavailable tab";
-      mount(id, title, { groupId: api.activeGroup?.id });
+      mount(id, windows.registry.resolve(record), { groupId: api.activeGroup?.id });
     }
   }
 

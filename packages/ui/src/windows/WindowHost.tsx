@@ -75,10 +75,6 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
     activatePane();
     attention.acknowledge(api.id);
   }, [api, activatePane, attention]);
-  const keepMounted = window?.keepMounted;
-  useLayoutEffect(() => {
-    api.setRenderer(keepMounted ? "always" : "onlyWhenVisible");
-  }, [api, keepMounted]);
   const title = window?.title;
 
   useLayoutEffect(() => {
@@ -88,7 +84,7 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
   if (staged) return null;
   if (!window) return <UnavailableWindow />;
   return (
-    <div ref={host} className="window-host" tabIndex={-1} onPointerDownCapture={event => {
+    <div ref={host} className="window-host" data-panel-id={api.id} tabIndex={-1} onPointerDownCapture={event => {
       if (event.isPrimary && event.button === 0 && event.currentTarget.contains(event.target as Node)) activatePane();
     }} onClickCapture={event => {
       if (event.button === 0 && event.currentTarget.contains(event.target as Node)) attention.acknowledge(api.id);

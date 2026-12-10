@@ -991,8 +991,8 @@ test("the active agent pane edits the end of its draft and sends without taking 
   await page.goto("/");
   await page.getByRole("tab", { name: "Agent" }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Split right" }).click();
-  const left = page.getByRole("region", { name: "Agent", exact: true }).first();
-  const right = page.getByRole("region", { name: "Agent", exact: true }).last();
+  const left = page.locator(".agent-window").first();
+  const right = page.locator(".agent-window").last();
   const transcript = left.getByRole("region", { name: "Conversation" });
   const input = left.getByRole("textbox", { name: "Message" });
   await transcript.click();

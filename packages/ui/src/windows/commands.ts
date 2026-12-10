@@ -1,3 +1,4 @@
+import { isWindowInputTarget } from "./inputTarget";
 import { createContext, useContext, useLayoutEffect, useRef, type RefObject } from "react";
 import { isTextField } from "../keyboard";
 import { matchesShortcut } from "../shortcuts/commands";
@@ -14,9 +15,7 @@ export function useWindowCommandScope(host: RefObject<HTMLElement | null>, activ
       const target = event.target;
       if (event.defaultPrevented || event.isComposing || !(target instanceof HTMLElement) ||
           target.closest('dialog, [role="dialog"], [role="menu"], [inert]')) return;
-      const panel = host.current?.closest('[role="tabpanel"]');
-      const selectedTab = target.matches('[role="tab"][aria-selected="true"]') && target.getAttribute("aria-controls") === panel?.id;
-      if (!host.current?.contains(target) && target !== document.body && !selectedTab) return;
+      if (!isWindowInputTarget(host.current, target)) return;
       if (event.key === "Enter" && target.closest('button, a, summary, [role="button"]')) return;
       for (const command of commands.values()) {
         if (!matchesShortcut(event, command.binding) || (isTextField(target) && target !== command.editor?.current) ||

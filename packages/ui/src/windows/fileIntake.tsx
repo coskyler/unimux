@@ -1,3 +1,4 @@
+import { isWindowInputTarget } from "./inputTarget";
 import { Paperclip } from "lucide-react";
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
@@ -25,9 +26,7 @@ export function WindowFileIntake({ children, visible, active }: { children: Reac
     function paste(event: ClipboardEvent) {
       const target = event.target;
       if (!(target instanceof HTMLElement) || event.defaultPrevented || target.closest('[role="dialog"], [role="menu"], [data-file-intake="ignore"]')) return;
-      const panel = root.current?.closest('[role="tabpanel"]');
-      const selectedTab = target.matches('[role="tab"][aria-selected="true"]') && target.getAttribute("aria-controls") === panel?.id;
-      if (!root.current?.contains(target) && target !== document.body && !selectedTab) return;
+      if (!isWindowInputTarget(root.current, target)) return;
       if (receive(Array.from(event.clipboardData?.files ?? []))) event.preventDefault();
     }
     document.addEventListener("paste", paste);
