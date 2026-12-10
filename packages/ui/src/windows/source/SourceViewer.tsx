@@ -18,7 +18,7 @@ function sourceLabel(target: SourceTarget, full = false) {
   const endpoint = (side: SourceEndpoint) => typeof side === "string" ? endpointLabels[side] : revision(side.ref);
   if (target.diff) return `${endpoint(target.diff.from)} → ${endpoint(target.diff.to)}`;
   if (target.ref) return `Commit ${revision(target.ref)}`;
-  return "Local files";
+  return "Working folder";
 }
 
 export default function SourceViewer({ savedState: state, setSavedState, isVisible, client }: WindowProps<SourceState> & { client: SourceClient }) {
