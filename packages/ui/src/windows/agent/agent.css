@@ -518,12 +518,8 @@
 .agent-image audio { max-width: 100%; }
 .agent-image img, .agent-image video { display: block; max-width: 100%; max-height: var(--agent-preview-max-height); object-fit: contain; border-radius: var(--radius-control); }
 .agent-media-caption { display: block; color: var(--text-muted); font-size: var(--font-size-compact); margin-block-start: 4px; }
-.agent-diff [data-diff="add"], .hljs-string, .hljs-regexp, .hljs-addition { color: var(--syntax-string); }
-.agent-diff [data-diff="delete"], .hljs-deletion { color: var(--syntax-deletion); }
-.hljs-keyword, .hljs-selector-tag, .hljs-built_in { color: var(--syntax-keyword); }
-.hljs-number, .hljs-literal, .hljs-attr { color: var(--syntax-number); }
-.hljs-comment, .hljs-quote { color: var(--text-muted); }
-.hljs-title, .hljs-function, .hljs-type { color: var(--syntax-function); }
+.agent-diff [data-diff="add"] { color: var(--syntax-string); }
+.agent-diff [data-diff="delete"] { color: var(--syntax-deletion); }
 
 .agent-context-meter {
   display: flex; align-items: center; gap: 4px; flex: none;

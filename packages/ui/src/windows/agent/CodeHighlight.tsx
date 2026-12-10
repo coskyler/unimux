@@ -1,14 +1,38 @@
-import { common, createLowlight } from "lowlight";
-import { memo, type ReactNode } from "react";
+import { getHighlighterIfLoaded, getSharedHighlighter, type DiffsHighlighter } from "@pierre/diffs";
+import { Fragment, memo, useEffect, useState } from "react";
+import { codeHighlightOptions } from "../../design/codeHighlightOptions";
 
-const highlighter = createLowlight(common);
-type Token = {type:string; value?:string; properties?:{className?:unknown}; children?:Token[]};
-function tokens(nodes:Token[]): ReactNode {
-  return nodes.map((node,index)=>node.type === "text" ? node.value : <span key={index} className={Array.isArray(node.properties?.className) ? node.properties.className.join(" ") : undefined}>{tokens(node.children ?? [])}</span>);
-}
+const { theme, preferredHighlighter } = codeHighlightOptions;
 
-export default memo(function CodeHighlight({language,text}:{language:string;text:string}) {
-  if (text.length > 32*1024 || !highlighter.registered(language)) return <code>{text}</code>;
-  try { return <code>{tokens(highlighter.highlight(language,text).children as Token[])}</code>; }
-  catch { return <code>{text}</code>; }
+export default memo(function CodeHighlight({ language, text }: { language: string; text: string }) {
+  const [highlighter, setHighlighter] = useState(() => getHighlighterIfLoaded({ theme, lang: language }));
+
+  useEffect(() => {
+    if (highlighter) return;
+    let active = true;
+    void getSharedHighlighter({ themes: [theme], langs: [language], preferredHighlighter }).then(
+      loaded => { if (active) setHighlighter(loaded); },
+      () => { /* Unknown fence languages stay plain text. */ },
+    );
+    return () => { active = false; };
+  }, [language, highlighter]);
+
+  return <code>{highlighter ? highlight(highlighter, language, text) : text}</code>;
 });
+
+function highlight(highlighter: DiffsHighlighter, lang: string, text: string) {
+  try {
+    const { tokens } = highlighter.codeToTokens(text, { theme, lang });
+    return tokens.map((line, index) => <Fragment key={index}>
+      {index > 0 && "\n"}
+      {line.map(({ offset, content, color, fontStyle = 0 }) => <span key={offset} style={{
+        color,
+        fontStyle: fontStyle & 1 ? "italic" : undefined,
+        fontWeight: fontStyle & 2 ? "bold" : undefined,
+        textDecorationLine: [fontStyle & 4 && "underline", fontStyle & 8 && "line-through"].filter(Boolean).join(" ") || undefined,
+      }}>{content}</span>)}
+    </Fragment>);
+  } catch {
+    return text;
+  }
+}

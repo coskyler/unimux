@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { File, PatchDiff, Virtualizer } from "@pierre/diffs/react";
 import type { SourceChange, SourceFile } from "@unimux/daemon-protocol";
+import { codeHighlightOptions } from "../../design/codeHighlightOptions";
 import { Button } from "../../design/Button";
 
-const options = { themeType: "dark", preferredHighlighter: "shiki-js", disableFileHeader: true, diffStyle: "unified", lineDiffType: "none" } as const;
+const options = { ...codeHighlightOptions, themeType: "dark", disableFileHeader: true, diffStyle: "unified", lineDiffType: "none" } as const;
 
 function SourceImage({ file, path }: { file: Extract<SourceFile, { kind: "image" }>; path: string }) {
   const [url, setUrl] = useState<string>();

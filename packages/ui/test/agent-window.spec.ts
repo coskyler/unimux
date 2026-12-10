@@ -415,8 +415,8 @@ test("the agent transcript and composer repaint when every color token changes",
   await sendButton(page).click();
   await expect(page.getByRole("article", { name: "You" })).toBeVisible();
   await daemon.emit({ type: "message.assistant", turnId: "turn-1", itemId: "code", startSequence: 5, startedAt: startAt,
-    text: "A **highlighted** example.\n\n```js\nconst value = 42;\n```" });
-  await expect(page.locator(".agent-code .hljs-keyword")).toHaveText("const");
+    text: "A **formatted** example.\n\n```text\nconst value = 42;\n```" });
+  await expect(page.locator(".agent-code code")).toContainText("const value = 42;");
   await daemon.emit({ type: "session.status", status: "idle", turnId: "turn-1" });
   await expect(sendButton(page)).toBeVisible();
   await page.mouse.move(0, 0);
@@ -2786,14 +2786,14 @@ test("generated image, native diff and highlighted fenced code render from durab
   const image=page.getByRole("img",{name:"Generated image"});
   await expect(image).toBeVisible();
   await expect.poll(()=>image.evaluate((element:HTMLImageElement)=>element.naturalWidth)).toBeGreaterThan(0);
-  await expect(page.locator(".agent-code .hljs-keyword")).toHaveText("const");
+  await expect(page.locator(".agent-code code span[style*=color]").filter({ hasText: /^const$/ })).toBeVisible();
   await expect(page.locator(".agent-code")).toHaveCSS("border-radius","8px");
   await page.getByRole("button",{name:/^Worked for /}).click();
   await page.getByText("Changed app.ts",{exact:true}).click();
   await expect(page.locator(".agent-diff [data-diff=add]")).toContainText("+new");
   await page.reload();
   await expect(image).toBeVisible();
-  await expect(page.locator(".agent-code .hljs-keyword")).toHaveText("const");
+  await expect(page.locator(".agent-code code span[style*=color]").filter({ hasText: /^const$/ })).toBeVisible();
 });
 
 

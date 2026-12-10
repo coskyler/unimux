@@ -51,9 +51,9 @@ function CodeBlock({ children }: { children: ReactNode }) {
     }
   }
 
-  const highlight = language && !/^(?:mermaid|txt|text|plaintext)$/i.test(language) && text !== undefined;
+  const highlight = language && !/^(?:mermaid|txt|text|plaintext)$/i.test(language) && text !== undefined && text.length <= 32 * 1024;
   const source = <pre className="scroll-x" ref={code}>
-    {highlight ? <Suspense fallback={children}><CodeHighlight language={language} text={text}/></Suspense> : children}
+    {highlight ? <Suspense fallback={children}><CodeHighlight key={language} language={language.toLowerCase()} text={text}/></Suspense> : children}
   </pre>;
   return (
     <div className="agent-code">
