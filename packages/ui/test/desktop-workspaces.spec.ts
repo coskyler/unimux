@@ -127,6 +127,8 @@ test("desktop sidebar resizing saves the window width through the existing catal
 
 test("desktop pane transfer keeps the tab IDs and saves the source before moving", async ({ page }) => {
   await desktop(page);
+  await page.getByRole("tab", { name: "Notes", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Notes", exact: true })).toHaveAttribute("aria-selected", "true");
   await movePane(page);
   await expect(page.getByRole("tab", { name: "Layout", exact: true })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Scratchpad", exact: true })).toBeVisible();
@@ -137,7 +139,9 @@ test("desktop pane transfer keeps the tab IDs and saves the source before moving
   expect(request?.revision).toBeGreaterThan(0);
   expect(request?.group.group.views.map((id) => request.group.panels[id]?.title)).toEqual(["Layout", "Notes"]);
   expect(Object.values(request?.remainingLayout?.panels ?? {}).map(({ title }) => title)).toEqual(["Scratchpad", "Preview"]);
-  const records = saved?.arguments?.patch?.workspace?.board.windows;
+  const board = saved?.arguments?.patch?.workspace?.board;
+  expect(board?.focusHistory?.[0]).toEqual({ paneId: request?.group.group.id, tabs: ["Notes", "Layout"] });
+  const records = board?.windows;
   expect(request?.group.group.views.every((id) => records && Object.hasOwn(records, id))).toBe(true);
 });
 

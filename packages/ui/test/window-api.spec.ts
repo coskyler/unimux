@@ -263,7 +263,8 @@ test("keyboard close removes window records and keeps focus in the tab list", as
     await expect.poll(async () => (await savedDraft(page, id))?.state.text).toBe("discard this state");
     await tab(page, title).press(key);
     await expect(tab(page, title)).toHaveCount(0);
-    await expect(tab(page, "Notes")).toBeFocused();
+    await expect(tab(page, "Layout")).toBeFocused();
+    await expect(tab(page, "Layout")).toHaveAttribute("aria-selected", "true");
     await expect.poll(() => savedDraft(page, id)).toBeUndefined();
   }
 

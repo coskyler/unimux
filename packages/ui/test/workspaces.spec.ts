@@ -191,6 +191,47 @@ test("workspace shortcuts toggle the sidebar and close only the active tab", asy
   await expect(page.getByRole("heading", { name: "Scratch", exact: true })).toBeVisible();
 });
 
+test("closing a pane returns to the last visited pane across workspace switches", async ({ page }) => {
+  for (const title of ["Layout", "Scratchpad", "Preview", "Scratchpad"]) {
+    await tab(page, title).click();
+    await expect(pane(page, title)).toHaveClass(/dv-active-group/);
+  }
+  await page.getByRole("button", { name: "Experiments", exact: true }).click();
+  await page.getByRole("button", { name: "unimux", exact: true }).click();
+  await expect(pane(page, "Scratchpad")).toHaveClass(/dv-active-group/);
+  await page.keyboard.press("ControlOrMeta+w");
+  await expect(tab(page, "Preview")).toBeFocused();
+  await expect(pane(page, "Preview")).toHaveClass(/dv-active-group/);
+  await tab(page, "Preview").press("Backspace");
+  await expect(tab(page, "Layout")).toBeFocused();
+});
+
+test("closing tabs in a background pane preserves the focused pane", async ({ page }) => {
+  await tab(page, "Scratchpad").click();
+  await expect(pane(page, "Scratchpad")).toHaveClass(/dv-active-group/);
+  await page.getByRole("button", { name: "Close Layout" }).click();
+  await expect(view(page, "Notes")).toBeVisible();
+  await expect(pane(page, "Scratchpad")).toHaveClass(/dv-active-group/);
+  await page.getByRole("button", { name: "Close Notes" }).click();
+  await expect(tab(page, "Notes")).toHaveCount(0);
+  await expect(pane(page, "Scratchpad")).toHaveClass(/dv-active-group/);
+});
+
+test("reload preserves both pane and tab focus order", async ({ page }) => {
+  await page.getByRole("button", { name: "New tab in Layout pane" }).click();
+  for (const title of ["Tab 1", "Layout", "Notes", "Preview", "Scratchpad"]) {
+    await tab(page, title).click();
+    await expect(pane(page, title)).toHaveClass(/dv-active-group/);
+    await expect(tab(page, title)).toHaveAttribute("aria-selected", "true");
+  }
+  await page.reload();
+  for (const [closing, next] of [["Scratchpad", "Preview"], ["Preview", "Notes"], ["Notes", "Layout"], ["Layout", "Tab 1"]] as const) {
+    await expect(pane(page, closing)).toHaveClass(/dv-active-group/);
+    await page.getByRole("button", { name: `Close ${closing}`, exact: true }).click();
+    await expect(tab(page, next)).toBeFocused();
+  }
+});
+
 test("new workspace uses the shared shortcut even when the sidebar is hidden", async ({page}) => {
   const mod = await page.evaluate(() => /Mac/.test(navigator.platform) ? "Meta" : "Control");
   await page.getByRole("button", {name:"Hide sidebar"}).click();

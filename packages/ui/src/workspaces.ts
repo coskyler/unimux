@@ -2,6 +2,7 @@ import type { SerializedDockview } from "dockview-react";
 import { isObject, isWindowRecord, type WindowRecord } from "./windows/registry";
 import type { DesktopView, DesktopWorkspace } from "./workspaceHost";
 import type { NoticeState, NoticeTransport } from "./windows/attentionLedger";
+import { isFocusHistory, type FocusHistory } from "./workspace/focusHistory";
 
 const STORAGE_KEY = "unimux.workspaces.v3";
 const SAVE_FAILED = "Unable to save workspaces. Changes may be lost when you close this window.";
@@ -25,6 +26,7 @@ export interface WorkspaceShell {
 
 export interface WorkspaceBoardState {
   layout?: SerializedDockview;
+  focusHistory?: FocusHistory;
   windows: Record<string, WindowRecord>;
 }
 
@@ -71,12 +73,13 @@ function readCatalog(raw: string | null | undefined): WorkspaceCatalog {
     for (const { id } of workspaces) {
       const board = saved.boards[id];
       if (!isObject(board)) continue;
-      const { layout, windows } = board;
+      const { layout, windows, focusHistory } = board;
       boards[id] = {
         layout: isObject(layout) ? layout as unknown as SerializedDockview : undefined,
         windows: isObject(windows) ? Object.fromEntries(Object.entries(windows).filter(
           (entry): entry is [string, WindowRecord] => isWindowRecord(entry[1]),
         )) : {},
+        ...(isFocusHistory(focusHistory) && { focusHistory }),
       };
     }
     const notices: Record<string, NoticeState> = Object.create(null);
@@ -334,18 +337,27 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
       const state = update(record.state);
       if (state !== record.state) setWindow(workspaceId, windowId, { ...record, state });
     },
-    setLayout(id: string, layout: SerializedDockview) {
+    setFocusHistory(id: string, history: FocusHistory) {
+      if (id !== catalog.shell.activeId) return;
+      const board = getBoard(id);
+      if (history === board.focusHistory) return;
+      catalog.boards[id] = { ...board, focusHistory: history };
+      scheduleSave();
+    },
+    setLayout(id: string, layout: SerializedDockview, focusHistory: FocusHistory) {
       if (desktop && id !== catalog.shell.activeId) return;
       const { windows } = getBoard(id);
+      // Browser saves compare serialized snapshots. Keep field order consistent with readCatalog.
+      const board = { layout, windows, focusHistory };
       const removed = Object.keys(windows).filter((windowId) => !Object.hasOwn(layout.panels, windowId));
       if (removed.length) {
         const remaining = { ...windows };
         for (const windowId of removed) delete remaining[windowId];
-        catalog.boards[id] = { layout, windows: remaining };
+        catalog.boards[id] = { ...board, windows: remaining };
         changed();
         return;
       }
-      catalog.boards[id] = { layout, windows };
+      catalog.boards[id] = board;
       scheduleSave();
     },
     startSaving,

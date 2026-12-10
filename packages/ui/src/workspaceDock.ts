@@ -1,6 +1,7 @@
 import type { DockviewApi, IDockviewPanel, SerializedDockview } from "dockview-react";
 import type { WindowConfiguration, WindowPlacement } from "./windows/configuration";
 import type { WindowRecord } from "./windows/registry";
+import { closeSuccessor, liveHistory, withVisit } from "./workspace/focusHistory";
 import type { MovePane } from "./workspaceHost";
 import { createLayoutId, type WorkspaceStore } from "./workspaces";
 
@@ -14,6 +15,7 @@ export function createWorkspaceDock(
   api: DockviewApi, workspaceId: string, store: WorkspaceStore, windows: WindowConfiguration, onCloseLastTab: (id: string) => void,
 ) {
   let transferring = false;
+  let closing = false;
   function mount(id: string, view: ReturnType<typeof windows.registry.resolve>, { groupId, inactive, direction = "within" }: WindowPlacement) {
     return api.addPanel({
       id,
@@ -72,8 +74,19 @@ export function createWorkspaceDock(
     }
   }
 
+  function history() {
+    return store.getBoard(workspaceId).focusHistory ?? [];
+  }
+
+  function recordVisit() {
+    if (!closing && !transferring && api.activePanel) {
+      store.setFocusHistory(workspaceId, withVisit(history(), api.activePanel));
+    }
+  }
+
   function capture() {
-    if (!transferring && store.getShell().activeId === workspaceId) store.setLayout(workspaceId, api.toJSON());
+    if (closing || transferring || store.getShell().activeId !== workspaceId) return;
+    store.setLayout(workspaceId, api.toJSON(), liveHistory(history(), api));
   }
 
   function open(record: WindowRecord, { groupId = api.activeGroup?.id, direction, inactive }: WindowPlacement = {}) {
@@ -127,7 +140,19 @@ export function createWorkspaceDock(
   function close(windowId: string) {
     const panel = api.getPanel(windowId);
     if (!panel || requestLastTabClose()) return;
-    panel.api.close();
+    const active = api.activePanel;
+    const target = closeSuccessor(history(), api, panel);
+    // Dockview can briefly activate a background pane while replacing its selected tab.
+    closing = true;
+    try {
+      if (target && active === panel) target.api.setActive();
+      panel.api.close();
+      if (target && target !== api.activePanel) target.api.setActive();
+      if (api.activePanel && (active === panel || document.activeElement === document.body)) focusPanelTab(api.activePanel);
+    } finally {
+      closing = false;
+      recordVisit();
+    }
     capture();
   }
 
@@ -136,9 +161,9 @@ export function createWorkspaceDock(
     workspaceId,
     capture,
     open,
+    recordVisit,
     focusPane,
     cycleTab,
-    requestLastTabClose,
     openDefault,
     async detach(groupId: string, move: MovePane) {
       const group = api.getGroup(groupId);
@@ -163,6 +188,7 @@ export function createWorkspaceDock(
         throw error;
       } finally {
         transferring = false;
+        recordVisit();
         capture();
       }
     },

@@ -540,14 +540,29 @@ fn partition(source: &Workspace, detach: &Detach) -> Result<(Board, Board)> {
     let before = source.board.panel_ids()?;
     let remaining = Board {
         layout: detach.remaining_layout.clone(),
-        windows: BTreeMap::new(),
+        ..Board::default()
     };
     let after = remaining.panel_ids()?;
     if !moved.is_subset(&before) || after != before.difference(&moved).copied().collect() {
         return Err("The pane layout changed during transfer".into());
     }
-    let mut destination = Board::default();
+    let pane_id = detach
+        .group
+        .pointer("/group/id")
+        .and_then(Value::as_str)
+        .ok_or("Invalid pane ID")?;
+    let (moved_history, remaining_history) = source
+        .board
+        .focus_history
+        .iter()
+        .cloned()
+        .partition(|pane| pane.pane_id == pane_id);
+    let mut destination = Board {
+        focus_history: moved_history,
+        ..Board::default()
+    };
     let mut source = Board {
+        focus_history: remaining_history,
         windows: source.board.windows.clone(),
         ..remaining
     };
@@ -669,6 +684,7 @@ pub async fn desktop_detach_pane(
             .workspace
             .clone();
         workspace.board.layout = board.layout;
+        workspace.board.focus_history = board.focus_history;
         let transfer = state.store.commit(|catalog| {
             commit_detach(
                 catalog,
@@ -970,6 +986,7 @@ mod tests {
                 .iter()
                 .map(|id| (id.to_string(), json!({"draft": id})))
                 .collect(),
+            ..Board::default()
         }
     }
 
@@ -1056,7 +1073,7 @@ mod tests {
                 workspace_id: "unimux".into(),
                 revision: 1,
                 remaining_layout: board(&remaining_tabs).layout,
-                group: json!({"group":{"views":["moves"]}, "panels":{"moves":{}}}),
+                group: json!({"group":{"id":"pane","views":["moves"]}, "panels":{"moves":{}}}),
             };
             let mut destination = Workspace::new("dest".into(), "Destination".into());
             destination.board = board(&["moves"]);
@@ -1166,7 +1183,12 @@ mod tests {
     fn pane_transfer_partitions_the_layout_and_retains_window_records() {
         let mut workspace = Workspace::new("source".into(), "Source".into());
         workspace.board = Board {
-            layout: Some(json!({ "panels": { "moved": {}, "remaining": {} } })),
+            layout: Some(json!({ "panels": { "moved": {}, "moved2": {}, "remaining": {} } })),
+            focus_history: serde_json::from_value(json!([
+                { "paneId": "stays", "tabs": ["remaining"] },
+                { "paneId": "moving-pane", "tabs": ["moved2", "moved"] }
+            ]))
+            .unwrap(),
             windows: BTreeMap::from([
                 ("moved".into(), json!({ "state": "draft" })),
                 ("remaining".into(), json!({ "state": "original" })),
@@ -1176,14 +1198,19 @@ mod tests {
             workspace_id: workspace.id.clone(),
             revision: workspace.revision,
             remaining_layout: Some(json!({ "panels": { "remaining": {} } })),
-            group: json!({ "group": { "views": ["moved"] }, "panels": { "moved": {} } }),
+            group: json!({ "group": { "id": "moving-pane", "views": ["moved", "moved2"] }, "panels": { "moved": {}, "moved2": {} } }),
         };
         let (source, destination) = partition(&workspace, &request).unwrap();
+        assert_eq!(source.focus_history.len(), 1);
+        assert_eq!(source.focus_history[0].pane_id, "stays");
+        assert_eq!(destination.focus_history.len(), 1);
+        assert_eq!(destination.focus_history[0].tabs, ["moved2", "moved"]);
         assert_eq!(source.windows.len(), 1);
         assert_eq!(destination.windows.get("moved").unwrap()["state"], "draft");
         request.remaining_layout = None;
         assert!(partition(&workspace, &request).is_err());
-        workspace.board.layout = Some(json!({ "panels": { "moved": {} } }));
+        workspace.board.layout = Some(json!({ "panels": { "moved": {}, "moved2": {} } }));
+        workspace.board.focus_history.remove(0);
         workspace.board.windows.remove("remaining");
         let (source, destination) = partition(&workspace, &request).unwrap();
         assert!(source.panel_ids().unwrap().is_empty());

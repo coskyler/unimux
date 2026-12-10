@@ -11,11 +11,20 @@ use std::{
 pub type Result<T> = std::result::Result<T, String>;
 pub const FIRST_WINDOW: &str = "desktop-main";
 
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaneHistory {
+    pub pane_id: String,
+    pub tabs: Vec<String>,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Board {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub focus_history: Vec<PaneHistory>,
     #[serde(default)]
     pub windows: BTreeMap<String, Value>,
 }

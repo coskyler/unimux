@@ -57,9 +57,11 @@ export function WorkspaceBoard({
   const api = dock?.api;
   useLayoutEffect(() => {
     if (!dock) return;
-    const { api } = dock;
+    const { api, recordVisit } = dock;
+    recordVisit();
     let previous = api.activePanel?.view.content.element;
     const change = api.onDidActivePanelChange(({ panel }) => {
+      recordVisit();
       focus.changed();
       const next = panel?.view.content.element;
       if (previous && previous !== next) clearTextSelection(previous);
@@ -137,10 +139,13 @@ export function WorkspaceBoard({
         }
       }}
       onKeyDownCapture={(event) => {
-        const tab = event.target instanceof HTMLElement && event.target.getAttribute("role") === "tab";
-        if (tab && (event.key === "Delete" || event.key === "Backspace") && dock?.requestLastTabClose()) {
+        const tab = event.target;
+        if (dock && tab instanceof HTMLElement && tab.matches('[role="tab"]') && (event.key === "Delete" || event.key === "Backspace")) {
+          const id = tab.dataset.tabPanelId;
+          if (!id) return;
           event.preventDefault();
           event.stopPropagation();
+          dock.close(id);
           return;
         }
         openFocusedTabMenu(event);
