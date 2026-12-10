@@ -1,6 +1,6 @@
 import { AttachmentStrip } from "./AttachmentPreview";
 import { parseSlash, type AppCommandAction, type Delivery, type SessionSummary } from "@unimux/daemon-protocol";
-import { ArrowUp, Folder, ListPlus, Paperclip, Play, Square } from "lucide-react";
+import { ArrowUp, ArrowUpRight, Folder, Paperclip, Play, Square } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
 import { useAgentClient } from "../../agentClient/context";
 import { bindingLabel } from "../../shortcuts/commands";
@@ -75,6 +75,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
   const canSubmit = command?.kind === "action" ? actions[command.action].enabled : !closed && chat.canSend && (!slash || !!command || !catalog.loading);
   const delivery = chat.draftDelivery(!!slash);
   const localCommand = command?.kind === "action";
+  const SubmitIcon = chat.busy && !localCommand ? ArrowUpRight : ArrowUp;
   const sendLabel = localCommand ? "Run command" : chat.busy ? "Steer" : delivery === "queue" ? "Queue follow-up" : "Send";
   const enterQueues = chat.busy && !localCommand && delivery === "queue";
   const queueKeys = enterQueues ? `Enter or ${bindingLabel(shortcuts.queue)}` : bindingLabel(shortcuts.queue);
@@ -222,7 +223,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
               </IconButton>
               <IconButton className="agent-turn-button" aria-label="Queue follow-up" title={`Queue follow-up (${queueKeys})`}
                 disabled={!canQueue} onClick={() => submit("queue")}>
-                <ListPlus size={16} aria-hidden="true" />
+                <ArrowUp size={16} aria-hidden="true" />
               </IconButton>
             </>}
             {closed && !localCommand ? (
@@ -231,7 +232,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
             ) : (
               <IconButton type="submit" className="agent-turn-button agent-send-button" title={enterQueues ? "Steering unavailable for this turn" : `${sendLabel} (${bindingLabel(shortcuts.submit)})`}
                 aria-label={sendLabel} disabled={!canUsePrimary}>
-                <ArrowUp size={16} aria-hidden="true" />
+                <SubmitIcon size={16} aria-hidden="true" />
               </IconButton>
             )}
           </div>
