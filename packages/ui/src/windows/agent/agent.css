@@ -322,8 +322,11 @@
 .agent-composer-tools { padding: 0 var(--surface-pill-padding) 4px; }
 .agent-context { flex: 1; flex-wrap: wrap; }
 @container (max-width: 560px) { .agent-context .agent-control:not(:first-child) > .agent-control-label { display: none; } }
-@container (max-width: 420px) { .agent-context .agent-control:first-child { max-width: 45%; } }
-@container (max-width: 300px) { .agent-context .agent-control > .agent-control-label { display: none; } }
+@container (max-width: 420px) {
+  .agent-context .agent-control:first-child { max-width: 45%; }
+  .agent-folder .agent-control-label { display: none; }
+}
+@container (max-width: 350px) { .agent-context .agent-control > .agent-control-label { display: none; } }
 .agent-composer .agent-control {
   display: inline-flex;
   align-items: center;
@@ -333,6 +336,10 @@
   max-width: 100%;
   padding: 2px 5px;
   font-size: var(--font-size-compact);
+}
+.agent-context .agent-control.button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--surface-selected);
 }
 .agent-control svg { flex: none; }
 .agent-control-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -479,7 +486,6 @@
 
 @container (max-width: 185px) {
   .agent-composer .agent-control { padding-inline: 3px; }
-  .agent-folder .agent-control-label { display: none; }
 }
 
 @container (max-height: 110px) {

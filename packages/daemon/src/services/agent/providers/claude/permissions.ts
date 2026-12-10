@@ -3,11 +3,11 @@ import type { OptionSelections, SettingChoice } from "@unimux/daemon-protocol";
 
 type PermissionChoice = SettingChoice & { id: Exclude<PermissionMode, "plan"> };
 const choices: PermissionChoice[] = [
-  { id: "default", name: "Default permissions" },
-  { id: "acceptEdits", name: "Accept edits" },
-  { id: "dontAsk", name: "Deny unapproved tools" },
-  { id: "auto", name: "Auto-review" },
-  { id: "bypassPermissions", name: "Full access", caution: true, description: "Skip routine permission prompts. Claude's managed settings and explicit permission rules still apply." },
+  { id: "default", name: "Default permissions", icon: "shield" },
+  { id: "acceptEdits", name: "Accept edits", icon: "pen-line" },
+  { id: "dontAsk", name: "Deny unapproved tools", icon: "ban" },
+  { id: "auto", name: "Auto-review", icon: "shield-check" },
+  { id: "bypassPermissions", name: "Full access", icon: "shield-alert", caution: true, description: "Skip routine permission prompts. Claude's managed settings and explicit permission rules still apply." },
 ];
 
 export function claudeFullAccessAvailable(settings: ResolvedSettings | undefined, root = process.getuid?.() === 0) {

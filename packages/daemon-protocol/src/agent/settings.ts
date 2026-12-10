@@ -5,7 +5,8 @@ export type ChatSettings = {
   model?: string;
   options?: OptionSelections;
 };
-export type SettingChoice = { id: string; name: string; description?: string; caution?: true };
+export type SettingIcon = "shield" | "shield-alert" | "shield-check" | "pen-line" | "ban" | "lock-keyhole" | "gauge" | "zap" | "clock" | "fast-forward" | "list-checks" | "code-xml";
+export type SettingChoice = { id: string; name: string; icon?: SettingIcon; description?: string; caution?: true };
 interface OptionBase {
   id: string;
   name: string;
@@ -17,8 +18,8 @@ interface OptionBase {
   live?: boolean;
 }
 export type ProviderOption = OptionBase & (
-  | { type: "select"; choices: SettingChoice[]; defaultValue?: string }
-  | { type: "toggle"; defaultValue?: boolean }
+  | { type: "select"; choices: SettingChoice[]; toggleChoice?: string; defaultValue?: string }
+  | { type: "toggle"; icon?: SettingIcon; defaultValue?: boolean }
 );
 export interface ProviderModel {
   id: string;

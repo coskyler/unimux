@@ -1,8 +1,12 @@
 import { homedir } from "node:os";
-import type { ProviderAuthAction, ProviderAuthState, ProviderDetails, ProviderModel, ProviderOption, SettingChoice } from "@unimux/daemon-protocol";
+import type { ProviderAuthAction, ProviderAuthState, ProviderDetails, ProviderModel, ProviderOption, SettingIcon, SettingChoice } from "@unimux/daemon-protocol";
 import { codexPages } from "./pages.js";
 import { CodexRpc } from "./rpc.js";
 import { codexPermissionChoices, readCodexPermissionRequirements } from "./permissions.js";
+
+const speedIcons = new Map<string, SettingIcon>([
+  ["priority", "zap"], ["fast", "zap"], ["flex", "clock"], ["ultrafast", "fast-forward"],
+]);
 
 type ModelRow = {
   model: string; displayName: string; description?: string; defaultServiceTier?: string; hidden?: boolean; isDefault?: boolean;
@@ -86,7 +90,7 @@ export function codexAccount(command: string, args: readonly string[], initializ
         throw error;
       }) as { data: { mode: string }[] };
       if (collaboration.data.some(m => m.mode === "default")) modes.push({ id: "agent", name: "Agent" });
-      if (collaboration.data.some(m => m.mode === "plan")) modes.push({ id: "plan", name: "Plan" });
+      if (collaboration.data.some(m => m.mode === "plan")) modes.push({ id: "plan", name: "Plan", icon: "list-checks" });
       const models: ProviderModel[] = [];
       for await (const page of codexPages<ModelRow>(rpc,"model/list",{},100)) {
         for (const model of page.filter(row => !row.hidden)) {
@@ -96,7 +100,8 @@ export function codexAccount(command: string, args: readonly string[], initializ
           // Like Paseo, include Flex from 0.156.0 when the runtime accepts it but model/list omits it.
           if (atLeast(156) && !tiers.has("flex")) tiers.set("flex", { id: "flex", name: "Flex" });
           const efforts = model.supportedReasoningEfforts?.map(e => ({ id: e.reasoningEffort, name: effortName(e.reasoningEffort) })) ?? [];
-          const speeds = [{ id: "normal", name: "Normal" }, ...tiers.values()];
+          const speeds: SettingChoice[] = [{ id: "normal", name: "Normal", icon: "gauge" },
+            ...Array.from(tiers.values(), (tier): SettingChoice => ({ ...tier, icon: speedIcons.get(tier.id) ?? "gauge" }))];
           const configuredEffort = config.model_reasoning_effort;
           const configuredTier = config.service_tier === "default" ? "normal" : config.service_tier;
           const defaultTier = model.defaultServiceTier === "default" ? "normal" : model.defaultServiceTier;
@@ -106,7 +111,7 @@ export function codexAccount(command: string, args: readonly string[], initializ
             { id: "permissions", role: "permissions", name: "Permissions", type: "select", choices: permissions, defaultValue: "default" },
             { id: "speed", role: "speed", name: "Speed", type: "select", choices: speeds,
               defaultValue: speeds.find(t => t.id === configuredTier)?.id ?? speeds.find(t => t.id === defaultTier)?.id ?? "normal" },
-            ...(modes.length ? [{ id: "agentMode", role: "mode", name: "Mode", type: "select", choices: modes, defaultValue: modes[0]?.id } as const] : []),
+            ...(modes.length ? [{ id: "agentMode", role: "mode", name: "Plan mode", type: "select", toggleChoice: "plan", choices: modes, defaultValue: modes[0]?.id } as const] : []),
           ];
           models.push({ id: model.model, name: model.displayName, description: model.description, isDefault: model.isDefault, options });
         }

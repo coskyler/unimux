@@ -178,20 +178,20 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; streamingPa
           { id: "codex", name: "Codex", available: true, commandActions: fixtureActions }]);
       case "provider.details":
         await options.detailsReady;
-        const mode = { id: "agentMode", name: "Mode", role: "mode", type: "select", defaultValue: "agent",
-          choices: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan" }] };
+        const mode = { id: "agentMode", name: "Plan mode", role: "mode", type: "select", toggleChoice: "plan", defaultValue: "agent",
+          choices: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan", icon: "list-checks" }] };
         const modelOptions = (small = false) => [
           { id: "effort", name: "Effort", role: "reasoning", type: "select", defaultValue: "low",
             choices: [{ id: "low", name: "Low" }, ...(!small ? [{ id: "high", name: "High" }] : [])] },
           { id: "permissions", name: "Permissions", role: "permissions", type: "select", defaultValue: "default",
-            choices: [{ id: "default", name: "Default permissions" }, ...(!small ? [{ id: "auto", name: "Auto-review" }] : []),
-              { id: params.provider === "claude" ? "bypassPermissions" : "fullAccess", name: "Full access", caution: true,
+            choices: [{ id: "default", name: "Default permissions", icon: "shield" }, ...(!small ? [{ id: "auto", name: "Auto-review", icon: "shield-check" }] : []),
+              { id: params.provider === "claude" ? "bypassPermissions" : "fullAccess", name: "Full access", icon: "shield-alert", caution: true,
                 description: "Provider-managed restrictions still apply." }],
             ...(params.provider === "claude" && { overriddenBy: { id: "agentMode", value: "plan", label: "Plan permissions" } }) },
           { id: "speed", name: "Speed", role: "speed", type: "select", defaultValue: "normal", choices: [
-            { id: "normal", name: "Normal" }, ...(!small ? [params.provider === "codex" ? { id: "flex", name: "Flex" } : { id: "fast", name: "Fast" }] : [])] },
+            { id: "normal", name: "Normal", icon: "gauge" }, ...(!small ? [params.provider === "codex" ? { id: "flex", name: "Flex", icon: "clock" } : { id: "fast", name: "Fast", icon: "zap" }] : [])] },
           mode,
-          ...(options.advanced && !small && params.provider === "claude" ? [{ id: "ultracode", type: "toggle", name: "Ultracode", defaultValue: false }] : []),
+          ...(options.advanced && !small && params.provider === "claude" ? [{ id: "ultracode", type: "toggle", name: "Ultracode", icon: "code-xml", defaultValue: false }] : []),
         ];
         return respond({ ...(options.parity && { capabilities: { steer: true, attachments: {nativeMimeTypes:["image/png"],fileReferences:true} } }), models: [{
           id: params.provider === "claude" ? "sonnet" : "codex-test", name: params.provider === "claude" ? "Sonnet" : "Codex model",
@@ -739,8 +739,11 @@ test("provider selection filters drafts, while an existing chat keeps its provid
     await page.getByRole("menuitemradio", { name: choice, exact: true }).click();
   };
   await pick("Speed", "Flex");
+  const flex = page.getByRole("button", { name: "Speed: Flex" });
+  await expect(flex).toHaveText("");
+  await expect(flex.locator(".lucide-clock")).toBeVisible();
   await pick("Permissions", "Auto-review");
-  await pick("Mode", "Plan");
+  await page.getByRole("button", { name: "Plan mode", pressed: false }).click();
   await composer(page).fill("First turn");
   await composer(page).press("Enter");
   await expect(page.getByRole("article", { name: "You" })).toBeVisible();
@@ -763,8 +766,8 @@ test("provider selection filters drafts, while an existing chat keeps its provid
   expect(daemon.calls.filter(c => c.method === "session.configure")).toHaveLength(1);
   await expect(page.getByRole("button", { name: "Speed: Normal" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Permissions: Default permissions" })).toBeVisible();
-  await pick("Mode", "Agent");
-  await expect(page.getByRole("button", { name: "Mode: Agent" })).toBeVisible();
+  await page.getByRole("button", { name: "Plan mode", pressed: true }).click();
+  await expect(page.getByRole("button", { name: "Plan mode", pressed: false })).toBeVisible();
   await page.getByRole("button", { name: "New tab in Agent pane" }).click();
   await expect(page.getByRole("button", { name: "Model: Sonnet High" })).toBeVisible();
   await page.reload();
@@ -777,11 +780,9 @@ test("Claude Plan owns permissions and leaving it restores the draft's choice", 
   await selectProvider(page, "Claude");
   await page.getByRole("button", { name: /^Permissions:/ }).click();
   await page.getByRole("menuitemradio", { name: "Auto-review" }).click();
-  await page.getByRole("button", { name: "Mode: Agent" }).click();
-  await page.getByRole("menuitemradio", { name: "Plan" }).click();
+  await page.getByRole("button", { name: "Plan mode", pressed: false }).click();
   await expect(page.getByRole("button", { name: "Permissions: Plan permissions" })).toBeDisabled();
-  await page.getByRole("button", { name: "Mode: Plan" }).click();
-  await page.getByRole("menuitemradio", { name: "Agent" }).click();
+  await page.getByRole("button", { name: "Plan mode", pressed: true }).click();
   await expect(page.getByRole("button", { name: "Permissions: Auto-review" })).toBeEnabled();
 });
 
@@ -794,6 +795,7 @@ for (const [provider, nativeMode] of [["Claude", "bypassPermissions"], ["Codex",
     await permission.click();
     const full = page.getByRole("menuitemradio", { name: "Full access" });
     await expect(full).not.toBeChecked();
+    await expect(full.locator(".lucide-shield-alert")).toHaveCount(1);
     await expect(full).toHaveAttribute("title", "Provider-managed restrictions still apply.");
     if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ scale: "css", path: `${process.env.UNIMUX_VISUAL_AUDIT_DIR}/${provider.toLowerCase()}-permissions.png` });
     await full.click();
@@ -3007,9 +3009,17 @@ test("provider options, context meter, model quotas, MCP and rate-limit recovery
     await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/speed.png`});
     await page.keyboard.press("Escape");
   } else await selectProvider(page,"Claude","High");
-  await page.getByRole("button",{name:/Ultracode:/}).click();
+  await page.getByRole("button", {name:"Ultracode", pressed:false}).click();
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/options.png`});
-  await page.getByRole("menuitemradio",{name:"On"}).click();
+  await expect(page.getByRole("button", {name:"Ultracode", pressed:true})).toBeVisible();
+  await page.setViewportSize({width:490,height:680});
+  await expect.poll(() => page.locator(".agent-window").evaluate(node => node.clientWidth)).toBeLessThanOrEqual(350);
+  const toolbar = page.locator(".agent-context");
+  await expect.poll(() => toolbar.evaluate(node => {
+    const buttons = Array.from(node.querySelectorAll(":scope > button"), button => button.getBoundingClientRect());
+    return Math.max(...buttons.map(rect => rect.top)) < Math.min(...buttons.map(rect => rect.bottom));
+  })).toBe(true);
+  await page.setViewportSize({width:1280,height:800});
   await composer(page).fill("Review component layout");
   await sendButton(page).click();
   await expect(page.getByRole("progressbar",{name:"Context window utilization"})).toBeVisible();

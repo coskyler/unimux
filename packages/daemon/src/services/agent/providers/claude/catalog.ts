@@ -29,12 +29,12 @@ export function claudeCatalog(models: ModelInfo[], settings: ResolvedSettings | 
         choices: [{ id: "default", name: "Default" }, ...efforts.map(id => ({id, name: effortName(id)}))], defaultValue: defaultEffort } satisfies ProviderOption] : []),
       { id: "permissions", role: "permissions", name: "Permissions", type: "select", choices: claudePermissionChoices(model, settings), defaultValue: "default", overriddenBy: { id: "agentMode", value: "plan", label: "Plan permissions" } },
       { id: "speed", role: "speed", name: "Speed", type: "select",
-        choices: [{ id: "normal", name: "Normal" }, ...(model.supportsFastMode ? [{ id: "fast", name: "Fast" }] : [])],
+        choices: [{ id: "normal", name: "Normal", icon: "gauge" }, ...(model.supportsFastMode ? [{ id: "fast", name: "Fast", icon: "zap" as const }] : [])],
         defaultValue: model.supportsFastMode && settings?.effective.fastMode ? "fast" : "normal", live: true },
-      { id: "agentMode", role: "mode", name: "Mode", type: "select", choices: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan" }], defaultValue: "agent" },
+      { id: "agentMode", role: "mode", name: "Plan mode", type: "select", toggleChoice: "plan", choices: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan", icon: "list-checks" }], defaultValue: "agent" },
     ];
     if (ultracodeSupported && model.supportedEffortLevels?.includes("xhigh")) options.push({
-      id: "ultracode", type: "toggle", name: "Ultracode", description: "Native Claude workflow mode", defaultValue: settings?.effective.ultracode === true, live: true,
+      id: "ultracode", type: "toggle", name: "Ultracode", icon: "code-xml", description: "Native Claude workflow mode", defaultValue: settings?.effective.ultracode === true, live: true,
     });
     return { id: model.value, name: model.displayName, description: model.description, resolvedModel: model.resolvedModel, isDefault: model.value === preferred?.value, options };
   }) };

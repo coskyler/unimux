@@ -12,19 +12,19 @@ type Requirements = {
 };
 type RequirementsResponse = { requirements: Requirements | null };
 
-const defaultChoice = { id: "default", name: "Default permissions" };
+const defaultChoice: SettingChoice = { id: "default", name: "Default permissions", icon: "shield" };
 const modes: { choice: SettingChoice; policy: NativePolicy; sandbox?: SandboxMode; autoReview?: true }[] = [
   {
-    choice: { id: "askUntrusted", name: "Ask for untrusted commands" },
+    choice: { id: "askUntrusted", name: "Ask for untrusted commands", icon: "lock-keyhole" },
     policy: { approvalPolicy: "untrusted", approvalsReviewer: "user" },
   },
   {
-    choice: { id: "autoReview", name: "Auto-review" },
+    choice: { id: "autoReview", name: "Auto-review", icon: "shield-check" },
     policy: { approvalPolicy: "on-request", approvalsReviewer: "auto_review" },
     autoReview: true,
   },
   {
-    choice: { id: "fullAccess", name: "Full access", caution: true, description: "No sandbox or routine approval prompts. Provider-managed restrictions still apply." },
+    choice: { id: "fullAccess", name: "Full access", icon: "shield-alert", caution: true, description: "No sandbox or routine approval prompts. Provider-managed restrictions still apply." },
     policy: { approvalPolicy: "never", approvalsReviewer: "user", sandboxPolicy: { type: "dangerFullAccess" } },
     sandbox: "danger-full-access",
   },

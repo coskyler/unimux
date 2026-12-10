@@ -1,21 +1,38 @@
-import { Gauge, ShieldAlert, ShieldCheck, Waypoints, Settings2 } from "lucide-react";
+import { Ban, Clock, CodeXml, FastForward, Gauge, ListChecks, LockKeyhole, PenLine, Settings2, Shield, ShieldAlert, ShieldCheck, Waypoints, Zap, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { modelOptions, type ChatSettings, type ProviderOption, type OptionSelections, type SessionTelemetry } from "@unimux/daemon-protocol";
-import { Button } from "../../design/Button";
+import { modelOptions, type ChatSettings, type ProviderOption, type OptionSelections, type SessionTelemetry, type SettingIcon, type OptionValue } from "@unimux/daemon-protocol";
+import { Button, IconButton } from "../../design/Button";
 import { above, ChoicePicker } from "../../design/ChoicePicker";
 import type { PopupAnchor } from "../../design/PopupMenu";
 import { ProviderIcon } from "../../providers/icons";
 import { type useAgentChat } from "./useAgentChat";
 
 type Panel = { anchor: PopupAnchor } & ({ field: "model"; candidate?: string } | { field: "option"; id: string });
-const icons = { permissions: ShieldCheck, speed: Gauge, mode: Waypoints, reasoning: Settings2 };
+const settingIcons = {
+  shield: Shield, "shield-alert": ShieldAlert, "shield-check": ShieldCheck, "pen-line": PenLine, ban: Ban,
+  "lock-keyhole": LockKeyhole, gauge: Gauge, zap: Zap, clock: Clock, "fast-forward": FastForward,
+  "list-checks": ListChecks, "code-xml": CodeXml,
+} satisfies Record<SettingIcon, LucideIcon>;
+const roleIcons = { permissions: Shield, speed: Gauge, mode: Waypoints, reasoning: Settings2 };
 const modelKey = (provider: string, id: string) => JSON.stringify([provider, id]);
 function optionLabel(option: ProviderOption, selections: OptionSelections) {
   const selected = selections[option.id] ?? option.defaultValue;
-  return option.type === "toggle" ? `${option.name}: ${selected ? "On" : "Off"}` : option.choices.find(choice => choice.id === selected)?.name ?? (typeof selected === "string" ? selected + " (unavailable)" : option.name);
+  return option.type === "toggle" ? (selected ? "On" : "Off") : option.choices.find(choice => choice.id === selected)?.name ?? (typeof selected === "string" ? selected + " (unavailable)" : option.name);
 }
 function choices(option: ProviderOption) {
-  return option.type === "toggle" ? [{id:"true",name:"On"},{id:"false",name:"Off"}] : option.choices;
+  if (option.type === "toggle") return [{id:"true",name:"On"},{id:"false",name:"Off"}];
+  return option.choices.map(choice => {
+    const Icon = choice.icon && settingIcons[choice.icon];
+    return { ...choice, leading: Icon && <Icon size={14} aria-hidden="true" /> };
+  });
+}
+
+function toggleState(option: ProviderOption, value: OptionValue | undefined) {
+  if (option.type === "toggle") return { pressed: value === true, next: !value, icon: option.icon };
+  if (!option.toggleChoice || option.choices.length > 2) return;
+  const on = option.choices.find(choice => choice.id === option.toggleChoice);
+  const off = option.choices.find(choice => choice.id !== option.toggleChoice);
+  if (on) return { pressed: value === on.id, next: value === on.id ? off?.id : on.id, icon: on.icon };
 }
 export function ComposerOptions({ chat, telemetry, visible, focus, children }: { chat: ReturnType<typeof useAgentChat>; telemetry?: SessionTelemetry; children?: ReactNode; visible: boolean; focus(): void }) {
   const [open, setOpen] = useState<Panel>();
@@ -51,18 +68,29 @@ export function ComposerOptions({ chat, telemetry, visible, focus, children }: {
       <ProviderIcon provider={chat.provider} size={14} /><span className="agent-control-label">{modelLabel}</span>
     </Button>
     {chat.model?.options.filter(o => o !== reasoning && (o.type === "toggle" || o.choices.length > 0)).map(option => {
-      const selected = option.type === "select" ? option.choices.find(choice => choice.id === (options[option.id] ?? option.defaultValue)) : undefined;
+      if (option.type === "select" && option.toggleChoice && option.choices.length === 1 && option.choices[0]?.id !== option.toggleChoice) return null;
+      const current = options[option.id] ?? option.defaultValue;
+      const toggle = toggleState(option, current);
+      const selected = option.type === "select" ? option.choices.find(choice => choice.id === current) : undefined;
       const overridden = option.overriddenBy && options[option.overriddenBy.id] === option.overriddenBy.value;
-      const Icon = selected?.caution && !overridden && option.role === "permissions" ? ShieldAlert : option.role ? icons[option.role] : Settings2;
+      const icon = !overridden && (toggle?.icon ?? selected?.icon);
+      const Icon = icon ? settingIcons[icon] : option.role ? roleIcons[option.role] : Settings2;
       const value = overridden ? option.overriddenBy!.label : optionLabel(option, options);
-      const label = `${option.name}: ${value}`;
-      const tooltip = [label, !overridden && selected?.description, option.description, option.role === "permissions" ? telemetry?.permissionSummary ?? chat.selectedProvider?.details?.permissionSummary : undefined,
+      const label = toggle ? option.name : `${option.name}: ${value}`;
+      const tooltip = [toggle ? `${label}: ${toggle.pressed ? "On" : "Off"}` : label, !overridden && selected?.description, option.description, option.role === "permissions" ? telemetry?.permissionSummary ?? chat.selectedProvider?.details?.permissionSummary : undefined,
         chat.busy && (!option.live || telemetry?.activeSettings && telemetry.activeSettings.options?.[option.id] !== options[option.id]) ? "Applies to the next turn" : undefined].filter(Boolean).join(" — ");
-      return <Button key={option.id} variant="ghost" className="agent-control" title={tooltip} aria-label={label}
+      if (toggle) return <IconButton key={option.id} className="agent-control" title={tooltip} aria-label={label}
+        aria-pressed={toggle.pressed} disabled={disabled || !!overridden || toggle.next === undefined}
+        onClick={() => { if (toggle.next !== undefined) apply({ options: { [option.id]: toggle.next } }); }}>
+        <Icon size={14} aria-hidden="true" />
+      </IconButton>;
+      const compact = option.role === "permissions" || option.role === "speed";
+      const Trigger = compact ? IconButton : Button;
+      return <Trigger key={option.id} variant="ghost" className="agent-control" title={tooltip} aria-label={label}
         aria-haspopup="dialog" aria-expanded={open?.field === "option" && open.id === option.id}
         disabled={disabled || !!overridden} onClick={e => setOpen(open?.field === "option" && open.id === option.id ? undefined : {field:"option",id:option.id,anchor:above(e.currentTarget)})}>
-        <Icon size={14} aria-hidden="true"/><span className="agent-control-label">{value}</span>
-      </Button>;
+        <Icon size={14} aria-hidden="true"/>{!compact && <span className="agent-control-label">{value}</span>}
+      </Trigger>;
     })}
     {open?.field === "model" && (candidate && candidateReasoning ?
       <ChoicePicker key="reasoning" title={candidateReasoning.name} anchor={open.anchor}
