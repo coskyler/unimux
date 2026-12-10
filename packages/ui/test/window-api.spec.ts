@@ -2,6 +2,45 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 const storageKey = "unimux.workspaces.v3";
 
+test("panes fill the board before the first paint of each sidebar toggle", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".agent-window")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+d");
+  await expect(page.locator(".agent-window:visible")).toHaveCount(2);
+  const board = page.getByRole("main", { name: "Workspace layout" });
+  const toggle = page.locator(".sidebar-toggle");
+
+  async function toggleAndMeasure() {
+    const result = await board.evaluate((element) => {
+      const button = document.querySelector<HTMLButtonElement>(".sidebar-toggle");
+      if (!button) throw new Error("Missing sidebar toggle");
+      const initialWidth = element.getBoundingClientRect().width;
+      return new Promise<{ boardRight: number; panes: number[][]; agents: number[][] }>((resolve) => {
+        // Sample during resize notification so a layout deferred to the next frame fails.
+        const observer = new ResizeObserver(() => {
+          const rect = element.getBoundingClientRect();
+          if (rect.width === initialWidth) return;
+          observer.disconnect();
+          const edges = (selector: string) => Array.from(element.querySelectorAll(selector),
+            node => node.getBoundingClientRect()).sort((a, b) => a.left - b.left)
+            .map(({ left, right }) => [left, right]);
+          resolve({ boardRight: rect.right, panes: edges('[role="tabpanel"]'), agents: edges(".agent-window") });
+        });
+        observer.observe(element);
+        button.click();
+      });
+    });
+    expect(result.panes).toHaveLength(2);
+    expect(result.panes.at(-1)?.[1]).toBe(result.boardRight);
+    expect(result.agents).toEqual(result.panes);
+  }
+
+  await toggleAndMeasure();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggleAndMeasure();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+});
+
 test("a restored Source Viewer labels its pinned comparison with the requested refs", async ({ page }) => {
   await page.goto("/");
   const sha = "0123456789abcdef".repeat(2) + "01234567";

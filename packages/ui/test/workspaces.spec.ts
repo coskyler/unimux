@@ -203,38 +203,6 @@ test("new workspace uses the shared shortcut even when the sidebar is hidden", a
   await expect(page.locator(".app-chrome h1")).toHaveText("Workspace 1");
 });
 
-test("panes fill the board before the first paint of each sidebar toggle", async ({ page }) => {
-  const board = page.getByRole("main", { name: "Workspace layout" });
-  const toggle = page.locator(".sidebar-toggle");
-
-  async function toggleAndMeasure() {
-    return board.evaluate((element, paneSelector) => {
-      const button = document.querySelector<HTMLButtonElement>(".sidebar-toggle");
-      if (!button) throw new Error("Missing sidebar toggle");
-      const initialWidth = element.getBoundingClientRect().width;
-      return new Promise<number>((resolve) => {
-        // Sample during resize notification so a layout deferred to the next frame fails.
-        const observer = new ResizeObserver(() => {
-          const rect = element.getBoundingClientRect();
-          if (rect.width === initialWidth) return;
-          observer.disconnect();
-          const rightmost = Math.max(...Array.from(element.querySelectorAll(paneSelector),
-            (pane) => pane.getBoundingClientRect().right));
-          resolve(Math.abs(rect.right - rightmost));
-        });
-        observer.observe(element);
-        button.click();
-      });
-    }, panels);
-  }
-
-  const closedGap = await toggleAndMeasure();
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  const openedGap = await toggleAndMeasure();
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  expect([closedGap, openedGap]).toEqual([0, 0]);
-});
-
 for (const chrome of [
   { os: "windows", platform: "Win32", inset: "padding-right", reserved: "144px" },
   { os: "macos", platform: "MacIntel", inset: "padding-left", reserved: "78px" },

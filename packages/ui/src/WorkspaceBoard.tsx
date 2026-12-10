@@ -16,6 +16,7 @@ import { IconButton } from "./design/Button";
 import { clearTextSelection } from "./selection";
 import { PopupActions } from "./design/PopupActions";
 import { PopupRow } from "./design/PopupRow";
+import { alignRetainedPanel } from "./workspace/retainedPanelLayout";
 import type { WindowAttention } from "./windows/attention";
 import type { WindowConfiguration, WindowPlacement } from "./windows/configuration";
 import { WindowHost, WorkspaceWindowsContext, useWindow, useWorkspaceWindows } from "./windows/WindowHost";
@@ -106,6 +107,7 @@ export function WorkspaceBoard({
       lastWidth = width;
       lastHeight = height;
       api.layout(width, height);
+      api.groups.forEach(alignRetainedPanel);
     };
 
     layout(board.clientWidth, board.clientHeight);
