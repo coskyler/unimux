@@ -8,7 +8,7 @@ export interface SourceClient {
   listen(listener: () => void): () => void;
   getConnection(): { phase: string; error?: string };
 }
-export type SourceState = { title: string; target: SourceTarget; path?: string; sidebarOpen: boolean };
+export type SourceState = { title: string; target: SourceTarget; path?: string; sidebarOpen: boolean; sidebarWidth?: number };
 const Viewer = lazy(() => import("./SourceViewer"));
 
 export function createSourceWindow(client: SourceClient) {
@@ -17,6 +17,7 @@ export function createSourceWindow(client: SourceClient) {
     getTitle: state => state.title,
     readState(value) {
       if (!isObject(value) || typeof value.title !== "string" || !value.title.trim() || typeof value.sidebarOpen !== "boolean") return;
+      if (value.sidebarWidth !== undefined && (typeof value.sidebarWidth !== "number" || !Number.isFinite(value.sidebarWidth) || value.sidebarWidth <= 0)) return;
       const target = sourceTarget.safeParse(value.target);
       if (!target.success || (value.path !== undefined && !sourcePath.safeParse(value.path).success)) return;
       return value as SourceState;

@@ -6,6 +6,7 @@ import { Button, IconButton } from "../../design/Button";
 import type { WindowProps } from "../registry";
 import type { SourceState, SourceClient } from "./window";
 import { SourceDocument } from "./SourceDocument";
+import { SourceSidebar } from "./SourceSidebar";
 import { SourceTree } from "./SourceTree";
 import { useSource, useSourceRead } from "./useSource";
 import "./source.css";
@@ -54,10 +55,11 @@ export default function SourceViewer({ savedState: state, setSavedState, isVisib
       {file?.kind === "text" && <span className="source-count">{file.lines.toLocaleString()} {file.lines === 1 ? "line" : "lines"}</span>}
     </header>
     <div className="source-body">
-      {state.sidebarOpen && <aside aria-label="File sidebar">
+      {state.sidebarOpen && <SourceSidebar width={state.sidebarWidth}
+        onResize={sidebarWidth => setSavedState(previous => ({ ...previous, sidebarWidth }))}>
         {handle && (!comparison || changes.value) && <SourceTree key={handle} client={client} handle={handle} revision={revision}
           changes={changes.value} selected={path} onSelect={path => setSavedState(previous => previous.path === path ? previous : { ...previous, path })} />}
-      </aside>}
+      </SourceSidebar>}
       <main data-selectable="">
         {failure ? <p role="alert">{failure}</p>
           : !handle || comparison && !changes.value ? <p role="status">Loading…</p>
