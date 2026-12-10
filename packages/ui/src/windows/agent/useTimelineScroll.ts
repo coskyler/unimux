@@ -69,8 +69,7 @@ export function useTimelineScroll(
   const key = useCallback((i: number) => rows[i]!.id, [rows]);
   const virtual = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: rows.length,
-    // Dockview detaches hidden panels. Let TanStack reattach its observers
-    // and reapply its offset when the same DOM node becomes visible again.
+    // Observe the viewport only while it has a visible layout.
     getScrollElement: () => (visible ? viewport.current : null),
     getItemKey: key,
     estimateSize: (i) => (rows[i]!.entry ? 53 : rows[i]!.spacerHeight!),

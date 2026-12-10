@@ -3555,9 +3555,8 @@ test("adjacent HTML streams with styling before its sibling script activates onc
   await expect(frame.getByRole("button",{name:"1"})).toBeVisible();
   await page.getByRole("button", {name:"New tab in Agent pane"}).click();
   await page.getByRole("tab").first().click();
-  const restored = frame.getByRole("button", {name:/^(Count|1)$/});
-  await restored.click();
-  await expect(frame.getByRole("button", {name:/^[12]$/})).toBeVisible();
+  await frame.getByRole("button", {name:"1", exact:true}).click();
+  await expect(frame.getByRole("button", {name:"2", exact:true})).toBeVisible();
 });
 
 test("HTML links use the external opener and preserve in-document interactions", async ({page}) => {

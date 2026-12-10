@@ -75,6 +75,10 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
     activatePane();
     attention.acknowledge(api.id);
   }, [api, activatePane, attention]);
+  const keepMounted = window?.keepMounted;
+  useLayoutEffect(() => {
+    api.setRenderer(keepMounted ? "always" : "onlyWhenVisible");
+  }, [api, keepMounted]);
   const title = window?.title;
 
   useLayoutEffect(() => {

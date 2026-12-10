@@ -142,6 +142,7 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
 export function createAgentWindow(homeDirectory: string, client: AgentClient) {
   const definition = defineWindow<AgentState>({
     kind: "agent",
+    keepMounted: true,
     version: 1,
     title: "Agent",
     sessionId: state => state.mode === "session" ? state.sessionId : undefined,

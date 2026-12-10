@@ -97,8 +97,6 @@ function WidgetDocument({ url, widget, resolveFile, onHeight, onOpenLink, onErro
   useLayoutEffect(() => {
     let current: MessagePort | undefined;
     let connectedWindow: Window | null = null;
-    // Dockview can detach and reinsert the same iframe DOM node. Each new
-    // browsing context announces its own port, even if React stayed mounted.
     function connect(event: MessageEvent) {
       const source = frame.current?.contentWindow;
       if (!source || event.source !== source || event.data !== "unimux-html-preview" || !event.ports[0]) return;

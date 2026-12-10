@@ -30,6 +30,7 @@ interface WindowDefinition<State extends JsonValue> {
   version: number;
   title: string;
   maxStateKiB?: number | null;
+  keepMounted?: boolean;
   Component: ComponentType<WindowProps<State>>;
   readState(value: JsonValue): State | undefined;
   getTitle?(state: State): string;
@@ -38,6 +39,7 @@ interface WindowDefinition<State extends JsonValue> {
 }
 
 interface ResolvedWindow {
+  keepMounted?: boolean;
   sessionId?: string;
   title: string;
   attention?: WindowAttentionSource;
@@ -74,6 +76,7 @@ export function defineWindow<State extends JsonValue>(definition: WindowDefiniti
       const label = getTitle?.(state);
       return {
         title: typeof label === "string" ? label : title,
+        keepMounted: definition.keepMounted,
         sessionId: definition.sessionId?.(state),
         attention: attention?.(state),
         render(view, save) {
