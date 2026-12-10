@@ -1,0 +1,8 @@
+{
+  "identifier": "app.unimux.release",
+  "bundle": {
+    "resources": {
+      "runtime/": "runtime/"
+    }
+  }
+}

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agent_client;
+mod daemon;
 mod desktop;
 use desktop::{catalog, commands, windows};
 use tauri::{Manager, RunEvent, WindowEvent};
@@ -17,6 +18,7 @@ fn main() {
         .manage(desktop::settings::Settings::default())
         .manage(agent_client::AgentConnections::default())
         .setup(|app| {
+            app.manage(daemon::Daemon::resolve(app.handle())?);
             desktop::shortcuts::install(app.handle())?;
             let path = app.path().app_data_dir()?.join("workspaces-v3.json");
             let store = catalog::Store::open(path)?;

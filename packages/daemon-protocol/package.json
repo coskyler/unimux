@@ -2,6 +2,7 @@
   "name": "@unimux/daemon-protocol",
   "private": true,
   "type": "module",
+  "files": ["dist/**/*.js"],
   "exports": {
     ".": "./dist/index.js",
     "./constants": "./dist/constants.js",

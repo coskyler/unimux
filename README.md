@@ -6,6 +6,10 @@ unimux is a cross-platform workspace for Claude Code and Codex. Its local daemon
 
 Use Node 24.15 or later and pnpm 11. Install workspace dependencies with `pnpm install --frozen-lockfile`.
 
+### Official installers
+
+Run `pnpm run release:build` on macOS or Windows to build the native installer. The official app starts its bundled daemon on demand. Its desktop ID is `app.unimux.release`, which also names its daemon directory under the platform state root below. The development desktop uses `app.unimux.desktop` and the development daemon uses `unimux`. Each app has its own workspace catalog, webview storage, and session database.
+
 ### Workspace UI
 
 Run `pnpm ui` for the browser preview at `http://127.0.0.1:1420`. Run `pnpm ui:desktop` for the native dev app on macOS and Windows after installing the [Tauri prerequisites for your platform](https://v2.tauri.app/start/prerequisites/).

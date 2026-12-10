@@ -1,5 +1,8 @@
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+
+const { unimuxProfile } = createRequire(import.meta.url)("#manifest") as { unimuxProfile?: string };
 
 export interface DaemonConfig {
   dataDir: string;
@@ -28,7 +31,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     }
   }
   return {
-    dataDir: resolve(env.UNIMUX_DATA_DIR || join(stateRoot, "unimux")),
+    dataDir: resolve(unimuxProfile ? join(stateRoot, unimuxProfile) : env.UNIMUX_DATA_DIR || join(stateRoot, "unimux")),
     port,
     origin,
   };

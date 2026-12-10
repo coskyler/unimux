@@ -2,7 +2,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap, env, fs::File, io::Read, path::PathBuf, sync::Mutex, time::Duration,
+    collections::HashMap, fs::File, io::Read, path::PathBuf, sync::Mutex, time::Duration,
 };
 use tauri::{ipc::Channel, Manager, State, Url, WebviewWindow};
 use tokio::sync::mpsc;
@@ -88,34 +88,7 @@ pub enum AgentMessage {
     Closed,
 }
 
-fn env_path(name: &str) -> Option<PathBuf> {
-    env::var_os(name)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-}
-
-fn discovery_path(window: &WebviewWindow) -> Result<PathBuf, String> {
-    if let Some(directory) = env_path("UNIMUX_DATA_DIR") {
-        return Ok(directory.join("discovery.json"));
-    }
-    let home = || {
-        window
-            .path()
-            .home_dir()
-            .map_err(|_| "Unable to locate the daemon directory")
-    };
-    #[cfg(windows)]
-    let root = env_path("LOCALAPPDATA")
-        .map(Ok)
-        .unwrap_or_else(|| home().map(|path| path.join("AppData").join("Local")))?;
-    #[cfg(not(windows))]
-    let root = env_path("XDG_STATE_HOME")
-        .map(Ok)
-        .unwrap_or_else(|| home().map(|path| path.join(".local").join("state")))?;
-    Ok(root.join("unimux").join("discovery.json"))
-}
-
-fn read_discovery(path: PathBuf, version: u32) -> Result<Discovery, String> {
+fn read_discovery(path: &std::path::Path, version: u32) -> Result<Discovery, String> {
     let mut bytes = Vec::new();
     File::open(path)
         .and_then(|file| file.take(DISCOVERY_LIMIT + 1).read_to_end(&mut bytes))
@@ -180,6 +153,59 @@ async fn open_socket(
     Ok(socket)
 }
 
+async fn connect_discovered(
+    daemon: &crate::daemon::Daemon,
+    version: u32,
+) -> Result<
+    (
+        Discovery,
+        WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
+    ),
+    String,
+> {
+    let discovery = read_discovery(&daemon.discovery, version)?;
+    let socket = open_socket(&discovery).await?;
+    Ok((discovery, socket))
+}
+
+async fn connect_daemon(
+    daemon: &crate::daemon::Daemon,
+    version: u32,
+) -> Result<
+    (
+        Discovery,
+        WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
+    ),
+    String,
+> {
+    if !daemon.is_packaged() {
+        return connect_discovered(daemon, version).await;
+    }
+    let _guard = daemon.startup.lock().await;
+    if let Ok(connection) = connect_discovered(daemon, version).await {
+        return Ok(connection);
+    }
+    let mut child = daemon.launch()?;
+    let deadline = tokio::time::Instant::now() + IO_TIMEOUT;
+    let result = loop {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        match connect_discovered(daemon, version).await {
+            Ok(connection) => break Ok(connection),
+            Err(error) => {
+                if child.try_wait().map_err(|e| e.to_string())?.is_some()
+                    || tokio::time::Instant::now() >= deadline
+                {
+                    break Err(format!("Unable to connect to the bundled daemon: {error}"));
+                }
+            }
+        }
+    };
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    result
+}
+
 #[tauri::command]
 pub async fn agent_connect(
     window: WebviewWindow,
@@ -187,8 +213,8 @@ pub async fn agent_connect(
     version: u32,
     messages: Channel<AgentMessage>,
 ) -> Result<Connected, String> {
-    let discovery = read_discovery(discovery_path(&window)?, version)?;
-    let mut socket = open_socket(&discovery).await?;
+    let daemon = window.state::<crate::daemon::Daemon>();
+    let (discovery, mut socket) = connect_daemon(&daemon, version).await?;
     let label = window.label().to_owned();
     let connection_id = Uuid::new_v4().to_string();
     let id = connection_id.clone();
@@ -399,8 +425,8 @@ mod tests {
             }).to_string()).unwrap();
         };
         write("ws://127.0.0.1:12345/rpc");
-        assert!(read_discovery(path.clone(), 1).is_ok());
-        assert!(read_discovery(path.clone(), 2).is_err());
+        assert!(read_discovery(&path, 1).is_ok());
+        assert!(read_discovery(&path, 2).is_err());
         for url in [
             "ws://127.0.0.1:0/rpc",
             "ws://localhost:12345/rpc",
@@ -408,7 +434,7 @@ mod tests {
             "ws://127.0.0.1:12345/rpc?token=secret",
         ] {
             write(url);
-            assert!(read_discovery(path.clone(), 1).is_err());
+            assert!(read_discovery(&path, 1).is_err());
         }
     }
 

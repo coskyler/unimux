@@ -5,6 +5,7 @@ packages/ui/playwright-report/
 packages/ui/test-results/
 packages/ui/src-tauri/gen/
 packages/ui/src-tauri/target/
+packages/ui/src-tauri/runtime/
 
 # Local daemon state, if UNIMUX_DATA_DIR points into this checkout.
 discovery.json
