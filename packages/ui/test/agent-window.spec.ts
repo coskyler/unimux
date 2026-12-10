@@ -457,7 +457,7 @@ test("Claude sign-in from the first prompt keeps the draft until explicitly sent
   const surfaceRadius = await page.evaluate(() =>
     getComputedStyle(document.documentElement).getPropertyValue("--radius-surface").trim());
   await expect(card).toHaveCSS("border-radius", surfaceRadius);
-  await expect(page.locator(".agent-composer")).toHaveCSS("border-radius", surfaceRadius);
+  await expect(page.locator(".agent-composer")).toHaveCSS("border-radius", "0px");
   await signIn.click();
   const dialog = page.getByRole("dialog", { name: "Sign in to Claude Code" });
   const heading = dialog.getByRole("heading");

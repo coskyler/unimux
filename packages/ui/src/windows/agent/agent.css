@@ -208,16 +208,14 @@
 .agent-jump { position: absolute; inset-inline: 0; inset-block-end: 6px; display: flex; justify-content: center; pointer-events: none; }
 .agent-jump .button { pointer-events: auto; box-shadow: 0 2px 7px var(--scrim); }
 
-.agent-dock { padding: 4px 12px 10px; flex: 0 1 auto; min-height: 0; max-height: 78%; display: flex; }
+.agent-dock { padding-inline: 12px; flex: 0 1 auto; min-height: 0; max-height: 78%; display: flex; }
 .agent-dock > .agent-lane { display: flex; flex-direction: column; }
 .agent-composer {
   position: relative;
   display: grid;
   flex: none;
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-surface);
-  background: var(--surface);
+  border-top: 1px solid var(--border);
 }
 
 .agent-slash-popup {
@@ -300,7 +298,7 @@
   visibility: hidden;
 }
 
-.agent-window[data-active="true"] .agent-composer { border-color: var(--accent); }
+.agent-window[data-active="true"] .agent-composer { border-top-color: var(--accent); }
 .agent-composer textarea {
   display: block;
   width: 100%;
@@ -489,7 +487,7 @@
 }
 
 @container (max-height: 110px) {
-  .agent-dock { padding-block: 2px 3px; max-height: 100%; }
+  .agent-dock { max-height: 100%; }
   .agent-composer textarea { min-height: 26px; max-height: 30px; padding-block: 3px 5px; }
   .agent-composer-tools { padding-block-end: 2px; }
   .agent-composer .agent-turn-button { width: 24px; height: 24px; }
