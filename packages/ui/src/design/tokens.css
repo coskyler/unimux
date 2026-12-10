@@ -11,7 +11,7 @@
   --text-subtle: color-mix(in srgb, var(--text-muted) 78%, var(--canvas));
   --syntax-keyword: #d4a0f0;
   --syntax-string: #a7d49c;
-  --syntax-number: #e8bd82;
+  --status-warning: #e8bd82;
   --syntax-function: #91c5ff;
   --syntax-deletion: #eea0a0;
   --diff-addition-tint: #2da44e;

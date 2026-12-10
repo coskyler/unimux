@@ -9,6 +9,7 @@ import { TurnFailure } from "./TurnFailure";
 import { BackgroundHistoryRow } from "./BackgroundWork";
 import { ActivityRow, RequestRow } from "./WorkRow";
 import { mediaOutput, type MessageItem, type ItemEntry } from "./timelineModel";
+import { SteeringStatus } from "./SteeringStatus";
 
 function Message({item,online,nested}: {item:MessageItem;online:boolean;nested?:boolean}) {
   const user = item.type === "message.user";
@@ -21,16 +22,13 @@ function Message({item,online,nested}: {item:MessageItem;online:boolean;nested?:
       {user ? <>
         <AttachmentStrip files={item.attachments ?? []} sessionId={item.sessionId} online={online}/>
         {item.text && <p>{item.text}</p>}
-        {item.steering && <small className="agent-muted" title={item.steering.detail} role="status">{({
-          pending:"Sending guidance…",accepted:"Guidance queued by provider",applied:"Guidance accepted into context",
-          rejected:"Guidance was not delivered",uncertain:"Guidance delivery unconfirmed",
-        } as const)[item.steering.status]}{item.steering.detail && ` — ${item.steering.detail}`}</small>}
       </> : <>
         <AssistantProse text={item.text} streaming={item.streaming} settled={!item.streaming && !item.deferred && !item.interrupted} citations={item.citations} sessionId={item.sessionId} online={online}/>
         {item.interrupted && <small className="agent-muted">Response incomplete</small>}
       </>}
       {!user && item.attachments?.map(file=><AttachmentPreview key={attachmentKey(file)} file={file} sessionId={item.sessionId} online={online}/>)}
     </div>
+    {user && item.steering && <SteeringStatus delivery={item.steering}/>}
   </article>;
 }
 

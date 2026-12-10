@@ -71,7 +71,7 @@ export function useTimelineScroll(
     estimateSize: (i) => (rows[i]!.entry ? 53 : rows[i]!.spacerHeight!),
     gap: GAP,
     paddingStart: 17,
-    paddingEnd: 10,
+    paddingEnd: GAP,
     overscan: 6,
     anchorTo: "end",
     followOnAppend: true,
