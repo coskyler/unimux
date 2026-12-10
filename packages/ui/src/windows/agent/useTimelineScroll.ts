@@ -1,12 +1,24 @@
-import { defaultRangeExtractor, observeElementOffset, observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { defaultRangeExtractor, observeElementOffset, observeElementRect, useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { errorText } from "../../agentClient/client";
 import type { TranscriptRow } from "./transcriptWindow";
 import type { HistoryRange, TranscriptHistory } from "./transcriptHistory";
 
 const GAP = 13;
-const PREFETCH = 300;
+const BUFFER_PANES = 2;
 const END_THRESHOLD = 32;
+
+function renderWindow(virtual: Virtualizer<HTMLDivElement, HTMLDivElement>) {
+  const height = virtual.scrollRect?.height ?? 0;
+  const top = Math.max(0, Math.min(virtual.scrollOffset ?? 0, virtual.getTotalSize() - height));
+  const start = top - BUFFER_PANES * height;
+  const first = virtual.getVirtualItemForOffset(start);
+  const last = virtual.getVirtualItemForOffset(top + (1 + BUFFER_PANES) * height);
+  return {
+    startIndex: first && first.end < start ? first.index + 1 : first?.index ?? 0,
+    endIndex: last?.index ?? -1,
+  };
+}
 
 function awayFromLatest(list: HTMLDivElement) {
   return list.scrollHeight - list.clientHeight - list.scrollTop > END_THRESHOLD;
@@ -66,6 +78,7 @@ export function useTimelineScroll(
       }),
     [pins, rows],
   );
+  const [, refreshWindow] = useReducer((version: number) => version + 1, 0);
   const key = useCallback((i: number) => rows[i]!.id, [rows]);
   const virtual = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: rows.length,
@@ -76,13 +89,14 @@ export function useTimelineScroll(
     gap: GAP,
     paddingStart: 17,
     paddingEnd: GAP,
-    overscan: 6,
+    overscan: 0,
     anchorTo: "end",
     followOnAppend: true,
     // While reading history, a partially measured resize batch can briefly appear to reach the end.
     scrollEndThreshold: detached ? -1 : END_THRESHOLD,
     observeElementRect: (instance, notify) => observeElementRect(instance, rect => {
       notify(rect);
+      syncRenderWindow(instance);
       if (!needsRestore.current && rect.height > 0) restorePosition();
     }),
     observeElementOffset: useCallback(
@@ -92,7 +106,11 @@ export function useTimelineScroll(
           const list = instance.scrollElement;
           if (list?.clientHeight && list.scrollTop !== instance.scrollOffset) callback(list.scrollTop, false);
         };
-        const unsubscribe = observeElementOffset(instance, callback);
+        const unsubscribe = observeElementOffset(instance, (offset, scrolling) => {
+          if (scrolling) onScroll(instance.scrollOffset !== null && offset < instance.scrollOffset);
+          callback(offset, scrolling);
+          syncRenderWindow(instance);
+        });
         return () => {
           syncScroll.current = undefined;
           unsubscribe?.();
@@ -100,10 +118,16 @@ export function useTimelineScroll(
       },
       [syncScroll],
     ),
-    rangeExtractor: useCallback(
-      (range) => [...new Set([...defaultRangeExtractor(range), ...pinnedIndices])].sort((a, b) => a - b),
-      [pinnedIndices],
-    ),
+    rangeExtractor: (range): number[] => {
+      const indices = defaultRangeExtractor({ ...range, ...bounds });
+      return pinnedIndices.length ? [...new Set([...indices, ...pinnedIndices])].sort((a, b) => a - b) : indices;
+    },
+  });
+  const bounds = renderWindow(virtual);
+  // TanStack can skip notifying when scrolling or resizing inside one tall row.
+  const syncRenderWindow = useEffectEvent((instance: Virtualizer<HTMLDivElement, HTMLDivElement>) => {
+    const next = renderWindow(instance);
+    if (next.startIndex !== bounds.startIndex || next.endIndex !== bounds.endIndex) refreshWindow();
   });
   useLayoutEffect(() => {
     // A late resize above the reader must be compensated even during an upward scroll.
@@ -160,15 +184,12 @@ export function useTimelineScroll(
     }
   }, [rows, virtual, visible, totalSize, virtual.scrollRect?.height]);
 
-  const list = viewport.current;
-  const offset = list?.scrollTop ?? 0;
   const near = new Set<HistoryRange>();
   const pinned = new Set<HistoryRange>();
   for (const item of mounted) {
     const page = rows[item.index]?.page;
     if (!page) continue;
-    if (item.end >= offset - PREFETCH && item.start <= offset + (list?.clientHeight ?? 0) + PREFETCH)
-      near.add(page);
+    if (item.index >= bounds.startIndex && item.index <= bounds.endIndex) near.add(page);
     if (pinnedIndices.includes(item.index)) pinned.add(page);
   }
   const loadKey = [...near]
@@ -203,7 +224,7 @@ export function useTimelineScroll(
       if (!currentKeys.has(String(id))) virtual.itemSizeCache.delete(id);
   }, [rows, measurements, virtual]);
 
-  const onScroll = () => {
+  const onScroll = useEffectEvent((upward: boolean) => {
     const list = viewport.current;
     if (!visible || needsRestore.current || !list?.clientHeight) return;
     // A browser clamp can dispatch scroll before the viewport resize is delivered.
@@ -219,22 +240,21 @@ export function useTimelineScroll(
         return;
       }
     }
-    const remaining = max - list.scrollTop;
     let row = away ? virtual.getVirtualItemForOffset(list.scrollTop) : undefined;
     // In the gap between rows, anchor the first row the reader can see.
     if (row && row.end <= list.scrollTop) row = virtual.measurementsCache[row.index + 1] ?? row;
     const entry = row && rows[row.index]?.entry;
     readingRow.current = row ? { id: String(row.key), inset: list.scrollTop - row.start } : null;
     history?.holdReadingRow(entry?.kind === "item" ? entry.item.sequence : entry?.sequence);
-    if (canLoad && history?.before != null && list.scrollTop <= PREFETCH && remaining >= 1) {
+    if (upward && canLoad && history?.before != null && list.scrollTop < max && list.scrollTop <= BUFFER_PANES * list.clientHeight) {
       void history.load().catch((error) => onError(errorText(error)));
     }
-  };
+  });
   function jumpToLatest() {
     readingRow.current = null;
     history?.holdReadingRow(undefined);
     setCanJumpToLatest(false);
     virtual.scrollToEnd();
   }
-  return { viewport, virtual, mounted, canJumpToLatest, onScroll, jumpToLatest };
+  return { viewport, virtual, mounted, canJumpToLatest, jumpToLatest };
 }

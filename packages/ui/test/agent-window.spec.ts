@@ -1908,7 +1908,8 @@ test("scrolling near the top loads earlier messages and preserves the reading po
   await expect(list.getByText("Message 36", {exact: true})).toBeInViewport();
   await expect(list.getByText("Message 20", {exact: true})).toHaveCount(0);
   expect(requests()).toBe(0);
-  await list.evaluate(el => { el.scrollTop = 250; });
+  const approach = await list.evaluate(el => (el.scrollTop = Math.min(el.scrollTop - 20, 1.75 * el.clientHeight)));
+  expect(approach).toBeGreaterThan(300);
   await expect.poll(requests).toBe(1);
   await list.evaluate(el => { el.scrollTop = 120; });
   const anchor = await list.evaluate(el => {
@@ -2026,6 +2027,45 @@ test("a folded latest page waits for an upward scroll before fetching older work
   expect(daemon.calls.filter(call => call.method === "session.history")).toHaveLength(0);
   await list.evaluate(el => { el.scrollTop = 0; });
   await expect(list.getByText("Earlier prompt")).toBeInViewport();
+});
+
+test("rich output mounts two pane heights ahead while scrolling inside a tall message", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.route("**/html-preview", route => route.fulfill({
+    contentType: "text/html", headers: {"Content-Security-Policy": htmlPreviewPolicy}, body: htmlPreviewPage,
+  }));
+  await page.route("https://example.test/chart.png", route => route.fulfill({contentType: "image/png", body: previewImage}));
+  await page.goto("/");
+  await composer(page).fill("Tall message\n".repeat(220));
+  await sendButton(page).click();
+  const list = page.getByRole("region", {name: "Conversation"});
+  const tall = list.locator('[data-chat-row="user:turn-1"]');
+  await expect(tall).toBeAttached();
+  await daemon.emit({type: "message.assistant", turnId: "turn-1", itemId: "rich", startSequence: 5, startedAt: startAt,
+    text: '<div style="height:60px">Ready</div>\n\n```mermaid\nflowchart LR\nA --> B\n```\n\n$y=x$\n\n![Chart](https://example.test/chart.png)'});
+  const rich = list.locator('[data-chat-row="assistant:turn-1:rich"]');
+  await expect(rich).toBeAttached();
+  await list.evaluate(el => { el.scrollTop = 0; });
+  await expect(rich).toHaveCount(0);
+
+  // Both viewport edges stay inside the same message as the preload boundary moves.
+  await tall.evaluate(row => {
+    const pane = row.closest(".agent-transcript")!;
+    pane.scrollTop += row.getBoundingClientRect().bottom - pane.getBoundingClientRect().top - 2.5 * pane.clientHeight;
+  });
+  await expect(rich).toBeAttached();
+  await expect(rich).not.toBeInViewport();
+  await expect(rich.locator(".agent-html-widget")).toHaveCSS("height", "60px");
+  await expect(rich.locator(".katex")).toBeAttached();
+  for (const name of ["Mermaid diagram", "Chart"]) {
+    await expect.poll(() => rich.getByRole("img", {name}).evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  }
+  await page.setViewportSize({width: 1280, height: 440});
+  await expect(rich).toHaveCount(0);
+  await page.setViewportSize({width: 1280, height: 800});
+  await expect(rich).toBeAttached();
+  await list.evaluate(el => { el.scrollTop = 0; });
+  await expect(rich).toHaveCount(0);
 });
 
 test("an inline form retains unsent fields while its row is offscreen", async ({page}) => {
