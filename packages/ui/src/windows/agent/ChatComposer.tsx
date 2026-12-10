@@ -1,8 +1,11 @@
 import { AttachmentStrip } from "./AttachmentPreview";
 import { parseSlash, type AppCommandAction, type Delivery, type SessionSummary } from "@unimux/daemon-protocol";
-import { ArrowUp, Folder, Paperclip, Play, Square, X } from "lucide-react";
+import { ArrowUp, Folder, ListPlus, Paperclip, Play, Square } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
 import { useAgentClient } from "../../agentClient/context";
+import { bindingLabel } from "../../shortcuts/commands";
+import { useWindowCommands } from "../commands";
+import { useClearDraftCommands } from "./composerInput";
 import { Button, IconButton } from "../../design/Button";
 import { Connections } from "./Connections";
 import { ContextMeter, type useSessionTelemetry } from "./ContextMeter";
@@ -15,6 +18,8 @@ import { lookupCommand, searchCommands, type DraftIntent, type SlashCommand } fr
 import { directoryName, providerName, type useAgentChat } from "./useAgentChat";
 
 type Chat = ReturnType<typeof useAgentChat>;
+
+const shortcuts = { submit: "Enter", queue: "CmdOrCtrl+Enter", stop: "Escape" };
 
 function fitInput(field: HTMLTextAreaElement) {
   field.style.height = "0px";
@@ -68,7 +73,14 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
     } },
   };
   const canSubmit = command?.kind === "action" ? actions[command.action].enabled : !closed && chat.canSend && (!slash || !!command || !catalog.loading);
-  const sendLabel = command?.kind === "action" ? "Run command" : chat.busy || chat.data?.queued.length ? "Queue follow-up" : "Send";
+  const delivery = chat.draftDelivery(!!slash);
+  const localCommand = command?.kind === "action";
+  const sendLabel = localCommand ? "Run command" : chat.busy ? "Steer" : delivery === "queue" ? "Queue follow-up" : "Send";
+  const enterQueues = chat.busy && !localCommand && delivery === "queue";
+  const queueKeys = enterQueues ? `Enter or ${bindingLabel(shortcuts.queue)}` : bindingLabel(shortcuts.queue);
+  const canQueue = chat.busy && !localCommand && canSubmit;
+  const canUsePrimary = canSubmit && (!chat.busy || localCommand || delivery === "steer");
+  const canStop = !!(chat.busy && chat.data?.session.turnId && live && !chat.stopping && !chat.data.settlementPending);
   const noOptions = catalog.loading ? "Loading provider commands…" :
     catalog.unavailable ? "Provider commands are unavailable." : "No matching commands.";
 
@@ -128,8 +140,15 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
       return;
     }
     setDismissed(chat.draft);
-    chat.sendDraft({ command: { id: command.id } }, delivery === "steer" ? "queue" : delivery);
+    chat.sendDraft({ command: { id: command.id } }, delivery);
   }
+
+  useClearDraftCommands(input, chat, edit);
+  useWindowCommands(shortcuts, {
+    submit: { run: () => submit() },
+    queue: { when: () => canQueue, run: () => submit("queue") },
+    stop: { when: () => canStop, run: chat.stop },
+  }, input);
 
   return (
     <div className="agent-dock">
@@ -175,12 +194,9 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
                 setSelected(options[active === undefined ? (step === 1 ? 0 : options.length - 1) :
                   (active + step + options.length) % options.length]!.key);
               } else if (showSlash && options.length && (event.key === "Tab" && !event.shiftKey ||
-                  event.key === "Enter" && !event.shiftKey && (active !== undefined || !command))) {
+                  event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && (active !== undefined || !command))) {
                 event.preventDefault();
                 pick(options[active ?? 0]!);
-              } else if (event.key === "Enter" && !event.shiftKey) {
-                event.preventDefault();
-                submit(chat.canSteer && (event.metaKey || event.ctrlKey) && !slash ? "steer" : undefined);
               }
             }} />
           <div className="agent-composer-tools">
@@ -191,13 +207,6 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
               {hasModel && <Connections key={JSON.stringify([chat.provider, chat.cwd, chat.id])} provider={chat.provider}
                 cwd={chat.cwd} sessionId={chat.id} ready={chat.ready} visible={visible}/>}
             </ComposerOptions>
-            {!closed && <>
-              {chat.canSteer && canSubmit && !slash && <Button variant="secondary" onClick={() => submit("steer")} title="Send guidance to the active turn">Steer</Button>}
-              {chat.busy && chat.data?.session.turnId && <IconButton className="agent-turn-button" title="Stop" aria-label="Stop"
-                disabled={!live || chat.stopping || chat.data?.settlementPending} onClick={() => void chat.stop()}>
-                <Square size={13} fill="currentColor" aria-hidden="true" />
-              </IconButton>}
-            </>}
             {folderName && <Button variant="ghost" className="agent-control agent-folder"
               title={folderName} aria-label={`Folder: ${folderName}`}
               disabled={!chat.setup || !chat.ready || !!chat.operation || chat.attaching || !!chat.unconfirmed}
@@ -206,12 +215,22 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
               <span className="agent-control-label">{folderName}</span>
             </Button>}
             {hasModel && <ContextMeter sessionId={chat.id} state={telemetry}/>}
-            {closed && command?.kind !== "action" ? (
+            {chat.busy && <>
+              <IconButton className="agent-turn-button" title={`Stop (${bindingLabel(shortcuts.stop)})`} aria-label="Stop"
+                disabled={!canStop} onClick={() => void chat.stop()}>
+                <Square size={13} fill="currentColor" aria-hidden="true" />
+              </IconButton>
+              <IconButton className="agent-turn-button" aria-label="Queue follow-up" title={`Queue follow-up (${queueKeys})`}
+                disabled={!canQueue} onClick={() => submit("queue")}>
+                <ListPlus size={16} aria-hidden="true" />
+              </IconButton>
+            </>}
+            {closed && !localCommand ? (
               <IconButton className="agent-turn-button" title="Resume session" aria-label="Resume session"
                 disabled={!live || !!chat.operation} onClick={() => void chat.resume()}><Play size={14} aria-hidden="true" /></IconButton>
-            ) : (!chat.busy || canSubmit) && (
-              <IconButton type="submit" className="agent-turn-button agent-send-button" title={sendLabel}
-                aria-label={sendLabel} disabled={!canSubmit}>
+            ) : (
+              <IconButton type="submit" className="agent-turn-button agent-send-button" title={enterQueues ? "Steering unavailable for this turn" : `${sendLabel} (${bindingLabel(shortcuts.submit)})`}
+                aria-label={sendLabel} disabled={!canUsePrimary}>
                 <ArrowUp size={16} aria-hidden="true" />
               </IconButton>
             )}

@@ -2270,6 +2270,93 @@ A footnote.[^1]
   await expect(page.getByRole("link", { name: "Read documentation" })).toBeVisible();
 });
 
+test("turn controls keep their positions and shortcuts target the current turn", async ({ page }) => {
+  const daemon = await agentDaemon(page, { parity: true });
+  await page.goto("/");
+  await selectProvider(page, "Claude");
+  const message = composer(page);
+  await message.fill("Start");
+  await message.press("Enter");
+  const tools = page.locator(".agent-composer-tools");
+  const stop = tools.getByRole("button", { name: "Stop", exact: true });
+  const queue = tools.getByRole("button", { name: "Queue follow-up" });
+  const steer = tools.getByRole("button", { name: "Steer", exact: true });
+  await expect(stop).toBeEnabled();
+  await expect(queue).toBeDisabled();
+  await expect(steer).toBeDisabled();
+  const controls = tools.locator(":scope > .agent-turn-button");
+  const positions = () => controls.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().x));
+  const before = await positions();
+  await expect(controls).toHaveCount(3);
+  await expect(tools.locator(".agent-folder + .agent-context-meter + [aria-label=Stop] + [aria-label='Queue follow-up'] + [aria-label=Steer]")).toBeVisible();
+  await message.fill("Guidance");
+  await expect(steer).toBeEnabled();
+  await expect(queue).toBeEnabled();
+  expect(await positions()).toEqual(before);
+  await message.press("Enter");
+  await expect(message).toHaveValue("");
+  await message.fill("Later");
+  await message.press("ControlOrMeta+Enter");
+  await expect(message).toHaveValue("");
+  await daemon.emit({ type:"session.status", status:"waiting", turnId:"turn-1" });
+  await message.fill("While waiting");
+  await expect(steer).toBeDisabled();
+  await expect(queue).toBeEnabled();
+  await message.press("Enter");
+  await expect(message).toHaveValue("");
+  const sends = daemon.calls.filter(call => call.method === "session.send");
+  expect(sends.map(call => call.params.delivery)).toEqual([undefined, "steer", "queue", "queue"]);
+  expect(sends[1]?.params.expectedTurnId).toBe("turn-1");
+  await tools.getByRole("button", {name:"Connections"}).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", {name:"Connections"})).toHaveCount(0);
+  expect(daemon.calls.some(call => call.method === "session.interrupt")).toBe(false);
+  await page.keyboard.press("Escape");
+  await expect(stop).toHaveCount(0);
+  expect(daemon.calls.filter(call => call.method === "session.interrupt").map(call => call.params.turnId)).toEqual(["turn-1"]);
+});
+
+test("clear draft is one undoable edit scoped to the active pane", async ({ page }) => {
+  await agentDaemon(page, { parity:true });
+  await page.goto("/");
+  await selectProvider(page,"Claude");
+  await composer(page).fill("Left draft");
+  await page.getByRole("tab", {name:"Agent"}).click({button:"right"});
+  await page.getByRole("menuitem", {name:"Split right"}).click();
+  const right = page.locator(".agent-window").last();
+  const field = right.getByRole("textbox", {name:"Message"});
+  await right.getByRole("button", {name:"Attach files"}).click();
+  await field.fill("Right");
+  await field.press("Shift+Enter");
+  await page.keyboard.type("draft");
+  await right.getByRole("region",{name:"Conversation"}).click();
+  await page.keyboard.press("Control+c");
+  await expect(field).toHaveValue("");
+  await expect(field).toBeFocused();
+  await expect(right.getByRole("button",{name:"Remove diagram.png"})).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(field).toHaveValue("Right\ndraft");
+  await field.press("ControlOrMeta+Shift+z");
+  await expect(field).toHaveValue("");
+  await field.press("ControlOrMeta+z");
+  await expect(field).toHaveValue("Right\ndraft");
+  await expect(composer(page).first()).toHaveValue("Left draft");
+});
+
+test("Windows copy takes precedence over clearing a draft when text is selected", async ({page}) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "platform", {value:"Win32"}));
+  await agentDaemon(page);
+  await page.goto("/");
+  const field = composer(page);
+  await field.fill("Keep selection");
+  await field.evaluate(node => (node as HTMLTextAreaElement).select());
+  await field.press("Control+c");
+  await expect(field).toHaveValue("Keep selection");
+  await field.press("ArrowRight");
+  await field.press("Control+c");
+  await expect(field).toHaveValue("");
+});
+
 test("attach, steer, queue and remove follow-ups through capability-driven composer", async ({ page }) => {
   const daemon = await agentDaemon(page, { parity: true });
   await page.goto("/");

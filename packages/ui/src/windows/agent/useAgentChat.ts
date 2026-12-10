@@ -137,13 +137,17 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const capabilities = selectedProvider?.details?.capabilities;
   const attachmentTypes = attachmentFileTypes(capabilities?.attachments);
   const canAttach = !!attachmentTypes.length && ready && !operation && !attaching && !unconfirmed && !withdrawal;
-  const canSteer = !!capabilities?.steer && !!data?.session.turnId && data.session.status === "running" && !data.settlementPending && data.activeTurn?.phase === "running" && !data.pending.some(request => request.responseMode !== "message" && request.turnId === data.session.turnId) && !operation && !withdrawal && !unconfirmed;
   const canSend = !signedOut && ready && !operation && !attaching && !unconfirmed && !withdrawal && Boolean(draft.trim() || attachments.length) &&
     attachments.every(file => acceptsFileType(attachmentTypes,file.mimeType)) &&
     (setup ? available && !!model : session?.phase === "ready" && data?.session.status !== "closed");
   const turnId = data?.session.turnId;
   const busy = data?.session.status === "running" || data?.session.status === "waiting";
   const stopping = !!turnId && (stoppingTurn === turnId || data?.activeTurn?.phase === "stopping");
+  const canSteer = !!capabilities?.steer && !!data?.session.turnId && !stopping && data.session.status === "running" && !data.settlementPending && data.activeTurn?.phase === "running" && !data.pending.some(request => request.responseMode !== "message" && request.turnId === data.session.turnId) && !operation && !withdrawal && !unconfirmed;
+  function draftDelivery(providerCommand: boolean): Delivery | undefined {
+    if (canSteer && !providerCommand) return "steer";
+    return busy || data?.queued.length ? "queue" : undefined;
+  }
   const items = data?.items;
   const canFreshChat = ready && !!provider && !!cwd && !operation && !attaching && !unconfirmed && !withdrawal &&
     (!!setup || session?.phase === "ready");
@@ -391,7 +395,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     id, setup, provider, cwd, homeDirectory, data, ready, connection, session,
     draft, draftIntent, scope, setDraft, attachments, attaching, attachmentTypes, canAttach, chooseAttachments, receiveAttachments, canSteer, queueAction, canRestore, restoreQueued, steerQueued, withdrawal,
     removeAttachment: (key: string) => setSavedState(current => ({ ...current, attachments: (current.attachments ?? []).filter(file => attachmentKey(file) !== key) })),
-    operation, unconfirmed, notice, error, setError, canSend, busy, stopping,
+    operation, unconfirmed, notice, error, setError, canSend, busy, stopping, draftDelivery,
     canSignIn, signedOut, authState, authFailure, rateLimitFailure, canRetryPrompt, models, model, settings, selectedProvider,
     signIn: () => { if (provider) accounts.signIn(provider); },
     chooseFolder, stop, resume, attach, canFreshChat, freshChat,
@@ -419,7 +423,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     },
     sendDraft: (mode?: SendMode, delivery?: Delivery) => {
       if (!canSend || (delivery === "steer" && !turnId)) return;
-      const chosenDelivery = delivery ?? (busy || data?.queued.length ? "queue" : undefined);
+      const chosenDelivery = delivery ?? draftDelivery(!!mode && "command" in mode);
       void send(newPrompt(draft, mode, attachments, chosenDelivery, chosenDelivery === "steer" ? turnId! : undefined));
     },
     retryPrompt: () => {

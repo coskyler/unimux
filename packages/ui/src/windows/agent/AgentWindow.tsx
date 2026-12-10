@@ -86,12 +86,6 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
         focusDraftEnd(field);
         return;
       }
-      if (event.key === "Enter") {
-        if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.repeat) return;
-        event.preventDefault();
-        field.form?.requestSubmit();
-        return;
-      }
       if (event.metaKey || ((event.ctrlKey || event.altKey) && !event.getModifierState("AltGraph")) ||
         (Array.from(event.key).length !== 1 && event.key !== "Dead" && event.key !== "Process")) return;
       if (onTab && event.key === " ") return;
