@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import type { SourceEndpoint, SourceTarget } from "@unimux/daemon-protocol";
 import { PanelLeft } from "lucide-react";
 import { errorText } from "../../agentClient/client";
 import { Button, IconButton } from "../../design/Button";
@@ -8,6 +9,16 @@ import { SourceDocument } from "./SourceDocument";
 import { SourceTree } from "./SourceTree";
 import { useSource, useSourceRead } from "./useSource";
 import "./source.css";
+
+const endpointLabels = { index: "Index", workingTree: "Working tree", emptyTree: "Empty tree" };
+
+function sourceLabel(target: SourceTarget, full = false) {
+  const revision = (ref: string) => full ? ref : ref.slice(0, 8);
+  const endpoint = (side: SourceEndpoint) => typeof side === "string" ? endpointLabels[side] : revision(side.ref);
+  if (target.diff) return `${endpoint(target.diff.from)} → ${endpoint(target.diff.to)}`;
+  if (target.ref) return `Commit ${revision(target.ref)}`;
+  return "Local files";
+}
 
 export default function SourceViewer({ savedState: state, setSavedState, isVisible, client }: WindowProps<SourceState> & { client: SourceClient }) {
   const { handle, revision, error } = useSource(client, state.target, isVisible);
@@ -34,7 +45,8 @@ export default function SourceViewer({ savedState: state, setSavedState, isVisib
   return <section className="source-viewer" aria-label="Source Viewer">
     <header>
       <IconButton aria-label="Toggle file sidebar" aria-expanded={state.sidebarOpen} onClick={toggle}><PanelLeft size={15} /></IconButton>
-      <strong>{state.title}</strong>
+      {path && <strong className="source-path" title={path} data-selectable><bdi>{path}</bdi></strong>}
+      <span className="source-target" title={`${sourceLabel(state.target, true)} · ${state.target.cwd}`}>{sourceLabel(state.target)}</span>
       {total && <span className="source-count"><b>+{total.added}</b> <i>−{total.deleted}</i></span>}
       {file?.kind === "text" && <span className="source-count">{file.lines} {file.lines === 1 ? "line" : "lines"}</span>}
     </header>
@@ -44,7 +56,6 @@ export default function SourceViewer({ savedState: state, setSavedState, isVisib
           changes={changes.value} selected={path} onSelect={path => setSavedState(previous => previous.path === path ? previous : { ...previous, path })} />}
       </aside>}
       <main data-selectable="">
-        {path && (!comparison || change) && <div className="source-path">{path}</div>}
         {failure ? <p role="alert">{failure}</p>
           : !handle || comparison && !changes.value ? <p role="status">Loading…</p>
           : comparison && !changes.value?.length ? <p>No changes in this folder.</p>

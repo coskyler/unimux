@@ -1,16 +1,17 @@
 .source-viewer { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--canvas); color: var(--text); }
-.source-viewer header { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-bottom: 1px solid var(--border); }
-.source-viewer header strong, .source-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.source-count { margin-left: auto; white-space: nowrap; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.source-viewer > header { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-bottom: 1px solid var(--border); }
+.source-path, .source-target { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-path { direction: rtl; text-align: left; }
+.source-target { margin-left: auto; max-width: 50%; color: var(--text-muted); font-size: var(--font-size-compact); }
+.source-count { white-space: nowrap; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .source-count b { font-weight: inherit; color: var(--syntax-string); }
 .source-count i { font-style: normal; color: var(--syntax-deletion); }
 .source-body { display: flex; flex: 1; min-height: 0; }
 .source-body aside { width: 220px; max-width: 65%; min-width: min(96px, 35%); flex: none; resize: horizontal; overflow: auto; background: var(--surface); border-right: 1px solid var(--border); }
 .source-body main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .source-tree { display: block; height: 100%; --trees-bg-override: var(--surface); --trees-fg-override: var(--text); --trees-fg-muted-override: var(--text-muted); --trees-hover-bg-override: var(--surface-hover); --trees-selected-bg-override: var(--surface-selected); --trees-font-family-override: var(--font-ui); }
-.source-path, .source-body p, .source-details { padding: 8px; margin: 0; font-size: var(--font-size-compact); color: var(--text-muted); }
+.source-body p, .source-details { padding: 8px; margin: 0; font-size: var(--font-size-compact); color: var(--text-muted); }
 .source-details { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.source-path { flex: none; border-bottom: 1px solid var(--border); }
 .source-code { flex: 1; min-height: 0; overflow: auto; --diffs-bg-context-override: var(--canvas); --diffs-bg-context-gutter-override: var(--canvas); --diffs-fg-number-override: var(--text-muted); --diffs-addition-color-override: var(--syntax-string); --diffs-deletion-color-override: var(--syntax-deletion); }
 .source-image { padding: 8px; }
 .source-image img { max-width: 100%; height: auto; }
