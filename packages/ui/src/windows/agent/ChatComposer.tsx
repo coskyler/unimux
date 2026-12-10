@@ -214,7 +214,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
                 pick(options[active ?? 0]!);
               }
             }} />
-          <div className="agent-composer-tools">
+          <div className="agent-composer-tools" data-loading={chat.footerLoading || undefined}>
             {!!chat.attachmentTypes.length && <IconButton aria-label="Attach files"
               disabled={!chat.canAttach}
               onClick={() => void chat.chooseAttachments()}><Paperclip size={16} /></IconButton>}

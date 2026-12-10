@@ -118,6 +118,9 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const models = eligible.flatMap(p => (p.details?.models ?? []).map(model => ({ ...model, provider: p.id, group: p.name })));
   const wanted = setup ?? data?.session;
   const wantedProvider = fixedProvider ?? (eligible.some(p => p.id === setup?.provider && p.available && (!p.details || p.details.models.length) && !p.error) ? setup?.provider : undefined);
+  const pendingCatalog = eligible.some(p => (!wantedProvider || p.id === wantedProvider) && p.available && !p.details && p.error === undefined);
+  const footerLoading = !connection.error && session?.phase !== "missing" && session?.phase !== "error" &&
+    (!accounts.listSettled || (session?.phase === "syncing" && !data) || pendingCatalog);
   const candidates = models.filter(m => !wantedProvider || m.provider === wantedProvider);
   const wantedModel = !setup?.provider || wantedProvider ? wanted?.model : undefined;
   const preferred = wantedModel ? candidates.find(m => m.id === wantedModel) ?? candidates.find(m => m.resolvedModel === wantedModel) : undefined;
@@ -392,7 +395,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     setup && detachedWork ? "Previous conversation was left active. Use /resume to return." : undefined;
 
   return {
-    id, setup, provider, cwd, homeDirectory, data, ready, connection, session,
+    id, setup, provider, cwd, homeDirectory, data, ready, connection, session, footerLoading,
     draft, draftIntent, scope, setDraft, attachments, attaching, attachmentTypes, canAttach, chooseAttachments, receiveAttachments, canSteer, queueAction, canRestore, restoreQueued, steerQueued, withdrawal,
     removeAttachment: (key: string) => setSavedState(current => ({ ...current, attachments: (current.attachments ?? []).filter(file => attachmentKey(file) !== key) })),
     operation, unconfirmed, notice, error, setError, canSend, busy, stopping, draftDelivery,

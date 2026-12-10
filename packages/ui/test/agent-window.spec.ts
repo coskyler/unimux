@@ -92,7 +92,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; detailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; providerListReady?: Promise<void>; detailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -206,6 +206,7 @@ async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void
         return respond({kind:"patch", patch:"diff --git a/file.ts b/file.ts\n--- a/file.ts\n+++ b/file.ts\n@@ -1 +1 @@\n-before\n+after\n"});
 
       case "providers.list":
+        await options.providerListReady;
         return respond([{ id: "claude", name: "Claude Code", available: true, canSignIn: true, commandActions: fixtureActions },
           { id: "codex", name: "Codex", available: true, commandActions: fixtureActions }]);
       case "provider.details":
@@ -863,6 +864,43 @@ for (const [provider, nativeMode] of [["Claude", "bypassPermissions"], ["Codex",
     expect(daemon.calls.find(call => call.method === "session.configure")?.params).toMatchObject({ settings: { options: { permissions: "default" } } });
   });
 }
+
+test("the composer reserves its footer until the saved session controls are ready", async ({page}) => {
+  const options: { providerListReady?: Promise<void>; detailsReady?: Promise<void> } = {};
+  const daemon = await agentDaemon(page, options);
+  await page.goto("/");
+  await selectProvider(page, "Codex", "High");
+  const field = composer(page);
+  await field.fill("Start a run");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name: "You"})).toHaveText("Start a run");
+  await field.fill("Saved draft");
+
+  const list = Promise.withResolvers<void>();
+  const details = Promise.withResolvers<void>();
+  options.providerListReady = list.promise;
+  options.detailsReady = details.promise;
+  const catalogReads = () => daemon.calls.filter(c => c.method === "provider.details").length;
+  const before = catalogReads();
+  const footer = page.locator(".agent-composer-tools");
+  const bounds = () => page.locator(".agent-composer").boundingBox();
+  try {
+    await page.reload();
+    await expect(field).toHaveValue("Saved draft");
+    await expect(page.getByRole("article", {name: "You"})).toHaveText("Start a run");
+    await expect(footer).toHaveCSS("visibility", "hidden");
+    await field.fill("Edited while loading");
+    const reserved = await bounds();
+    list.resolve();
+    await expect.poll(catalogReads).toBeGreaterThan(before);
+    await expect(footer).toHaveCSS("visibility", "hidden");
+    details.resolve();
+    await expect(footer.getByRole("button", {name: "Model: Codex model High"})).toBeVisible();
+    await expect(footer.getByRole("button", {name: "Steer", exact: true})).toBeVisible();
+    await expect(field).toHaveValue("Edited while loading");
+    expect(await bounds()).toEqual(reserved);
+  } finally { list.resolve(); details.resolve(); }
+});
 
 test("the model picker shows only a message when no providers are selected", async ({ page }) => {
   await agentDaemon(page);
@@ -2012,6 +2050,33 @@ test("live activity shows deterministic summaries, reasoning, plans, waiting and
   expect(await labelX()).toBe(initialX);
   await work.click();
   await expect(page.getByText("Inspecting the layout.", { exact: true })).toBeVisible();
+});
+
+test("a restored Agent tab paints its editable draft on the first frame", async ({page}) => {
+  await agentDaemon(page);
+  await page.goto("/");
+  await composer(page).fill("Saved draft");
+  await page.getByRole("button", {name: "New tab in Agent pane"}).click();
+  await composer(page).fill("Other tab");
+  await page.reload();
+  await expect(composer(page)).toHaveValue("Other tab");
+  const tab = page.getByRole("tab", {name: "Agent"}).first();
+  const frame = await tab.evaluateHandle(node => ({
+    draft: new Promise(resolve => node.addEventListener("pointerdown", () => requestAnimationFrame(function sample() {
+      if (node.getAttribute("aria-selected") !== "true") {
+        requestAnimationFrame(sample);
+        return;
+      }
+      const pane = node.closest(".dv-groupview")!.querySelector(".dv-content-container")!.getBoundingClientRect();
+      const host = document.elementFromPoint(pane.x + pane.width / 2, pane.y + pane.height / 2)?.closest(".window-host");
+      const field = host?.querySelector("textarea");
+      if (!field || field.disabled) return resolve(null);
+      const rect = field.getBoundingClientRect();
+      resolve(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === field ? field.value : null);
+    }), {once: true, capture: true})),
+  }));
+  await tab.click();
+  expect(await frame.evaluate(result => result.draft)).toBe("Saved draft");
 });
 
 test("switching agent tabs restores the reading row or follows new messages at the bottom", async ({page}) => {
