@@ -10,11 +10,13 @@ export function bindingLabel(binding: string) {
   return isMac ? keys.replace("CmdOrCtrl+", "⌘").replace("Ctrl+", "⌃").replace("Shift+", "⇧").replace("Alt+", "⌥") : keys.replace("CmdOrCtrl", "Ctrl");
 }
 
-function shortcutKey(event: KeyboardEvent) {
+type ShortcutEvent = Pick<KeyboardEvent, "code" | "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "getModifierState">;
+
+function shortcutKey(event: ShortcutEvent) {
   return /^Digit[0-9]$/.test(event.code) ? event.code.slice(-1) : event.key;
 }
 
-export function matchesShortcut(event: KeyboardEvent, binding: string) {
+export function matchesShortcut(event: ShortcutEvent, binding: string) {
   if (!isMac && event.altKey && event.getModifierState("AltGraph")) return false;
   const parts = binding.split("+");
   const key = parts.pop()!;
