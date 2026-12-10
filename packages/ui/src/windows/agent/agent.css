@@ -1,5 +1,5 @@
 .agent-window {
-  container-type: size;
+  container: agent-pane / size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -321,13 +321,18 @@
 .agent-composer-tools .button { font-size: var(--font-size-small); color: inherit; }
 .agent-composer-tools .provider-icon { color: inherit; }
 .agent-composer-tools svg { width: 12px; height: 12px; }
-.agent-context { flex: 1; flex-wrap: wrap; }
-@container (max-width: 560px) { .agent-context .agent-control:not(:first-child) > .agent-control-label { display: none; } }
-@container (max-width: 420px) {
+.agent-context { flex: 1; container: composer-options / inline-size; }
+@container agent-pane (max-width: 560px) { .agent-context .agent-control:not(:first-child) > .agent-control-label { display: none; } }
+@container agent-pane (max-width: 420px) {
   .agent-context .agent-control:first-child { max-width: 45%; }
   .agent-folder .agent-control-label { display: none; }
 }
-@container (max-width: 350px) { .agent-context .agent-control > .agent-control-label { display: none; } }
+@container agent-pane (max-width: 350px) { .agent-context .agent-control > .agent-control-label { display: none; } }
+@container composer-options (width < 130px) {
+  .agent-context > .agent-control:nth-child(n+5), .agent-context .agent-control-label { display: none; }
+}
+@container composer-options (width < 86px) { .agent-context > .agent-control:nth-child(n+3) { display: none; } }
+@container composer-options (width < 42px) { .agent-context > .agent-control:nth-child(n+2) { display: none; } }
 .agent-composer .agent-control {
   display: inline-flex;
   align-items: center;
@@ -345,6 +350,9 @@
 .agent-control-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-composer .agent-folder { flex: 0 1 auto; max-width: min(30%, 170px); }
 .agent-composer .agent-folder:disabled { opacity: 1; }
+@container (max-width: 185px) {
+  .agent-composer-tools > :is(.agent-folder, .agent-context-meter) { display: none; }
+}
 .agent-composer .agent-send-button { border-radius: var(--radius-round); }
 
 .agent-feedback {

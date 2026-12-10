@@ -2316,6 +2316,32 @@ test("turn controls keep their positions and shortcuts target the current turn",
   expect(daemon.calls.filter(call => call.method === "session.interrupt").map(call => call.params.turnId)).toEqual(["turn-1"]);
 });
 
+test("the composer footer keeps one row and restores controls when widened", async ({ page }) => {
+  await agentDaemon(page, { parity: true, advanced: true });
+  await page.goto("/");
+  await selectProvider(page, "Claude");
+  await composer(page).fill("Start");
+  await composer(page).press("Enter");
+  const pane = page.locator(".agent-window");
+  const footer = pane.locator(".agent-composer-tools");
+  await expect(footer.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
+  const options = footer.locator(".agent-context > button:visible");
+  const allOptions = await options.count();
+  for (const width of [150, 186, 230, 280, 350, 420, 760]) {
+    await pane.evaluate((node, width) => { node.style.width = width + "px"; }, width);
+    await expect(footer.locator(".agent-turn-button:visible")).toHaveCount(3);
+    expect(await footer.evaluate(node => {
+      const bounds = node.getBoundingClientRect();
+      const controls = Array.from(node.querySelectorAll("button, [role=progressbar]"), el => el.getBoundingClientRect())
+        .filter(rect => rect.width > 0);
+      const oneRow = Math.max(...controls.map(rect => rect.top)) < Math.min(...controls.map(rect => rect.bottom));
+      return oneRow && controls.every((rect, i) => rect.left >= (controls[i - 1]?.right ?? bounds.left) && rect.right <= bounds.right);
+    }), `footer at ${width}px`).toBe(true);
+    if (width === 150) expect(await options.count()).toBeLessThan(allOptions);
+  }
+  await expect(options).toHaveCount(allOptions);
+});
+
 test("clear draft is one undoable edit scoped to the active pane", async ({ page }) => {
   await agentDaemon(page, { parity:true });
   await page.goto("/");
