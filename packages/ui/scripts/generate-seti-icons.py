@@ -48,18 +48,20 @@ def generate(extensions, seti):
     (out / "associations.json").write_text(json.dumps(rules, indent=2) + "\n")
 
     symbols = ['<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true">']
+    em = font["head"].unitsPerEm
     for key in sorted(set(by_name.values()) | set(by_extension.values()) | {theme["file"]}):
         icon = definitions[key]
         glyph = glyphs[cmap[int(icon["fontCharacter"][1:], 16)]]
         path, bounds = SVGPathPen(glyphs), BoundsPen(glyphs)
         glyph.draw(path)
         glyph.draw(bounds)
-        x, y = glyph.width / 2, font["head"].unitsPerEm / 2
         left, bottom, right, top = bounds.bounds
-        radius = max(y / 1.5, x - left, right - x, y - bottom, top - y)
-        view = f"{x-radius:g} {y-radius:g} {2*radius:g} {2*radius:g}"
+        size = max(em / 1.5, right - left, top - bottom)
+        x = (left + right - size) / 2
+        y = em - (top + bottom + size) / 2
+        view = f"{x:g} {y:g} {size:g} {size:g}"
         color = "var(--seti-" + color_names[icon["fontColor"]] + ")" if "fontColor" in icon else "currentColor"
-        symbols.append(f'  <symbol id="seti{key}" viewBox="{view}"><path fill="{color}" transform="translate(0 {2*y:g}) scale(1 -1)" d="{path.getCommands()}"/></symbol>')
+        symbols.append(f'  <symbol id="seti{key}" viewBox="{view}"><path fill="{color}" transform="translate(0 {em}) scale(1 -1)" d="{path.getCommands()}"/></symbol>')
     (out / "icons.svg").write_text("\n".join([*symbols, "</svg>", ""]))
 
 
