@@ -19,7 +19,7 @@ import { createLayoutId, createWorkspaceStore } from "./workspaces";
 import type { Workspace } from "./workspaces";
 import { isMac, limitSelectAll } from "./keyboard";
 import { clearSelectionOnPress } from "./selection";
-import { type NativeWindowFocus, useWindowFocus } from "./windowFocus";
+import { type NativeWindowFocus, WorkspaceFocus } from "./workspace/focus";
 
 interface TauriWindowApi {
   window: {
@@ -39,9 +39,15 @@ export function App({ windows, headerActions, desktop, controlClient }: {
 }) {
   const [store] = useState(() => createWorkspaceStore(desktop));
   const host = desktop?.host;
-  const [attention] = useState(() => new WindowAttention(store.noticeTransport, store.previewNotices, desktop?.view.notices));
+  const activeBoard = useRef<WorkspaceCommands | undefined>(undefined);
+  const [focus] = useState(() => new WorkspaceFocus(() => {
+    const board = activeBoard.current;
+    if (board && board.workspaceId === store.getShell().activeId && !store.isStaged()) return board.api;
+  }));
+  useLayoutEffect(() => focus.observeWindow(nativeWindow), [focus]);
+  const focused = useSyncExternalStore(focus.subscribe, focus.isWindowFocused);
+  const [attention] = useState(() => new WindowAttention(focus.getActiveTabId, store.noticeTransport, store.previewNotices, desktop?.view.notices));
   useLayoutEffect(() => bindWindowAttention(attention, store, windows.registry, !!desktop), [attention, store, windows.registry, desktop]);
-  const focused = useWindowFocus(nativeWindow);
   const { workspaces, activeId, sidebarVisible, sidebarWidth } = useSyncExternalStore(store.subscribe, store.getShell);
   const sidebar = useRef<HTMLElement>(null);
   const [dragWidth, setDragWidth] = useState<number>();
@@ -54,7 +60,6 @@ export function App({ windows, headerActions, desktop, controlClient }: {
   const activeAction = useRef<Promise<void> | undefined>(undefined);
   const pendingRename = useRef(Promise.resolve());
   const workspaceRefresh = useRef(0);
-  const activeBoard = useRef<WorkspaceCommands | undefined>(undefined);
   useEffect(() => {
     if (host && controlClient) return bindWorkspaceControl(controlClient, host, store, windows, () => activeBoard.current);
   }, [controlClient, host, store, windows]);
@@ -128,17 +133,18 @@ export function App({ windows, headerActions, desktop, controlClient }: {
     store.updateShell((shell) => ({ ...shell, sidebarVisible: !shell.sidebarVisible }));
   }, [store]);
 
-  const onBoardReady = useCallback((commands: WorkspaceCommands) => {
-    activeBoard.current = commands;
-    if (host) setBoardReady(true);
-  }, [host]);
+  const setBoard = useCallback((board?: WorkspaceCommands) => {
+    activeBoard.current = board;
+    focus.changed();
+    if (board && host) setBoardReady(true);
+  }, [focus, host]);
   const openWindow = useCallback<OpenWindow>((record, placement) => activeBoard.current?.open(record, placement), []);
   const windowApi = useMemo(() => ({ open: openWindow, requestAttention: attention.requestAttention }), [openWindow, attention]);
 
   const leaveWorkspace = useCallback(() => {
     activeBoard.current?.capture();
-    activeBoard.current = undefined;
-  }, []);
+    setBoard();
+  }, [setBoard]);
 
   const runAction = useCallback((action: () => Promise<unknown>) => {
     if (activeAction.current) return;
@@ -165,16 +171,16 @@ export function App({ windows, headerActions, desktop, controlClient }: {
       const view = await store.switchDesktop(async () => {
         if (!await attention.settle()) throw new Error("Unable to save unread notices.");
         return action();
-      }, () => { activeBoard.current = undefined; });
+      }, setBoard);
       if (view) afterSwitch?.(view.shell.activeId);
       await refreshWorkspaces();
     });
-  }, [attention, refreshWorkspaces, runAction, store]);
+  }, [attention, refreshWorkspaces, runAction, setBoard, store]);
 
   const closeLastTab = useCallback((id: string) => {
     if (activeAction.current || store.getShell().activeId !== id) return;
     if (!host) {
-      activeBoard.current = undefined;
+      setBoard();
       store.deletePreviewWorkspace(id);
       return;
     }
@@ -184,20 +190,20 @@ export function App({ windows, headerActions, desktop, controlClient }: {
         const revision = store.getRevision(id);
         if (revision === undefined) throw new Error("The active workspace changed.");
         return host.deleteWorkspace(id, revision);
-      }, () => { activeBoard.current = undefined; });
+      }, setBoard);
       if (replacement) await refreshWorkspaces();
     });
-  }, [host, refreshWorkspaces, runAction, store]);
+  }, [host, refreshWorkspaces, runAction, setBoard, store]);
 
   const movePane = useCallback<MovePane>(async (request) => {
     if (!host) throw new Error("Moving panes to new windows requires the desktop app.");
     if (!await attention.settle()) throw new Error("Unable to save unread notices.");
     const result = await host.detachPane(request);
     if (typeof result === "number") return result;
-    activeBoard.current = undefined;
+    setBoard();
     store.applyDesktopView(result);
     return result.revision;
-  }, [attention, host, store]);
+  }, [attention, host, setBoard, store]);
 
   const selectWorkspace = useCallback((id: string) => {
     if (id === store.getShell().activeId) return;
@@ -389,12 +395,12 @@ export function App({ windows, headerActions, desktop, controlClient }: {
         {active ? (
           <WorkspaceBoard
             key={active.id}
-            windowFocused={focused}
+            focus={focus}
             workspaceId={active.id}
             store={store}
             windows={windows}
             attention={attention}
-            onReady={onBoardReady}
+            onReady={setBoard}
             onCloseLastTab={closeLastTab}
             detachPane={host ? movePane : undefined}
             runAction={runAction}

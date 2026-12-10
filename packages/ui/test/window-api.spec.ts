@@ -116,6 +116,30 @@ function savedDraft(page: Page, id: string) {
   return page.evaluate(({ key, id }) => JSON.parse(localStorage.getItem(key) ?? "null")?.boards.unimux.windows[id], { key: storageKey, id });
 }
 
+test("a notice delivered during pane activation uses the new active tab immediately", async ({ page }) => {
+  await page.goto("/test/fixtures/windows.html");
+  await openDraft(page);
+  await page.getByRole("button", { name: "Open draft in split", exact: true }).click();
+  const draft = page.locator("[data-window-id]").filter({ has: page.getByRole("textbox", { name: "Draft 1 text" }) });
+  await expect(draft).toHaveAttribute("data-active", "false");
+  const request = page.getByRole("button", { name: "Request attention for first draft" });
+  async function navigateAndNotify(direction: "Left" | "Right") {
+    await request.evaluate((button, direction) => {
+      const arrow = "Arrow" + direction;
+      const mac = /Mac/.test(navigator.platform);
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: arrow, code: arrow, altKey: true, metaKey: mac, ctrlKey: !mac, cancelable: true }));
+      (button as HTMLButtonElement).click();
+    }, direction);
+  }
+  await navigateAndNotify("Left");
+  await expect(draft).toHaveAttribute("data-active", "true");
+  const tab = page.getByRole("tab", { name: "Draft 1", exact: true });
+  await expect(tab).not.toHaveAccessibleDescription("1 unread notice");
+  await navigateAndNotify("Right");
+  await expect(draft).toHaveAttribute("data-active", "false");
+  await expect(tab).toHaveAccessibleDescription("1 unread notice");
+});
+
 test("the Window API requests attention for an arbitrary registered window", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/test/fixtures/windows.html");

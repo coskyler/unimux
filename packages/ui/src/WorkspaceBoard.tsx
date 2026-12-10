@@ -16,6 +16,7 @@ import { IconButton } from "./design/Button";
 import { clearTextSelection } from "./selection";
 import { PopupActions } from "./design/PopupActions";
 import { PopupRow } from "./design/PopupRow";
+import type { WorkspaceFocus } from "./workspace/focus";
 import { alignRetainedPanel } from "./workspace/retainedPanelLayout";
 import type { WindowAttention } from "./windows/attention";
 import type { WindowConfiguration, WindowPlacement } from "./windows/configuration";
@@ -39,10 +40,10 @@ const splitActions = [
   { label: "Split down", placement: "below" },
 ] as const;
 export function WorkspaceBoard({
-  workspaceId, windowFocused, store, windows, attention, onReady, onCloseLastTab, detachPane, runAction,
+  workspaceId, focus, store, windows, attention, onReady, onCloseLastTab, detachPane, runAction,
 }: {
   workspaceId: string;
-  windowFocused: boolean;
+  focus: WorkspaceFocus;
   store: WorkspaceStore;
   windows: WindowConfiguration;
   attention: WindowAttention;
@@ -55,9 +56,11 @@ export function WorkspaceBoard({
   const [dock, setDock] = useState<ReturnType<typeof createWorkspaceDock>>();
   const api = dock?.api;
   useLayoutEffect(() => {
-    if (!api) return;
+    if (!dock) return;
+    const { api } = dock;
     let previous = api.activePanel?.view.content.element;
     const change = api.onDidActivePanelChange(({ panel }) => {
+      focus.changed();
       const next = panel?.view.content.element;
       if (previous && previous !== next) clearTextSelection(previous);
       previous = next;
@@ -66,7 +69,7 @@ export function WorkspaceBoard({
       change.dispose();
       if (previous) clearTextSelection(previous);
     };
-  }, [api]);
+  }, [dock, focus]);
   const handleReady = useCallback(({ api }: DockviewReadyEvent) => {
     const workspaceDock = createWorkspaceDock(api, workspaceId, store, windows, onCloseLastTab);
     setDock(workspaceDock);
@@ -79,13 +82,13 @@ export function WorkspaceBoard({
     : undefined, [dock, detachPane, runAction]);
   const windowContext = useMemo(() => ({
     workspaceId,
-    windowFocused,
+    focus,
     attention,
     store,
     registry: windows.registry,
     openDefault,
     close: (windowId: string) => dock?.close(windowId),
-  }), [attention, dock, openDefault, store, windows.registry, workspaceId, windowFocused]);
+  }), [attention, dock, openDefault, store, windows.registry, workspaceId, focus]);
   const getTabContextMenuItems = useCallback((params: GetTabContextMenuItemsParams) => tabMenu(params, openDefault, movePane), [openDefault, movePane]);
 
   useLayoutEffect(() => {
@@ -227,7 +230,7 @@ function Tab({ api, tabLocation }: IDockviewPanelHeaderProps) {
     <IconButton
       className="tab-close"
       aria-label={`Close ${title}`}
-      onPointerDown={(event) => event.stopPropagation()}
+      onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); }}
       onClick={(event) => {
         event.stopPropagation();
         close(api.id);

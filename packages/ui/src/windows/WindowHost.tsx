@@ -7,13 +7,14 @@ import { WindowFileIntake } from "./fileIntake";
 import { IconButton } from "../design/Button";
 import type { WorkspaceStore } from "../workspaces";
 import type { WindowPlacement } from "./configuration";
+import type { WorkspaceFocus } from "../workspace/focus";
 import { alignRetainedPanel } from "../workspace/retainedPanelLayout";
 import type { WindowAttention } from "./attention";
 import type { WindowRegistry } from "./registry";
 
 interface WorkspaceWindows {
   workspaceId: string;
-  windowFocused: boolean;
+  focus: WorkspaceFocus;
   attention: WindowAttention;
   store: WorkspaceStore;
   registry: WindowRegistry;
@@ -35,8 +36,8 @@ export function useWindow(windowId: string | undefined) {
   return useMemo(() => registry.resolve(record), [registry, record]);
 }
 
-export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
-  const { store, workspaceId, windowFocused, attention } = useWorkspaceWindows();
+export function WindowHost({ api }: IDockviewPanelProps) {
+  const { store, workspaceId, focus, attention } = useWorkspaceWindows();
   const host = useRef<HTMLDivElement>(null);
   const window = useWindow(api.id);
   const staged = useSyncExternalStore(store.subscribe, store.isStaged);
@@ -46,24 +47,12 @@ export function WindowHost({ api, containerApi }: IDockviewPanelProps) {
     return () => visibility.dispose();
   }, [api]);
   const isVisible = useSyncExternalStore(subscribeToVisibility, () => api.isVisible);
-  const subscribeToActivation = useCallback((change: () => void) => {
-    const panel = api.onDidActiveChange(change);
-    const group = api.onDidGroupChange(change);
-    const activeGroup = containerApi.onDidActiveGroupChange(change);
-    return () => {
-      panel.dispose();
-      group.dispose();
-      activeGroup.dispose();
-    };
-  }, [api, containerApi]);
-  const selected = useSyncExternalStore(subscribeToActivation, () => api.isActive && api.isGroupActive);
-  const isActive = windowFocused && selected;
+  const isActive = useSyncExternalStore(focus.subscribe, () => focus.getActiveTabId() === api.id);
   const commands = useWindowCommandScope(host, !staged && isActive && isVisible);
   const attentionView = useSyncExternalStore(attention.subscribe, () => attention.get(api.id));
   useLayoutEffect(() => {
     if (staged || !isVisible || !isActive) return;
-    attention.focus(api.id, true);
-    return () => attention.focus(api.id, false);
+    return () => attention.finishFlash(api.id);
   }, [attention, api.id, staged, isVisible, isActive]);
   const activatePane = useCallback(() => {
     if (!api.isVisible || api.isGroupActive) return;

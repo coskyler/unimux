@@ -155,8 +155,9 @@ sessions started through unimux and can resume saved conversations.
   identifies open workspaces, and each webview owns its live layout and applies
   placement. Qualify Dockview group IDs with their workspace ID for external callers.
   Any window type can call
-  `useWindowApi().requestAttention(windowId)`; the shared controller owns unread state and the
-  window host reports focus to suppress new notices in the active pane. Clicking a pane’s content or its tab
+  `useWindowApi().requestAttention(windowId)`. The shared attention controller owns unread state.
+  [Workspace focus](packages/ui/src/workspace/focus.ts) combines OS window focus with Dockview's active tab.
+  Window hosts subscribe to it, and attention checks it when each notice arrives. Clicking a pane’s content or its tab
   acknowledges that tab’s existing notices. Tabs and workspace badges project the same unread notices.
   The desktop host saves unread notices and observation cursors by tab ID in the workspace
   catalog. Notice and board revisions are independent so a layout save cannot undo an acknowledgment.

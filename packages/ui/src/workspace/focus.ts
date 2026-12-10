@@ -1,21 +1,34 @@
-import { useEffect, useState } from "react";
-import { clearTextSelection } from "./selection";
+import type { DockviewApi } from "dockview-react";
+import { clearTextSelection } from "../selection";
 
 export interface NativeWindowFocus {
   isFocused(): Promise<boolean>;
   onFocusChanged(listener: (event: { payload: boolean }) => void): Promise<() => void>;
 }
 
-export function useWindowFocus(nativeWindow?: NativeWindowFocus) {
-  const [focused, setFocused] = useState(() => document.hasFocus());
-  useEffect(() => {
+export class WorkspaceFocus {
+  private focused = document.hasFocus();
+  private listeners = new Set<() => void>();
+
+  constructor(private currentBoard: () => DockviewApi | undefined) {}
+
+  isWindowFocused = () => this.focused;
+  getActiveTabId = () => this.focused ? this.currentBoard()?.activePanel?.id : undefined;
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+  changed = () => { for (const listener of this.listeners) listener(); };
+
+  observeWindow(nativeWindow?: NativeWindowFocus) {
     let disposed = false;
     let stopNative: (() => void) | undefined;
-    function update(value: boolean) {
-      if (disposed) return;
+    const update = (value: boolean) => {
+      if (disposed || this.focused === value) return;
       if (!value) clearTextSelection(document.documentElement);
-      setFocused(value);
-    }
+      this.focused = value;
+      this.changed();
+    };
     let blurTimer: ReturnType<typeof setTimeout>;
     const focus = () => { clearTimeout(blurTimer); update(true); };
     const blur = () => {
@@ -45,6 +58,5 @@ export function useWindowFocus(nativeWindow?: NativeWindowFocus) {
       }).catch(error => console.warn("Could not initialize native window focus", error));
     }
     return () => { disposed = true; stopBrowser(); stopNative?.(); };
-  }, [nativeWindow]);
-  return focused;
+  }
 }

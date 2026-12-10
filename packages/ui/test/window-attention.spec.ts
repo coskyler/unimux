@@ -25,18 +25,19 @@ test("window attention is independent of window kind, uses stable sources, and i
     }),
   });
   const registry = createWindowRegistry(kind);
-  const attention = new WindowAttention();
+  let active: string | undefined;
+  const attention = new WindowAttention(() => active);
 
   attention.reconcile("workspace", { a: kind.create({ source: "one", draft: "" }) }, registry);
   attention.reconcile("workspace", { a: kind.create({ source: "one", draft: "edit" }) }, registry);
   expect(events).toHaveLength(1);
-  attention.focus("a", true);
+  active = "a";
   events[0]!.notify();
   expect(attention.get("a")).toEqual({ count: 0 });
-  attention.focus("a", false);
+  active = undefined;
   events[0]!.notify();
   expect(attention.get("a")).toEqual({ count: 1 });
-  attention.focus("a", true);
+  active = "a";
   events[0]!.notify();
   expect(attention.get("a")).toEqual({ count: 1 });
   attention.acknowledge("a");
@@ -45,7 +46,7 @@ test("window attention is independent of window kind, uses stable sources, and i
   attention.finishFlash("a", first);
   expect(attention.get("a")).toEqual({ count: 0 });
 
-  attention.focus("a", false);
+  active = undefined;
   events[0]!.notify();
   attention.reconcile("workspace", { a: kind.create({ source: "two", draft: "" }) }, registry);
   expect(events[0]!.released).toBe(true);
@@ -53,7 +54,7 @@ test("window attention is independent of window kind, uses stable sources, and i
   events[0]!.notify();
   expect(attention.get("a")).toEqual({ count: 0 });
   events[1]!.notify();
-  attention.focus("a", true);
+  active = "a";
   attention.acknowledge("a");
   const second = attention.get("a").flash!;
   expect(second).toBeGreaterThan(first);
@@ -70,7 +71,8 @@ test("independent attention lifetimes coalesce, withdraw safely, and acknowledge
     kind: "plain", title: "Plain", version: 1, Component: () => null,
     readState: value => isObject(value) && typeof value.text === "string" ? { text: value.text } : undefined,
   });
-  const attention = new WindowAttention();
+  let active: string | undefined;
+  const attention = new WindowAttention(() => active);
   attention.reconcile("workspace", { a: kind.create({ text: "" }) }, createWindowRegistry(kind));
   const first = new AbortController(), second = new AbortController();
   attention.requestAttention("a", first.signal);
@@ -90,7 +92,7 @@ test("independent attention lifetimes coalesce, withdraw safely, and acknowledge
   expect(attention.get("a")).toEqual({ count: 1 });
   const later = new AbortController();
   attention.requestAttention("a", later.signal);
-  attention.focus("a", true);
+  active = "a";
   attention.acknowledge("a");
   const flash = attention.get("a").flash!;
   expect(later.signal.aborted).toBe(false);
@@ -122,8 +124,8 @@ test("native windows share counts, transfer unread conditions, and preserve ackn
       return { ...record, outcome: "saved" };
     },
   };
-  const source = new WindowAttention(transport);
-  const target = new WindowAttention(transport);
+  const source = new WindowAttention(() => undefined, transport);
+  const target = new WindowAttention(() => undefined, transport);
   const kind = defineWindow({
     kind: "task", title: "Task", version: 1, Component: () => null, readState: () => ({}),
     attention: () => ({ key: "task:1", subscribe(notify) {
@@ -154,7 +156,6 @@ test("native windows share counts, transfer unread conditions, and preserve ackn
     lifetime.abort();
     await expect.poll(() => target.workspaceCount("destination")).toBe(2);
     expect(source.workspaceCount("original")).toBe(0);
-    target.focus("tab", true);
     target.acknowledge("tab");
     await expect.poll(() => source.workspaceCount("destination")).toBe(0);
 
@@ -181,12 +182,11 @@ test("a pane click during startup acknowledges only the completion present at th
   };
   for (const newer of [false, true]) {
     stored = initial;
-    const ui = new WindowAttention(transport, undefined, [initial]);
+    const ui = new WindowAttention(() => undefined, transport, undefined, [initial]);
     ui.start();
-    ui.focus("tab", true);
     ui.acknowledge("tab");
     expect(ui.workspaceCount("ws")).toBe(0);
-    ui.focus("tab", false);
+    ui.finishFlash("tab");
     expect(ui.get("tab").count).toBe(0);
     expect(ui.workspaceCount("ws")).toBe(0);
     if (newer) stored = { ...initial, revision: 2, state: { ...initial.state, unread: ["notice:session:2"] } };

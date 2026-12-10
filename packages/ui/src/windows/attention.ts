@@ -27,7 +27,6 @@ function empty(workspaceId: string): NoticeState { return { workspaceId, unread:
 
 export class WindowAttention {
   private entries = new Map<string, Entry>();
-  private focused = new Set<string>();
   private views = new Map<string, typeof quiet>();
   private listeners = new Set<() => void>();
   private lifetimes = new Map<string, Map<AbortSignal, { key: string; detach: () => void }>>();
@@ -35,7 +34,7 @@ export class WindowAttention {
   private totals = new Map<string, number>();
   private membership = new Map<string, string>();
   private ledger: AttentionLedger;
-  constructor(private transport?: NoticeTransport, preview?: PreviewNotices, initial?: NoticeRecord[]) {
+  constructor(private activeTab: () => string | undefined, private transport?: NoticeTransport, preview?: PreviewNotices, initial?: NoticeRecord[]) {
     this.ledger = new AttentionLedger(id => this.publish(id), transport, preview, initial);
     for (const [id, state] of this.ledger.entries()) {
       if (state.unread.length) this.views.set(id, { count: state.unread.length, flash: undefined });
@@ -84,7 +83,7 @@ export class WindowAttention {
 
   requestAttention = (id: string, lifetime?: AbortSignal): void => {
     const workspaceId = this.entries.get(id)?.workspaceId ?? this.membership.get(id);
-    if (!workspaceId || this.focused.has(id) || lifetime?.aborted) return;
+    if (!workspaceId || this.activeTab() === id || lifetime?.aborted) return;
     const key = (lifetime ? "signal:" : "notice:") + createLayoutId();
     if (lifetime) {
       const signals = this.lifetimes.get(id) ?? new Map<AbortSignal, { key: string; detach: () => void }>();
@@ -116,24 +115,15 @@ export class WindowAttention {
       return { ...state, unread: state.unread.filter(key => !seen.has(key)) };
     });
   }
-  focus(id: string, focused: boolean) {
-    if (focused) {
-      this.focused.add(id);
-    } else {
-      this.focused.delete(id);
-      const flash = this.get(id).flash;
-      if (flash) this.finishFlash(id, flash);
-    }
-  }
-  finishFlash(id: string, token: number) {
-    if (this.get(id).flash !== token) return;
+  finishFlash(id: string, token = this.get(id).flash) {
+    if (token === undefined || this.get(id).flash !== token) return;
     this.views.delete(id);
     this.publish(id);
   }
 
   private observe(id: string, entry: Entry, facts: AttentionFacts) {
     if (this.entries.get(id) !== entry) return;
-    const focused = this.focused.has(id);
+    const focused = this.activeTab() === id;
     this.ledger.update(id, state => {
       const source = entry.source!.key;
       const current = state && (!state.source || state.source === source) ? state : empty(entry.workspaceId);
@@ -181,15 +171,13 @@ export class WindowAttention {
   retainWorkspaces(ids: ReadonlySet<string>) {
     for (const [id, entry] of this.entries) {
       if (ids.has(entry.workspaceId)) continue;
-      this.focused.delete(id);
       this.release(id);
       if (!this.transport) this.ledger.update(id, () => null);
     }
   }
   private release(id: string) {
     const entry = this.entries.get(id);
-    const flash = this.get(id).flash;
-    if (flash) this.finishFlash(id, flash);
+    this.finishFlash(id);
     this.entries.delete(id);
     entry?.release?.();
   }
