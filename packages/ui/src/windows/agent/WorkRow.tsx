@@ -21,7 +21,7 @@ function WorkDetail({summary,children}:{summary:ReactNode;children:()=>ReactNode
 }
 
 type WorkRowProps = {
-  id: string; nested?: boolean; icon?: LucideIcon; title: string; status?: string; running?: boolean;
+  id?: string; nested?: boolean; icon?: LucideIcon; title: string; status?: string; running?: boolean;
   pending?: boolean; region?: string; children?: ReactNode;
 };
 export function WorkRow({id,nested,icon:Icon,title,status,running,pending,region,children}: WorkRowProps) {
@@ -49,8 +49,8 @@ function PlanSteps({activity}: {activity:ActivityUpdate}) {
 
 const STATUS = {running:"Running",completed:undefined,failed:"Failed",interrupted:"Stopped",unconfirmed:"Completion unconfirmed"} as const;
 
-export const ActivityRow = memo(function ActivityRow({item,nested,blocked}: {item:ActivityItem;nested?:boolean;blocked?:boolean}) {
-  return <WorkRow id={item.id} nested={nested} icon={icons[activityCategory(item)]} title={activityLabel(item)}
+export const ActivityRow = memo(function ActivityRow({item,nested,blocked,embedded}: {item:ActivityItem;nested?:boolean;blocked?:boolean;embedded?:boolean}) {
+  return <WorkRow id={embedded ? undefined : item.id} nested={nested} icon={icons[activityCategory(item)]} title={activityLabel(item)}
     status={blocked && item.status === "running" ? "Awaiting approval" : STATUS[item.status]} running={!blocked && item.status === "running"}>
     {item.steps?.length ? <PlanSteps activity={item}/> : null}
     {item.progress && <p className="agent-muted">{item.progress}</p>}

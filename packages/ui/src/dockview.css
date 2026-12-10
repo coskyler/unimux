@@ -39,12 +39,12 @@
   --dv-tab-group-color-grey: var(--text-muted);
   --dv-tab-group-color-blue: var(--accent);
   --dv-tab-group-color-red: var(--syntax-deletion);
-  --dv-tab-group-color-yellow: var(--syntax-number);
+  --dv-tab-group-color-yellow: var(--status-warning);
   --dv-tab-group-color-green: var(--syntax-string);
   --dv-tab-group-color-pink: var(--syntax-deletion);
   --dv-tab-group-color-purple: var(--syntax-keyword);
   --dv-tab-group-color-cyan: var(--syntax-function);
-  --dv-tab-group-color-orange: var(--syntax-number);
+  --dv-tab-group-color-orange: var(--status-warning);
 }
 
 /* Dockview also paints a few surfaces directly instead of through its theme variables. */

@@ -67,6 +67,31 @@ test("activity snapshots merge with paginated history and preserve authoritative
   expect(expanded.entries.filter(entry=>entry.kind === "item" && isActivity(entry.item)).map(entry=>entry.kind === "item" && isActivity(entry.item) && entry.item.status)).toEqual(["completed"]);
 });
 
+test("media progress shares turn disclosure while media results remain inline", () => {
+  const session: SessionSummary = { id: "session", provider: "codex", cwd: directory, status: "running", turnId: "turn",
+    createdAt: startAt, updatedAt: startAt };
+  let state = fromSnapshot({session, timeline: [], sequence: 0, pendingRequests: [], historyBefore: null});
+  const base = {sessionId: session.id, turnId: "turn", at: startAt};
+  const flags = {live:true, stopping:false, sending:false};
+  const fold = new Set(["work:turn"]);
+  const image = {...base, type:"tool.updated" as const, itemId:"image", category:"image" as const, name:"Image"};
+  const output = {...base, type:"tool.updated" as const, itemId:"output", category:"media" as const, name:"Media"};
+  state = withEvent(state, {...base, type:"message.user", text:"Generate an image", sequence:1});
+  state = withEvent(state, {...image, status:"running", sequence:2});
+  const collapsed = () => projectTimeline(state,new Set(),flags);
+  const expanded = () => projectTimeline(state,fold,flags);
+  expect(collapsed().entries.find(entry=>entry.kind==="work")).toMatchObject({label:"Generating image",expandable:true,sequence:2});
+  expect(collapsed().hiddenHosts.get("activity:turn:image")).toBe("work:turn");
+  expect(expanded().entries.find(entry=>entry.id==="activity:turn:image")).toMatchObject({nested:true,item:{status:"running"}});
+  state = withEvent(state, {...image,status:"completed",sequence:3,attachments:[{id:"b".repeat(64),name:"Image.png",mimeType:"image/png",size:68}]});
+  expect(collapsed().entries.find(entry=>entry.id==="activity:turn:image")).toMatchObject({nested:false,item:{status:"completed"}});
+  expect(expanded().entries.find(entry=>entry.id==="activity:turn:image")).toMatchObject({nested:true,item:{status:"completed"}});
+  expect(collapsed().entries.find(entry=>entry.kind==="work")).toMatchObject({expandable:true,sequence:2});
+  state = withEvent(state, {...output,status:"failed",sequence:4,detail:"Media could not be saved"});
+  expect(collapsed().hiddenHosts.get("activity:turn:output")).toBe("work:turn");
+  expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
+});
+
 async function agentDaemon(page: Page, options: { desktop?: boolean; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
@@ -538,7 +563,7 @@ test("Claude sign-in from the first prompt keeps the draft until explicitly sent
   await message.press("Enter");
   const sent = page.getByRole("article", { name: "You" });
   await expect(sent).toHaveText("Keep this draft");
-  await expect(sent).toHaveCSS("border-radius", surfaceRadius);
+  await expect(sent.locator(".agent-message-content")).toHaveCSS("border-radius", surfaceRadius);
 });
 
 test("a signed-out turn renders one sign-in card and retries explicitly with a new receipt", async ({ page }) => {
@@ -2460,7 +2485,7 @@ test("attach, steer, queue and remove follow-ups through capability-driven compo
   expect(sent.map(c => c.params.delivery)).toEqual([undefined, "queue", "steer"]);
   expect(sent[2]?.params.expectedTurnId).toBe("turn-1");
   await daemon.emit({ type: "message.delivery", turnId: "turn-1", clientMessageId: String(sent[2]?.params.clientMessageId), steering: { status: "applied" } });
-  await expect(page.getByText("Guidance accepted into context")).toBeVisible();
+  await expect(page.locator(".agent-steering-status")).toHaveCount(0);
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page.getByRole("region", { name: "Queued follow-ups" })).toHaveCount(0);
   await daemon.emit({ type: "request.opened", request: { id: "mcp", turnId: null, kind: "form", title: "Connector", description: "Choose a value", approvalScopes: ["session"], fields: [{ id: "enabled", type: "boolean", label: "Enabled", required: true }, { id: "tags", type: "strings", label: "Tags", required: true }] } });
@@ -2472,6 +2497,73 @@ test("attach, steer, queue and remove follow-ups through capability-driven compo
   await page.getByRole("combobox", { name: "Authorization scope" }).selectOption("session");
   await page.getByRole("button", { name: "Submit", exact: true }).click();
   expect(daemon.calls.find(c => c.method === "session.respond")?.params.response).toEqual({ form: { enabled: false, tags: ["one, including a comma", "two"] }, scope: "session" });
+});
+
+
+test("steering status suppresses successful delivery and distinguishes warning states", async () => {
+  const {createElement} = await import("react");
+  const {renderToStaticMarkup} = await import("react-dom/server");
+  const {SteeringStatus} = await import("../src/windows/agent/SteeringStatus");
+  const render = (status: "pending"|"accepted"|"applied"|"rejected"|"uncertain") =>
+    renderToStaticMarkup(createElement(SteeringStatus,{delivery:{status}}));
+  expect(render("applied")).toBe("");
+  for (const status of ["pending","accepted"] as const) {
+    expect(render(status)).toContain('data-delivering="true"');
+    expect(render(status)).not.toContain("data-warning");
+  }
+  for (const status of ["rejected","uncertain"] as const) {
+    expect(render(status)).toContain('data-warning="true"');
+    expect(render(status)).not.toContain("data-delivering");
+  }
+});
+
+test("steering delivery is delayed, outside the bubble and layout-stable", async ({page}) => {
+  const daemon = await agentDaemon(page,{parity:true});
+  await page.goto("/");
+  await composer(page).fill("Begin work");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  const send = (id:string) => daemon.emit({type:"message.user",turnId:"turn-1",clientMessageId:id,text:"OK",steering:{status:"pending"}});
+  const delivery = (id:string,status:"accepted"|"applied"|"rejected"|"uncertain") => daemon.emit({type:"message.delivery",turnId:"turn-1",clientMessageId:id,steering:{status}});
+  await send("fast");
+  const fast = page.locator('[data-chat-row="user:fast"]');
+  await expect(fast.locator(".agent-steering-status")).toBeAttached();
+  await expect(fast.locator(".agent-steering-status")).toBeHidden();
+  await delivery("fast","accepted");
+  await delivery("fast","applied");
+  await expect(fast.locator(".agent-steering-status")).toHaveCount(0);
+
+  await send("slow");
+  const slow = page.locator('[data-chat-row="user:slow"]');
+  const bubble = slow.locator(".agent-message-content");
+  const status = slow.locator(".agent-steering-status");
+  await expect(bubble).toBeVisible();
+  const initial = await bubble.boundingBox();
+  const height = await slow.evaluate(el=>el.getBoundingClientRect().height);
+  await delivery("slow","accepted");
+  await expect(status).toHaveText("Guidance queued by provider");
+  await expect(status).toBeVisible();
+  const label = await status.boundingBox();
+  expect(label!.y).toBeGreaterThanOrEqual(initial!.y+initial!.height);
+  expect(Math.abs(label!.x+label!.width-initial!.x-initial!.width)).toBeLessThanOrEqual(1);
+  expect(await slow.evaluate(el=>el.getBoundingClientRect().height)).toBe(height);
+  await delivery("slow","applied");
+  await expect(status).toHaveCount(0);
+  expect(await bubble.boundingBox()).toEqual(initial);
+
+  await send("failed");
+  await delivery("failed","rejected");
+  const failure = page.locator('[data-chat-row="user:failed"] .agent-steering-status');
+  await expect(failure).toBeVisible();
+  await expect(failure).toHaveText("Guidance was not delivered");
+  expect(await failure.evaluate(el=>getComputedStyle(el).color)).toBe(await page.evaluate(()=>{
+    const sample = document.createElement("span");
+    sample.style.color = "var(--status-warning)";
+    document.body.append(sample);
+    const color = getComputedStyle(sample).color;
+    sample.remove();
+    return color;
+  }));
 });
 
 
@@ -2945,9 +3037,17 @@ test("generated image, native diff and highlighted fenced code render from durab
   await composer(page).fill("Show output");
   await sendButton(page).click();
   await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  await daemon.emit({type:"tool.updated",turnId:"turn-1",itemId:"image",category:"image",name:"Image",status:"running"});
+  const fold=page.locator('[data-chat-row="work:turn-1"] button');
+  const activity=page.locator('[data-chat-row="activity:turn-1:image"]');
+  await expect(fold).toContainText("Generating image");
+  await expect(activity).toHaveCount(0);
+  await fold.click();
+  await expect(activity).toContainText("Generating image");
+  await fold.click();
   await daemon.emit({type:"tool.updated",turnId:"turn-1",itemId:"image",category:"image",name:"Image",status:"completed",attachments:[{id:"b".repeat(64),name:"Generated image",mimeType:"image/png",size:68}]});
   await daemon.emit({type:"tool.updated",turnId:"turn-1",itemId:"edit",category:"edit",name:"Edit",status:"completed",paths:["app.ts"],fileChanges:[{path:"app.ts",operation:"update",diff:"-old\n+new"}]});
-  await daemon.emit({type:"message.assistant",turnId:"turn-1",itemId:"code",startSequence:5,startedAt:startAt,text:"```js\nconst value = 42;\n```"});
+  await daemon.emit({type:"message.assistant",turnId:"turn-1",itemId:"code",startSequence:6,startedAt:startAt,text:"```js\nconst value = 42;\n```"});
   await daemon.emit({type:"session.status",turnId:"turn-1",status:"idle",outcome:"completed",startedAt:startAt});
   const image=page.getByRole("img",{name:"Generated image"});
   await expect(image).toBeVisible();
@@ -2955,6 +3055,9 @@ test("generated image, native diff and highlighted fenced code render from durab
   await expect(page.locator(".agent-code code span[style*=color]").filter({ hasText: /^const$/ })).toBeVisible();
   await expect(page.locator(".agent-code")).toHaveCSS("border-radius","8px");
   await page.getByRole("button",{name:/^Worked for /}).click();
+  await expect(activity).toContainText("Generated image");
+  await expect(image).toBeVisible();
+  await expect(image).toHaveCount(1);
   await page.getByText("Changed app.ts",{exact:true}).click();
   await expect(page.locator(".agent-diff [data-diff=add]")).toContainText("+new");
   await page.reload();

@@ -8,7 +8,8 @@ import { Button } from "../../design/Button";
 import { TurnFailure } from "./TurnFailure";
 import { BackgroundHistoryRow } from "./BackgroundWork";
 import { ActivityRow, RequestRow } from "./WorkRow";
-import type { MessageItem, ItemEntry } from "./timelineModel";
+import { mediaOutput, type MessageItem, type ItemEntry } from "./timelineModel";
+import { SteeringStatus } from "./SteeringStatus";
 
 function Message({item,online,nested}: {item:MessageItem;online:boolean;nested?:boolean}) {
   const user = item.type === "message.user";
@@ -21,16 +22,13 @@ function Message({item,online,nested}: {item:MessageItem;online:boolean;nested?:
       {user ? <>
         <AttachmentStrip files={item.attachments ?? []} sessionId={item.sessionId} online={online}/>
         {item.text && <p>{item.text}</p>}
-        {item.steering && <small className="agent-muted" title={item.steering.detail} role="status">{({
-          pending:"Sending guidance…",accepted:"Guidance queued by provider",applied:"Guidance accepted into context",
-          rejected:"Guidance was not delivered",uncertain:"Guidance delivery unconfirmed",
-        } as const)[item.steering.status]}{item.steering.detail && ` — ${item.steering.detail}`}</small>}
       </> : <>
         <AssistantProse text={item.text} streaming={item.streaming} settled={!item.streaming && !item.deferred && !item.interrupted} citations={item.citations} sessionId={item.sessionId} online={online}/>
         {item.interrupted && <small className="agent-muted">Response incomplete</small>}
       </>}
       {!user && item.attachments?.map(file=><AttachmentPreview key={attachmentKey(file)} file={file} sessionId={item.sessionId} online={online}/>)}
     </div>
+    {user && item.steering && <SteeringStatus delivery={item.steering}/>}
   </article>;
 }
 
@@ -53,12 +51,14 @@ const ItemRow = memo(function ItemRow({item,nested,blocked,online,stopping,stopT
     case "message.assistant":
       return <Message item={item} online={online} nested={nested}/>;
     case "tool.updated":
-    case "activity.updated":
-      if ((item.category === "image" || item.category === "media")) return <div data-chat-row={item.id}>
-        {item.attachments?.length ? item.attachments.map(file=><AttachmentPreview key={attachmentKey(file)} sessionId={item.sessionId} file={file} online={online}/>) :
-          <p className="agent-muted">{item.status === "running" ? "Saving media…" : item.detail ?? "Media unavailable"}</p>}
+    case "activity.updated": {
+      const media = mediaOutput(item);
+      if (!media) return <ActivityRow item={item} nested={nested} blocked={blocked}/>;
+      return <div data-chat-row={item.id}>
+        {nested && <ActivityRow item={item} nested blocked={blocked} embedded/>}
+        {media.map(file=><AttachmentPreview key={attachmentKey(file)} sessionId={item.sessionId} file={file} online={online}/>)}
       </div>;
-      return <ActivityRow item={item} nested={nested} blocked={blocked}/>;
+    }
     case "background.updated":
       return <BackgroundHistoryRow item={item} nested={nested}/>;
     case "request.opened":

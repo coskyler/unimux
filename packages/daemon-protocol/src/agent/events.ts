@@ -88,7 +88,7 @@ export interface QueuedMessage {
 export type ProviderUpdate =
   | ({ type: "message.delta"; itemId: string; delta: string } & MessageClassification)
   | ({ type: "message.completed"; itemId: string; citations?: WebCitation[]; text?: string; attachments?: Attachment[] } & MessageClassification)
-  | { type: "media.output"; itemId: string; source: { path: string } | { data: string; mimeType: string }; name?: string }
+  | { type: "media.output"; itemId: string; source: { path: string } | { data: string; mimeType: string }; category?: "image" | "media"; name?: string }
   | { type: "question.asked"; itemId: string; questions: (Omit<Question,"secret"> & {secret?:false})[] }
   | ActivityUpdate | ActivityDelta;
 

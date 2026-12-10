@@ -33,7 +33,7 @@
   --trees-selected-focused-border-color-override: var(--transparent);
   --trees-status-added-override: var(--syntax-string);
   --trees-status-deleted-override: var(--syntax-deletion);
-  --trees-status-modified-override: var(--syntax-number);
+  --trees-status-modified-override: var(--status-warning);
   --trees-font-family-override: var(--font-ui);
   --trees-font-size-override: var(--font-size-compact);
 }
