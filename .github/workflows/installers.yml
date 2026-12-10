@@ -34,6 +34,7 @@ jobs:
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" packages/ui/src-tauri/target/release/bundle/dmg/*.dmg
           ditto "$mount/unimux.app" "$install"
           hdiutil detach "$mount"
+          codesign --verify --deep --strict "$install"
           node scripts/smoke-installer.mjs "$install/Contents/MacOS/unimux-ui" "$install/Contents/Resources/runtime"
       - if: runner.os == 'Windows'
         shell: pwsh

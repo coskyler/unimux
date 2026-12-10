@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdir, mkdtemp, readFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { connect } from "../packages/daemon/dist/test/client.js";
 import { claudeApiFixture } from "../packages/daemon/dist/test/fixtures/claude-api.js";
 
-const [application, runtime] = process.argv.slice(2).map(arg => resolve(arg));
+const [application, runtime] = await Promise.all(process.argv.slice(2).map(arg => realpath(arg)));
 const scratch = await mkdtemp(join(tmpdir(), "unimux-install-"));
 const windows = process.platform === "win32";
 const profile = JSON.parse(await readFile(new URL("../packages/ui/src-tauri/tauri.official.conf.json", import.meta.url))).identifier;

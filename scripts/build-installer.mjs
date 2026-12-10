@@ -10,8 +10,9 @@ await rm(output, { recursive: true, force: true });
 execSync("pnpm build", { cwd: root, stdio: "inherit" });
 execSync("pnpm --config.inject-workspace-packages=true --config.node-linker=hoisted --filter @unimux/daemon deploy --prod packages/ui/src-tauri/runtime", { cwd: root, stdio: "inherit" });
 
-const manifest = JSON.parse(await readFile(join(output, "package.json"), "utf8"));
-manifest.unimuxProfile = JSON.parse(await readFile(join(native, "tauri.official.conf.json"), "utf8")).identifier;
+const { name, type, imports } = JSON.parse(await readFile(join(output, "package.json"), "utf8"));
+const { identifier } = JSON.parse(await readFile(join(native, "tauri.official.conf.json"), "utf8"));
+const manifest = { name, type, imports, unimuxProfile: identifier };
 await writeFile(join(output, "package.json"), JSON.stringify(manifest, null, 2));
 for (const name of ["pnpm-lock.yaml", "node_modules/.bin", "node_modules/.modules.yaml", "node_modules/.package-map.json", "node_modules/.pnpm"]) {
   await rm(join(output, name), { recursive: true, force: true });

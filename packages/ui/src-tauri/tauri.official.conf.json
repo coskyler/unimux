@@ -3,6 +3,10 @@
   "bundle": {
     "resources": {
       "runtime/": "runtime/"
+    },
+    "macOS": {
+      "signingIdentity": "-",
+      "minimumSystemVersion": "13.5"
     }
   }
 }
