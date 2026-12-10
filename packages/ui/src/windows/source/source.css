@@ -10,8 +10,8 @@
   font-size: var(--font-size-compact);
 }
 .source-path, .source-target { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.source-path { direction: rtl; text-align: left; font-weight: 500; }
-.source-target { margin-left: auto; max-width: 50%; color: var(--text-muted); }
+.source-path { margin-left: auto; direction: rtl; text-align: right; font-weight: 500; }
+.source-target { max-width: 50%; color: var(--text-muted); }
 .source-count { display: inline-flex; flex: none; gap: var(--surface-padding); white-space: nowrap; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .source-added { color: var(--syntax-string); }
 .source-deleted { color: var(--syntax-deletion); }
