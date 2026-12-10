@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import type { SourceChange } from "@unimux/daemon-protocol";
 import type { SourceClient } from "./window";
 import { useSourceRead } from "./useSource";
+import { diffCounts, initialTreeWidth } from "./sourceTreeRows";
 import rowStyles from "./sourceTreeRows.css?raw";
 import associations from "./seti/associations.json";
 import spriteSheet from "./seti/icons.svg?raw";
@@ -14,9 +15,9 @@ function parents(path?: string) {
   return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join("/"));
 }
 
-export function SourceTree({ client, handle, revision, changes, selected, onSelect }: {
+export function SourceTree({ client, handle, revision, changes, selected, onSelect, onInitialWidth }: {
   client: SourceClient; handle: string; revision: number; changes?: SourceChange[];
-  selected?: string; onSelect(path: string): void;
+  selected?: string; onSelect(path: string): void; onInitialWidth?(width: number): void;
 }) {
   const [expanded, setExpanded] = useState(() => parents(selected));
   const selectRef = useRef(onSelect);
@@ -26,11 +27,9 @@ export function SourceTree({ client, handle, revision, changes, selected, onSele
     paths: [], icons, density: "compact", initialExpansion: changes ? "open" : "closed",
     unsafeCSS: rowStyles,
     renderRowDecoration: ({ item }) => {
-      const change = changesByPath.current.get(item.path);
-      if (item.kind !== "file" || !change || !(change.added || change.deleted)) return null;
-      const parts = [];
-      if (change.added) parts.push({ text: `+${change.added.toLocaleString()}`, color: "var(--syntax-string)" });
-      if (change.deleted) parts.push({ text: `−${change.deleted.toLocaleString()}`, color: "var(--syntax-deletion)" });
+      if (item.kind !== "file") return null;
+      const parts = diffCounts(changesByPath.current.get(item.path));
+      if (!parts.length) return null;
       const text = parts.map(part => part.text).join(" ");
       return { text, title: text, parts };
     },
@@ -53,7 +52,7 @@ export function SourceTree({ client, handle, revision, changes, selected, onSele
   const lastPaths = useRef<readonly string[]>([]);
   const expansion = useRef(expanded);
   expansion.current = expanded;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!paths) return;
     if (paths.length !== lastPaths.current.length || paths.some((p, i) => p !== lastPaths.current[i])) {
       lastPaths.current = paths;
@@ -61,13 +60,18 @@ export function SourceTree({ client, handle, revision, changes, selected, onSele
     }
     if (selected && !model.getItem(selected)?.isSelected()) model.getItem(selected)?.select();
   }, [model, paths, selected, changes]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!changes) return;
     changesByPath.current = new Map(changes.map(change => [change.path, change]));
     model.setGitStatus(changes.map(({ path, status }) => ({ path, status: status === "conflicted" ? "modified" : status })));
     // Counts can change without a Git status change to trigger a tree repaint.
     if (model.getFileTreeContainer()) model.render({});
   }, [model, changes]);
+  useLayoutEffect(() => {
+    if (!onInitialWidth || (!paths && !listing.error)) return;
+    const rows = model.getVisibleRows(0, model.getVisibleCount() - 1);
+    onInitialWidth(initialTreeWidth(rows, changesByPath.current));
+  }, [model, paths, listing.error, onInitialWidth]);
   useEffect(() => {
     if (changes || !paths) return;
     const dirs = paths.filter(p => p.endsWith("/"));

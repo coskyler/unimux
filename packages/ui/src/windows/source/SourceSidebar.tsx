@@ -1,14 +1,14 @@
 import { useRef, useState, type ReactNode } from "react";
 
-export function SourceSidebar({ width, onResize, children }: {
-  width?: number; onResize(width: number): void; children: ReactNode;
+export function SourceSidebar({ width, initialWidth, onResize, children }: {
+  width?: number; initialWidth?: number; onResize(width: number): void; children: ReactNode;
 }) {
   const sidebar = useRef<HTMLElement>(null);
   const dragOffset = useRef(0);
   const [dragWidth, setDragWidth] = useState<number>();
 
   return <>
-    <aside ref={sidebar} aria-label="File sidebar" style={{ width: dragWidth ?? width }}>{children}</aside>
+    <aside ref={sidebar} aria-label="File sidebar" style={{ width: dragWidth ?? width ?? initialWidth }}>{children}</aside>
     <div className="source-divider" role="separator" aria-label="Resize file sidebar" aria-orientation="vertical"
       onPointerDown={event => {
         if (!event.isPrimary || event.button !== 0) return;

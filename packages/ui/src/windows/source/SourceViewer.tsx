@@ -23,6 +23,8 @@ function sourceLabel(target: SourceTarget, full = false) {
 
 export default function SourceViewer({ savedState: state, setSavedState, isVisible, client }: WindowProps<SourceState> & { client: SourceClient }) {
   const { handle, revision, error } = useSource(client, state.target, isVisible);
+  const [initialWidth, setInitialWidth] = useState<number>();
+  const needsWidth = state.sidebarOpen && state.sidebarWidth === undefined && initialWidth === undefined;
   const comparison = !!state.target.diff;
   const list = useCallback(() => client.request("git.changes", { handle: handle! }), [client, handle]);
   const changes = useSourceRead(comparison && handle ? list : undefined, revision);
@@ -43,6 +45,7 @@ export default function SourceViewer({ savedState: state, setSavedState, isVisib
   const total = changes.value?.reduce((t, c) => ({ added: t.added + c.added, deleted: t.deleted + c.deleted }), { added: 0, deleted: 0 });
   const toggle = () => setSavedState(previous => ({ ...previous, sidebarOpen: !previous.sidebarOpen }));
   const failure = error ?? changes.error ?? content.error;
+  const fitting = needsWidth && !error && !changes.error;
   return <section className="source-viewer" aria-label="Source Viewer">
     <header>
       <IconButton aria-label="Toggle file sidebar" aria-expanded={state.sidebarOpen} onClick={toggle}><PanelLeft size={15} /></IconButton>
@@ -58,11 +61,12 @@ export default function SourceViewer({ savedState: state, setSavedState, isVisib
       <span className="source-target" title={`${sourceLabel(state.target, true)} · ${state.target.cwd}`}>{sourceLabel(state.target)}</span>
       {path && <span className="source-path" title={path} data-selectable><bdi>{path}</bdi></span>}
     </header>
-    <div className="source-body">
-      {state.sidebarOpen && <SourceSidebar width={state.sidebarWidth}
+    {fitting && <p className="source-loading" role="status">Loading…</p>}
+    <div className="source-body" style={{ visibility: fitting ? "hidden" : undefined }}>
+      {state.sidebarOpen && <SourceSidebar width={state.sidebarWidth} initialWidth={initialWidth}
         onResize={sidebarWidth => setSavedState(previous => ({ ...previous, sidebarWidth }))}>
         {handle && (!comparison || changes.value) && <SourceTree key={handle} client={client} handle={handle} revision={revision}
-          changes={changes.value} selected={path} onSelect={path => setSavedState(previous => previous.path === path ? previous : { ...previous, path })} />}
+          onInitialWidth={needsWidth ? setInitialWidth : undefined} changes={changes.value} selected={path} onSelect={path => setSavedState(previous => previous.path === path ? previous : { ...previous, path })} />}
       </SourceSidebar>}
       <main data-selectable="">
         {failure ? <p role="alert">{failure}</p>
