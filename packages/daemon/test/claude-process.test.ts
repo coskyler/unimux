@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
+import { claudeApiFixture } from "./fixtures/claude-api.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -12,57 +12,13 @@ import { connect } from "./client.js";
 
 test("the official Claude executable releases an idle process and resumes through the WebSocket", { timeout: 20_000 }, async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-process-"));
-  const streamedPrompts: string[] = [];
-  const responseText = "UNIMUX_MOCK_OK";
-  const api = createServer(async (request, response) => {
-    const body = [];
-    for await (const chunk of request) body.push(chunk);
-    if (request.method !== "POST" || !request.url?.startsWith("/v1/messages")) {
-      response.writeHead(404).end();
-      return;
-    }
-    if (request.url.startsWith("/v1/messages/count_tokens")) {
-      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ input_tokens: 5 }));
-      return;
-    }
-    const { stream, model, messages } = JSON.parse(Buffer.concat(body).toString()) as {
-      stream?: boolean; model: string; messages: unknown;
-    };
-    const message = {
-      id: `msg_unimux_fixture_${streamedPrompts.length + 1}`, type: "message", role: "assistant", model,
-      stop_reason: null, stop_sequence: null, content: [], usage: { input_tokens: 5, output_tokens: 1 },
-    };
-    if (!stream) {
-      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
-        ...message, content: [{ type: "text", text: responseText }], stop_reason: "end_turn",
-      }));
-      return;
-    }
-    streamedPrompts.push(JSON.stringify(messages));
-    // Anthropic Messages streaming format, including separate text deltas and the terminal stop reason.
-    const events = [
-      { type: "message_start", message },
-      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "UNIMUX_" } },
-      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "MOCK_OK" } },
-      { type: "content_block_stop", index: 0 },
-      { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 4 } },
-      { type: "message_stop" },
-    ];
-    response.writeHead(200, { "content-type": "text/event-stream" });
-    response.end(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""));
-  });
-
-  api.listen(0, "127.0.0.1");
-  await once(api, "listening");
-  const address = api.address();
-  assert.ok(address && typeof address === "object");
+  const { api, responseText, streamedPrompts, url } = await claudeApiFixture();
   const config = join(dataDir, "claude-config");
   await mkdir(config);
   // Node runs test files in separate processes. Configure only this test's Claude subprocesses.
   Object.assign(process.env, {
     CLAUDE_CONFIG_DIR: config,
-    ANTHROPIC_BASE_URL: `http://127.0.0.1:${address.port}`,
+    ANTHROPIC_BASE_URL: url,
     ANTHROPIC_API_KEY: "unimux-local-fixture",
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     DISABLE_AUTOUPDATER: "1",
