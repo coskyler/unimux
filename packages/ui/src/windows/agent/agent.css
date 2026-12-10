@@ -316,8 +316,11 @@
 }
 
 .agent-composer textarea::placeholder { color: var(--text-muted); }
-.agent-composer-tools, .agent-context { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.agent-composer-tools { border-top: 1px solid var(--border); padding: 0 var(--surface-pill-padding) 4px; }
+.agent-composer-tools, .agent-context { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.agent-composer-tools { border-top: 1px solid var(--border); padding: 0 var(--surface-pill-padding) 2px; color: var(--text-subtle); }
+.agent-composer-tools .button { font-size: var(--font-size-small); color: inherit; }
+.agent-composer-tools .provider-icon { color: inherit; }
+.agent-composer-tools svg { width: 12px; height: 12px; }
 .agent-context { flex: 1; flex-wrap: wrap; }
 @container (max-width: 560px) { .agent-context .agent-control:not(:first-child) > .agent-control-label { display: none; } }
 @container (max-width: 420px) {
@@ -333,7 +336,6 @@
   min-width: 0;
   max-width: 100%;
   padding: 2px 5px;
-  font-size: var(--font-size-compact);
 }
 .agent-composer :is(.icon-button, .agent-control):enabled:hover { background: var(--transparent); }
 .agent-context .agent-control.button[aria-pressed="true"] {
@@ -489,7 +491,6 @@
 @container (max-height: 110px) {
   .agent-dock { max-height: 100%; }
   .agent-composer textarea { min-height: 26px; max-height: 30px; padding-block: 3px; }
-  .agent-composer-tools { padding-block-end: 2px; }
   .agent-composer .agent-turn-button { width: 24px; height: 24px; }
 }
 

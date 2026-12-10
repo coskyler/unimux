@@ -65,7 +65,7 @@ export function ComposerOptions({ chat, telemetry, visible, focus, children }: {
     <Button variant="ghost" className="agent-control" title={modelLabel} aria-label={`Model: ${modelLabel}`}
       aria-haspopup="dialog" aria-expanded={open?.field === "model"} disabled={disabled}
       onClick={e => setOpen(open?.field === "model" ? undefined : {field:"model",anchor:above(e.currentTarget)})}>
-      <ProviderIcon provider={chat.provider} size={14} /><span className="agent-control-label">{modelLabel}</span>
+      <ProviderIcon provider={chat.provider} size={12} /><span className="agent-control-label">{modelLabel}</span>
     </Button>
     {chat.model?.options.filter(o => o !== reasoning && (o.type === "toggle" || o.choices.length > 0)).map(option => {
       if (option.type === "select" && option.toggleChoice && option.choices.length === 1 && option.choices[0]?.id !== option.toggleChoice) return null;

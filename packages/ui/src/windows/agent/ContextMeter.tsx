@@ -36,7 +36,7 @@ export function ContextMeter({ sessionId, state }: { sessionId?: string; state?:
     aria-valuetext={percent === undefined ? "Not yet reported" : `${percent}%${state?.context.status !== "ready" ? " (last reported)" : ""}`}>
     <svg width="16" height="16" viewBox="0 0 16 16" fill="var(--transparent)" strokeWidth="2" aria-hidden="true">
       <circle cx="8" cy="8" r="6" stroke="var(--border)" />
-      {progress !== undefined && <circle cx="8" cy="8" r="6" stroke="var(--text-muted)" pathLength="100"
+      {progress !== undefined && <circle cx="8" cy="8" r="6" stroke="currentColor" pathLength="100"
         strokeDasharray="100" strokeDashoffset={100 - progress} transform="rotate(-90 8 8)" />}
     </svg>
   </span>;
