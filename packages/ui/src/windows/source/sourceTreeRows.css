@@ -1,0 +1,14 @@
+[data-item-section='content']:has([data-item-section='decoration']:not(:empty)) + [data-item-section='git'] {
+  display: none;
+}
+
+[data-item-section='decoration']:not(:empty) {
+  flex: none;
+  margin-inline-start: auto;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-item-section='decoration'] > span {
+  gap: var(--surface-padding);
+}

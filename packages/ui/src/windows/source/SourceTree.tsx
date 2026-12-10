@@ -3,6 +3,7 @@ import { FileTree, useFileTree } from "@pierre/trees/react";
 import type { SourceChange } from "@unimux/daemon-protocol";
 import type { SourceClient } from "./window";
 import { useSourceRead } from "./useSource";
+import rowStyles from "./sourceTreeRows.css?raw";
 
 function parents(path?: string) {
   const parts = path?.split("/") ?? [];
@@ -16,8 +17,19 @@ export function SourceTree({ client, handle, revision, changes, selected, onSele
   const [expanded, setExpanded] = useState(() => parents(selected));
   const selectRef = useRef(onSelect);
   selectRef.current = onSelect;
+  const changesByPath = useRef(new Map<string, SourceChange>());
   const { model } = useFileTree({
     paths: [], density: "compact", initialExpansion: changes ? "open" : "closed",
+    unsafeCSS: rowStyles,
+    renderRowDecoration: ({ item }) => {
+      const change = changesByPath.current.get(item.path);
+      if (item.kind !== "file" || !change || !(change.added || change.deleted)) return null;
+      const parts = [];
+      if (change.added) parts.push({ text: `+${change.added.toLocaleString()}`, color: "var(--syntax-string)" });
+      if (change.deleted) parts.push({ text: `−${change.deleted.toLocaleString()}`, color: "var(--syntax-deletion)" });
+      const text = parts.map(part => part.text).join(" ");
+      return { text, title: text, parts };
+    },
     onSelectionChange: paths => {
       const path = paths.at(-1);
       if (path && !path.endsWith("/")) selectRef.current(path);
@@ -46,7 +58,11 @@ export function SourceTree({ client, handle, revision, changes, selected, onSele
     if (selected && !model.getItem(selected)?.isSelected()) model.getItem(selected)?.select();
   }, [model, paths, selected, changes]);
   useEffect(() => {
-    if (changes) model.setGitStatus(changes.map(({ path, status }) => ({ path, status: status === "conflicted" ? "modified" : status })));
+    if (!changes) return;
+    changesByPath.current = new Map(changes.map(change => [change.path, change]));
+    model.setGitStatus(changes.map(({ path, status }) => ({ path, status: status === "conflicted" ? "modified" : status })));
+    // Counts can change without a Git status change to trigger a tree repaint.
+    if (model.getFileTreeContainer()) model.render({});
   }, [model, changes]);
   useEffect(() => {
     if (changes || !paths) return;
