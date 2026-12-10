@@ -122,7 +122,7 @@ button, h1, h2, p { margin: 0; }
   pointer-events: none;
 }
 
-.workspace-link, .workspace-add, .workspace-editor {
+.workspace-link, .workspace-editor {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -170,7 +170,6 @@ button, h1, h2, p { margin: 0; }
 .workspace-row:hover :is(.workspace-link, .workspace-editor) { color: var(--text); }
 .workspace-row[data-selected="true"] :is(.workspace-link, .workspace-editor) { color: var(--text); font-weight: 600; }
 
-.workspace-add { margin-top: 2px; }
 
 .workspace-board {
   grid-area: workspace;

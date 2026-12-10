@@ -1,7 +1,7 @@
 import { bindShortcuts, shortcutLabel } from "./shortcuts/commands";
 import { bindWorkspaceControl } from "./workspaceControl";
 import type { AgentClient } from "./agentClient/client";
-import { PanelLeft, PanelLeftClose } from "lucide-react";
+import { PanelLeft, PanelLeftClose, Plus } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type CSSProperties } from "react";
 import { Button, IconButton } from "./design/Button";
 import { ResizeDivider } from "./design/ResizeDivider";
@@ -125,14 +125,6 @@ export function App({ windows, headerActions, desktop, controlClient }: {
     store.updateShell((shell) => ({ ...shell, sidebarVisible: !shell.sidebarVisible }));
   }, [store]);
 
-  useEffect(() => bindShortcuts({
-    toggleSidebar: changeSidebar,
-    closeFocusedTab() {
-      if (activeAction.current || exiting || document.querySelector("dialog[open]")) return;
-      activeBoard.current?.closeFocusedTab();
-    },
-  }, host), [changeSidebar, exiting, host]);
-
   const onBoardReady = useCallback((commands: WorkspaceCommands) => {
     activeBoard.current = commands;
     if (host) setBoardReady(true);
@@ -164,7 +156,7 @@ export function App({ windows, headerActions, desktop, controlClient }: {
     if (sequence === workspaceRefresh.current) store.syncWorkspaceList(workspaces);
   }, [host, store]);
 
-  function switchDesktop(action: () => Promise<DesktopView | null>, afterSwitch?: (id: string) => void) {
+  const switchDesktop = useCallback((action: () => Promise<DesktopView | null>, afterSwitch?: (id: string) => void) => {
     runAction(async () => {
       activeBoard.current?.capture();
       const view = await store.switchDesktop(async () => {
@@ -174,7 +166,7 @@ export function App({ windows, headerActions, desktop, controlClient }: {
       if (view) afterSwitch?.(view.shell.activeId);
       await refreshWorkspaces();
     });
-  }
+  }, [attention, refreshWorkspaces, runAction, store]);
 
   const closeLastTab = useCallback((id: string) => {
     if (activeAction.current || store.getShell().activeId !== id) return;
@@ -275,24 +267,21 @@ export function App({ windows, headerActions, desktop, controlClient }: {
 
   useEffect(() => {
     if (!host) return;
-    function desktopShortcuts(event: KeyboardEvent) {
+    function quitShortcut(event: KeyboardEvent) {
       if (exiting || !host || event.defaultPrevented || event.repeat || event.altKey ||
         (isMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return;
       const key = event.key.toLowerCase();
-      if (event.shiftKey && key === "n") {
-        event.preventDefault();
-        runAction(host.newWindow);
-      } else if (!event.shiftKey && key === "q") {
+      if (!event.shiftKey && key === "q") {
         event.preventDefault();
         void host.quit().catch((error: unknown) => setActionError(String(error)));
       }
     }
-    window.addEventListener("keydown", desktopShortcuts);
-    return () => window.removeEventListener("keydown", desktopShortcuts);
-  }, [exiting, host, runAction]);
+    window.addEventListener("keydown", quitShortcut);
+    return () => window.removeEventListener("keydown", quitShortcut);
+  }, [exiting, host]);
 
-  function createWorkspace() {
-    if (activeAction.current) return;
+  const createWorkspace = useCallback(() => {
+    if (activeAction.current || exiting || document.querySelector("dialog[open]")) return;
     if (host) {
       if (!store.getShell().sidebarVisible) store.updateShell((shell) => ({ ...shell, sidebarVisible: true }));
       switchDesktop(host.createWorkspace, setEditingId);
@@ -307,7 +296,20 @@ export function App({ windows, headerActions, desktop, controlClient }: {
       ...shell, workspaces: [...shell.workspaces, workspace], activeId: workspace.id, sidebarVisible: true,
     }));
     setEditingId(workspace.id);
-  }
+  }, [exiting, host, leaveWorkspace, store, switchDesktop]);
+
+  useEffect(() => bindShortcuts({
+    toggleSidebar: changeSidebar,
+    closeFocusedTab() {
+      if (activeAction.current || exiting || document.querySelector("dialog[open]")) return;
+      activeBoard.current?.closeFocusedTab();
+    },
+    newWorkspace: createWorkspace,
+    newWindow() {
+      if (!host || exiting || document.querySelector("dialog[open]")) return;
+      runAction(host.newWindow);
+    },
+  }, host), [changeSidebar, createWorkspace, exiting, host, runAction]);
 
   function renameWorkspace(id: string, name: string) {
     if (host) {
@@ -341,6 +343,9 @@ export function App({ windows, headerActions, desktop, controlClient }: {
           >
             {sidebarVisible ? <PanelLeftClose size={14} /> : <PanelLeft size={14} />}
           </IconButton>
+          <IconButton aria-label="New workspace" title={`New workspace (${shortcutLabel("newWorkspace")})`} onClick={createWorkspace}>
+            <Plus size={14}/>
+          </IconButton>
           {headerActions}
         </header>
         <WorkspaceSidebar
@@ -354,8 +359,6 @@ export function App({ windows, headerActions, desktop, controlClient }: {
           onEdit={setEditingId}
           onRename={renameWorkspace}
           onSelect={selectWorkspace}
-          onCreate={createWorkspace}
-          onNewWindow={host ? () => runAction(host.newWindow) : undefined}
         />
         {sidebarVisible && <ResizeDivider className="workspace-divider" target={sidebar} label="Resize workspace sidebar"
           onPreview={setDragWidth} onCommit={width => {

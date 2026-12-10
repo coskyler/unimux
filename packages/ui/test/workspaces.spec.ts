@@ -110,7 +110,9 @@ test("workspace navigation scrolls independently of the fixed dashboard", async 
 test("the compact window fills the area below its title strip and the sidebar can disappear", async ({ page }) => {
   const titleStrip = page.locator(".app-chrome");
   await expect(titleStrip).toHaveCSS("height", "24px");
-  await expect(titleStrip.getByRole("button")).toHaveCount(1);
+  await expect(titleStrip.getByRole("button")).toHaveCount(2);
+  await expect(titleStrip.locator(".sidebar-toggle + button")).toHaveAttribute("aria-label", "New workspace");
+  await expect(page.getByRole("navigation", {name:"Workspaces"}).getByRole("button", {name:"New workspace",exact:true})).toHaveCount(0);
   await expect(titleStrip.getByRole("heading")).toHaveText("unimux");
   await expect(page.getByRole("toolbar", { name: "Layout controls" })).toHaveCount(0);
   await expect(page.locator("footer")).toHaveCount(0);
@@ -186,6 +188,19 @@ test("workspace shortcuts toggle the sidebar and close only the active tab", asy
   await page.keyboard.press(mod + "+w");
   await expect(page.getByRole("button", { name: "Experiments", exact: true })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Scratch", exact: true })).toBeVisible();
+});
+
+test("new workspace uses the shared shortcut even when the sidebar is hidden", async ({page}) => {
+  const mod = await page.evaluate(() => /Mac/.test(navigator.platform) ? "Meta" : "Control");
+  await page.getByRole("button", {name:"Hide sidebar"}).click();
+  await page.keyboard.press(mod + "+Shift+n");
+  await expect(page.locator(".app-chrome h1")).toHaveText("unimux");
+  await page.keyboard.press(mod + "+n");
+  await expect(page.getByRole("textbox", {name:"Workspace name"})).toBeFocused();
+  await expect(page.getByRole("textbox", {name:"Workspace name"})).toHaveValue("Workspace 1");
+  await expect(page.getByRole("button", {name:"Hide sidebar"})).toBeVisible();
+  await page.getByRole("textbox", {name:"Workspace name"}).press("Enter");
+  await expect(page.locator(".app-chrome h1")).toHaveText("Workspace 1");
 });
 
 test("panes fill the board before the first paint of each sidebar toggle", async ({ page }) => {
@@ -607,7 +622,7 @@ test("closing the final workspace with the keyboard leaves an empty catalog", as
 
 test("inline workspace rename supports cancel, blur, and keyboard menu focus", async ({ page }) => {
   const sidebar = page.getByRole("navigation", { name: "Workspaces" });
-  await sidebar.getByRole("button", { name: "New workspace" }).click();
+  await page.locator(".app-chrome").getByRole("button", { name: "New workspace" }).click();
   await expect(page.getByRole("heading", { name: "Workspace 1", exact: true })).toBeVisible();
   const name = page.getByRole("textbox", { name: "Workspace name" });
   await expect(name).toBeFocused();

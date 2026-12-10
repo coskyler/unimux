@@ -1,4 +1,6 @@
 {
   "toggleSidebar": { "label": "Toggle Sidebar", "menu": "View", "binding": "CmdOrCtrl+B" },
-  "closeFocusedTab": { "label": "Close Tab", "menu": "File", "binding": "CmdOrCtrl+W" }
+  "closeFocusedTab": { "label": "Close Tab", "menu": "File", "binding": "CmdOrCtrl+W" },
+  "newWorkspace": { "label": "New Workspace", "menu": "File", "binding": "CmdOrCtrl+N" },
+  "newWindow": { "label": "New Window", "menu": "File", "binding": "CmdOrCtrl+Shift+N" }
 }

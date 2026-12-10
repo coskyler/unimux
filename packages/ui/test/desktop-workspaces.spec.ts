@@ -6,7 +6,7 @@ interface HostCall {
   command: string;
   arguments?: {
     request?: { revision: number; group: SerializedDockviewGroup; remainingLayout?: SerializedDockview };
-    patch?: { workspace?: { board: WorkspaceBoardState } };
+    patch?: { sidebarWidth?: number; workspace?: { board: WorkspaceBoardState } };
   };
 }
 
@@ -32,10 +32,15 @@ async function desktop(page: Page, failMove = false, workspaceId = "unimux") {
     const calls: { command: string; arguments?: Record<string, unknown> }[] = [];
     Object.assign(window, { desktopCalls: calls });
     let revision = 0;
+    let created = false;
     Object.assign(window, {
       __TAURI__: {
         window: { getCurrentWindow: () => ({ label: "desktop-test", setTitle: async () => {} }) },
-        event: { listen: async () => () => {} },
+        event: { async listen(name: string, handler: (event: {payload:unknown}) => void) {
+          const listener = (event: Event) => handler({payload:(event as CustomEvent).detail});
+          window.addEventListener(name, listener);
+          return () => window.removeEventListener(name, listener);
+        } },
         core: {
           async invoke(command: string, args?: Record<string, unknown>) {
             calls.push({ command, arguments: args });
@@ -51,7 +56,16 @@ async function desktop(page: Page, failMove = false, workspaceId = "unimux") {
               staged: false,
             };
             if (command === "desktop_save") return ++revision;
-            if (command === "desktop_workspaces") return [{ id, name: id, open: true }];
+            if (command === "desktop_workspaces") return created
+              ? [{id,name:id,open:false},{id:"workspace-new",name:"Workspace 1",open:true}]
+              : [{ id, name: id, open: true }];
+            if (command === "desktop_create_workspace") {
+              created = true;
+              return {
+                shell: {activeId:"workspace-new",sidebarVisible:true,workspaces:[{id,name:id},{id:"workspace-new",name:"Workspace 1"}]},
+                revision:0,board:{windows:{}},stagedGroup:null,staged:false,
+              };
+            }
             if (command === "desktop_delete_workspace") throw new Error("Unable to save catalog");
             if (command === "desktop_detach_pane") {
               if (fail) throw new Error("Unable to create the new window");
@@ -70,7 +84,8 @@ async function desktop(page: Page, failMove = false, workspaceId = "unimux") {
     });
   }, { fail: failMove, id: workspaceId });
   await page.goto("/test/fixtures/layout.html");
-  await expect(page.getByRole("button", { name: "New window", exact: true })).toBeVisible();
+  await expect(page.locator(".app-chrome").getByRole("button", { name: "New workspace", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New window", exact: true })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: workspaceId === "unimux" ? "Layout" : "Tab 1", exact: true })).toBeVisible();
 }
 
@@ -78,6 +93,35 @@ async function movePane(page: Page, tab = "Layout") {
   await page.getByRole("tab", { name: tab, exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Move Pane to New Window" }).click();
 }
+
+test("native workspace and window shortcuts dispatch through the shared registry", async ({page}) => {
+  await desktop(page);
+  const calls = () => page.evaluate(() => (window as Window & {desktopCalls?: HostCall[]}).desktopCalls ?? []);
+  await expect.poll(async()=> (await calls()).some(call=>call.command === "desktop_ready")).toBe(true);
+  const trigger = (command:string) => page.evaluate(command=>window.dispatchEvent(new CustomEvent("desktop-shortcut",{detail:command})),command);
+  await trigger("newWindow");
+  await expect.poll(async()=> (await calls()).filter(call=>call.command === "desktop_new_window").length).toBe(1);
+  await expect(page.locator(".app")).not.toHaveAttribute("inert", "");
+  await trigger("newWorkspace");
+  await expect(page.getByRole("textbox", {name:"Workspace name"})).toBeFocused();
+  await expect.poll(async()=> (await calls()).filter(call=>call.command === "desktop_create_workspace").length).toBe(1);
+});
+
+test("desktop sidebar resizing saves the window width through the existing catalog", async ({page}) => {
+  await desktop(page);
+  const sidebar = page.getByRole("complementary",{name:"Workspace sidebar"});
+  const initial = await sidebar.evaluate(node=>Math.round(node.getBoundingClientRect().width));
+  const bounds = (await page.getByRole("separator",{name:"Resize workspace sidebar"}).boundingBox())!;
+  const x = bounds.x + bounds.width/2, y = bounds.y + bounds.height/2;
+  await page.mouse.move(x,y);
+  await page.mouse.down();
+  await page.mouse.move(x+90,y,{steps:6});
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => {
+    const calls = (window as Window & {desktopCalls?:HostCall[]}).desktopCalls ?? [];
+    return calls.filter(call=>call.command === "desktop_save").at(-1)?.arguments?.patch?.sidebarWidth;
+  })).toBe(initial+90);
+});
 
 test("desktop pane transfer keeps the tab IDs and saves the source before moving", async ({ page }) => {
   await desktop(page);

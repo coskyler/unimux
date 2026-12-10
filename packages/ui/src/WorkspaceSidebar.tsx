@@ -1,4 +1,4 @@
-import { AppWindow, Folder, FolderOpen, Plus } from "lucide-react";
+import { Folder, FolderOpen } from "lucide-react";
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import { Button } from "./design/Button";
 import { ProviderFooter } from "./providers/ProviderFooter";
@@ -8,7 +8,7 @@ import type { WindowAttention } from "./windows/attention";
 import type { Workspace, WorkspaceShell } from "./workspaces";
 
 export function WorkspaceSidebar({
-  attention, workspaces, activeId, visible, moving, editingId, onEdit, onRename, onSelect, onCreate, onNewWindow, ref,
+  attention, workspaces, activeId, visible, moving, editingId, onEdit, onRename, onSelect, ref,
 }: {
   attention: WindowAttention;
   ref: RefObject<HTMLElement | null>;
@@ -20,8 +20,6 @@ export function WorkspaceSidebar({
   onEdit(id: string | undefined): void;
   onRename(id: string, name: string): void;
   onSelect(id: string): void;
-  onCreate(): void;
-  onNewWindow?: () => void;
 }) {
   const [menu, setMenu] = useState<{ id: string; anchor: PopupAnchor }>();
   const totals = useSyncExternalStore(attention.subscribe, attention.workspaceTotals);
@@ -114,14 +112,6 @@ export function WorkspaceSidebar({
             </div>
           );
         })}
-        <Button variant="ghost" className="workspace-add" onClick={onCreate}>
-          <Plus size={14} /><span>New workspace</span>
-        </Button>
-        {onNewWindow && (
-          <Button variant="ghost" className="workspace-add" onClick={onNewWindow}>
-            <AppWindow size={14} /><span>New window</span>
-          </Button>
-        )}
       </nav>
       {visible && <ProviderFooter />}
       {menuOpen && menu && (

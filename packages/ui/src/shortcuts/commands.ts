@@ -1,6 +1,6 @@
 import { isMac } from "../keyboard";
 import type { DesktopHost } from "../workspaceHost";
-import bindings from "./bindings.json";
+import bindings from "./bindings.json" with { type: "json" };
 
 export type ShortcutCommand = keyof typeof bindings;
 type Actions = Record<ShortcutCommand, () => void>;
