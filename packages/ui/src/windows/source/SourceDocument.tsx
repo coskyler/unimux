@@ -13,7 +13,7 @@ function SourceImage({ file, path, onReady }: { onReady?: () => void; file: Extr
     const src = URL.createObjectURL(new Blob([bytes], { type: file.mime }));
     setUrl(src);
     return () => URL.revokeObjectURL(src);
-  }, [file]);
+  }, [file.data, file.mime]);
   return url && <img src={url} alt={path} onLoad={onReady} onError={onReady} />;
 }
 
