@@ -16,7 +16,7 @@ function parents(path?: string) {
 }
 
 export function SourceTree({ client, handle, revision, changes, selected, onSelect, onInitialWidth }: {
-  client: SourceClient; handle: string; revision: number; changes?: SourceChange[];
+  client: SourceClient; handle?: string; revision: number; changes?: SourceChange[];
   selected?: string; onSelect(path: string): void; onInitialWidth?(width: number): void;
 }) {
   const [expanded, setExpanded] = useState(() => parents(selected));
@@ -41,13 +41,13 @@ export function SourceTree({ client, handle, revision, changes, selected, onSele
   const list = useCallback(async () => {
     const folders = new Set(expanded);
     async function children(parent?: string): Promise<string[]> {
-      const entries = await client.request("git.directory", { handle, path: parent });
+      const entries = await client.request("git.directory", { handle: handle!, path: parent });
       const descendants = await Promise.all(entries.filter(e => e.directory && folders.has(e.path)).map(e => children(e.path)));
       return entries.map(entry => entry.path + (entry.directory ? "/" : "")).concat(...descendants);
     }
     return children();
   }, [client, expanded, handle]);
-  const listing = useSourceRead(changes ? undefined : list, revision);
+  const listing = useSourceRead("directory", handle && !changes ? list : undefined, revision);
   const paths = useMemo(() => changes?.map(entry => entry.path) ?? listing.value, [changes, listing.value]);
   const lastPaths = useRef<readonly string[]>([]);
   const expansion = useRef(expanded);

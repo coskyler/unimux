@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import type { SourceEndpoint } from "@unimux/daemon-protocol";
 import { File, PanelLeft } from "lucide-react";
 import { errorText } from "../../agentClient/client";
@@ -9,7 +9,6 @@ import { SourceDocument } from "./SourceDocument";
 import { SourceSidebar } from "./SourceSidebar";
 import { SourceTree } from "./SourceTree";
 import { useSource, useSourceRead } from "./useSource";
-import "./source.css";
 
 const endpointLabels = { index: "Staged", workingTree: "Working tree", emptyTree: "Empty tree" };
 
@@ -29,10 +28,11 @@ function sourceLabel({ target, requestedRefs }: SourceState) {
 export default function SourceViewer({ savedState: state, setSavedState, isVisible, client }: WindowProps<SourceState> & { client: SourceClient }) {
   const { handle, revision, error } = useSource(client, state.target, isVisible);
   const [initialWidth, setInitialWidth] = useState<number>();
-  const needsWidth = state.sidebarOpen && state.sidebarWidth === undefined && initialWidth === undefined;
+  const [presented, setPresented] = useState(false);
+  const [paintedPath, setPaintedPath] = useState<string>();
   const comparison = !!state.target.diff;
   const list = useCallback(() => client.request("git.changes", { handle: handle! }), [client, handle]);
-  const changes = useSourceRead(comparison && handle ? list : undefined, revision);
+  const changes = useSourceRead(state.target, comparison && handle ? list : undefined, revision);
   const path = state.path ?? changes.value?.[0]?.path;
   const change = changes.value?.find(c => c.path === path);
   useEffect(() => {
@@ -40,7 +40,7 @@ export default function SourceViewer({ savedState: state, setSavedState, isVisib
   }, [path, state.path, setSavedState]);
   const previousPath = change?.previousPath;
   const read = useCallback(() => client.request("git.file", { handle: handle!, path: path!, previousPath }), [client, handle, path, previousPath]);
-  const content = useSourceRead(handle && path && (!comparison || change && !change.binary) ? read : undefined, revision);
+  const content = useSourceRead(path, handle && path && (!comparison || change && !change.binary) ? read : undefined, revision);
   const file = content.value;
   const [actionError, setActionError] = useState("");
   useEffect(() => setActionError(""), [path, handle]);
@@ -50,8 +50,13 @@ export default function SourceViewer({ savedState: state, setSavedState, isVisib
   const total = changes.value?.reduce((t, c) => ({ added: t.added + c.added, deleted: t.deleted + c.deleted }), { added: 0, deleted: 0 });
   const toggle = () => setSavedState(previous => ({ ...previous, sidebarOpen: !previous.sidebarOpen }));
   const failure = error ?? changes.error ?? content.error;
-  const fitting = needsWidth && !error && !changes.error;
-  return <section className="source-viewer" aria-label="Source Viewer">
+  const ready = !!handle && (!comparison || !!changes.value) && (!state.sidebarOpen || initialWidth !== undefined)
+    && (!path || paintedPath === path || (comparison && (!change || change.binary)));
+  useLayoutEffect(() => {
+    if (ready) setPresented(true);
+  }, [ready]);
+  const preparing = !presented && !ready && !failure;
+  return <section className="source-viewer" data-preparing={preparing || undefined} aria-label="Source Viewer">
     <header>
       <IconButton aria-label="Toggle file sidebar" aria-expanded={state.sidebarOpen} onClick={toggle}><PanelLeft size={15} /></IconButton>
       {changes.value && <span className="source-count" title="Files changed">
@@ -66,20 +71,20 @@ export default function SourceViewer({ savedState: state, setSavedState, isVisib
       <span className="source-target">{sourceLabel(state)}</span>
       {path && <span className="source-path" title={path} data-selectable><bdi>{path}</bdi></span>}
     </header>
-    {fitting && <p className="source-loading" role="status">Loading…</p>}
-    <div className="source-body" style={{ visibility: fitting ? "hidden" : undefined }}>
+    {preparing && <p className="source-loading" role="status">Loading…</p>}
+    <div className="source-body">
       {state.sidebarOpen && <SourceSidebar width={state.sidebarWidth} initialWidth={initialWidth}
         onResize={sidebarWidth => setSavedState(previous => ({ ...previous, sidebarWidth }))}>
-        {handle && (!comparison || changes.value) && <SourceTree key={handle} client={client} handle={handle} revision={revision}
-          onInitialWidth={needsWidth ? setInitialWidth : undefined} changes={changes.value} selected={path} onSelect={path => setSavedState(previous => previous.path === path ? previous : { ...previous, path })} />}
+        {(!comparison || changes.value) && <SourceTree client={client} handle={handle} revision={revision}
+          onInitialWidth={initialWidth === undefined ? setInitialWidth : undefined} changes={changes.value} selected={path} onSelect={path => setSavedState(previous => previous.path === path ? previous : { ...previous, path })} />}
       </SourceSidebar>}
       <main data-selectable="">
         {failure ? <p role="alert">{failure}</p>
-          : !handle || comparison && !changes.value ? <p role="status">Loading…</p>
+          : comparison && !changes.value ? <p role="status">Loading…</p>
           : comparison && !changes.value?.length ? <p>No changes in this folder.</p>
           : !path ? <p>{state.sidebarOpen ? "Select a file." : <Button onClick={toggle}>Choose file</Button>}</p>
           : comparison && !change ? <p>This file is no longer in the comparison.</p>
-          : <SourceDocument key={path} path={path} file={file} change={change} open={external} />}
+          : <SourceDocument key={path} path={path} file={file} change={change} open={external} onReady={presented ? undefined : setPaintedPath} />}
         {actionError && <p role="alert">{actionError}</p>}
       </main>
     </div>

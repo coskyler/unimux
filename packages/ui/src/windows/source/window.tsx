@@ -1,3 +1,4 @@
+import "./source.css";
 import { lazy, Suspense } from "react";
 import { sourcePath, sourceTarget, type SourceViewerLaunch, type SourceTarget, type GitResults, type MethodParameters } from "@unimux/daemon-protocol";
 import { defineWindow, isObject } from "../registry";
@@ -27,7 +28,7 @@ export function createSourceWindow(client: SourceClient) {
       if (!target.success || (value.path !== undefined && !sourcePath.safeParse(value.path).success)) return;
       return value as SourceState;
     },
-    Component: props => <Suspense fallback={null}><Viewer {...props} client={client} /></Suspense>,
+    Component: props => <Suspense fallback={<p className="source-loading" role="status">Loading…</p>}><Viewer {...props} client={client} /></Suspense>,
   });
   return {
     kind: definition.kind, resolve: definition.resolve,

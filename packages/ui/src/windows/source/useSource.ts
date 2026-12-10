@@ -24,12 +24,12 @@ export function useSource(client: SourceClient, target: SourceTarget, visible: b
   return { ...view, error: view.error ?? connection.error };
 }
 
-// Keep the displayed value through refreshes of the same resource. Superseded reads cannot replace it.
-export function useSourceRead<T>(load: (() => Promise<T>) | undefined, revision: number) {
-  const [result, setResult] = useState<{ load?: typeof load; value?: T; error?: string }>({});
+// The resource identifies displayed data; the loader exists only while its Git handle is live.
+export function useSourceRead<T>(resource: unknown, load: (() => Promise<T>) | undefined, revision: number) {
+  const [result, setResult] = useState<{ resource?: unknown; value?: T; error?: string }>({});
   const refresh = useRef<() => void>(undefined);
   useEffect(() => {
-    if (!load) { setResult({}); return; }
+    if (!load) return;
     let active = true;
     let reading = false;
     let dirty = false;
@@ -41,16 +41,16 @@ export function useSourceRead<T>(load: (() => Promise<T>) | undefined, revision:
         dirty = false;
         try {
           const value = await load!();
-          if (active) setResult({ load, value });
+          if (active) setResult({ resource, value });
         } catch (error) {
-          if (active) setResult({ load, error: errorText(error) });
+          if (active) setResult({ resource, error: errorText(error) });
         }
       }
       reading = false;
     }
     refresh.current = read;
     return () => { active = false; refresh.current = undefined; };
-  }, [load]);
-  useEffect(() => { refresh.current?.(); }, [load, revision]);
-  return result.load === load ? result : {};
+  }, [load, resource]);
+  useEffect(() => { refresh.current?.(); }, [load, resource, revision]);
+  return result.resource === resource ? result : {};
 }

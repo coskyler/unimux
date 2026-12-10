@@ -1,4 +1,6 @@
-.source-viewer { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--canvas); color: var(--text); }
+.source-viewer { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--canvas); color: var(--text); }
+.source-viewer[data-preparing] > :is(header, .source-body) { visibility: hidden; }
+.source-viewer > .source-loading { position: absolute; inset: 0; }
 .source-viewer > header {
   display: flex;
   flex: none;

@@ -92,7 +92,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { desktop?: boolean; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void>; desktop?: boolean; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; detailsReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -198,6 +198,13 @@ async function agentDaemon(page: Page, options: { desktop?: boolean; streamingPa
     const pendingRequests = target?.pendingRequests ?? [];
     const publish = (body: SessionEventBody) => emit(body, fixtureAt, target);
     switch (method) {
+      case "git.open": return respond({handle:"fixture-source"});
+      case "git.close": return respond(null);
+      case "git.changes": return respond([{path:"file.ts", status:"modified", binary:false, added:1, deleted:1}]);
+      case "git.file":
+        await options.sourceFileReady;
+        return respond({kind:"patch", patch:"diff --git a/file.ts b/file.ts\n--- a/file.ts\n+++ b/file.ts\n@@ -1 +1 @@\n-before\n+after\n"});
+
       case "providers.list":
         return respond([{ id: "claude", name: "Claude Code", available: true, canSignIn: true, commandActions: fixtureActions },
           { id: "codex", name: "Codex", available: true, commandActions: fixtureActions }]);
@@ -3977,4 +3984,30 @@ test("long live assistant text keeps its visible prefix while successive ranges 
   } finally {
     gate.resolve();
   }
+});
+
+test("the Source Viewer presents its tree and diff together and keeps them on tab return", async ({page}) => {
+  const file = Promise.withResolvers<void>();
+  const daemon = await agentDaemon(page, {sourceFileReady:file.promise});
+  await page.addInitScript(() => localStorage.setItem("unimux.workspaces.v3", JSON.stringify({
+    shell: { activeId:"review", sidebarVisible:true, workspaces:[{id:"review", name:"Review"}] },
+    boards: { review: { windows: { s: { kind:"source", version:1, state:{
+      title:"Changes", target:{cwd:"/repo", diff:{from:"index",to:"workingTree"}}, sidebarOpen:true,
+    } } } } },
+  })));
+  await page.goto("/");
+  const viewer = page.locator(".source-viewer");
+  try {
+    await expect.poll(() => daemon.calls.some(call => call.method === "git.file")).toBe(true);
+    await expect(viewer.getByRole("status")).toHaveText("Loading…");
+    await expect(viewer.locator("header")).toBeHidden();
+  } finally { file.resolve(); }
+  const line = viewer.locator("diffs-container").getByText("after", {exact:true});
+  await expect(line.first()).toBeVisible();
+  await expect(viewer.locator("header")).toContainText("1 file changed");
+  await page.getByRole("button", {name:"New tab in Changes pane"}).click();
+  await expect.poll(() => daemon.calls.some(call => call.method === "git.close")).toBe(true);
+  await page.getByRole("tab", {name:"Changes",exact:true}).click();
+  await expect(viewer.getByRole("status")).toHaveCount(0);
+  await expect(line.first()).toBeVisible();
 });
