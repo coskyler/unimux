@@ -3,7 +3,7 @@ import { File, PatchDiff, Virtualizer } from "@pierre/diffs/react";
 import type { SourceChange, SourceFile } from "@unimux/daemon-protocol";
 import { Button } from "../../design/Button";
 
-const options = { themeType: "dark", preferredHighlighter: "shiki-js", disableFileHeader: true, diffStyle: "unified" } as const;
+const options = { themeType: "dark", preferredHighlighter: "shiki-js", disableFileHeader: true, diffStyle: "unified", lineDiffType: "none" } as const;
 
 function SourceImage({ file, path }: { file: Extract<SourceFile, { kind: "image" }>; path: string }) {
   const [url, setUrl] = useState<string>();
