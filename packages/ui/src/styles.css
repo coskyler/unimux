@@ -325,16 +325,21 @@ button, h1, h2, p { margin: 0; }
   display: grid;
   place-items: center;
   width: max-content;
-  min-width: 18px;
-  height: 18px;
+  min-width: 16px;
+  height: 16px;
   padding-inline: 4px;
   border-radius: var(--radius-round);
-  background: var(--accent);
-  color: var(--canvas);
-  font-size: var(--font-size-compact);
+  background: var(--notice-badge-fill);
+  color: var(--notice-badge-text);
+  font-size: var(--font-size-small);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   pointer-events: none;
+}
+
+.workspace-row[data-selected="true"] .workspace-notices {
+  background: var(--notice-badge-selected-fill);
+  color: var(--text);
 }
 
 .sr-only {

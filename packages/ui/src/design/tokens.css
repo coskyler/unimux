@@ -31,6 +31,9 @@
   --scrim: rgb(0 0 0 / 50%);
   --accent: #579fff;
   --attention-ring: #0091ff;
+  --notice-badge-fill: #2464b7;
+  --notice-badge-text: #fff;
+  --notice-badge-selected-fill: color-mix(in srgb, var(--text) 18%, var(--surface-selected));
   --attention-ring-glow: color-mix(in srgb, var(--attention-ring) 35%, var(--transparent));
   --attention-arrival-color: color-mix(in srgb, var(--attention-ring) 60%, var(--text));
   --attention-arrival-glow: color-mix(in srgb, var(--attention-arrival-color) 60%, var(--transparent));
