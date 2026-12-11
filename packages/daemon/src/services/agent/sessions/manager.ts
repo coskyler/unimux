@@ -272,7 +272,7 @@ export class SessionManager {
     const prior = previous?.type === "background.updated" ? previous.work : undefined;
     if (prior?.awaited) work = { ...work, awaited: true };
     const needsReport = prior && isBackgroundActive(prior) && holdsCompletion(prior)
-      && (work.status === "completed" || work.status === "failed");
+      && (work.status === "completed" || work.status === "failed" || work.status === "exited");
     if ((needsReport || prior?.reportPending) && !isBackgroundActive(work) && work.status !== "unconfirmed" && work.status !== "interrupted") {
       work = { ...work, reportPending: true };
     }

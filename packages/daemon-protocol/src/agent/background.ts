@@ -6,7 +6,7 @@ export interface BackgroundWork {
   id: string;
   kind: BackgroundKind;
   title: string;
-  status: ActivityStatus | "finishing";
+  status: ActivityStatus | "finishing" | "exited";
   startedAt: string;
   endedAt?: string;
   command?: string;

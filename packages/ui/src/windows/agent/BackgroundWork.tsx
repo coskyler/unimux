@@ -13,7 +13,7 @@ import { WorkRow } from "./WorkRow";
 const icons: Record<BackgroundKind, LucideIcon> = { subagent: Users, command: Terminal, monitor: Radio, workflow: Workflow, other: Workflow };
 const statuses: Record<BackgroundWork["status"], string> = {
   running: "Running", finishing: "Finishing", completed: "Completed", failed: "Failed",
-  interrupted: "Stopped", unconfirmed: "Completion unconfirmed",
+  exited: "Exited", interrupted: "Stopped", unconfirmed: "Completion unconfirmed",
 };
 const names: Record<BackgroundKind, string> = { subagent: "Subagent", command: "Command", monitor: "Monitor", workflow: "Workflow", other: "Task" };
 
