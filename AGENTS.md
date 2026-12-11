@@ -207,8 +207,7 @@ sessions started through unimux and can resume saved conversations.
 - Use `--accent` for the focused pane's active-tab marker and drop outline.
   Use its derived `--drop-fill` for the drop preview.
   Share `--scrim` across shadows and modal backdrops. Use `--transparent` for
-  transparent paint. Resolve `--app-icon-surface` and `--app-icon-mark` when
-  generating the native app icons.
+  transparent paint.
 
 ### Components
 

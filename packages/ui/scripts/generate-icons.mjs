@@ -3,23 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
-import { generate, parse, walk } from "css-tree";
-
-const tokens = new Map();
-const stylesheet = readFileSync(new URL("../src/design/tokens.css", import.meta.url), "utf8");
-walk(parse(stylesheet, { parseCustomProperty: true }), {
-  visit: "Declaration",
-  enter({ property, value }) {
-    if (property.startsWith("--")) tokens.set(property, generate(value));
-  },
-});
-
-function resolveTokens(source, path = []) {
-  return source.replace(/var\(\s*(--[\w-]+)\s*\)/g, (_, name) => {
-    if (!tokens.has(name) || path.includes(name)) throw new Error(`Invalid icon token ${name}`);
-    return resolveTokens(tokens.get(name), [...path, name]);
-  });
-}
+import { desktopIconSvg } from "./desktop-icon.mjs";
 
 function normalizeIcon(name, bytes) {
   if (name !== "icon.icns") return bytes;
@@ -38,16 +22,15 @@ function normalizeIcon(name, bytes) {
 }
 
 const icons = new URL("../src-tauri/icons/", import.meta.url);
-const svg = resolveTokens(readFileSync(new URL("source.svg", icons), "utf8"));
-if (svg.includes("var(")) throw new Error("The icon source has an unresolved color token");
-
+const artwork = `data:image/png;base64,${readFileSync(new URL("source.png", icons)).toString("base64")}`;
 const cli = createRequire(import.meta.url).resolve("@tauri-apps/cli/tauri.js");
 const temp = realpathSync(tmpdir());
 const output = mkdtempSync(join(temp, "unimux-icons-"));
 const check = process.argv.includes("--check");
 try {
-  const source = join(output, "source.svg");
-  writeFileSync(source, svg);
+  // The transparent margin keeps the tile at the optical size of other Dock icons.
+  const source = join(output, "desktop.svg");
+  writeFileSync(source, desktopIconSvg(artwork));
   execFileSync(process.execPath, [cli, "icon", source, "--output", output], { stdio: check ? "pipe" : "inherit" });
   for (const name of ["icon.png", "icon.ico", "icon.icns"]) {
     const generated = normalizeIcon(name, readFileSync(join(output, name)));

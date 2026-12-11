@@ -34,6 +34,11 @@
   --transparent: transparent;
   --scrim: rgb(0 0 0 / 50%);
   --accent: #579fff;
+  --app-icon-rim-light: #f5f9ff;
+  --app-icon-rim-tint: var(--markdown-link);
+  --app-icon-rim-shade: #070c15;
+  --app-icon-mark-depth: #2864cf;
+  --app-icon-mark-highlight: #c0ecff;
   --attention-ring: #0091ff;
   --attention-ring-glow: color-mix(in srgb, var(--attention-ring) 35%, var(--transparent));
   --attention-arrival-color: color-mix(in srgb, var(--attention-ring) 60%, var(--text));
@@ -41,8 +46,6 @@
   --attention-flash-glow: color-mix(in srgb, var(--attention-ring) 60%, var(--transparent));
   --text-selection: color-mix(in srgb, var(--accent) 52%, var(--canvas));
   --drop-fill: color-mix(in srgb, var(--accent) 28%, var(--transparent));
-  --app-icon-surface: #76dfc1;
-  --app-icon-mark: #122822;
 
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-size-compact: 12px;
