@@ -18,6 +18,7 @@ const targetVersion=v.version;
 const targetApp=join(process.env.RUNNER_TEMP,windows?"Installed Unimux/unimux-ui.exe":"Installed Unimux.app/Contents/MacOS/unimux-ui");
 const targetHash=createHash("sha256").update(await readFile(targetApp)).digest("hex");
 const server=createServer((req,res)=>{
+ if(req.url.startsWith("/trace?")){console.log("Webview",new URL(req.url,"http://fixture").searchParams.get("state"));res.writeHead(204);res.end();return}
  console.log("Feed request",req.url);
  if(req.url==="/package"){createReadStream(payload).pipe(res);return}
  const url="http://127.0.0.1:"+server.address().port+"/package";
@@ -29,13 +30,16 @@ const wait=async(fn,ms=100000)=>{const until=Date.now()+ms;let last;while(Date.n
 let ui,client;
 try{
  const cfg=JSON.parse(await readFile(join(native,"tauri.official.conf.json")));
- cfg.plugins.updater.endpoints=["http://127.0.0.1:"+server.address().port+"/feed"];
+ cfg.plugins.updater.endpoints=["http://127.0.0.1:"+server.address().port+"/feed/{{current_version}}"];
  cfg.plugins.updater.dangerousInsecureTransportProtocol=true;
  await writeFile(join(native,"tauri.official.conf.json"),JSON.stringify(cfg));
  v.version="0.1.0";await writeFile(join(native,"tauri.conf.json"),JSON.stringify(v));
  // Drive the real Settings action in the isolated baseline app after the fixture session is saved.
- await appendFile("packages/ui/src/main.tsx", '\nsetTimeout(()=>{void import("./settings/host").then(m=>m.openSettings())},1000);\n');
- await appendFile("packages/ui/src/settings/main.tsx", '\nconst clickUpdate=setInterval(()=>{const button=[...document.querySelectorAll("button")].find(b=>b.textContent==="Restart to update");if(button){clearInterval(clickUpdate);setTimeout(()=>button.click(),15000)}},200);\n');
+ const trace=`const trace=(state)=>{const img=new Image();img.src="http://127.0.0.1:${server.address().port}/trace?state="+encodeURIComponent(state)};`;
+ await appendFile("packages/ui/src/main.tsx", '\n'+trace+'setTimeout(()=>{trace("workspace mounted");void import("./settings/host").then(m=>m.openSettings()).then(()=>trace("settings opened"),e=>trace(String(e)))},1000);\n');
+ await appendFile("packages/ui/src/settings/main.tsx", '\n'+trace+`let previous="";
+ const report=setInterval(()=>{const current=document.body.innerText.slice(-400);if(current!==previous){trace(current);previous=current}},500);
+ const clickUpdate=setInterval(()=>{const button=[...document.querySelectorAll("button")].find(b=>b.textContent==="Restart to update");if(button){clearInterval(clickUpdate);setTimeout(()=>{trace("requesting restart");button.click()},15000)}},200);\n`);
  await build();
  const install=join(scratch,windows?"install":"unimux.app");
  if(windows){const file=(await readdir(dir)).find(n=>n.endsWith(".exe")&&n.includes("0.1.0"));execFileSync(join(dir,file),["/S","/D="+install],{stdio:"inherit"});}
