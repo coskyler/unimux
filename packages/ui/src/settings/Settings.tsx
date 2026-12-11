@@ -6,6 +6,7 @@ import { shortcutGroups } from "../shortcuts/catalog";
 import { bindingLabel, bindShortcuts } from "../shortcuts/commands";
 import { getDesktopShell } from "../desktopShell";
 import { rememberSection } from "./host";
+import { Updates } from "./Updates";
 import { ThemePicker } from "./ThemePicker";
 
 const sections = [
@@ -56,7 +57,7 @@ export function Settings() {
     </nav>
     <section className="settings-page scroll-y" aria-labelledby="section-heading">
       <h1 id="section-heading">{section.label}</h1>
-      {section.id === "appearance" && <ThemePicker />}
+      {section.id === "appearance" && <><ThemePicker /><Updates /></>}
       {section.id === "providers" && <ProviderChecklist />}
       {section.id === "shortcuts" && <Shortcuts />}
       {error && <p role="alert">{error}</p>}

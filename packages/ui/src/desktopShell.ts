@@ -2,6 +2,7 @@ import type { ShortcutCommand } from "./shortcuts/commands";
 import type { NoticeRecord } from "./windows/attentionLedger";
 
 interface DesktopEvents {
+  "desktop-update-ready": string;
   "desktop-attention-changed": NoticeRecord;
   "desktop-shortcut": ShortcutCommand;
   "desktop-catalog-changed": null;

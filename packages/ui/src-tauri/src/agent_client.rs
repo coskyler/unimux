@@ -1,9 +1,7 @@
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{
-    collections::HashMap, fs::File, io::Read, path::PathBuf, sync::Mutex, time::Duration,
-};
+use std::{collections::HashMap, fs::File, io::Read, path::PathBuf, sync::Mutex, time::Duration};
 use tauri::{ipc::Channel, Manager, State, Url, WebviewWindow};
 use tokio::sync::mpsc;
 use tokio_tungstenite::{
@@ -88,7 +86,7 @@ pub enum AgentMessage {
     Closed,
 }
 
-fn read_discovery(path: &std::path::Path, version: u32) -> Result<Discovery, String> {
+fn read_discovery(path: &std::path::Path, version: Option<u32>) -> Result<Discovery, String> {
     let mut bytes = Vec::new();
     File::open(path)
         .and_then(|file| file.take(DISCOVERY_LIMIT + 1).read_to_end(&mut bytes))
@@ -98,7 +96,7 @@ fn read_discovery(path: &std::path::Path, version: u32) -> Result<Discovery, Str
     }
     let discovery: Discovery =
         serde_json::from_slice(&bytes).map_err(|_| "Invalid daemon discovery file")?;
-    if discovery.version != version {
+    if version.is_some_and(|v| v != discovery.version) {
         return Err("The app and daemon use different protocol versions".into());
     }
     let port = discovery
@@ -163,9 +161,41 @@ async fn connect_discovered(
     ),
     String,
 > {
-    let discovery = read_discovery(&daemon.discovery, version)?;
+    let discovery = read_discovery(&daemon.discovery, Some(version))?;
     let socket = open_socket(&discovery).await?;
     Ok((discovery, socket))
+}
+
+pub async fn stop_for_update(daemon: &crate::daemon::Daemon) -> Result<(), String> {
+    if !daemon.discovery.try_exists().map_err(|e| e.to_string())? {
+        return Ok(());
+    }
+    let discovery = read_discovery(&daemon.discovery, None)?;
+    let mut socket = open_socket(&discovery).await?;
+    let request = json!({"jsonrpc":"2.0","id":1,"method":"daemon.shutdownForUpdate","params":{}});
+    socket
+        .send(Message::Text(request.to_string().into()))
+        .await
+        .map_err(|e| e.to_string())?;
+    tokio::time::timeout(Duration::from_secs(45), async {
+        let reply = socket
+            .next()
+            .await
+            .ok_or("Daemon disconnected before acknowledging shutdown")?
+            .map_err(|e| e.to_string())?
+            .into_text()
+            .map_err(|e| e.to_string())?;
+        let reply: Value = serde_json::from_str(&reply).map_err(|e| e.to_string())?;
+        if reply["result"] != true {
+            return Err("Daemon could not prepare for update".to_string());
+        }
+        while daemon.discovery.try_exists().map_err(|e| e.to_string())? {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| "Timed out waiting for the daemon to finish saving")?
 }
 
 async fn connect_daemon(
@@ -425,8 +455,8 @@ mod tests {
             }).to_string()).unwrap();
         };
         write("ws://127.0.0.1:12345/rpc");
-        assert!(read_discovery(&path, 1).is_ok());
-        assert!(read_discovery(&path, 2).is_err());
+        assert!(read_discovery(&path, Some(1)).is_ok());
+        assert!(read_discovery(&path, Some(2)).is_err());
         for url in [
             "ws://127.0.0.1:0/rpc",
             "ws://localhost:12345/rpc",
@@ -434,7 +464,7 @@ mod tests {
             "ws://127.0.0.1:12345/rpc?token=secret",
         ] {
             write(url);
-            assert!(read_discovery(&path, 1).is_err());
+            assert!(read_discovery(&path, Some(1)).is_err());
         }
     }
 

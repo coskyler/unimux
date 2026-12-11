@@ -15,10 +15,16 @@ fn main() {
     let builder = builder.plugin(tauri_plugin_window_controls::init());
 
     builder
+        .manage(desktop::updates::Updates::default())
         .manage(desktop::settings::Settings::default())
         .manage(agent_client::AgentConnections::default())
         .setup(|app| {
             app.manage(daemon::Daemon::resolve(app.handle())?);
+            if app.state::<daemon::Daemon>().is_packaged() {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+                desktop::updates::observe(app.handle().clone());
+            }
             desktop::shortcuts::install(app.handle())?;
             let path = app.path().app_data_dir()?.join("workspaces-v3.json");
             let store = catalog::Store::open(path)?;
@@ -38,6 +44,8 @@ fn main() {
             agent_client::agent_choose_attachments,
             agent_client::agent_open_external_link,
             agent_client::agent_open_sign_in_page,
+            desktop::updates::desktop_update_status,
+            desktop::updates::desktop_restart_to_update,
             commands::desktop_bootstrap,
             commands::desktop_workspaces,
             commands::desktop_layout_catalog,

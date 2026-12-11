@@ -34,6 +34,7 @@ struct DesktopState {
 }
 
 struct Quit {
+    update: bool,
     id: u64,
     remaining: BTreeSet<String>,
 }
@@ -841,6 +842,17 @@ pub fn request_close(window: &tauri::Window, api: &tauri::CloseRequestApi) {
 }
 
 pub fn request_quit(app: &AppHandle) -> bool {
+    begin_quit(app, false)
+}
+
+pub fn quit_for_update(app: &AppHandle) -> Result<()> {
+    if !begin_quit(app, true) {
+        return Err("Open a workspace window before restarting to update".into());
+    }
+    Ok(())
+}
+
+fn begin_quit(app: &AppHandle, update: bool) -> bool {
     let desktop = app.state::<Desktop>();
     let Ok(mut state) = desktop.state() else {
         return false;
@@ -853,6 +865,7 @@ pub fn request_quit(app: &AppHandle) -> bool {
         let request_id = state.next_quit_id;
         let labels = state.ready.clone();
         state.quitting = Some(Quit {
+            update,
             id: request_id,
             remaining: labels.clone(),
         });
@@ -917,6 +930,7 @@ pub async fn desktop_quit_ready(
     if !quit.remaining.is_empty() {
         return Ok(());
     }
+    let update = quit.update;
     state.quitting = None;
     if let Err(error) = state.store.checkpoint() {
         drop(state);
@@ -925,7 +939,19 @@ pub async fn desktop_quit_ready(
     }
     state.exiting = true;
     drop(state);
-    window.app_handle().exit(0);
+    if update {
+        let app = window.app_handle().clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = super::updates::install(&app).await {
+                if let Ok(mut state) = app.state::<Desktop>().state() {
+                    state.exiting = false;
+                }
+                let _ = app.emit(QUIT_CANCELLED, error);
+            }
+        });
+    } else {
+        window.app_handle().exit(0);
+    }
     Ok(())
 }
 

@@ -27,6 +27,8 @@ export async function startDaemon(config: DaemonConfig, providers: readonly Prov
     throw new Error(`Cannot acquire the daemon lock at ${config.dataDir}`, { cause: error });
   }
 
+  const discoveryPath = join(config.dataDir, "discovery.json");
+  startup.defer(() => rmSync(discoveryPath, { force: true }));
   const agent = await openAgentService(config.dataDir, providers, timing);
   startup.defer(() => agent.close());
   const desktop = createDesktopService();
@@ -41,18 +43,19 @@ export async function startDaemon(config: DaemonConfig, providers: readonly Prov
       const desktopClient = desktop.connect(send);
       const gitClient = git.connect(send);
       return {
-        handlers: { ...agentClient.handlers, ...gitClient.handlers, ...desktopClient.handlers },
+        handlers: { ...agentClient.handlers, ...gitClient.handlers, ...desktopClient.handlers,
+          "daemon.shutdownForUpdate": () => { setImmediate(() => void close().catch(console.error)); return true; },
+        },
         close() { desktopClient.close(); gitClient.close(); agentClient.close(); },
       };
     },
   });
   startup.defer(() => socket.close());
-  const discoveryPath = join(config.dataDir, "discovery.json");
   const discovery = { url: socket.url, token, version: PROTOCOL_VERSION, instanceId, pid: process.pid };
   publishDiscovery(discoveryPath, discovery);
-  startup.defer(() => rmSync(discoveryPath, { force: true }));
 
   const resources = startup.move();
   let closing: Promise<void> | undefined;
-  return { discovery, discoveryPath, close: () => closing ??= resources.disposeAsync() };
+  const close = () => closing ??= resources.disposeAsync();
+  return { discovery, discoveryPath, close };
 }
