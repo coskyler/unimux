@@ -1,7 +1,8 @@
 .tooltip {
   z-index: 1100;
+  overflow: hidden;
   pointer-events: none;
-  max-width: min(32ch, calc(100vw - 12px));
+  max-width: min(32ch, var(--tooltip-width, calc(100vw - 12px)));
   padding: var(--surface-padding) var(--surface-pill-padding);
   border: var(--surface-border-width) solid var(--border);
   border-radius: var(--radius-control);

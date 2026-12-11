@@ -12,6 +12,7 @@ import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type CSSProperties, type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
+import { Tooltip, TooltipBoundary } from "./design/Tooltip";
 import { IconButton } from "./design/Button";
 import { clearTextSelection } from "./selection";
 import { PopupActions } from "./design/PopupActions";
@@ -209,6 +210,22 @@ function tabMenu(
   }];
 }
 
+function TabTitle({ title }: { title: string }) {
+  const label = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const element = label.current!;
+    const measure = () => setClipped(element.scrollWidth > element.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [title]);
+  return <Tooltip content={clipped ? title : undefined} placement="bottom">
+    <span ref={label} className="pane-tab-title">{title}</span>
+  </Tooltip>;
+}
+
 function Tab({ api, tabLocation }: IDockviewPanelHeaderProps) {
   const { close, attention } = useWorkspaceWindows();
   const count = useSyncExternalStore(attention.subscribe, () => attention.get(api.id).count);
@@ -249,7 +266,7 @@ function Tab({ api, tabLocation }: IDockviewPanelHeaderProps) {
   return (
     <div className="pane-tab" data-panel-id={api.id} ref={header} data-unread={count > 0 || undefined}
       onPointerDown={event => { if (event.button === 0) acknowledge(); }}>
-      <span className="pane-tab-title">{title}</span>
+      <TooltipBoundary value={() => api.group.element}><TabTitle title={title}/></TooltipBoundary>
       {closeButton}
     </div>
   );

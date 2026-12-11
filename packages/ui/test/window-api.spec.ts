@@ -416,3 +416,23 @@ test("an unread tab keeps its geometry and marks the workspace and overflow menu
   await expect(workspace.locator(".workspace-notices")).toBeHidden();
   await expect.poll(() => tab.locator(".pane-tab").evaluate(el => getComputedStyle(el, "::after").content)).toBe("none");
 });
+
+test("only clipped tab titles show a tooltip and it stays inside its split pane", async ({ page }) => {
+  await page.goto("/test/fixtures/windows.html");
+  await openDraft(page);
+  await page.getByRole("button", { name: "Open draft in split" }).click();
+  const label = page.locator(".pane-tab-title").filter({ hasText: "Draft 2" });
+  await label.hover();
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  for (let i = 0; i < 6; i++) await page.getByRole("button", { name: /^Rename Draft 2/ }).click();
+  await label.hover();
+  const tip = page.getByRole("tooltip");
+  await expect(tip).toHaveText("Draft 2" + " renamed".repeat(6));
+  const box = await label.locator("xpath=ancestor::*[contains(@class,'dv-groupview')][1]").boundingBox();
+  await expect.poll(async () => {
+    const rect = await tip.boundingBox();
+    return !!box && !!rect && rect.x >= box.x && rect.x + rect.width <= box.x + box.width + 1 &&
+      rect.y >= box.y && rect.y + rect.height <= box.y + box.height + 1;
+  }).toBe(true);
+});
