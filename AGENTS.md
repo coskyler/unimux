@@ -236,6 +236,9 @@ sessions started through unimux and can resume saved conversations.
   or horizontal scrolling using [scroll.css](packages/ui/src/design/scroll.css).
   Keep scrollbar styling there, and isolate independent scroll regions without
   blocking nested content from scrolling its containing region.
+- Anchor app menus with [PopupSurface](packages/ui/src/design/PopupMenu.tsx).
+  It and Tooltip share the [overlay boundary](packages/ui/src/design/overlay.ts)
+  supplied by the pane host. Shell and Settings overlays use the viewport.
 - Share popup row content through [PopupRow](packages/ui/src/design/PopupRow.tsx).
   [PopupActions](packages/ui/src/design/PopupActions.tsx) provides keyboard handling for
   command rows in workspace and tab context menus. Dockview owns tab overflow

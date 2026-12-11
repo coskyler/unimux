@@ -3,8 +3,7 @@ import { Plug } from "lucide-react";
 import type { ConnectionAction, ConnectionGroup, ProviderConnection } from "@unimux/daemon-protocol";
 import { Button, IconButton } from "../../design/Button";
 import { Tooltip } from "../../design/Tooltip";
-import { above } from "../../design/ChoicePicker";
-import { PopupSurface, type PopupAnchor } from "../../design/PopupMenu";
+import { above, PopupSurface, type PopupAnchor } from "../../design/PopupMenu";
 import { useAgentClient } from "../../agentClient/context";
 import { errorText } from "../../agentClient/client";
 

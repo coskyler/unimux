@@ -1020,6 +1020,41 @@ test("split shortcuts open fresh Agent panes relative to the focused pane", asyn
     .toEqual(["Draft in the original pane", "below", "right"]);
 });
 
+test("an open composer popup fits its pane as a split workspace resizes", async ({ page }) => {
+  await agentDaemon(page, { parity: true });
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  await composer(page).focus();
+  await page.keyboard.press("ControlOrMeta+d");
+  await expect(composer(page)).toHaveCount(2);
+  await page.keyboard.press("ControlOrMeta+Shift+d");
+  await expect(composer(page)).toHaveCount(3);
+  const trigger = page.locator('.agent-window[data-active="true"]').getByRole("button", { name: "Connections" });
+  await trigger.click();
+  const popup = page.getByRole("dialog", { name: "Connections" });
+  await expect(popup).toContainText("Direct MCP");
+  const pane = page.locator(".dv-groupview.dv-active-group");
+  for (const viewport of [{ width: 1000, height: 290 }, { width: 1100, height: 760 }]) {
+    await page.setViewportSize(viewport);
+    await expect.poll(async () => (await pane.boundingBox())!.height).toBeLessThan(viewport.height / 2);
+    await expect.poll(async () => {
+      const bounds = await pane.boundingBox();
+      const menu = await popup.boundingBox();
+      return !!bounds && !!menu && menu.x >= bounds.x && menu.y >= bounds.y &&
+        menu.x + menu.width <= bounds.x + bounds.width + 1 && menu.y + menu.height <= bounds.y + bounds.height + 1;
+    }).toBe(true);
+    if (viewport.height === 290) {
+      expect(await popup.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+    }
+  }
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await page.setViewportSize({ width: 600, height: 420 });
+  await expect(trigger).toBeHidden();
+  await expect(popup).toHaveCount(0);
+});
+
 for (const platform of ["MacIntel", "Win32"]) {
   test(`workspace navigation from the composer preserves drafts and wraps on ${platform}`, async ({ page }) => {
     await page.addInitScript(platform => Object.defineProperty(navigator, "platform", { value: platform }), platform);
@@ -3730,6 +3765,10 @@ test("background work remains visible after foreground completion, reconnects, a
   const agents = page.getByRole("dialog",{name:"Agents"});
   await expect(agents).toContainText("Review design consistency");
   await expect(agents).not.toContainText("pnpm test");
+  const pane = (await page.locator(".dv-groupview").boundingBox())!;
+  const menu = (await agents.boundingBox())!;
+  expect(menu.x).toBeGreaterThanOrEqual(pane.x);
+  expect(menu.x + menu.width).toBeLessThanOrEqual(pane.x + pane.width + 1);
   await page.keyboard.press("Escape");
   await terminals.click();
   const popup = page.getByRole("dialog",{name:"Terminals"});

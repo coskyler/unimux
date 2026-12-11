@@ -4,7 +4,7 @@ import { Component, createContext, useCallback, useContext, useLayoutEffect, use
 import { EmbeddedContentPress } from "./api";
 import { useWindowCommandScope, WindowCommandsContext } from "./commands";
 import { WindowFileIntake } from "./fileIntake";
-import { TooltipBoundary } from "../design/Tooltip";
+import { OverlayBoundary } from "../design/overlay";
 import { IconButton } from "../design/Button";
 import type { WorkspaceStore } from "../workspaces";
 import type { WindowPlacement } from "./configuration";
@@ -88,7 +88,7 @@ export function WindowHost({ api }: IDockviewPanelProps) {
       if (event.button === 0 && event.currentTarget.contains(event.target as Node)) attention.acknowledge(api.id);
     }}>
       <WindowBoundary>
-        <TooltipBoundary value={() => api.group.element}>
+        <OverlayBoundary value={() => api.group.element}>
           <WindowCommandsContext value={commands}>
             <WindowFileIntake visible={isVisible} active={isActive}>
               <EmbeddedContentPress value={pressEmbeddedContent}>{window.render({ windowId: api.id, isVisible, isActive, runTask: work => store.runTask(workspaceId, work) }, (update) => {
@@ -102,7 +102,7 @@ export function WindowHost({ api }: IDockviewPanelProps) {
               })}</EmbeddedContentPress>
             </WindowFileIntake>
           </WindowCommandsContext>
-        </TooltipBoundary>
+        </OverlayBoundary>
         {saveError && (
           <div className="window-save-error">
             <p role="alert">{saveError}</p>

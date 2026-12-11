@@ -49,8 +49,7 @@ function TitleModelRow({ provider, online }: { provider: ProviderStatus; online:
         aria-label={`${provider.name} title model`} aria-haspopup="dialog" aria-expanded={!!anchor}
         onClick={event => {
           const element = event.currentTarget;
-          const rect = element.getBoundingClientRect();
-          setAnchor(anchor ? undefined : { element, x: rect.left, y: rect.bottom });
+          setAnchor(anchor ? undefined : { element, placement: "below" });
         }}>
         {settings?.models.find(m => m.id === settings.model)?.name ?? settings?.model ?? (available && !error ? "Loading…" : "Unavailable")}
         <ChevronDown size={12} aria-hidden="true"/>

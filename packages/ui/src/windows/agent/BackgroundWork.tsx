@@ -4,8 +4,7 @@ import { isBackgroundActive, type BackgroundKind, type BackgroundWork, type Conv
 import { useAgentClient } from "../../agentClient/context";
 import { errorText } from "../../agentClient/client";
 import { Button } from "../../design/Button";
-import { above } from "../../design/ChoicePicker";
-import { PopupSurface, type PopupAnchor } from "../../design/PopupMenu";
+import { above, PopupSurface, type PopupAnchor } from "../../design/PopupMenu";
 import { elapsedLabel, type BackgroundItem } from "./timelineModel";
 import { Elapsed } from "./WorkDisclosure";
 import { WorkRow } from "./WorkRow";

@@ -1,12 +1,16 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useFloating } from "@floating-ui/react";
+import { useLayoutEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { PopupActions } from "./PopupActions";
+import { useOverlayLayout } from "./overlay";
 
-export interface PopupAnchor {
-  element: HTMLElement;
-  x: number;
-  y: number;
-  placement?: "above";
+export type PopupAnchor = { element: HTMLElement } & (
+  | { placement: "above" | "below" }
+  | { placement?: undefined; x: number; y: number }
+);
+
+export function above(element: HTMLElement): PopupAnchor {
+  return { element, placement: "above" };
 }
 
 export function PopupSurface({ anchor, children, onClose, className, label }: {
@@ -16,22 +20,33 @@ export function PopupSurface({ anchor, children, onClose, className, label }: {
   className?: string;
   label?: string;
 }) {
-  const popup = useRef<HTMLDivElement>(null);
+  const layout = useOverlayLayout(true, anchor.placement ? 4 : 0);
+  const { refs, floatingStyles, isPositioned } = useFloating({
+    ...layout, placement: anchor.placement === "above" ? "top-start" : "bottom-start",
+    whileElementsMounted: (reference, floating, update) => layout.whileElementsMounted(reference, floating, () => {
+      if (anchor.element.getClientRects().length) update();
+      else onClose();
+    }),
+  });
 
   useLayoutEffect(() => {
-    const menu = popup.current;
-    if (!menu) return;
-    const inset = 4;
-    function position() {
-      if (!menu) return;
-      const { width, height } = menu.getBoundingClientRect();
-      const top = anchor.placement === "above" ? anchor.y - height : anchor.y;
-      menu.style.left = `${Math.max(inset, Math.min(anchor.x, window.innerWidth - width - inset))}px`;
-      menu.style.top = `${Math.max(inset, Math.min(top, window.innerHeight - height - inset))}px`;
+    if (anchor.placement) {
+      refs.setPositionReference(anchor.element);
+      return;
     }
-    position();
-    const observer = new ResizeObserver(position);
-    observer.observe(menu);
+    const origin = anchor.element.getBoundingClientRect();
+    refs.setPositionReference({
+      contextElement: anchor.element,
+      getBoundingClientRect() {
+        const rect = anchor.element.getBoundingClientRect();
+        return new DOMRect(anchor.x + rect.left - origin.left, anchor.y + rect.top - origin.top, 0, 0);
+      },
+    });
+  }, [anchor, refs.setPositionReference]);
+
+  useLayoutEffect(() => {
+    const menu = refs.floating.current;
+    if (!menu) return;
     if (label) menu.focus({ preventScroll: true });
 
     function outside(event: PointerEvent) {
@@ -44,20 +59,18 @@ export function PopupSurface({ anchor, children, onClose, className, label }: {
     }
 
     document.addEventListener("pointerdown", outside, true);
-    window.addEventListener("resize", onClose);
     window.addEventListener("scroll", scroll, true);
     window.addEventListener("blur", onClose);
     return () => {
       document.removeEventListener("pointerdown", outside, true);
-      window.removeEventListener("resize", onClose);
       window.removeEventListener("scroll", scroll, true);
       window.removeEventListener("blur", onClose);
-      observer.disconnect();
     };
-  }, [anchor, label, onClose]);
+  }, [anchor, label, onClose, refs.floating]);
 
   return createPortal(
-    <div className={`popup-surface popup-menu scroll-y scroll-isolated${className ? ` ${className}` : ""}`} ref={popup}
+    <div className={`popup-surface popup-menu scroll-y scroll-isolated${className ? ` ${className}` : ""}`} ref={refs.setFloating}
+      style={{ ...floatingStyles, opacity: isPositioned ? undefined : 0 }}
       role={label ? "dialog" : "menu"} aria-label={label} tabIndex={label ? -1 : undefined}
       onBlur={(event) => {
         const next = event.relatedTarget;

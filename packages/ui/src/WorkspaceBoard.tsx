@@ -12,7 +12,8 @@ import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type CSSProperties, type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { Tooltip, TooltipBoundary } from "./design/Tooltip";
+import { OverlayBoundary } from "./design/overlay";
+import { Tooltip } from "./design/Tooltip";
 import { IconButton } from "./design/Button";
 import { clearTextSelection } from "./selection";
 import { PopupActions } from "./design/PopupActions";
@@ -266,7 +267,7 @@ function Tab({ api, tabLocation }: IDockviewPanelHeaderProps) {
   return (
     <div className="pane-tab" data-panel-id={api.id} ref={header} data-unread={count > 0 || undefined}
       onPointerDown={event => { if (event.button === 0) acknowledge(); }}>
-      <TooltipBoundary value={() => api.group.element}><TabTitle title={title}/></TooltipBoundary>
+      <OverlayBoundary value={() => api.group.element}><TabTitle title={title}/></OverlayBoundary>
       {closeButton}
     </div>
   );

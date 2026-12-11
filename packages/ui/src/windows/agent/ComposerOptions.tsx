@@ -3,8 +3,8 @@ import { Ban, Clock, CodeXml, FastForward, Gauge, ListChecks, LockKeyhole, PenLi
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { modelOptions, type ChatSettings, type ProviderOption, type OptionSelections, type SettingIcon, type OptionValue } from "@unimux/daemon-protocol";
 import { Button, IconButton } from "../../design/Button";
-import { above, ChoicePicker } from "../../design/ChoicePicker";
-import type { PopupAnchor } from "../../design/PopupMenu";
+import { ChoicePicker } from "../../design/ChoicePicker";
+import { above, type PopupAnchor } from "../../design/PopupMenu";
 import { ProviderIcon } from "../../providers/icons";
 import { type useAgentChat } from "./useAgentChat";
 

@@ -7,10 +7,6 @@ import { PopupSurface, type PopupAnchor } from "./PopupMenu";
 import { PopupRow } from "./PopupRow";
 
 export type Choice = { id: string; name: string; leading?: ReactNode; group?: string; description?: string; caution?: true };
-export function above(element: HTMLElement): PopupAnchor {
-  const rect = element.getBoundingClientRect();
-  return { element, x: rect.left, y: rect.top - 4, placement: "above" };
-}
 
 export function ChoicePicker({ title, anchor, choices, selected, multiple, searchable, onPick, onClose, empty, back }: {
   title: string; anchor: PopupAnchor; choices: Choice[]; selected: string[];
