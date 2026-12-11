@@ -222,7 +222,7 @@ export class CodexBackgroundWork {
             const work = this.tracker.get(key);
             if (this.closed || !work || work.id !== id) return;
             if (this.terminals.has(key)) this.stopConfirmed.add(key);
-            else if (work.status === "unconfirmed") this.tracker.observe(key, { ...work, status: "interrupted" });
+            else if (work.status === "exited") this.tracker.observe(key, { ...work, status: "interrupted" });
             this.changed();
           }, !existing);
       }
@@ -230,7 +230,7 @@ export class CodexBackgroundWork {
         // Absence is not success; use an explicit exit code or stop acknowledgement.
         const itemKey = terminal.itemId ? commandKey(terminal.thread, terminal.itemId) : undefined;
         const outcome = this.terminalOutcomes.get(key) ?? (itemKey ? this.terminalOutcomes.get(itemKey) : undefined);
-        this.tracker.settle(key, this.stopConfirmed.delete(key) ? "interrupted" : outcome ?? "unconfirmed", "Terminal exited");
+        this.tracker.settle(key, this.stopConfirmed.delete(key) ? "interrupted" : outcome ?? "exited", "Terminal exited");
         this.terminalOutcomes.delete(key);
         if (itemKey) this.terminalOutcomes.delete(itemKey);
         this.terminals.delete(key);

@@ -39,14 +39,16 @@
   background: var(--surface-selected);
   white-space: pre-wrap;
 }
-.agent-steering-status { display: inline-flex; flex: none; color: var(--text-muted); }
-.agent-steering-status[data-warning] { color: var(--status-warning); }
-.agent-steering-status[data-delivering] { animation: agent-delivery-reveal 0s 500ms both; }
+.agent-message-status { display: inline-flex; flex: none; color: var(--text-muted); }
+.agent-message-status[data-warning] { color: var(--status-warning); }
+.agent-message-status[data-delivering] { animation: agent-delivery-reveal 0s 500ms both; }
 @keyframes agent-delivery-reveal {
   from { visibility: hidden; }
   to { visibility: visible; }
 }
 .agent-message-content { min-width: 0; }
+.agent-assistant-message { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.agent-assistant-message > .agent-message-content { flex: 1; }
 .agent-message--assistant { padding-inline: 1px; }
 .agent-message--commentary { color: var(--text-muted); }
 .agent-message--notice { color: var(--text-muted); font-size: var(--font-size-compact); }

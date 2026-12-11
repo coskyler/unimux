@@ -54,7 +54,7 @@ export class BackgroundWorkTracker {
     this.observe(key, { ...entry.work, originTurnId: turnId }, entry.stop);
   }
 
-  settle(key: string, status: "completed" | "failed" | "interrupted" | "unconfirmed" | "finishing", progress?: string) {
+  settle(key: string, status: Exclude<BackgroundWork["status"], "running">, progress?: string) {
     const work = this.get(key);
     if (!work || !isBackgroundActive(work)) return;
     this.observe(key, { ...work, status, progress: progress ?? work.progress });

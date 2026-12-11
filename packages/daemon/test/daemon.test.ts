@@ -123,7 +123,7 @@ test("pages a large session catalog without disconnecting the client", async (t)
   const timestamp = "2026-01-01T00:00:00.000Z";
   try {
     db.prepare(`WITH RECURSIVE rows(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM rows WHERE n<22000)
-      INSERT INTO sessions SELECT printf('%036d', n), 'fake', ?, NULL, 'idle', NULL, NULL, 0, ?, ? FROM rows`)
+      INSERT INTO sessions (id, provider, cwd, status, sequence, created_at, updated_at) SELECT printf('%036d', n), 'fake', ?, 'idle', 0, ?, ? FROM rows`)
       .run(dataDir, timestamp, timestamp);
   } finally {
     db.close();

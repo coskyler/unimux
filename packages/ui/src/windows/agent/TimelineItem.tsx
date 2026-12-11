@@ -1,6 +1,6 @@
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { attachmentKey } from "@unimux/daemon-protocol";
-import { MessageSquare } from "lucide-react";
+import { CircleAlert, CloudOff, LoaderCircle, MessageSquare, RotateCcw } from "lucide-react";
 import { AssistantProse } from "./AssistantProse";
 import { AttachmentPreview, AttachmentStrip } from "./AttachmentPreview";
 import { useConversationBody } from "../../agentClient/content";
@@ -9,25 +9,24 @@ import { TurnFailure } from "./TurnFailure";
 import { BackgroundHistoryRow } from "./BackgroundWork";
 import { ActivityRow, RequestRow } from "./WorkRow";
 import { mediaOutput, type MessageItem, type ItemEntry } from "./timelineModel";
-import { SteeringStatus } from "./SteeringStatus";
+import { MessageStatus, SteeringStatus } from "./MessageStatus";
 
-function Message({item,online,nested}: {item:MessageItem;online:boolean;nested?:boolean}) {
+function Message({item,online,nested,bodyStatus}: {item:MessageItem;online:boolean;nested?:boolean;bodyStatus?:ReactNode}) {
   const user = item.type === "message.user";
   const commentary = !user && item.phase === "commentary";
   return <article className={`agent-message agent-message--${user ? "user" : "assistant"}${commentary ? " agent-message--commentary" : ""}`}
     data-chat-row={item.id} data-nested={nested || undefined}
     aria-label={user ? "You" : "Assistant"}>
     {nested && <MessageSquare size={16} className="agent-work-icon" aria-hidden="true"/>}
-    <div className={user ? "agent-user-message" : undefined}>
+    <div className={user ? "agent-user-message" : "agent-assistant-message"}>
+    {bodyStatus}
+    {!user && item.interrupted && <MessageStatus icon={CircleAlert} label="Response incomplete" warning/>}
     {user && item.steering && <SteeringStatus delivery={item.steering}/>}
     <div className="agent-message-content">
       {user ? <>
         <AttachmentStrip files={item.attachments ?? []} sessionId={item.sessionId} online={online}/>
         {item.text && <p>{item.text}</p>}
-      </> : <>
-        <AssistantProse text={item.text} streaming={item.streaming} settled={!item.streaming && !item.deferred && !item.interrupted} citations={item.citations} sessionId={item.sessionId} online={online}/>
-        {item.interrupted && <small className="agent-muted">Response incomplete</small>}
-      </>}
+      </> : <AssistantProse text={item.text} streaming={item.streaming} settled={!item.streaming && !item.deferred && !item.interrupted} citations={item.citations} sessionId={item.sessionId} online={online}/>}
       {!user && item.attachments?.map(file=><AttachmentPreview key={attachmentKey(file)} file={file} sessionId={item.sessionId} online={online}/>)}
     </div>
     </div>
@@ -39,19 +38,25 @@ type RowProps = Omit<ItemEntry,"kind"|"id"> & {
 };
 export const TimelineItem = memo(function TimelineItem(props: RowProps) {
   const body = useConversationBody(props.item,props.online);
+  if (body.item.type === "message.user" || body.item.type === "message.assistant") {
+    const hidden = props.online && body.item.type === "message.assistant" && body.item.streaming;
+    const status = body.failed ? <span data-incomplete-body><MessageStatus icon={RotateCcw} label="Retry loading content" retry={body.retry}/></span>
+      : body.loading ? <span data-incomplete-body data-layout-pending={props.online || undefined} hidden={hidden}>
+          <MessageStatus icon={props.online ? LoaderCircle : CloudOff} pending={props.online}
+            label={props.online ? "Loading full content…" : "Full content unavailable while disconnected."}/>
+        </span> : undefined;
+    return <Message item={body.item} online={props.online} nested={props.nested} bodyStatus={status}/>;
+  }
   return <>
     <ItemRow {...props} item={body.item}/>
-    {body.loading && <p className="agent-muted" data-incomplete-body data-layout-pending={props.online || undefined} hidden={props.online && props.item.type === "message.assistant" && props.item.streaming}>
+    {body.loading && <p className="agent-muted" data-incomplete-body data-layout-pending={props.online || undefined}>
       {props.online ? "Loading full content…" : "Full content unavailable while disconnected."}
     </p>}
     {body.failed && <Button data-incomplete-body variant="ghost" onClick={body.retry}>Retry loading content</Button>}
   </>;
 });
-const ItemRow = memo(function ItemRow({item,nested,blocked,online,stopping,stopTurn,activeSignInFailure}: RowProps) {
+const ItemRow = memo(function ItemRow({item,nested,blocked,online,stopping,stopTurn,activeSignInFailure}: Omit<RowProps, "item"> & {item: Exclude<RowProps["item"], MessageItem>}) {
   switch (item.type) {
-    case "message.user":
-    case "message.assistant":
-      return <Message item={item} online={online} nested={nested}/>;
     case "tool.updated":
     case "activity.updated": {
       const media = mediaOutput(item);
