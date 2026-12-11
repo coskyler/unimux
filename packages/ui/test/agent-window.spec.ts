@@ -3899,9 +3899,9 @@ test("a restored transcript first shows the measured HTML and Mermaid layout", a
   const lane = page.locator(".agent-transcript-messages");
   try {
     await expect.poll(async () => {
-      await page.clock.runFor(16);
+      await page.clock.runFor(32);
       return lane.locator("iframe").count();
-    }, { timeout: 15_000 }).toBe(1);
+    }, { intervals: [250], timeout: 15_000 }).toBe(1);
     await expect(lane).toHaveCSS("visibility", "hidden");
   } finally {
     shell.resolve();
