@@ -284,7 +284,8 @@ class ClaudeSession implements ProviderSession {
 
   async configureLive(settings: ChatSettings) {
     const query = this.query;
-    if (!query?.applyFlagSettings || !this.active?.prepared || this.owner !== this.active || this.active.context.signal.aborted) throw new Error("Native turn is not ready for live settings");
+    const active = this.active ?? this.wake;
+    if (!query?.applyFlagSettings || !active?.prepared || this.owner !== active || active.context.signal.aborted) throw new Error("Native turn is not ready for live settings");
     const options = settings.options ?? {};
     const flags: Parameters<Query["applyFlagSettings"]>[0] = {};
     if (typeof options.effort === "string") flags.effortLevel = options.effort === "default" ? null : options.effort as EffortLevel;
@@ -745,8 +746,7 @@ class ClaudeSession implements ProviderSession {
   }
 
   private readonly permission: CanUseTool = async (name, input, options) => {
-    const active = this.active;
-    const request = active && this.owner === active && !options.agentID ? active.context.request : this.config.request;
+    const request = this.owner && !options.agentID ? this.owner.context.request : this.config.request;
     if (!request || this.lifetime.signal.aborted) return { behavior: "deny", message: "Provider session is closed" };
     if (name === "AskUserQuestion") {
       const questions = questionsFrom(input.questions);
