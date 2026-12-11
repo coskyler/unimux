@@ -66,7 +66,6 @@ export function useTimelineScroll(
   const viewport = useRef<HTMLDivElement>(null);
   const [canJumpToLatest, setCanJumpToLatest] = useState(false);
   const readingRow = useRef<{ id: string; inset: number; clampedAt?: number } | null>(null);
-  const detached = readingRow.current !== null;
   const needsRestore = useRef(true);
   const canLoad = visible && live;
   const pins = useInteractionPins(viewport);
@@ -93,9 +92,8 @@ export function useTimelineScroll(
     paddingEnd: GAP,
     overscan: 0,
     anchorTo: "end",
-    followOnAppend: true,
-    // While reading history, a partially measured resize batch can briefly appear to reach the end.
-    scrollEndThreshold: detached ? -1 : END_THRESHOLD,
+    // This hook owns following and restoration. TanStack still anchors prepended rows.
+    scrollEndThreshold: -1,
     observeElementRect: (instance, notify) => observeElementRect(instance, rect => {
       notify(rect);
       syncRenderWindow(instance);
@@ -140,9 +138,6 @@ export function useTimelineScroll(
   }, [virtual]);
   const mounted = virtual.getVirtualItems();
   const totalSize = virtual.getTotalSize();
-  const element = viewport.current;
-  const atEndBeforeCommit = !detached && element && element.clientHeight > 0 &&
-    !awayFromLatest(element);
 
   function readingOffset() {
     const anchor = readingRow.current;
@@ -180,7 +175,7 @@ export function useTimelineScroll(
     if (needsRestore.current) {
       needsRestore.current = false;
       restorePosition();
-    } else if (atEndBeforeCommit || readingRow.current?.clampedAt !== undefined) {
+    } else if (!readingRow.current || readingRow.current.clampedAt !== undefined) {
       restorePosition();
     } else {
       setCanJumpToLatest(awayFromLatest(viewport.current));
@@ -243,7 +238,7 @@ export function useTimelineScroll(
         return;
       }
     }
-    let row = away ? virtual.getVirtualItemForOffset(list.scrollTop) : undefined;
+    let row = max - list.scrollTop > 1 ? virtual.getVirtualItemForOffset(list.scrollTop) : undefined;
     // In the gap between rows, anchor the first row the reader can see.
     if (row && row.end <= list.scrollTop) row = virtual.measurementsCache[row.index + 1] ?? row;
     const entry = row && rows[row.index]?.entry;
