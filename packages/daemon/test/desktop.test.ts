@@ -1,10 +1,11 @@
+import { CliCommands } from "../src/cli/catalog.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { DesktopRequest, LayoutNode } from "@unimux/daemon-protocol";
 import { createDesktopService } from "../src/services/desktop/service.js";
 
 test("desktop routing discovers live hosts and opens on exactly one owner", async () => {
-  const service = createDesktopService();
+  const service = createDesktopService(new CliCommands(() => ({})));
   const caller = service.connect(() => {}).handlers;
   async function call(method: keyof typeof caller, params: unknown) { return caller[method](params); }
   const commands: DesktopRequest["command"][] = [];

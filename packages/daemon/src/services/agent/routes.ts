@@ -1,3 +1,4 @@
+import type { CliCommands } from "../../cli/catalog.js";
 import { agentMethods, rpcError } from "@unimux/daemon-protocol";
 import { RpcError } from "../../errors.js";
 import { route, notification, type Handler, type RpcClient, type SendNotification } from "../../transport/rpc.js";
@@ -7,7 +8,7 @@ import type { SessionManager } from "./sessions/manager.js";
 import type { AttachmentUpload } from "./sessions/attachments.js";
 import type { MediaAccess } from "./media/media.js";
 
-export function createAgentRoutes(manager: SessionManager, registry: ProviderRegistry, media: MediaAccess) {
+export function createAgentRoutes(manager: SessionManager, registry: ProviderRegistry, media: MediaAccess, cli: CliCommands) {
   const inspections = new ConnectionInspections(manager);
   const subscribers = new Map<string, Set<SendNotification>>();
   const unlisten = manager.listen(event => {
@@ -53,8 +54,14 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
       }),
       "provider.titleModel": route(agentMethods["provider.titleModel"], ({ provider, model }) => manager.titles.settings(provider, model)),
       "provider.details": route(agentMethods["provider.details"], ({ provider, cwd }) => registry.details(provider, cwd)),
-      "session.background.list": route(agentMethods["session.background.list"], ({sessionId}) => manager.backgroundTasks(sessionId)),
-      "session.background.await": route(agentMethods["session.background.await"], ({sessionId,workId,waiting}) => manager.awaitBackground(sessionId,workId,waiting)),
+      "session.background.list": route(agentMethods["session.background.list"], ({ sessionId }) => {
+        cli.require("tasks", sessionId);
+        return manager.backgroundTasks(sessionId);
+      }),
+      "session.background.await": route(agentMethods["session.background.await"], ({ sessionId, workId, waiting }) => {
+        cli.require(waiting ? "tasks wait" : "tasks unwait", sessionId);
+        return manager.awaitBackground(sessionId, workId, waiting);
+      }),
       "session.background.stop": route(agentMethods["session.background.stop"], ({sessionId,workId}) => manager.stopBackgroundWork(sessionId,workId)),
       "session.telemetry.watch": route(agentMethods["session.telemetry.watch"], ({ sessionId, enabled }) => {
         telemetryWatches.get(sessionId)?.();

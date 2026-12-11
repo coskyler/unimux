@@ -281,6 +281,8 @@ export class SessionManager {
     if (needsReport && work.awaited && (work.kind === "command" || work.kind === "monitor")) session.runtime?.deliverAwaitedTerminal?.(work);
   }
 
+  providerForSession(id: string) { return this.registry.get(this.get(id).summary.provider); }
+
   backgroundTasks(id: string) { return this.store.backgroundWork(this.get(id).summary.id); }
 
   awaitBackground(id: string, workId: string, waiting: boolean) {
@@ -840,7 +842,7 @@ export class SessionManager {
     const lifetime = session.runtimeLifetime = new AbortController();
     const opening = provider.open({
       cwd: session.summary.cwd,
-      instructions: this.instructions,
+      instructions: [this.instructions, provider.instructions].filter(Boolean).join("\n\n") || undefined,
       shellEnv: { ...this.shellEnv, UNIMUX_SESSION_ID: session.summary.id },
       onUsage: this.registry.usage(provider.id).observer(),
       onContext: context => {

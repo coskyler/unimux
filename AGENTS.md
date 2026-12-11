@@ -151,7 +151,9 @@ sessions started through unimux and can resume saved conversations.
   record, and the window host renders its registered React component. Keep
   window kinds out of workspace and tab code. App features open registered
   types through `useWindowApi().open`. The [workspace CLI](README.md#workspace-cli) locates
-  a provider shell by its Unimux session ID against live tabs. The desktop catalog
+  a provider shell by its Unimux session ID against live tabs. The daemon’s
+  [CLI catalog](packages/daemon/src/cli/catalog.ts) defines command defaults for both help and execution.
+  Adapters can override individual commands and append instructions to the shared agent prompt. The desktop catalog
   identifies open workspaces, and each webview owns its live layout and applies
   placement. Qualify Dockview group IDs with their workspace ID for external callers.
   Any window type can call

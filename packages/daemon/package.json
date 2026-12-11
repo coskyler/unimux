@@ -2,10 +2,11 @@
   "name": "@unimux/daemon",
   "private": true,
   "type": "module",
-  "files": ["bin", "dist/src/**/*.js", "src/services/agent/agent-instructions.md"],
+  "files": ["bin", "dist/src/**/*.js", "src/services/agent/**/agent-instructions.md"],
   "imports": {
     "#manifest": "./package.json",
     "#agent-instructions": "./src/services/agent/agent-instructions.md",
+    "#provider-instructions/*": "./src/services/agent/providers/*/agent-instructions.md",
     "#cli": "./bin/unimux"
   },
   "dependencies": {

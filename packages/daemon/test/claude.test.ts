@@ -344,7 +344,8 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
   assert.equal(options[0]?.cwd, cwd);
   assert.equal(options[0]?.env?.UNIMUX_SESSION_ID, sessionId);
   const instructions = (await readFile(new URL(import.meta.resolve("#agent-instructions")), "utf8")).trim();
-  const expectedPrompt = { type: "preset", preset: "claude_code", append: instructions };
+  const suffix = (await readFile(new URL(import.meta.resolve("#provider-instructions/claude")), "utf8")).trim();
+  const expectedPrompt = { type: "preset", preset: "claude_code", append: [instructions, suffix].join("\n\n") };
   assert.deepEqual(options[0]?.systemPrompt, expectedPrompt);
 
   const ask = await send("ask");

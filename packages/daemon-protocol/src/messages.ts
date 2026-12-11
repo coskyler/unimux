@@ -11,6 +11,7 @@ export const requestEnvelope = z.object({
 }).strict();
 
 export const hello = z.object({ version: z.number().int(), token: z.string().max(128) }).strict();
-export const methods = { hello, ...agentMethods, ...gitMethods, ...desktopMethods };
+export const cliHelp = z.strictObject({ sessionId: z.string().min(1).optional(), prefix: z.string().optional() });
+export const methods = { hello, "cli.help": cliHelp, ...agentMethods, ...gitMethods, ...desktopMethods };
 
 export type MethodParameters<Method extends keyof typeof methods> = z.input<(typeof methods)[Method]>;

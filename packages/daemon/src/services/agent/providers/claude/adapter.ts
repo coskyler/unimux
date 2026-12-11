@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { mcpInteraction, mcpResponse } from "../elicitation.js";
 import { claudeTool, claudeToolOutput } from "./activity.js";
@@ -25,6 +26,7 @@ import { ClaudeConnections } from "./connections.js";
 import { ClaudeBackgroundWork } from "./background.js";
 import { ClaudeRuntimeSafety } from "./runtime-safety.js";
 
+const claudeInstructions = readFileSync(new URL(import.meta.resolve("#provider-instructions/claude")), "utf8").trim();
 const execFileAsync = promisify(execFile);
 const APPROVALS: ApprovalChoice[] = [
   { id: "allow", label: "Approve once", effect: "allow", scope: "once" },
@@ -97,6 +99,8 @@ export function claudeProvider(options: {
   return {
     id: "claude",
     name: "Claude Code",
+    cliOverrides: { "tasks wait": true, "tasks unwait": true },
+    instructions: claudeInstructions,
     commandActions: [commandAction("freshChat", "native:clear"), commandAction("login", "native:login")],
     capabilities: { steer: true, attachments: ATTACHMENT_INPUTS },
     ...claudeAuth(executable),

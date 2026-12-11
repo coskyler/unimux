@@ -2,20 +2,7 @@ import { basename, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { desktopMethods, type LayoutNode, type SourceEndpoint, type TabLocation, type WorkspaceLayout } from "@unimux/daemon-protocol";
 import { daemonRequest } from "./client.js";
-
-const help = `unimux identify [--json]
-unimux tree [--all] [--json]
-unimux tasks [--json] | unimux tasks wait|unwait TASK_ID
-unimux open source [--cwd DIR] [--title TITLE] [--ref REV | --from ENDPOINT --to ENDPOINT]
-                   [--path FILE] [--sidebar open|closed] [--pane ID] [--placement within|right|below] [--json]
-
-Open a folder, revision or comparison to the right of your Agent tab, preserving focus.
-Endpoints are Git refs, index, workingTree or emptyTree. Use ref:NAME to force a Git ref.
-Use tree --all to find a destination when several tabs display this session or when running outside an agent.
-
-Examples:
-  unimux open source --from HEAD --to workingTree --title "Current changes"
-  unimux open source --ref HEAD --path src/main.ts --pane WORKSPACE/GROUP --placement within`;
+import { commandHelp } from "./catalog.js";
 
 function formatLocation(loc: TabLocation) {
   return `window ${loc.window} · workspace ${loc.workspace} · pane ${loc.pane} · tab ${loc.tab}`;
@@ -38,10 +25,15 @@ function endpoint(s: string): SourceEndpoint {
   return s === "index" || s === "workingTree" || s === "emptyTree" ? s : { ref: s.replace(/^ref:/, "") };
 }
 async function main(args: string[]) {
-  if (!args.length || args.includes("--help") || args.includes("-h")) return console.log(help);
+  const sessionId = process.env.UNIMUX_SESSION_ID || undefined;
+  if (!args.length || args.includes("--help") || args.includes("-h")) {
+    const firstOption = args.findIndex(arg => arg.startsWith("-"));
+    const prefix = args.slice(0, firstOption < 0 ? args.length : firstOption).join(" ");
+    console.log(sessionId ? await daemonRequest("cli.help", { sessionId, prefix }) : commandHelp(undefined, prefix));
+    return;
+  }
   const [command, ...rest] = args;
   const common = { json: { type: "boolean" } } as const;
-  const sessionId = process.env.UNIMUX_SESSION_ID || undefined;
   if (command === "tasks") {
     if (!sessionId) throw new Error("Run unimux tasks from a managed agent session.");
     const {values, positionals} = parseArgs({args: rest, options: common, allowPositionals: true});
@@ -50,7 +42,7 @@ async function main(args: string[]) {
       console.log(values.json ? JSON.stringify(tasks) : tasks.map(w => `${w.id}  ${w.kind}  ${w.title}${w.command ? " · "+w.command : ""}${w.awaited ? " (awaited)" : ""}`).join("\n") || "No background tasks.");
     } else {
       const [action, workId] = positionals;
-      if (positionals.length !== 2 || !workId || (action !== "wait" && action !== "unwait")) throw new Error("Use unimux tasks wait|unwait TASK_ID");
+      if (positionals.length !== 2 || !workId || (action !== "wait" && action !== "unwait")) throw new Error("Invalid task arguments. Run unimux tasks --help.");
       await daemonRequest("session.background.await", {sessionId,workId,waiting:action === "wait"});
     }
   } else if (command === "identify") {

@@ -1,3 +1,4 @@
+import type { CliCommands } from "../../cli/catalog.js";
 import { randomUUID } from "node:crypto";
 import { desktopMethods, layoutPanes, rpcError, type DesktopCommand, type DesktopReply, type TabLocation } from "@unimux/daemon-protocol";
 import { RpcError } from "../../errors.js";
@@ -5,7 +6,7 @@ import { notification, route, type SendNotification } from "../../transport/rpc.
 
 function unavailable(message: string) { return new RpcError(rpcError.unavailable, message); }
 
-export function createDesktopService() {
+export function createDesktopService(cli: CliCommands) {
   type Host = (command: DesktopCommand) => Promise<DesktopReply>;
   const hosts = new Set<Host>();
 
@@ -55,14 +56,19 @@ export function createDesktopService() {
       handlers: {
         "desktop.host": route(desktopMethods["desktop.host"], ({ enabled }) => { if (enabled) hosts.add(host); else hosts.delete(host); }),
         "desktop.reply": route(desktopMethods["desktop.reply"], ({ id, result }) => pending.get(id)?.(result)),
-        "desktop.identify": route(desktopMethods["desktop.identify"], async ({ sessionId }) => callers(await inspect(sessionId))),
+        "desktop.identify": route(desktopMethods["desktop.identify"], async ({ sessionId }) => {
+          cli.require("identify", sessionId);
+          return callers(await inspect(sessionId));
+        }),
         "desktop.tree": route(desktopMethods["desktop.tree"], async ({ sessionId, all }) => {
+          cli.require("tree", sessionId);
           const entries = await inspect(sessionId, all);
           const matches = new Set(callers(entries).map(m => m.workspace));
           if (!all && !matches.size) throw unavailable("No open workspace matches the caller. Run unimux tree --all.");
           return entries.filter(e => all || matches.has(e.workspace.id)).map(e => e.workspace);
         }),
         "desktop.open": route(desktopMethods["desktop.open"], async ({ sessionId, pane, placement, launch }) => {
+          cli.require("open source", sessionId);
           const entries = await inspect(sessionId);
           const matches = callers(entries);
           const caller = !pane && matches.length === 1 ? matches[0] : undefined;

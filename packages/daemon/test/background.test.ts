@@ -238,7 +238,7 @@ test("only awaited work holds a successful completion through parent delivery", 
   const task = (id: string, kind: BackgroundWork["kind"]): BackgroundWork =>
     ({id, kind, title:id, status:"running", startedAt:start});
   const terminal = task("build","command"), server = task("server","command"), reviewer = task("review","subagent");
-  const provider: Provider = {id:"fixture",name:"Fixture",probe:async()=>({available:true,detail:"fixture"}),
+  const provider: Provider = {cliOverrides: { "tasks wait": true }, id:"fixture",name:"Fixture",probe:async()=>({available:true,detail:"fixture"}),
     async open(c) {
       config = c;
       return {closed:false, async run() {

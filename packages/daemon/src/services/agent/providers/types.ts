@@ -1,3 +1,4 @@
+import type { CliOverrides } from "../../../cli/catalog.js";
 import type {
   AppCommand, Attachment, BackgroundWork, ChatSettings, ContextWindow, ConnectionGroup, ConnectionAction, QuotaWindow, ProviderDetails, Interaction, InteractionResponse, ProviderAuthAction, ProviderAuthState, ProviderCommand, ProviderStatus, ProviderUpdate, TurnResult, ProviderCapabilities, SteeringDelivery,
 } from "@unimux/daemon-protocol";
@@ -83,6 +84,8 @@ export interface TitleRequest {
 }
 
 export interface Provider {
+  cliOverrides?: CliOverrides;
+  instructions?: string;
   titles?: { defaultModel: string; generate(request: TitleRequest): Promise<string | undefined> };
   id: string;
   name: string;

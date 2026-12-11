@@ -30,7 +30,7 @@ Run `pnpm --filter @unimux/ui check:colors` to check UI color usage. After editi
 
 ### Workspace CLI
 
-Managed Claude and Codex shells can run `unimux` directly. From a repository checkout, use `pnpm unimux` after `pnpm build`. Start the desktop app and daemon to inspect or open panes.
+Managed Claude and Codex shells can run `unimux` directly. From a repository checkout, use `pnpm unimux` after `pnpm build`. Start the desktop app and daemon to inspect or open panes. Run `unimux --help` to see the commands available to the calling session or standalone shell.
 
 ```sh
 unimux identify
@@ -39,7 +39,7 @@ unimux open source --from HEAD --to workingTree --title "Current changes"
 unimux open source --ref HEAD --path README.md --pane WORKSPACE/GROUP --placement within
 ```
 
-`identify` lists the open tabs displaying the caller’s session. `tree` shows their workspaces in split order. `tree --all` includes closed workspaces and works outside a managed session. Each command supports `--json`. Use the pane handle printed by the tree to target an open pane.
+`identify` lists the open tabs displaying the caller’s session. `tree` shows their workspaces in split order. `tree --all` includes closed workspaces and works outside a managed session. The list and navigation commands support `--json`. Use the pane handle printed by the tree to target an open pane.
 
 `open source` defaults to the shell’s working directory and splits right beside the caller, preserving focus. Pass `--placement within|right|below` to choose the placement. If zero or multiple open tabs display the session, pass `--pane`. Use `--cwd`, `--title`, `--path`, and `--sidebar open|closed` for presentation, and either `--ref` or both `--from` and `--to` for Git sources. Comparison endpoints accept Git refs, `index`, `workingTree`, and `emptyTree`. Prefix a ref with `ref:` to disambiguate. Provider runtimes receive the existing session identity as `UNIMUX_SESSION_ID` when started or resumed. The CLI uses the daemon’s authenticated loopback connection. A restricted provider shell may require approval for the command.
 
@@ -69,7 +69,7 @@ pnpm start
 
 Install the native Codex executable and authenticate with `codex login`. Claude Code is bundled through the Claude Agent SDK. If Claude Code is signed out, run `pnpm claude:login` after building to open Anthropic's sign-in flow. unimux leaves provider credentials with the provider executable.
 
-Use `unimux tasks` inside a provider shell to list the session’s background work. `unimux tasks wait TASK_ID` marks a terminal whose result the agent needs, and `unimux tasks unwait TASK_ID` withdraws that wait. Subagents and workflows hold completion automatically. The daemon keeps each native parent turn in the transcript and publishes completion attention after outstanding reports are delivered.
+Use `unimux tasks` inside a managed shell to list the session’s background work. Claude can mark a terminal with `unimux tasks wait TASK_ID` when ending a turn to await its exit. This defers completion attention through Claude’s native follow-up. Use `unimux tasks unwait TASK_ID` to withdraw that wait. A terminal exit does not start a Codex turn. Subagents and workflows hold completion automatically. The daemon keeps each native parent turn in the transcript and publishes completion attention after outstanding reports are delivered.
 
 Run `pnpm smoke codex` or `pnpm smoke claude` in a second terminal to check a live turn. Each check sends a short prompt to the selected provider and uses its normal account or API billing. `pnpm test` exercises both adapters, the bundled Claude Code executable against a loopback fixture, and daemon crash recovery without a provider account. `pnpm bench` measures forwarding for ten simulated concurrent sessions.
 
@@ -98,7 +98,8 @@ Read `discovery.json` in the data directory as the current user. It contains the
 
 | Method | Parameters |
 | --- | --- |
-| `desktop.identify`, `desktop.tree` | Optional caller `sessionId`. Tree also takes `all`. The desktop reports workspace-qualified pane handles, ordered split geometry and matching tabs. |
+| `cli.help` | Optional caller `sessionId` and command `prefix`. Returns help for commands available in that context. |
+| `desktop.identify`, `desktop.tree` | Caller `sessionId` for identify, optional for tree. Tree also takes `all`. The desktop reports workspace-qualified pane handles, ordered split geometry and matching tabs. |
 | `desktop.open` | A `launch: { kind: "source", options }` object, `placement`, optional explicit `pane` and optional `sessionId`. Returns the opened window, workspace, pane and tab IDs. |
 | `desktop.host`, `desktop.reply` | Webviews register with `enabled` on each connection, receive `desktop.request` notifications and return the correlated result. |
 | `git.resolve` | Absolute `cwd` with optional `ref` or `diff: {from, to}`. Resolves revision expressions to commit IDs. Each diff endpoint is `{ref}`, `workingTree`, `index`, or `emptyTree`. |
@@ -131,6 +132,7 @@ Read `discovery.json` in the data directory as the current user. It contains the
 | `session.queue.withdraw` | `sessionId`, `clientMessageId`, and unique `withdrawalId`. Atomically returns an unsent follow-up; retry with the same ID to recover the receipt. |
 | `session.queue.steer` | `sessionId`, `clientMessageId`, and `expectedTurnId`. Promotes an eligible queued message into the current turn using native steering. |
 | `session.queue.start` | `sessionId`. Starts the oldest held follow-up when idle. |
+| `session.background.list`, `session.background.await` | List background tasks for `sessionId`, or set the wait marker with `workId` and `waiting` if the session’s provider enables that command. |
 | `session.background.stop` | `sessionId`, `workId`. Stops an independently tracked task only when the provider advertises a native, task-scoped stop. |
 
 | `session.interrupt` | `sessionId`, `turnId`. Returns whether the daemon accepted the interrupt. Watch for terminal status. If the turn does not settle within five seconds, the daemon attempts to retire its provider runtime. |

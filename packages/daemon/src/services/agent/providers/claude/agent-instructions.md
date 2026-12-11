@@ -1,0 +1,1 @@
+Only mark a background terminal if you need it to exit before you can answer and you are ending your turn to wait for its result. Find its ID with `unimux tasks`, then run `unimux tasks wait TASK_ID` before ending the turn. Use `unimux tasks unwait TASK_ID` if you stop waiting for it. Subagents are awaited automatically.

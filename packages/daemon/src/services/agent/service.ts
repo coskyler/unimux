@@ -1,3 +1,4 @@
+import { CliCommands } from "../../cli/catalog.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { RequestListener } from "node:http";
@@ -24,7 +25,8 @@ export async function openAgentService(dataDir: string, providers: readonly Prov
   });
   startup.defer(() => manager.shutdown());
   const media = new MediaAccess(manager);
-  const routes = createAgentRoutes(manager, registry, media);
+  const cli = new CliCommands(id => manager.providerForSession(id).cliOverrides ?? {});
+  const routes = createAgentRoutes(manager, registry, media, cli);
   startup.defer(() => routes.close());
 
   const serve: RequestListener = (request, response) => {
@@ -37,5 +39,5 @@ export async function openAgentService(dataDir: string, providers: readonly Prov
   };
 
   const resources = startup.move();
-  return { connect: routes.connect, serve, close: () => resources.disposeAsync() };
+  return { cli, connect: routes.connect, serve, close: () => resources.disposeAsync() };
 }

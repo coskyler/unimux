@@ -7,6 +7,7 @@ import { readConfig } from "../config.js";
 import type { Discovery } from "../transport/auth.js";
 
 type CliResults = DesktopResults & {
+  "cli.help": string;
   "session.background.list": BackgroundWork[];
   "session.background.await": null;
 };
