@@ -3830,11 +3830,20 @@ test("a restored transcript first shows the measured HTML and Mermaid layout", a
     text:'<div style="height:126px">Widget</div>\n\n```mermaid\nflowchart LR\nA --> B\n```'});
   await expect(page.getByRole("img", {name:"Mermaid diagram"})).toBeVisible();
   pauseShell = true;
+  // Sample the mounted frame in the page. A remote assertion can first run after the reveal deadline.
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      const lane = document.querySelector(".agent-transcript-messages:has(iframe)");
+      if (!lane) return;
+      document.documentElement.dataset.firstRichVisibility = getComputedStyle(lane).visibility;
+      observer.disconnect();
+    });
+    observer.observe(document, { subtree: true, childList: true });
+  });
   await page.reload({waitUntil:"commit"});
   const lane = page.locator(".agent-transcript-messages");
   try {
-    await expect(lane.locator("iframe")).toBeAttached();
-    await expect(lane).toHaveCSS("visibility","hidden");
+    await expect(page.locator("html")).toHaveAttribute("data-first-rich-visibility", "hidden");
   } finally { shell.resolve(); }
   await expect(lane).toBeVisible();
   await expect(lane.locator(".agent-html-widget")).toHaveCSS("height","126px");
