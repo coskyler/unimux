@@ -3750,7 +3750,7 @@ test("background work remains visible after foreground completion, reconnects, a
   const terminals = page.getByRole("button", { name: "1 Terminal" });
   await expect(trigger).toHaveText("1 Agent");
   await expect(terminals.locator(".lucide-chevron-down")).toBeVisible();
-  await expect(trigger.locator(".agent-work-spinner")).toBeVisible();
+  await expect(trigger.locator(".lucide-bot")).toBeVisible();
   await expect(page.getByRole("button",{name:"1 Terminal"}).locator(".lucide-terminal")).toBeVisible();
   await expect(trigger).toBeVisible();
   await expect(sendButton(page)).toBeVisible();
@@ -3759,7 +3759,7 @@ test("background work remains visible after foreground completion, reconnects, a
   await page.setViewportSize({ width: 340, height: 700 });
   await expect(trigger).toHaveText("1", { useInnerText: true });
   await expect(terminals).toHaveText("1", { useInnerText: true });
-  await expect(trigger.locator(".agent-work-spinner")).toBeVisible();
+  await expect(trigger.locator(".lucide-bot")).toBeVisible();
   await expect(terminals.locator(".lucide-terminal")).toBeVisible();
   await expect(terminals.locator(".lucide-chevron-down")).toBeHidden();
   const fits = await trigger.locator("..").evaluate(row => row.scrollWidth <= row.clientWidth);
