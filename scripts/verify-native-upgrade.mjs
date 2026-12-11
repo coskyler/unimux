@@ -47,15 +47,18 @@ try{
  const app=await realpath(join(install,windows?"unimux-ui.exe":"Contents/MacOS/unimux-ui"));
  const hash=async()=>createHash("sha256").update(await readFile(app)).digest("hex");
  if(await hash()===targetHash)throw Error("Baseline and target must differ");
- const env={...process.env,[windows?"LOCALAPPDATA":"XDG_STATE_HOME"]:scratch};
+ // NSIS relaunches through Explorer with the logged-in user’s standard environment.
+ const stateRoot=windows?process.env.LOCALAPPDATA:scratch;
+ const env=windows?process.env:{...process.env,XDG_STATE_HOME:scratch};
  console.log("Launching baseline",app);ui=spawn(app,[],{cwd:scratch,env,stdio:"inherit"});
  ui.once("exit",(c,s)=>console.log("Baseline process ended",c,s));
- const discover=async()=>JSON.parse(await readFile(join(scratch,cfg.identifier,"discovery.json")));
+ const discover=async()=>JSON.parse(await readFile(join(stateRoot,cfg.identifier,"discovery.json")));
  const first=await wait(discover);console.log("Baseline daemon connected");
  client=await connect(first);
  const session=await client.rpc("session.create",{provider:"claude",cwd:scratch});
  client.close();client=undefined;console.log("Saved baseline session");
  await wait(async()=>{if(await hash()!==targetHash)throw Error("Installed binary did not upgrade")});
+ console.log("Signed replacement installed",await hash());
  const second=await wait(async()=>{const d=await discover();if(first.instanceId===d.instanceId)throw Error("Old daemon still connected");return d});
  client=await connect(second);const state=await client.rpc("session.subscribe",{sessionId:session.id});
  if(state.session.id!==session.id)throw Error("Session missing after upgrade");
