@@ -31,25 +31,15 @@
   grid-template-columns: minmax(0, 1fr);
   justify-items: end;
 }
-.agent-message--user > .agent-message-content {
-  max-width: min(95%, 580px);
+.agent-user-message { display: flex; align-items: center; justify-content: end; gap: 6px; min-width: 0; width: 100%; }
+.agent-user-message > .agent-message-content {
+  max-width: min(calc(100% - 19px), 580px);
   padding: 7px 11px;
   border-radius: var(--radius-surface);
   background: var(--surface-selected);
   white-space: pre-wrap;
 }
-/* Status uses the existing transcript row gap, not the measured bubble height. */
-.agent-steering-status {
-  position: absolute;
-  inset: calc(100% + 1px) 0 auto;
-  text-align: right;
-  color: var(--text-muted);
-  font-size: var(--font-size-small);
-  line-height: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.agent-steering-status { display: inline-flex; flex: none; color: var(--text-muted); }
 .agent-steering-status[data-warning] { color: var(--status-warning); }
 .agent-steering-status[data-delivering] { animation: agent-delivery-reveal 0s 500ms both; }
 @keyframes agent-delivery-reveal {

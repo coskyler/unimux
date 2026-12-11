@@ -18,6 +18,8 @@ function Message({item,online,nested}: {item:MessageItem;online:boolean;nested?:
     data-chat-row={item.id} data-nested={nested || undefined}
     aria-label={user ? "You" : "Assistant"}>
     {nested && <MessageSquare size={16} className="agent-work-icon" aria-hidden="true"/>}
+    <div className={user ? "agent-user-message" : undefined}>
+    {user && item.steering && <SteeringStatus delivery={item.steering}/>}
     <div className="agent-message-content">
       {user ? <>
         <AttachmentStrip files={item.attachments ?? []} sessionId={item.sessionId} online={online}/>
@@ -28,7 +30,7 @@ function Message({item,online,nested}: {item:MessageItem;online:boolean;nested?:
       </>}
       {!user && item.attachments?.map(file=><AttachmentPreview key={attachmentKey(file)} file={file} sessionId={item.sessionId} online={online}/>)}
     </div>
-    {user && item.steering && <SteeringStatus delivery={item.steering}/>}
+    </div>
   </article>;
 }
 

@@ -2836,7 +2836,7 @@ test("attach, steer, queue and remove follow-ups through capability-driven compo
   await composer(page).fill("Focus on the diagram");
   await page.getByRole("button", { name: "Steer", exact: true }).click();
   await expect(page.getByRole("article", { name: "You" })).toHaveCount(2);
-  await expect(page.getByText("Guidance queued by provider")).toBeVisible();
+  await expect(page.getByRole("status",{name:"Guidance queued by provider"})).toBeVisible();
   const sent = daemon.calls.filter(c => c.method === "session.send");
   expect(sent.map(c => c.params.delivery)).toEqual([undefined, "queue", "steer"]);
   expect(sent[2]?.params.expectedTurnId).toBe("turn-1");
@@ -2855,23 +2855,6 @@ test("attach, steer, queue and remove follow-ups through capability-driven compo
   expect(daemon.calls.find(c => c.method === "session.respond")?.params.response).toEqual({ form: { enabled: false, tags: ["one, including a comma", "two"] }, scope: "session" });
 });
 
-
-test("steering status suppresses successful delivery and distinguishes warning states", async () => {
-  const {createElement} = await import("react");
-  const {renderToStaticMarkup} = await import("react-dom/server");
-  const {SteeringStatus} = await import("../src/windows/agent/SteeringStatus");
-  const render = (status: "pending"|"accepted"|"applied"|"rejected"|"uncertain") =>
-    renderToStaticMarkup(createElement(SteeringStatus,{delivery:{status}}));
-  expect(render("applied")).toBe("");
-  for (const status of ["pending","accepted"] as const) {
-    expect(render(status)).toContain('data-delivering="true"');
-    expect(render(status)).not.toContain("data-warning");
-  }
-  for (const status of ["rejected","uncertain"] as const) {
-    expect(render(status)).toContain('data-warning="true"');
-    expect(render(status)).not.toContain("data-delivering");
-  }
-});
 
 test("steering delivery is delayed, outside the bubble and layout-stable", async ({page}) => {
   const daemon = await agentDaemon(page,{parity:true});
@@ -2897,11 +2880,12 @@ test("steering delivery is delayed, outside the bubble and layout-stable", async
   const initial = await bubble.boundingBox();
   const height = await slow.evaluate(el=>el.getBoundingClientRect().height);
   await delivery("slow","accepted");
-  await expect(status).toHaveText("Guidance queued by provider");
+  await expect(status).toHaveAccessibleName("Guidance queued by provider");
   await expect(status).toBeVisible();
   const label = await status.boundingBox();
-  expect(label!.y).toBeGreaterThanOrEqual(initial!.y+initial!.height);
-  expect(Math.abs(label!.x+label!.width-initial!.x-initial!.width)).toBeLessThanOrEqual(1);
+  expect(label!.x+label!.width).toBeLessThan(initial!.x);
+  await status.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Guidance queued by provider");
   expect(await slow.evaluate(el=>el.getBoundingClientRect().height)).toBe(height);
   await delivery("slow","applied");
   await expect(status).toHaveCount(0);
@@ -2911,7 +2895,9 @@ test("steering delivery is delayed, outside the bubble and layout-stable", async
   await delivery("failed","rejected");
   const failure = page.locator('[data-chat-row="user:failed"] .agent-steering-status');
   await expect(failure).toBeVisible();
-  await expect(failure).toHaveText("Guidance was not delivered");
+  await expect(failure).toHaveAccessibleName("Guidance was not delivered");
+  await delivery("failed","uncertain");
+  await expect(failure).toHaveAccessibleName("Guidance delivery unconfirmed");
   expect(await failure.evaluate(el=>getComputedStyle(el).color)).toBe(await page.evaluate(()=>{
     const sample = document.createElement("span");
     sample.style.color = "var(--status-warning)";
