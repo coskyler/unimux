@@ -570,9 +570,12 @@
 
 .agent-question-attachment-status { padding-inline: 12px; font-size: var(--font-size-compact); }
 
-.agent-background-track { display: flex; flex: none; align-items: center; margin-block-end: 4px; }
+.agent-background-track { display: flex; flex: none; align-items: center; margin-block-end: 4px; container: background-work / inline-size; }
 .agent-background-trigger[data-group="Terminals"] { margin-inline-start: auto; }
-.agent-background-track .agent-background-trigger { min-height: var(--popup-row-height); gap: 6px; padding-inline: 6px; font-size: var(--font-size-compact); }
+.agent-background-track .agent-background-trigger { min-height: var(--popup-row-height); gap: 6px; padding-inline: 6px; font-size: var(--font-size-compact); white-space: nowrap; }
+@container background-work (max-width: 240px) {
+  .agent-background-noun, .agent-background-trigger .lucide-chevron-down { display: none; }
+}
 .popup-surface.agent-background-popup { min-width: min(260px, calc(100vw - 8px)); max-width: min(360px, calc(100vw - 8px)); max-height: min(420px, 65vh); }
 .agent-background-row { display: flex; align-items: flex-start; gap: 7px; padding: 7px 8px; }
 .agent-background-row + .agent-background-row { border-top: 1px solid var(--border); }
