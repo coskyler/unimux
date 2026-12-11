@@ -95,7 +95,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; providerListReady?: Promise<void>; detailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; providerListReady?: Promise<void>; detailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -214,6 +214,9 @@ async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void
         return respond([{ id: "claude", name: "Claude Code", available: true, canSignIn: true, commandActions: fixtureActions },
           { id: "codex", name: "Codex", available: true, commandActions: fixtureActions }]);
       case "provider.titleModel": {
+        if (options.rejectTitleModel?.(String(params.provider), params.model as string | undefined)) {
+          return send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "Unknown method" } }) });
+        }
         const models = params.provider === "claude" ? ["haiku", "sonnet"] : ["gpt-6-luna", "codex-test"];
         const selected = calls.findLast(call => call.method === method && call.params.provider === params.provider && call.params.model)?.params.model;
         return respond({ model: selected ?? models[0], models: models.map(id => ({ id, name: id })) });
@@ -4547,4 +4550,24 @@ test("Agents settings isolates each provider’s title models and remembers the 
   await expect(claude).toBeVisible();
   await expect(codex).toHaveCount(0);
   expect(daemon.calls.filter(call => call.method === "session.configure")).toHaveLength(0);
+});
+
+test("title model load failures use the picker label and failed saves preserve the selection", async ({ page }) => {
+  let rejectSave = true;
+  await agentDaemon(page, { rejectTitleModel: (provider, model) => provider === "claude" || (!!model && rejectSave) });
+  await page.goto("/settings.html#agents");
+  const claude = page.getByRole("button", { name: "Claude Code title model" });
+  const codex = page.getByRole("button", { name: "Codex title model" });
+  await expect(claude).toHaveText("Unavailable");
+  await expect(claude).toBeDisabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await codex.click();
+  await page.getByRole("menuitemradio", { name: "codex-test" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Couldn’t save the title model.");
+  await expect(codex).toHaveText("gpt-6-luna");
+  rejectSave = false;
+  await codex.click();
+  await page.getByRole("menuitemradio", { name: "codex-test" }).click();
+  await expect(codex).toHaveText("codex-test");
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
