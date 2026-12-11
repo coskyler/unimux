@@ -150,29 +150,28 @@
   <rect width="1600" height="192" style="fill:var(--canvas)"/>
   <svg xmlns="http://www.w3.org/2000/svg" x="592.9500122070312" y="64" width="64" height="64" viewBox="382 382 260 260" aria-hidden="true">
 
-
 <defs>
-  <mask id="steer-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024" style="mask-type:alpha"><svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" viewBox="0 0 24 24" fill="none" stroke="var(--app-icon-rim-light)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right" aria-hidden="true" x="272" y="272"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg></mask>
+  <mask id="steer-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024" style="mask-type:alpha"><svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" viewBox="0 0 24 24" fill="none" stroke="#f5f9ff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right" aria-hidden="true" x="272" y="272"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg></mask>
   <linearGradient id="steer-body" gradientUnits="userSpaceOnUse" x1="392" y1="632" x2="632" y2="392">
-    <stop offset="0" style="stop-color:var(--app-icon-mark-depth)"/>
-    <stop offset=".2" style="stop-color:var(--accent)"/>
-    <stop offset=".46" style="stop-color:var(--markdown-link)"/>
-    <stop offset=".7" style="stop-color:var(--accent)"/>
-    <stop offset="1" style="stop-color:var(--app-icon-mark-depth)"/>
+    <stop offset="0" style="stop-color:#2864cf"/>
+    <stop offset=".2" style="stop-color:#579fff"/>
+    <stop offset=".46" style="stop-color:#91c5ff"/>
+    <stop offset=".7" style="stop-color:#579fff"/>
+    <stop offset="1" style="stop-color:#2864cf"/>
   </linearGradient>
   <radialGradient id="shaft-light" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(502 502) rotate(-45) scale(175 30)">
-    <stop offset="0" style="stop-color:var(--app-icon-mark-highlight)" stop-opacity=".8"/>
-    <stop offset=".48" style="stop-color:var(--markdown-link)" stop-opacity=".55"/>
-    <stop offset="1" style="stop-color:var(--accent)" stop-opacity="0"/>
+    <stop offset="0" style="stop-color:#c0ecff" stop-opacity=".8"/>
+    <stop offset=".48" style="stop-color:#91c5ff" stop-opacity=".55"/>
+    <stop offset="1" style="stop-color:#579fff" stop-opacity="0"/>
   </radialGradient>
   <radialGradient id="head-light" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(550 395) rotate(-8) scale(115 43)">
-    <stop offset="0" style="stop-color:var(--app-icon-mark-highlight)" stop-opacity=".95"/>
-    <stop offset=".42" style="stop-color:var(--markdown-link)" stop-opacity=".75"/>
-    <stop offset="1" style="stop-color:var(--accent)" stop-opacity="0"/>
+    <stop offset="0" style="stop-color:#c0ecff" stop-opacity=".95"/>
+    <stop offset=".42" style="stop-color:#91c5ff" stop-opacity=".75"/>
+    <stop offset="1" style="stop-color:#579fff" stop-opacity="0"/>
   </radialGradient>
   <radialGradient id="arm-shade" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(632 535) scale(42 125)">
-    <stop offset="0" style="stop-color:var(--app-icon-mark-depth)" stop-opacity=".75"/>
-    <stop offset="1" style="stop-color:var(--app-icon-mark-depth)" stop-opacity="0"/>
+    <stop offset="0" style="stop-color:#2864cf" stop-opacity=".75"/>
+    <stop offset="1" style="stop-color:#2864cf" stop-opacity="0"/>
   </radialGradient>
 </defs>
 

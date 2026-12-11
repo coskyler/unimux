@@ -26,9 +26,8 @@ try {
   // Crop to the mark's painted bounds, retaining the icon's original masks and lighting.
   const arrow = artwork
     .replace(/^<svg[^>]*>/, `<svg xmlns="http://www.w3.org/2000/svg" x="${start}" y="${centerY - markSize / 2}" width="${markSize}" height="${markSize}" viewBox="382 382 260 260" aria-hidden="true">`)
-    .replace(/<style>[\s\S]*?<\/style>/, "")
     .replace(/<title[\s\S]*?<\/title>\s*<desc[\s\S]*?<\/desc>/, "")
-    .replace('<rect width="1024" height="1024" style="fill:var(--canvas)"/>', "");
+    .replace(/<rect id="steer-background"[^>]*\/>/, "");
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="banner-title banner-desc">
 <title id="banner-title">unimux</title>
 <desc id="banner-desc">A sculpted blue steer arrow beside the white unimux wordmark on a compact grey banner.</desc>

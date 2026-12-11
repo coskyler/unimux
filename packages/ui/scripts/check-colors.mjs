@@ -171,6 +171,8 @@ for (const path of globSync([
   "src-tauri/**/*.json",
 ], { cwd: ui, exclude: ["**/node_modules/**", "dist/**", "test-results/**", "playwright-report/**", "src-tauri/target/**", "src-tauri/gen/**"] })) {
   const file = path.replaceAll("\\", "/");
+  // The desktop logo is standalone brand artwork with fixed colors.
+  if (file === "src-tauri/icons/source.svg") continue;
   const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
   switch (extname(file)) {
     case ".css": inspectCss(file, source, "stylesheet"); break;
