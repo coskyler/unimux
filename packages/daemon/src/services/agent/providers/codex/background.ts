@@ -1,4 +1,4 @@
-import type { BackgroundWork } from "@unimux/daemon-protocol";
+import { isBackgroundActive, type BackgroundWork } from "@unimux/daemon-protocol";
 import { BackgroundWorkTracker } from "../background.js";
 import { codexPages } from "./pages.js";
 import type { CodexRpc } from "./rpc.js";
@@ -42,6 +42,14 @@ export class CodexBackgroundWork {
     const name = title ?? str(info?.agentNickname) ?? str(info?.agentRole) ?? this.childTitles.get(thread) ?? "Subagent";
     this.childTitles.set(thread, name);
     this.tracker.observe(key, { kind: "subagent", title: name, originTurnId: origin, status: "running" }, this.childStop(thread));
+  }
+
+  hasActiveChild(children: ReadonlySet<string>) {
+    for (const thread of children) {
+      const work = this.tracker.get(childKey(thread));
+      if (work && isBackgroundActive(work)) return true;
+    }
+    return false;
   }
 
   childId(thread: string) { return this.tracker.get(childKey(thread))?.id; }
