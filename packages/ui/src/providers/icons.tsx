@@ -1,6 +1,6 @@
 import { Boxes } from "lucide-react";
-import claudeIcon from "./icons/claude.svg";
-import openAIIcon from "./icons/openai.svg";
+import claudeIcon from "./icons/claude.svg?no-inline";
+import openAIIcon from "./icons/openai.svg?no-inline";
 
 export const builtInProviders = [
   { id: "claude", name: "Claude Code", icon: claudeIcon },
