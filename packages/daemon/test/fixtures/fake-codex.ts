@@ -261,13 +261,16 @@ lines.on("line", (line) => {
       case "dispatch reviewer":
         notify("item/completed", { item: { type: "subAgentActivity", id: "spawn", kind: "started", agentThreadId: "reviewer", agentPath: "/root/reviewer" } });
         notify("turn/started", {threadId:"reviewer", turn:{id:"review",status:"inProgress"}});
+        notify("item/completed", {item:{type:"subAgentActivity",id:"early-spawn",kind:"started",agentThreadId:"early",agentPath:"/root/early"}});
+        notify("turn/started", {threadId:"early",turn:{id:"early-turn",status:"inProgress"}});
+        notify("turn/completed", {threadId:"early",turn:{id:"early-turn",status:"completed",items:[{type:"agentMessage",text:"EARLY_RESULT"}]}});
         finish("Review dispatched");
         setTimeout(() => {
           notify("item/completed", {threadId:"reviewer",turnId:"review",item:{id:"reply",type:"agentMessage",text:"REVIEW_COMPLETE"}});
           notify("turn/completed", {threadId:"reviewer",turn:{id:"review",status:"completed",items:[]}});
         }, 35);
         break;
-      case "Child reviewer: REVIEW_COMPLETE": finish("Review summarized"); break;
+      case "Child early: EARLY_RESULT\nChild reviewer: REVIEW_COMPLETE": finish("Review summarized"); break;
       case "child approval":
         finish("parent finished");
         send({ method: "thread/started", params: { thread: { id: "child", parentThreadId: threadId } } });
