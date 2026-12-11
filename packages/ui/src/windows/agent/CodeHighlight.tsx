@@ -22,7 +22,9 @@ export default memo(function CodeHighlight({ language, text }: { language: strin
 
 function highlight(highlighter: DiffsHighlighter, lang: string, text: string) {
   try {
-    const { tokens } = highlighter.codeToTokens(text, { theme, lang });
+    // The JS grammar can spend its entire first-line budget compiling on cold start.
+    // Finish small snippets in full; retain the engine's time budget for larger input.
+    const { tokens } = highlighter.codeToTokens(text, { theme, lang, ...(text.length <= 1024 && { tokenizeTimeLimit: 0 }) });
     return tokens.map((line, index) => <Fragment key={index}>
       {index > 0 && "\n"}
       {line.map(({ offset, content, color, fontStyle = 0 }) => <span key={offset} style={{
