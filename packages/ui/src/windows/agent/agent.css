@@ -56,7 +56,8 @@
 .agent-markdown > :last-child { margin-block-end: 0; }
 .agent-markdown > * { margin-block: 0.65em; }
 .agent-markdown h1, .agent-markdown h2, .agent-markdown h3,
-.agent-markdown h4, .agent-markdown h5, .agent-markdown h6 { font-size: 1em; font-weight: 650; }
+.agent-markdown h4, .agent-markdown h5, .agent-markdown h6 { color: var(--markdown-heading); font-size: 1em; font-weight: 650; }
+.agent-markdown strong { color: var(--markdown-strong); }
 .agent-markdown ul, .agent-markdown ol { padding-inline-start: 1.45em; }
 .agent-markdown blockquote {
   margin-inline: 0;
@@ -65,7 +66,7 @@
   border-inline-start: 2px solid var(--border-strong);
 }
 .agent-markdown hr { border: 0; border-top: 1px solid var(--border); }
-.agent-markdown :not(pre) > code { padding: 1px 4px; border-radius: var(--radius-control); background: var(--surface-hover); }
+.agent-markdown :not(pre) > code { color: var(--markdown-inline-code); padding: 1px 4px; border-radius: var(--radius-control); background: var(--surface-hover); }
 .agent-math-display { display: block; max-width: 100%; }
 .agent-math-display > .katex { display: block; width: max-content; min-width: 100%; }
 .agent-link {

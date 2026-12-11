@@ -9,6 +9,9 @@
   --text: #e3e3e3;
   --text-muted: #a7a7a7;
   --text-subtle: color-mix(in srgb, var(--text-muted) 78%, var(--canvas));
+  --markdown-strong: #ff9acb;
+  --markdown-inline-code: #a7e5ab;
+  --markdown-heading: #f4dfa0;
   --syntax-keyword: #d4a0f0;
   --syntax-string: #a7d49c;
   --status-warning: #e8bd82;
