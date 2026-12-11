@@ -20,7 +20,7 @@ export function Connections({ visible, ready, ...scope }: Scope & { visible: boo
   useEffect(() => { if (!visible) close(); }, [visible, close]);
   return <>
     <Tooltip content="Connections">
-      <IconButton className="agent-control" aria-label="Connections"
+      <IconButton size="compact" className="agent-control" aria-label="Connections"
         aria-expanded={!!anchor} onClick={event => setAnchor(anchor ? undefined : above(event.currentTarget))}>
         <Plug size={14} aria-hidden="true"/>
       </IconButton>

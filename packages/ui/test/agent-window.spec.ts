@@ -4506,6 +4506,26 @@ test("an open agent tab adopts its session title independently of the current tu
   await expect(page.getByRole("article", {name:"You"})).toHaveCount(1);
 });
 
+test("composer and Settings model pickers share compact trigger and row styling", async ({ page }) => {
+  await agentDaemon(page);
+  async function pickerStyles(path: string, name: RegExp) {
+    await page.goto(path);
+    const trigger = page.getByRole("button", { name });
+    await trigger.click();
+    const button = await trigger.evaluate(el => {
+      const style = getComputedStyle(el);
+      return [style.height, style.padding, style.gap, style.fontSize];
+    });
+    const row = await page.getByRole("menuitemradio").first().evaluate(el => {
+      const style = getComputedStyle(el);
+      return [style.height, style.padding, style.display, style.textAlign];
+    });
+    return { button, row };
+  }
+  const composer = await pickerStyles("/", /^Model:/);
+  expect(await pickerStyles("/settings.html#agents", /^Claude Code title model$/)).toEqual(composer);
+});
+
 test("Agents settings isolates each provider’s title models and remembers the selection", async ({ page }) => {
   const daemon = await agentDaemon(page);
   await page.goto("/settings.html#agents");

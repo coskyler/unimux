@@ -59,6 +59,7 @@
   --corner-shape: squircle;
   --icon-button-size: 20px;
   --button-height: 27px;
+  --button-compact-height: 23px;
   --button-pill-height: calc(var(--button-height) + 4px);
   --field-height: 22px;
   --tab-bar-height: 20px;

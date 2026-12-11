@@ -352,19 +352,10 @@
 }
 @container composer-options (width < 86px) { .agent-context > .agent-control:nth-child(n+3) { display: none; } }
 @container composer-options (width < 42px) { .agent-context > .agent-control:nth-child(n+2) { display: none; } }
-.agent-composer .agent-control {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 23px;
-  min-width: 0;
-  max-width: 100%;
-  padding: 2px 4px;
-}
+.agent-composer .agent-control { min-width: 0; max-width: 100%; }
 .agent-context .agent-control.button[aria-pressed="true"] {
   color: var(--accent);
 }
-.agent-control svg { flex: none; }
 .agent-control-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-composer .agent-folder { flex: 0 1 auto; max-width: min(30%, 170px); }
 .agent-composer .agent-folder:disabled { opacity: 1; }

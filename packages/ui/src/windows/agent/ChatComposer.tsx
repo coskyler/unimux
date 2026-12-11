@@ -221,7 +221,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
               {hasModel && <Connections key={JSON.stringify([chat.provider, chat.cwd, chat.id])} provider={chat.provider}
                 cwd={chat.cwd} sessionId={chat.id} ready={chat.ready} visible={visible}/>}
             </ComposerOptions>
-            {folderName && <Button variant="ghost" className="agent-control agent-folder"
+            {folderName && <Button variant="ghost" size="compact" className="agent-control agent-folder"
               aria-label={`Folder: ${folderName}`}
               disabled={!chat.setup || !chat.ready || !!chat.operation || chat.attaching || !!chat.unconfirmed}
               onClick={() => void chat.chooseFolder()}>

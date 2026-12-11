@@ -3,10 +3,11 @@ import type { ComponentProps } from "react";
 type ButtonProps = ComponentProps<"button"> & {
   variant?: "primary" | "secondary" | "ghost" | "text";
   shape?: "pill";
+  size?: "compact";
 };
 
-export function Button({ variant = "secondary", shape, className, ...props }: ButtonProps) {
-  const classes = ["button", `button--${variant}`, shape && "button--pill", className].filter(Boolean);
+export function Button({ variant = "secondary", shape, size, className, ...props }: ButtonProps) {
+  const classes = ["button", `button--${variant}`, shape && "button--pill", size && "button--compact", className].filter(Boolean);
   return <button type="button" className={classes.join(" ")} {...props} />;
 }
 

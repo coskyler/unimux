@@ -63,7 +63,7 @@ export function ComposerOptions({ chat, visible, focus, children }: { chat: Retu
     else apply({ model: next.id, options: modelOptions(next, next.provider === chat.provider ? options : {}) }, next.provider);
   }
   return <div className="agent-context">
-    <Button variant="ghost" className="agent-control" aria-label={`Model: ${modelLabel}`}
+    <Button variant="ghost" size="compact" className="agent-control" aria-label={`Model: ${modelLabel}`}
       aria-haspopup="dialog" aria-expanded={open?.field === "model"} disabled={disabled}
       onClick={e => setOpen(open?.field === "model" ? undefined : {field:"model",anchor:above(e.currentTarget)})}>
       <ProviderIcon provider={chat.provider} size={12} /><span className="agent-control-label">{modelLabel}</span>
@@ -78,7 +78,7 @@ export function ComposerOptions({ chat, visible, focus, children }: { chat: Retu
       const Icon = icon ? settingIcons[icon] : option.role ? roleIcons[option.role] : Settings2;
       const value = overridden ? option.overriddenBy!.label : optionLabel(option, options);
       if (toggle) return <Tooltip key={option.id} content={`${option.name}: ${toggle.pressed ? "On" : "Off"}`}>
-        <IconButton className="agent-control" aria-label={option.name}
+        <IconButton size="compact" className="agent-control" aria-label={option.name}
           aria-pressed={toggle.pressed} disabled={disabled || !!overridden || toggle.next === undefined}
           onClick={() => { if (toggle.next !== undefined) apply({ options: { [option.id]: toggle.next } }); }}>
           <Icon size={14} aria-hidden="true" />
@@ -88,7 +88,7 @@ export function ComposerOptions({ chat, visible, focus, children }: { chat: Retu
       const Trigger = compact ? IconButton : Button;
       const label = `${option.name}: ${value}`;
       return <Tooltip key={option.id} content={label}>
-        <Trigger variant="ghost" className="agent-control" aria-label={label}
+        <Trigger variant="ghost" size="compact" className="agent-control" aria-label={label}
           aria-haspopup="dialog" aria-expanded={open?.field === "option" && open.id === option.id}
           disabled={disabled || !!overridden} onClick={e => setOpen(open?.field === "option" && open.id === option.id ? undefined : {field:"option",id:option.id,anchor:above(e.currentTarget)})}>
           <Icon size={14} aria-hidden="true"/>{!compact && <span className="agent-control-label">{value}</span>}

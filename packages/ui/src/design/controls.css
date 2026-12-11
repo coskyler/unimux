@@ -37,6 +37,13 @@
   padding: 0;
 }
 
+.button--compact {
+  gap: 4px;
+  min-height: var(--button-compact-height);
+  padding: 2px 4px;
+  font-size: var(--font-size-small);
+}
+
 .input {
   min-width: 0;
   width: 100%;

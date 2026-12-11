@@ -45,7 +45,7 @@ function TitleModelRow({ provider, online }: { provider: ProviderStatus; online:
   return <>
     <div className="settings-row">
       <dt>{provider.name}</dt>
-      <dd><Button variant="ghost" disabled={!available || !settings?.models.length || saving}
+      <dd><Button variant="ghost" size="compact" disabled={!available || !settings?.models.length || saving}
         aria-label={`${provider.name} title model`} aria-haspopup="dialog" aria-expanded={!!anchor}
         onClick={event => {
           const element = event.currentTarget;
