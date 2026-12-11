@@ -35,10 +35,10 @@ try{
  await writeFile(join(native,"tauri.official.conf.json"),JSON.stringify(cfg));
  v.version="0.1.0";await writeFile(join(native,"tauri.conf.json"),JSON.stringify(v));
  // Drive the real Settings action in the isolated baseline app after the fixture session is saved.
- const trace=`const trace=(state)=>{const img=new Image();img.src="http://127.0.0.1:${server.address().port}/trace?state="+encodeURIComponent(state)};`;
+ const trace=`const trace=(state:string)=>{const img=new Image();img.src="http://127.0.0.1:${server.address().port}/trace?state="+encodeURIComponent(state)};`;
  await appendFile("packages/ui/src/main.tsx", '\n'+trace+'setTimeout(()=>{trace("workspace mounted");void import("./settings/host").then(m=>m.openSettings()).then(()=>trace("settings opened"),e=>trace(String(e)))},1000);\n');
  await appendFile("packages/ui/src/settings/main.tsx", '\n'+trace+`let previous="";
- const report=setInterval(()=>{const current=document.body.innerText.slice(-400);if(current!==previous){trace(current);previous=current}},500);
+ setInterval(()=>{const current=document.body.innerText.slice(-400);if(current!==previous){trace(current);previous=current}},500);
  const clickUpdate=setInterval(()=>{const button=[...document.querySelectorAll("button")].find(b=>b.textContent==="Restart to update");if(button){clearInterval(clickUpdate);setTimeout(()=>{trace("requesting restart");button.click()},15000)}},200);\n`);
  await build();
  const install=join(scratch,windows?"install":"unimux.app");
