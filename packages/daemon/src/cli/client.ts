@@ -2,11 +2,16 @@ import { on, once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { WebSocket } from "ws";
-import { MessageFrames, messageFrames, PROTOCOL_VERSION, type DesktopResults, type MethodParameters } from "@unimux/daemon-protocol";
+import { MessageFrames, messageFrames, PROTOCOL_VERSION, type BackgroundWork, type DesktopResults, type MethodParameters } from "@unimux/daemon-protocol";
 import { readConfig } from "../config.js";
 import type { Discovery } from "../transport/auth.js";
 
-export async function desktopRequest<M extends keyof DesktopResults>(method: M, params: MethodParameters<M>): Promise<DesktopResults[M]> {
+type CliResults = DesktopResults & {
+  "session.background.list": BackgroundWork[];
+  "session.background.await": null;
+};
+
+export async function daemonRequest<M extends keyof CliResults>(method: M, params: MethodParameters<M>): Promise<CliResults[M]> {
   const path = join(readConfig().dataDir, "discovery.json");
   const discovery: Discovery = JSON.parse(await readFile(path, "utf8").catch(() => { throw new Error("Cannot read daemon discovery at " + path); }));
   const socket = new WebSocket(discovery.url, { handshakeTimeout: 5000 });
@@ -27,7 +32,7 @@ export async function desktopRequest<M extends keyof DesktopResults>(method: M, 
       throw new Error("Daemon disconnected.");
     }
     await call("hello", { token: discovery.token, version: PROTOCOL_VERSION });
-    return await call(method, params) as DesktopResults[M];
+    return await call(method, params) as CliResults[M];
   } catch (error) {
     const failure = error as NodeJS.ErrnoException;
     if (failure.syscall === "connect" && (failure.code === "EPERM" || failure.code === "EACCES")) {

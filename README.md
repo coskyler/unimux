@@ -69,6 +69,8 @@ pnpm start
 
 Install the native Codex executable and authenticate with `codex login`. Claude Code is bundled through the Claude Agent SDK. If Claude Code is signed out, run `pnpm claude:login` after building to open Anthropic's sign-in flow. unimux leaves provider credentials with the provider executable.
 
+Use `unimux tasks` inside a provider shell to list the session’s background work. `unimux tasks wait TASK_ID` marks a terminal whose result the agent needs, and `unimux tasks unwait TASK_ID` withdraws that wait. Subagents and workflows hold completion automatically. The daemon keeps each native parent turn in the transcript and publishes completion attention after outstanding reports are delivered.
+
 Run `pnpm smoke codex` or `pnpm smoke claude` in a second terminal to check a live turn. Each check sends a short prompt to the selected provider and uses its normal account or API billing. `pnpm test` exercises both adapters, the bundled Claude Code executable against a loopback fixture, and daemon crash recovery without a provider account. `pnpm bench` measures forwarding for ten simulated concurrent sessions.
 
 | Environment variable | Use |

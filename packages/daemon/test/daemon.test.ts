@@ -616,3 +616,37 @@ test("a failed transport startup releases the agent service and daemon lock", as
   await Promise.all([restarted.close(), restarted.close()]);
   assert.equal(shutdowns, 2);
 });
+
+test("session titles follow admitted user messages and survive stale inference, retries and reopening", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "unimux-titles-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "sessions.db");
+  const provider = fakeProvider([]);
+  const jobs: { input: string; signal: AbortSignal; finish: (title: string) => void }[] = [];
+  provider.generateTitle = ({ input, signal }) => new Promise(resolve => jobs.push({ input, signal, finish: resolve }));
+  provider.open = async () => ({
+    closed: false, async close() {}, async interrupt() {}, async run() { return { outcome: "completed" }; },
+  });
+  const store = new SessionStore(path);
+  const manager = new SessionManager(new ProviderRegistry([provider]), store);
+  try {
+    const { id } = await manager.create({ provider: "fake", cwd: directory });
+    await manager.send(id, "one", "Repair the scrollbar");
+    await delay(0);
+    assert.equal(store.get(id)?.summary.title, "Repair the scrollbar");
+    await manager.send(id, "one", "Repair the scrollbar");
+    await manager.send(id, "two", "Switch to diagram rendering");
+    await delay(0);
+    assert.equal(jobs.length, 2);
+    assert.equal(jobs[0]!.signal.aborted, true);
+    assert.match(jobs[1]!.input, /Repair the scrollbar/);
+    jobs[1]!.finish("Diagram rendering");
+    jobs[0]!.finish("Old topic");
+    await delay(0);
+    assert.equal(store.get(id)?.summary.title, "Diagram rendering");
+    await manager.shutdown();
+    const reopened = new SessionStore(path);
+    try { assert.equal(reopened.get(id)?.summary.title, "Diagram rendering"); }
+    finally { reopened.close(); }
+  } finally { await manager.shutdown(); store.close(); }
+});

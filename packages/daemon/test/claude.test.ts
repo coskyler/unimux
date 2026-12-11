@@ -289,13 +289,9 @@ test("Claude keeps autonomous results separate, and background permissions wait 
 
   await settled((await send("first")).turnId);
   await backgroundStarted.promise;
-  const { turnId: cancelled } = await send("cancel before native submission");
-  await client.rpc("session.interrupt", { sessionId, turnId: cancelled });
-  const stopped = await settled(cancelled);
-  assert.ok(stopped.type === "session.status" && stopped.outcome === "interrupted");
-  assert.equal(nativeInterrupts, 0);
-
-  const { turnId: next } = await send("next");
+  const awake = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+  assert.equal(awake.session.status, "running");
+  const next = (await client.rpc<{turnId: string}>("session.send", { sessionId, clientMessageId: "next", text: "next", delivery: "queue" })).turnId;
   finishBackground.resolve();
   const backgroundRequest = await client.event(event => event.type === "request.opened" && event.request.turnId === null);
   assert.ok(backgroundRequest.type === "request.opened");
@@ -309,6 +305,10 @@ test("Claude keeps autonomous results separate, and background permissions wait 
   assert.deepEqual(timeline.flatMap((event) =>
     event.type === "message.assistant" && event.turnId === next ? [event.text] : []), ["actual next answer"]);
   assert.equal(pending.pendingRequests[0]?.turnId, null);
+  const replies = timeline.filter(item => item.type === "message.assistant");
+  assert.ok(replies.some(item => item.text === "background answer" && item.turnId === awake.session.turnId));
+  assert.ok(replies.some(item => item.text === "racing background answer" && item.turnId !== next));
+  assert.equal(nativeInterrupts, 0);
 });
 
 test("Claude streams through the WebSocket, answers SDK callbacks and resumes after exit", async (t) => {

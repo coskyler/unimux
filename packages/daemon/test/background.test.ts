@@ -229,3 +229,55 @@ test("old active background work is selected even outside the current history pa
   assert.equal(recovered.work.status, "unconfirmed");
   assert.equal(recovered.work.canStop, undefined);
 });
+
+test("only awaited work holds a successful completion through parent delivery", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "unimux-await-"));
+  let config!: ProviderConfig;
+  const done = Promise.withResolvers<void>();
+  const start = new Date().toISOString();
+  const task = (id: string, kind: BackgroundWork["kind"]): BackgroundWork =>
+    ({id, kind, title:id, status:"running", startedAt:start});
+  const terminal = task("build","command"), server = task("server","command"), reviewer = task("review","subagent");
+  const provider: Provider = {id:"fixture",name:"Fixture",probe:async()=>({available:true,detail:"fixture"}),
+    async open(c) {
+      config = c;
+      return {closed:false, async run() {
+        for (const work of [terminal,server,reviewer]) c.onBackgroundWork?.(work);
+        await done.promise;
+        return {outcome:"completed"};
+      }, async interrupt(){}, async close(){}};
+    }};
+  const daemon = await startDaemon({dataDir:dir,port:0},[provider]);
+  t.after(async()=>{await daemon.close();await rm(dir,{force:true,recursive:true});});
+  const client = await connect(daemon.discovery);
+  const {id: sessionId} = await client.rpc<SessionSummary>("session.create", {provider:"fixture",cwd:dir});
+  const snapshot = () => client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
+  await snapshot();
+  await client.rpc("session.send",{sessionId,clientMessageId:"prompt",text:"Build and review"});
+  await client.event(e => e.type === "background.updated" && e.work.id === reviewer.id);
+  assert.equal((await client.rpc<BackgroundWork[]>("session.background.list",{sessionId})).length,3);
+  await client.rpc("session.background.await",{sessionId,workId:terminal.id,waiting:true});
+  done.resolve();
+  await client.event(e => e.type === "session.status" && !!e.outcome);
+  assert.equal((await snapshot()).latestFinishedTurn,undefined);
+  config.onBackgroundWork?.({...reviewer,status:"completed"});
+  const wake = async (id:string) => {
+    const finished = Promise.withResolvers<void>();
+    config.openTurn!(async context=>{
+      config.backgroundReported!(id);
+      context.update({type:"message.completed",itemId:id,text:id});
+      finished.resolve();
+      return {outcome:"completed"};
+    });
+    await finished.promise;
+    await snapshot();
+  };
+  await wake(reviewer.id);
+  assert.equal((await snapshot()).latestFinishedTurn,undefined);
+  config.onBackgroundWork?.({...terminal,status:"completed"});
+  assert.equal((await snapshot()).latestFinishedTurn,undefined);
+  await wake(terminal.id);
+  assert.ok((await snapshot()).latestFinishedTurn);
+  const remaining = await client.rpc<BackgroundWork[]>("session.background.list",{sessionId});
+  assert.deepEqual(remaining.map(w=>w.id),[server.id]);
+});

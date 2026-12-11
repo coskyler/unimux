@@ -148,6 +148,8 @@ export function createAgentWindow(homeDirectory: string, client: AgentClient) {
     keepMounted: true,
     version: 1,
     title: "Agent",
+    getTitle: state => state.mode === "session" ? client.getSession(state.sessionId).data?.session.title : undefined,
+    subscribeTitle: (state, change) => state.mode === "session" ? client.follow(state.sessionId, change) : () => {},
     sessionId: state => state.mode === "session" ? state.sessionId : undefined,
     attention: state => state.mode === "session" ? agentAttention(client, state.sessionId) : undefined,
     maxStateKiB: null,

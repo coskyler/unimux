@@ -41,7 +41,7 @@ type QueryFactory = (options: { prompt: AsyncIterable<SDKUserMessage>; options: 
 interface ActiveTurn {
   context: ProviderTurn;
   done: PromiseWithResolvers<TurnResult>;
-  prompt: SDKUserMessage & { uuid: string };
+  prompt?: SDKUserMessage & { uuid: string };
   text: string;
   steers: Map<string, SteeringInput["report"]>;
   heldSuccess?: true;
@@ -159,6 +159,8 @@ class ClaudeSession implements ProviderSession {
   private readonly background: ClaudeBackgroundWork;
   private active?: ActiveTurn;
   private owner?: ActiveTurn;
+  private wake?: ActiveTurn;
+  private readonly notifications = new Set<string>();
   private mainTurnInFlight = false;
   private receivedRuntimeActivity = false;
   private query?: ClaudeQuery;
@@ -246,11 +248,11 @@ class ClaudeSession implements ProviderSession {
   }
 
   async steer(text: string, input: SteeringInput) {
-    const active = this.active;
+    const active = this.active ?? this.wake;
     if (!active || this.owner !== active || !this.query || active.context.signal.aborted) throw new SteeringRejected("Claude is not accepting steering input yet; queue the message instead");
     const content = await claudeContent(input.literal ? text.replace(/^(\s*)\//, "$1\\/") : text, input.attachments)
       .catch(error => { throw new SteeringRejected(errorMessage(error)); });
-    if (this.active !== active || this.owner !== active || active.context.signal.aborted) throw new SteeringRejected("The Claude turn finished before steering");
+    if ((this.active ?? this.wake) !== active || this.owner !== active || active.context.signal.aborted) throw new SteeringRejected("The Claude turn finished before steering");
     const uuid = randomUUID();
     active.steers.set(uuid, input.report);
     this.prompts.emit("prompt", { type: "user", uuid, message: { role: "user", content }, parent_tool_use_id: null, priority: "next" } satisfies SDKUserMessage);
@@ -318,7 +320,7 @@ class ClaudeSession implements ProviderSession {
   }
 
   async interrupt(): Promise<void> {
-    const active = this.active;
+    const active = this.active ?? this.wake;
     if (!active || !this.query) return;
     for (const [uuid, report] of active.steers) {
       if (active.startedSteers.has(uuid)) continue;
@@ -330,7 +332,7 @@ class ClaudeSession implements ProviderSession {
       active.done.resolve({ outcome: "interrupted" });
     } else if (this.owner === active) {
       await this.query.interrupt();
-    } else if (await this.query.cancelAsyncMessage?.(active.prompt.uuid)) {
+    } else if (active.prompt && await this.query.cancelAsyncMessage?.(active.prompt.uuid)) {
       active.done.resolve({ outcome: "interrupted" });
     } else if (this.active === active) {
       // The manager retires the runtime if Claude cannot confirm that the queued prompt was recalled.
@@ -401,11 +403,16 @@ class ClaudeSession implements ProviderSession {
       for await (const message of query) {
         this.receivedRuntimeActivity = true;
         this.runtimeSafety.observe(message);
-        this.background.observe(message, toolId => {
-          const active = this.active;
-          const tool = active && this.owner === active ? active.tools.get(toolId) : undefined;
+        const report = this.background.observe(message, toolId => {
+          const active = this.owner;
+          const tool = active?.tools.get(toolId);
           return tool ? { turnId: active?.context.turnId, command: tool.category === "command" ? tool.target : undefined } : undefined;
         });
+        if (report) this.notifications.add(report);
+        if (message.type === "system" && message.subtype === "init") {
+          for (const id of this.notifications) this.config.backgroundReported?.(id);
+          this.notifications.clear();
+        }
         this.route(message);
       }
     } catch (error) {
@@ -417,27 +424,50 @@ class ClaudeSession implements ProviderSession {
       this.lifetime.abort();
       query.close();
       this.config.onTelemetryChanged?.("metadata");
+      this.wake?.done.resolve(stopped ? { outcome: "interrupted" } : failedTurn(failure, this.wake.diagnostic));
       const diagnostic = this.active?.diagnostic;
       this.active?.done.resolve(stopped ? { outcome: "interrupted" } : failedTurn(failure, diagnostic));
     }
   }
 
   private submit(active: ActiveTurn): void {
-    if (!active.prepared || this.mainTurnInFlight || active.submitted || active.context.signal.aborted) return;
+    if (!active.prompt || !active.prepared || this.mainTurnInFlight || active.submitted || active.context.signal.aborted) return;
     active.submitted = true;
     this.runtimeSafety.submitted(active.text);
     this.prompts.emit("prompt", active.prompt);
   }
 
   private route(message: SDKMessage): void {
-    const active = this.active;
+    const local = this.active;
+    const init = message.type === "system" && message.subtype === "init";
+    const unclaimedReply = this.mainTurnInFlight && !replyTo(message)?.length &&
+      (message.type === "assistant" && message.parent_tool_use_id === null || message.type === "result");
+    if ((init && !local || unclaimedReply) && this.hasConversation && !this.owner && !this.wake) {
+      this.config.openTurn?.(context => {
+        const wake: ActiveTurn = { context, done: Promise.withResolvers(), text: "", steers: new Map(),
+          startedSteers: new Set(), prepared: true, submitted: true, acknowledged: true, hasText: false, tools: new Map() };
+        this.wake = this.owner = wake;
+        return wake.done.promise.finally(() => {
+          if (this.wake === wake) this.wake = undefined;
+          if (this.owner === wake) this.owner = undefined;
+        });
+      });
+    }
+    const active = this.wake ?? local;
+    if (message.type === "system" && message.subtype === "session_state_changed" && message.state === "idle" && this.wake) {
+      this.finishMessage(this.wake);
+      this.wake.done.resolve({ outcome: "completed" });
+      this.mainTurnInFlight = false;
+      if (local) this.submit(local);
+      return;
+    }
     if (message.type === "rate_limit_event") {
       this.config.onUsage?.(claudeUsageEvent(message.rate_limit_info));
       return;
     }
     const lifecycle = commandLifecycle(message);
     if (lifecycle) {
-      if (!active || (active.prompt.uuid !== lifecycle.command_uuid && !active.steers.has(lifecycle.command_uuid))) return;
+      if (!active || (active.prompt?.uuid !== lifecycle.command_uuid && !active.steers.has(lifecycle.command_uuid))) return;
       if (active.steers.has(lifecycle.command_uuid)) {
         const uuid = lifecycle.command_uuid;
         if (lifecycle.state === "started") { this.markSteerStarted(active, uuid); this.claim(active); }
@@ -472,7 +502,7 @@ class ClaudeSession implements ProviderSession {
       active?.context.saveSessionId(message.session_id);
     }
     const promptIds = replyTo(message);
-    const matches = active && promptIds?.some(id => id === active.prompt.uuid || active.steers.has(id));
+    const matches = active && promptIds?.some(id => id === active.prompt?.uuid || active.steers.has(id));
     if (matches && active) {
       for (const id of promptIds!) this.markSteerStarted(active, id);
       this.claim(active);
@@ -480,7 +510,7 @@ class ClaudeSession implements ProviderSession {
 
     if (message.type === "result") {
       const owned = active && this.owner === active;
-      if (owned && promptIds && !matches) return;
+      if (owned && active.prompt && promptIds && !matches) return;
       this.owner = undefined;
       this.mainTurnInFlight = false;
       if (!active) return;
@@ -501,6 +531,7 @@ class ClaudeSession implements ProviderSession {
           return;
         }
         this.receive(active, message);
+        if (active === this.wake && local) this.submit(local);
         if (active.steers.size) {
           // The foreground failed, so do not leave accepted steers running
           // against a different native turn in the same runtime.
@@ -519,7 +550,7 @@ class ClaudeSession implements ProviderSession {
           this.query?.close();
         }, CORRELATION_GRACE_MS);
       }
-    } else if (active && this.owner === active && (!promptIds || matches)) {
+    } else if (active && this.owner === active && (!active.prompt || !promptIds || matches)) {
       this.receive(active, message);
     }
   }

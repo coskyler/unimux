@@ -1,3 +1,4 @@
+import { codexTitle } from "./title.js";
 import { codexLaunch } from "./executable.js";
 import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -10,7 +11,7 @@ import { SteeringRejected, type ResolvedAttachment, type SteeringInput } from ".
 import { codexApprovalChoices, codexApprovalDescription, codexApprovalItem, type ApprovalItem } from "./approval.js";
 import { codexElicitation } from "./elicitation.js";
 import { codexActivity, codexPlan } from "./activity.js";
-import type { Interaction, InteractionResponse, ProviderCommand, Question, TurnResult } from "@unimux/daemon-protocol";
+import type { BackgroundWork, Interaction, InteractionResponse, ProviderCommand, Question, TurnResult } from "@unimux/daemon-protocol";
 import { errorMessage } from "../../../../errors.js";
 import type { Provider, ProviderConfig, ProviderSession, ProviderTurn } from "../types.js";
 import type { InitializeParams } from "./generated/InitializeParams.js";
@@ -46,6 +47,13 @@ interface ActiveTurn {
   commands: Map<string, string | undefined>;
 }
 
+
+function codexTurn(context: ProviderTurn): ActiveTurn {
+  return {
+    context, completed: Promise.withResolvers(), messages: new Set(), messageMetadata: new Map(), activityIds: new Set(), steers: new Map(),
+    approvalItems: new Map(), commands: new Map(), early: [],
+  };
+}
 
 const USAGE: ProviderCommand = { kind: "native", id: "native:usage", name: "usage", description: "Show current account usage limits." };
 const COMPACT: ProviderCommand = {
@@ -139,12 +147,17 @@ class CodexSession implements ProviderSession {
   private readonly nativeTurns = new Map<string, Map<string, ApprovalItem>>();
   private readonly completedTurns = new Set<string>();
   private readonly childThreads = new Set<string>();
+  private readonly childReplies = new Map<string, string>();
   private readonly background: CodexBackgroundWork;
   private discoveringBackground = false;
   private readonly pendingRequests = new Map<string | number, { controller: AbortController; threadId: string; turnId: string | null }>();
   private readonly resolvedRequests = new Set<string>();
   private readonly rootTurns = new Set<string>();
   private active?: ActiveTurn;
+  private readonly wakes = new Map<string, ActiveTurn>();
+  private readonly directChildren = new Set<string>();
+  private readonly reports = new Map<string, { text: string; taskId?: string }>();
+  private parentCompleted = false;
   private activityRevision = 0;
   private context?: ContextWindow;
   private contextModel?: string;
@@ -209,7 +222,7 @@ class CodexSession implements ProviderSession {
     onBackgroundWork: ProviderConfig["onBackgroundWork"],
     private readonly permissionPolicy: CodexPermissions,
     private readonly initialModel?: string,
-    private readonly telemetry: Pick<ProviderConfig, "onContext" | "onTelemetryChanged"> = {},
+    private readonly telemetry: Pick<ProviderConfig, "onContext" | "onTelemetryChanged" | "openTurn" | "backgroundReported"> = {},
   ) {
     this.inventory = new CodexConnections(rpc, cwd, threadId);
     this.background = new CodexBackgroundWork(rpc, threadId, () => [threadId, ...this.childThreads], onBackgroundWork);
@@ -218,10 +231,39 @@ class CodexSession implements ProviderSession {
       this.telemetry.onTelemetryChanged?.("metadata");
       this.background.close();
       this.cancelRequests();
+      for (const wake of this.wakes.values()) wake.completed.resolve({ outcome: "failed", error: error.message });
       this.active?.compaction?.reject(error);
       this.active?.completed.resolve({ outcome: "failed", error: error.message });
     });
     rpc.onNotification((method, params, frameChars) => this.notify(method, params, frameChars));
+  }
+
+  private observeWake(id: string) {
+    if (this.wakes.has(id)) return;
+    this.telemetry.openTurn?.(context => {
+      const wake = codexTurn(context);
+      wake.remoteId = id;
+      wake.started = Promise.resolve(id);
+      this.wakes.set(id, wake);
+      context.saveSessionId(this.threadId);
+      return wake.completed.promise.finally(() => this.wakes.delete(id));
+    });
+  }
+
+  private continueParent() {
+    if (!this.parentCompleted || this.closed || this.rootTurns.size || this.active && !this.active.terminal || !this.reports.size) return;
+    const reports = [...this.reports.values()];
+    this.reports.clear();
+    this.parentCompleted = false;
+    this.telemetry.openTurn?.(context => {
+      for (const report of reports) if (report.taskId) this.telemetry.backgroundReported?.(report.taskId);
+      return this.runTurn(context, codexInput(reports.map(report => report.text).join("\n")));
+    });
+  }
+
+  deliverAwaitedTerminal(work: BackgroundWork) {
+    this.reports.set(work.id, { taskId: work.id, text: `Awaited terminal ${work.title} ${work.status}. ${work.progress ?? ""}` });
+    setImmediate(() => this.continueParent());
   }
 
   private async restoreBackgroundWork() {
@@ -325,10 +367,10 @@ class CodexSession implements ProviderSession {
   }
 
   async steer(text: string, input: SteeringInput) {
-    const active = this.active;
+    const active = this.controlledTurn();
     if (!active || active.terminal || active.compaction || active.context.signal.aborted) throw new SteeringRejected("Codex is not accepting steering input yet");
     const expectedTurnId = await active.started?.catch(() => undefined);
-    if (!expectedTurnId || this.active !== active || active.terminal || active.context.signal.aborted) throw new SteeringRejected("The Codex turn finished before steering");
+    if (!expectedTurnId || this.controlledTurn() !== active || active.terminal || active.context.signal.aborted) throw new SteeringRejected("The Codex turn finished before steering");
     active.steers.set(input.clientMessageId, input.report);
     const response = record(await this.rpc.request("turn/steer", { threadId: this.threadId, expectedTurnId,
       input: codexInput(text, input.attachments), clientUserMessageId: input.clientMessageId }).catch(error => {
@@ -356,10 +398,7 @@ class CodexSession implements ProviderSession {
     }
     if (context.signal.aborted) return { outcome: "interrupted" };
     if (this.closed) return { outcome: "failed", error: "Codex session closed" };
-    const active: ActiveTurn = {
-      context, completed: Promise.withResolvers(), messages: new Set(), messageMetadata: new Map(), activityIds: new Set(), steers: new Map(),
-      approvalItems: new Map(), commands: new Map(), early: [],
-    };
+    const active = codexTurn(context);
     this.active = active;
     let timer: NodeJS.Timeout | undefined;
     const settings = context.settings;
@@ -388,7 +427,13 @@ class CodexSession implements ProviderSession {
       active.remoteId = id;
       this.hasConversation = true;
       active.context.saveSessionId(this.threadId);
-      for (const { method, params } of active.early) this.route(active, method, params);
+      for (const { method, params } of active.early) {
+        const nativeId = nonempty(record(params.turn)?.id ?? params.turnId);
+        if (!nativeId) continue;
+        if (nativeId !== id && method === "turn/started") this.observeWake(nativeId);
+        const recipient = nativeId === id ? active : this.wakes.get(nativeId);
+        if (recipient) this.route(recipient, method, params);
+      }
       active.early = [];
       return id;
     });
@@ -406,20 +451,24 @@ class CodexSession implements ProviderSession {
       throw error;
     } finally {
       clearTimeout(timer);
-      this.active = undefined;
+      if (this.active === active) this.active = undefined;
       if (active.remoteId) this.cancelRequests(this.threadId, active.remoteId);
     }
   }
 
+  private controlledTurn() {
+    return this.active ?? this.wakes.values().next().value;
+  }
+
   async interrupt(): Promise<void> {
-    const active = this.active;
+    const active = this.controlledTurn();
     if (!active) return;
     await (active.interruption ??= this.interruptTurn(active));
   }
 
   private async interruptTurn(active: ActiveTurn): Promise<void> {
     const turnId = await active.started;
-    if (!turnId || this.active !== active) return;
+    if (!turnId || this.controlledTurn() !== active) return;
     const params: TurnInterruptParams = { threadId: this.threadId, turnId };
     await this.rpc.request("turn/interrupt", params);
     await active.completed.promise;
@@ -481,6 +530,7 @@ class CodexSession implements ProviderSession {
       if (typeof thread?.id === "string" && typeof thread.parentThreadId === "string" &&
           this.ownsThread(thread.parentThreadId) && thread.id !== this.threadId) {
         this.childThreads.add(thread.id);
+        if (thread.parentThreadId === this.threadId) this.directChildren.add(thread.id);
         this.background.childStarted(thread.id, thread);
         this.background.changed();
       }
@@ -510,13 +560,15 @@ class CodexSession implements ProviderSession {
       this.background.threadClosed(threadId);
       this.cancelRequests(threadId);
       this.childThreads.delete(threadId);
+      this.directChildren.delete(threadId);
       const threadPrefix = JSON.stringify([threadId]).slice(0, -1) + ",";
       for (const key of this.resolvedRequests) if (key.startsWith(threadPrefix)) this.resolvedRequests.delete(key);
       for (const key of this.nativeTurns.keys()) {
-        if (key.startsWith(threadPrefix)) this.nativeTurns.delete(key);
+        if (key.startsWith(threadPrefix)) { this.nativeTurns.delete(key); this.childReplies.delete(key); }
       }
       if (threadId === this.threadId) {
         this.rootTurns.clear();
+        for (const wake of this.wakes.values()) wake.completed.resolve({outcome: "failed", error: "Codex closed its thread"});
         const active = this.active;
         if (active && !active.terminal) {
           active.terminal = true;
@@ -535,10 +587,27 @@ class CodexSession implements ProviderSession {
     }
     const key = nativeId && this.nativeTurnKey(threadId, nativeId);
     if (key && method === "turn/started" && this.ownsThread(threadId)) {
+      if (this.completedTurns.has(key)) return;
+      if (threadId === this.threadId && nativeId) {
+        this.parentCompleted = false;
+        if (!this.active || this.active.terminal || this.active.remoteId && this.active.remoteId !== nativeId) this.observeWake(nativeId);
+      }
       this.nativeTurns.set(key, new Map());
       if (threadId === this.threadId && nativeId) this.rootTurns.add(nativeId);
     }
     if (key && nativeId && method === "turn/completed") {
+      if (this.completedTurns.has(key)) return;
+      if (threadId === this.threadId) this.parentCompleted = record(params.turn)?.status === "completed";
+      if (this.directChildren.has(threadId) && this.parentCompleted && !this.rootTurns.size) {
+        const turn = record(params.turn);
+        if (turn?.status === "completed" || turn?.status === "failed") {
+          const messages = Array.isArray(turn.items) ? turn.items.map(record).filter(i => i?.type === "agentMessage" && typeof i.text === "string").map(i => i!.text) : [];
+          const detail = messages.join("\n") || this.childReplies.get(key) || `The child turn ${turn.status}. Retrieve its result and continue the user's task.`;
+          this.reports.set(threadId, { text: `Child ${threadId}: ${detail}`, taskId: this.background.childId(threadId) });
+          setImmediate(() => this.continueParent());
+        }
+      }
+      this.childReplies.delete(key);
       this.nativeTurns.delete(key);
       if (threadId === this.threadId) this.rootTurns.delete(nativeId);
       this.completedTurns.add(key);
@@ -549,23 +618,35 @@ class CodexSession implements ProviderSession {
     if (method === "item/started" || method === "item/completed") {
       const item = record(params.item);
       if (item?.type === "collabAgentToolCall" && item.tool === "spawnAgent" && Array.isArray(item.receiverThreadIds)) {
-        for (const child of item.receiverThreadIds) if (typeof child === "string" && child !== this.threadId) this.childThreads.add(child);
+        for (const child of item.receiverThreadIds) if (typeof child === "string" && child !== this.threadId) {
+          this.childThreads.add(child);
+          if (threadId === this.threadId) this.directChildren.add(child);
+        }
       } else if (item?.type === "subAgentActivity" && item.kind === "started" && typeof item.agentThreadId === "string" && item.agentThreadId !== this.threadId) {
         this.childThreads.add(item.agentThreadId);
+        if (threadId === this.threadId) this.directChildren.add(item.agentThreadId);
       }
     }
     const origin = threadId === this.threadId && nativeId && nativeId === this.active?.remoteId ? this.active.context.turnId : undefined;
     this.background.observe(threadId, method, params, origin);
-    if (threadId === this.threadId && method === "turn/completed") void this.restoreBackgroundWork();
+    if (threadId !== this.threadId && method === "turn/completed" && !this.reports.has(threadId)) {
+      const id = this.background.childId(threadId);
+      if (id) this.telemetry.backgroundReported?.(id);
+    }
+    if (threadId === this.threadId && method === "turn/completed") {
+      void this.restoreBackgroundWork();
+      if (this.reports.size) setImmediate(() => this.continueParent());
+    }
     if (key && (method === "item/started" || method === "item/completed")) {
       const item = record(params.item);
+      if (method === "item/completed" && this.directChildren.has(threadId) && item?.type === "agentMessage" && typeof item.text === "string") this.childReplies.set(key, item.text);
       const cache = this.nativeTurns.get(key);
       if (cache && item && typeof item.id === "string") {
         if (method === "item/completed") cache.delete(item.id);
         else this.rememberApprovalItem(cache, item.id, item);
       }
     }
-    const active = this.active;
+    const active = (nativeId && this.wakes.get(nativeId)) || this.active;
     if (!active || threadId !== this.threadId) return;
     if (!routedNotifications.has(method)) return;
     // turn/start is the authority. A notification for a previous or autonomous
@@ -830,7 +911,7 @@ class CodexSession implements ProviderSession {
 }
 
 const routedNotifications = new Set([
-  "turn/completed", "item/agentMessage/delta", "item/started", "item/completed", "serverRequest/resolved",
+  "turn/started", "turn/completed", "item/agentMessage/delta", "item/started", "item/completed", "serverRequest/resolved",
   "turn/plan/updated", "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "item/plan/delta",
   "item/commandExecution/outputDelta", "item/fileChange/outputDelta",
 ]);
@@ -895,4 +976,19 @@ function codexErrorCode(info: unknown): TurnResult["errorCode"] {
   const status = Object.values(record(info) ?? {}).map(value => record(value)?.httpStatusCode);
   if (info === "usageLimitExceeded" || info === "rateLimitExceeded" || status.includes(429)) return "rate_limit";
   if (info === "unauthorized" || status.includes(401)) return "authentication_required";
+}
+
+
+export async function generateCodexTitle(request: import("../types.js").TitleRequest) {
+  const rpc = new CodexRpc(process.env.UNIMUX_CODEX_PATH || "codex", request.cwd, ["app-server"]);
+  const cancel = () => { void rpc.close(); };
+  request.signal.addEventListener("abort", cancel, { once: true });
+  try {
+    request.signal.throwIfAborted();
+    await initialize(rpc);
+    return await codexTitle(rpc, request);
+  } finally {
+    request.signal.removeEventListener("abort", cancel);
+    await rpc.close();
+  }
 }

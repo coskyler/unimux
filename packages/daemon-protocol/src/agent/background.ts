@@ -12,10 +12,16 @@ export interface BackgroundWork {
   command?: string;
   progress?: string;
   canStop?: true;
+  awaited?: true;
+  reportPending?: true;
   /** The owning foreground turn, when the adapter can positively correlate it. */
   originTurnId?: string;
 }
 
 export function isBackgroundActive(work: BackgroundWork): boolean {
   return work.status === "running" || work.status === "finishing";
+}
+
+export function holdsCompletion(work: BackgroundWork): boolean {
+  return !!work.reportPending || isBackgroundActive(work) && (work.kind === "subagent" || work.kind === "workflow" || !!work.awaited);
 }

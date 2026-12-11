@@ -7,7 +7,7 @@ export type HistoryPage = Pick<SessionSnapshot, "timeline" | "historyBefore">;
 const LIVE_PAGE = 100;
 
 function finishedTurn(event: SessionEvent): FinishedTurn | undefined {
-  if (event.type === "session.status" && event.turnId && (event.outcome === "completed" || event.outcome === "failed")) {
+  if (event.type === "session.status" && !event.completionDeferred && event.turnId && (event.outcome === "completed" || event.outcome === "failed")) {
     return { turnId: event.turnId, sequence: event.sequence, outcome: event.outcome };
   }
 }
@@ -62,7 +62,7 @@ export function withEvent(state: SessionState,event: SessionEvent): SessionState
       if (item.type === "tool.updated" && item.turnId === next.lastPrompt?.turnId) next.lastPromptUsedTool = true;
     }
   }
-  if (event.type === "session.status") {
+  if (event.type === "session.status" && !event.overlapping) {
     const finished = finishedTurn(event);
     if (finished) next.latestFinishedTurn = finished;
     const turnId = event.status === "running" || event.status === "waiting" ? event.turnId : null;
@@ -71,6 +71,8 @@ export function withEvent(state: SessionState,event: SessionEvent): SessionState
       next.settlementPending = false;
       next.activeTurn = turnId ? { id: turnId, startedAt: event.startedAt ?? event.at, phase: "starting" } : undefined;
     }
+  } else if (event.type === "session.title") {
+    next.session = { ...state.session, title: event.title };
   } else if (event.type === "session.settings") {
     next.session = { ...state.session, ...event.settings, updatedAt: event.at };
   } else if (event.type === "queue.changed") {

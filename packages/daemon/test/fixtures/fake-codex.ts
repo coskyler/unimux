@@ -258,6 +258,16 @@ lines.on("line", (line) => {
           requestedSchema: { type: "object", properties: { name: { type: "string", enum: ["Blue", "Green"] }, confirmed: { type: "boolean" } }, required: ["name", "confirmed"] },
         } });
         break;
+      case "dispatch reviewer":
+        notify("item/completed", { item: { type: "subAgentActivity", id: "spawn", kind: "started", agentThreadId: "reviewer", agentPath: "/root/reviewer" } });
+        notify("turn/started", {threadId:"reviewer", turn:{id:"review",status:"inProgress"}});
+        finish("Review dispatched");
+        setTimeout(() => {
+          notify("item/completed", {threadId:"reviewer",turnId:"review",item:{id:"reply",type:"agentMessage",text:"REVIEW_COMPLETE"}});
+          notify("turn/completed", {threadId:"reviewer",turn:{id:"review",status:"completed",items:[]}});
+        }, 35);
+        break;
+      case "Child reviewer: REVIEW_COMPLETE": finish("Review summarized"); break;
       case "child approval":
         finish("parent finished");
         send({ method: "thread/started", params: { thread: { id: "child", parentThreadId: threadId } } });

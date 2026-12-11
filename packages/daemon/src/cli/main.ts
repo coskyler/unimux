@@ -1,10 +1,11 @@
 import { basename, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { desktopMethods, type LayoutNode, type SourceEndpoint, type TabLocation, type WorkspaceLayout } from "@unimux/daemon-protocol";
-import { desktopRequest } from "./client.js";
+import { daemonRequest } from "./client.js";
 
 const help = `unimux identify [--json]
 unimux tree [--all] [--json]
+unimux tasks [--json] | unimux tasks wait|unwait TASK_ID
 unimux open source [--cwd DIR] [--title TITLE] [--ref REV | --from ENDPOINT --to ENDPOINT]
                    [--path FILE] [--sidebar open|closed] [--pane ID] [--placement within|right|below] [--json]
 
@@ -41,13 +42,24 @@ async function main(args: string[]) {
   const [command, ...rest] = args;
   const common = { json: { type: "boolean" } } as const;
   const sessionId = process.env.UNIMUX_SESSION_ID || undefined;
-  if (command === "identify") {
+  if (command === "tasks") {
+    if (!sessionId) throw new Error("Run unimux tasks from a managed agent session.");
+    const {values, positionals} = parseArgs({args: rest, options: common, allowPositionals: true});
+    if (!positionals.length) {
+      const tasks = await daemonRequest("session.background.list", {sessionId});
+      console.log(values.json ? JSON.stringify(tasks) : tasks.map(w => `${w.id}  ${w.kind}  ${w.title}${w.command ? " · "+w.command : ""}${w.awaited ? " (awaited)" : ""}`).join("\n") || "No background tasks.");
+    } else {
+      const [action, workId] = positionals;
+      if (positionals.length !== 2 || !workId || (action !== "wait" && action !== "unwait")) throw new Error("Use unimux tasks wait|unwait TASK_ID");
+      await daemonRequest("session.background.await", {sessionId,workId,waiting:action === "wait"});
+    }
+  } else if (command === "identify") {
     const { values } = parseArgs({ args: rest, options: common });
-    const matches = await desktopRequest("desktop.identify", { sessionId });
+    const matches = await daemonRequest("desktop.identify", { sessionId });
     console.log(values.json ? JSON.stringify(matches) : matches.map(formatLocation).join("\n") || "No matching open tab.");
   } else if (command === "tree") {
     const { values } = parseArgs({ args: rest, options: { ...common, all: { type: "boolean" } } });
-    const workspaces = await desktopRequest("desktop.tree", { sessionId, all: !!values.all });
+    const workspaces = await daemonRequest("desktop.tree", { sessionId, all: !!values.all });
     console.log(values.json ? JSON.stringify(workspaces) : workspaces.map(formatWorkspace).join("\n"));
   } else if (command === "open" && rest.shift() === "source") {
     const string = { type: "string" } as const;
@@ -62,7 +74,7 @@ async function main(args: string[]) {
       sessionId, pane: v.pane, placement: v.placement ?? "right", launch: { kind: "source", options },
     });
     if (!params.success) throw new Error(params.error.issues[0]?.message ?? "Invalid source viewer options.");
-    const opened = await desktopRequest("desktop.open", params.data);
+    const opened = await daemonRequest("desktop.open", params.data);
     console.log(v.json ? JSON.stringify(opened) : formatLocation(opened));
   } else throw new Error("Unknown command. Run unimux --help.");
 }

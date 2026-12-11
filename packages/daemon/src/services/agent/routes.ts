@@ -52,6 +52,8 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
         }
       }),
       "provider.details": route(agentMethods["provider.details"], ({ provider, cwd }) => registry.details(provider, cwd)),
+      "session.background.list": route(agentMethods["session.background.list"], ({sessionId}) => manager.backgroundTasks(sessionId)),
+      "session.background.await": route(agentMethods["session.background.await"], ({sessionId,workId,waiting}) => manager.awaitBackground(sessionId,workId,waiting)),
       "session.background.stop": route(agentMethods["session.background.stop"], ({sessionId,workId}) => manager.stopBackgroundWork(sessionId,workId)),
       "session.telemetry.watch": route(agentMethods["session.telemetry.watch"], ({ sessionId, enabled }) => {
         telemetryWatches.get(sessionId)?.();

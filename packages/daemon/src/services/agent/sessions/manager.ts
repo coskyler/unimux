@@ -3,11 +3,12 @@ import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  acceptsAttachmentType, attachmentKey, parseSlash, type BackgroundWork, mergeSettings, selectModel, validOption, conversationActivity, mergeConversationItems, normalizeWebCitations, rpcError, mergeActivity, type Attachment, type Delivery, type QueuedMessage, validForm, type ChatSettings, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
+  holdsCompletion, isBackgroundActive, acceptsAttachmentType, attachmentKey, parseSlash, type BackgroundWork, mergeSettings, selectModel, validOption, conversationActivity, mergeConversationItems, normalizeWebCitations, rpcError, mergeActivity, type Attachment, type Delivery, type QueuedMessage, validForm, type ChatSettings, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
   type ProviderCommand, type ProviderDetails, type ProviderUpdate, type SessionEvent, type SessionEventBody, type SessionListCursor,
   type SessionTelemetry, type SessionSnapshot, type SessionSummary, type SteeringDelivery, type ActivityUpdate, type ActiveTurnView, type TurnOutcome, type TurnResult, type InteractionResolution,
 } from "@unimux/daemon-protocol";
 import { errorMessage, RpcError } from "../../../errors.js";
+import { SessionTitles } from "./titles.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import { isLocalCommand } from "../providers/commands.js";
 import { conversationAttachment, type AttachmentStore } from "./attachments.js";
@@ -71,6 +72,7 @@ interface ManagedSession extends StoredSession {
   probingIdle?: boolean;
   releasing?: Promise<void>;
   active?: ActiveTurn;
+  overlapping?: Set<ActiveTurn>;
   pending?: Map<string, { request: PendingRequest; resolve(response: InteractionResponse): void }>;
   runtimeLifetime?: AbortController;
   drainWhenIdle?: boolean;
@@ -81,6 +83,7 @@ interface ManagedSession extends StoredSession {
 }
 
 export class SessionManager {
+  private readonly titles = new SessionTitles();
   private readonly sessions = new Map<string, ManagedSession>();
   private readonly configuration = new Map<string, Promise<SessionSummary>>();
   private readonly listeners = new Set<(event: SessionEvent) => void>();
@@ -266,7 +269,38 @@ export class SessionManager {
 
   private recordBackgroundWork(session: ManagedSession, work: BackgroundWork): void {
     const previous = this.store.item(session.summary.id, `background:${work.id}`);
-    const turnId = previous?.type === "background.updated" ? previous.turnId ?? work.originTurnId ?? null : work.originTurnId ?? null;
+    const prior = previous?.type === "background.updated" ? previous.work : undefined;
+    if (prior?.awaited) work = { ...work, awaited: true };
+    const needsReport = prior && isBackgroundActive(prior) && holdsCompletion(prior)
+      && (work.status === "completed" || work.status === "failed");
+    if ((needsReport || prior?.reportPending) && !isBackgroundActive(work) && work.status !== "unconfirmed" && work.status !== "interrupted") {
+      work = { ...work, reportPending: true };
+    }
+    this.writeBackgroundWork(session, work, previous?.type === "background.updated" ? previous.turnId : null);
+    if (needsReport && work.awaited && (work.kind === "command" || work.kind === "monitor")) session.runtime?.deliverAwaitedTerminal?.(work);
+  }
+
+  backgroundTasks(id: string) { return this.store.backgroundWork(this.get(id).summary.id); }
+
+  awaitBackground(id: string, workId: string, waiting: boolean) {
+    const session = this.get(id);
+    const item = this.store.item(id, `background:${workId}`);
+    if (item?.type !== "background.updated" || (!isBackgroundActive(item.work) && !item.work.reportPending))
+      throw new RpcError(rpcError.conflict, "Task is no longer pending");
+    if (item.work.kind !== "command" && item.work.kind !== "monitor") throw new RpcError(rpcError.invalidParams, "Only terminals need an explicit wait");
+    const { awaited, reportPending, ...work } = item.work;
+    this.writeBackgroundWork(session, waiting ? {...work, awaited: true, reportPending} : work, item.turnId);
+  }
+
+  private backgroundReported(session: ManagedSession, id: string) {
+    const item = this.store.item(session.summary.id, `background:${id}`);
+    if (item?.type !== "background.updated" || !item.work.reportPending) return;
+    const {reportPending, ...work} = item.work;
+    this.writeBackgroundWork(session, work, item.turnId);
+  }
+
+  private writeBackgroundWork(session: ManagedSession, work: BackgroundWork, origin: string | null) {
+    const turnId = origin ?? work.originTurnId ?? null;
     const event = this.event(session, { type: "background.updated", turnId, work });
     try { this.store.record(session.summary, [event], event.sequence); }
     catch (error) {
@@ -277,9 +311,8 @@ export class SessionManager {
   }
 
   private retireBackgroundWork(session: ManagedSession): void {
-    for (const item of this.store.activeItems(session.summary.id)) {
-      if (item.type !== "background.updated") continue;
-      const { canStop: _, ...work } = item.work;
+    for (const current of this.store.backgroundWork(session.summary.id)) {
+      const { canStop: _, reportPending: _report, ...work } = current;
       this.recordBackgroundWork(session, { ...work, status: "unconfirmed", endedAt: new Date().toISOString() });
     }
   }
@@ -503,15 +536,16 @@ export class SessionManager {
     return { turnId: active.id };
   }
 
+  private newTurn(session: ManagedSession, id: string): ActiveTurn {
+    return { id, startedAt: new Date().toISOString(), phase: "starting", settings: session.summary,
+      cancelled: false, controller: new AbortController(), steering: new Map(),
+      steerTail: Promise.resolve(), forcedResult: Promise.withResolvers() };
+  }
+
   private startTurn(session: ManagedSession, item: QueuedMessage, attachments: ResolvedAttachment[], promptHash?: string, closedRequest?: SessionEvent) {
     const { clientMessageId, turnId, text } = item;
-    const startedAt = new Date().toISOString();
-    const turn: ActiveTurn = {
-      startedAt, phase: "starting",
-      settings: session.summary, id: turnId, cancelled: false, controller: new AbortController(),
-      steering: new Map(), steerTail: Promise.resolve(),
-      forcedResult: Promise.withResolvers(),
-    };
+    const turn = this.newTurn(session, turnId);
+    const { startedAt } = turn;
     const status = this.event(session, { type: "session.status", status: "running", turnId, startedAt }, closedRequest ? closedRequest.sequence + 1 : undefined);
     const user = this.event(session, { type: "message.user", turnId, clientMessageId, text, attachments: item.attachments?.map(conversationAttachment) }, status.sequence + 1);
     const queue = promptHash === undefined ? this.event(session, { type: "queue.changed", queued: this.store.queued(session.summary.id).filter(entry => entry.clientMessageId !== clientMessageId) }, user.sequence + 1) : undefined;
@@ -670,6 +704,7 @@ export class SessionManager {
 
   async shutdown(): Promise<void> {
     this.stopping = true;
+    this.titles.clear();
     clearInterval(this.idleTimer);
     const closed = await Promise.allSettled([...this.sessions.values()].map(
       (session) => session.closing ?? this.closeRuntime(session),
@@ -742,6 +777,13 @@ export class SessionManager {
 
   private async closeRuntime(session: ManagedSession): Promise<void> {
     session.drainWhenIdle = false;
+    const overlapping = [...(session.overlapping ?? [])];
+    for (const turn of overlapping) {
+      turn.cancelled = true;
+      turn.controller.abort();
+      turn.forcedResult.resolve({outcome: "interrupted"});
+    }
+    await Promise.all(overlapping.map(turn => this.awaitSettlement(session, turn)));
     const turn = session.active;
     if (turn && !turn.settlement) {
       turn.cancelled = true;
@@ -810,6 +852,10 @@ export class SessionManager {
         this.syncTelemetry(session);
         if (field !== "metadata") this.telemetry(session).invalidate();
       },
+      openTurn: run => session.runtimeLifetime === lifetime && !lifetime.signal.aborted && this.openProviderTurn(session, run),
+      backgroundReported: id => {
+        if (session.runtimeLifetime === lifetime && !lifetime.signal.aborted) this.backgroundReported(session, id);
+      },
       onBackgroundWork: work => {
         if (session.runtimeLifetime === lifetime && !lifetime.signal.aborted) this.recordBackgroundWork(session, work);
       },
@@ -819,6 +865,7 @@ export class SessionManager {
     });
     session.opening = opening.then(runtime => {
       session.runtime = runtime;
+      if (session.active?.phase === "running") session.active.runtime ??= runtime;
       if (!session.active) session.idleSince = performance.now();
       this.telemetry(session).attach(runtime);
       this.syncTelemetry(session);
@@ -829,6 +876,43 @@ export class SessionManager {
       throw error;
     }).finally(() => { session.opening = undefined; });
     return session.opening;
+  }
+
+  private turnContext(session: ManagedSession, turn: ActiveTurn): Parameters<ProviderSession["run"]>[1] {
+    return {
+      settings: turn.settings,
+      turnId: turn.id,
+      signal: turn.controller.signal,
+      saveSessionId: (nativeId) => {
+        if (turn.controller.signal.aborted || session.nativeId === nativeId) return;
+        if (session.nativeId && session.nativeId !== nativeId) this.telemetry(session).resetContext();
+        this.store.setNativeId(session.summary.id, nativeId);
+        session.nativeId = nativeId;
+      },
+      update: (update) => this.update(session, turn, update),
+      request: (interaction, signal) => this.request(session, session.overlapping?.has(turn) ? undefined : turn, interaction, signal, turn.controller.signal),
+    };
+  }
+
+  private openProviderTurn(session: ManagedSession, run: (context: Parameters<ProviderSession["run"]>[1]) => Promise<TurnResult>) {
+    if (this.stopping || session.closing || session.releasing || session.summary.status === "closed") return false;
+    const turn = this.newTurn(session, randomUUID());
+    turn.runtime = session.runtime;
+    // A native wake can win the race with an admitted but unacknowledged user prompt.
+    // Its output has its own turn ID while the user's receipt retains foreground ownership.
+    if (session.active) {
+      (session.overlapping ??= new Set()).add(turn);
+    } else {
+      session.active = turn;
+      session.idleSince = undefined;
+      this.status(session, "running", turn.id);
+      this.turnPhase(session, turn, "running");
+    }
+    const result = run(this.turnContext(session, turn)).catch((error: unknown): TurnResult => ({ outcome: "failed", error: errorMessage(error) }));
+    turn.done = Promise.race([result, turn.forcedResult.promise])
+      .then(async terminal => this.finish(session, turn, turn.retirement ? await turn.retirement : terminal))
+      .catch((error: unknown) => console.error("Unable to settle provider turn:", errorMessage(error)));
+    return true;
   }
 
   private async run(session: ManagedSession, turn: ActiveTurn, text: string, mode?: SendMode, attachments?: ResolvedAttachment[]): Promise<void> {
@@ -843,21 +927,7 @@ export class SessionManager {
         turn.runtime = runtime;
         this.turnPhase(session, turn, "running");
         this.syncTelemetry(session);
-        const context: Parameters<ProviderSession["run"]>[1] = {
-          settings: turn.settings,
-          turnId: turn.id,
-          signal: turn.controller.signal,
-          attachments,
-          ...(mode && "literal" in mode ? mode : {}),
-          saveSessionId: (nativeId) => {
-            if (session.active !== turn || session.nativeId === nativeId) return;
-            if (session.nativeId && session.nativeId !== nativeId) this.telemetry(session).resetContext();
-            this.store.setNativeId(session.summary.id, nativeId);
-            session.nativeId = nativeId;
-          },
-          update: (update) => this.update(session, turn, update),
-          request: (interaction, signal) => this.request(session, turn, interaction, signal),
-        };
+        const context = { ...this.turnContext(session, turn), attachments, ...(mode && "literal" in mode ? mode : {}) };
         const command = mode && "command" in mode ? mode.command : undefined;
         const run = command
           ? runtime.runCommand?.(command.id, command.args, context) ??
@@ -898,7 +968,7 @@ export class SessionManager {
     turn.settlement = terminal;
     turn.controller.abort();
     await this.retryStorage(() => {
-      if (session.active !== turn) return;
+      if (session.active !== turn && !session.overlapping?.has(turn)) return;
       try {
         this.commitSettlement(session, turn, terminal);
       } catch (error) {
@@ -939,17 +1009,32 @@ export class SessionManager {
       return [{ clientMessageId, steering }];
     });
     const deliveryEvents = deliveries.map(({ clientMessageId, steering }) => this.event(session, { type: "message.delivery", turnId: turn.id, clientMessageId, steering }, ++sequence));
+    const overlapping = session.overlapping?.has(turn);
     const status = this.event(session, {
-      type: "session.status", status: "idle", turnId: turn.id, startedAt: turn.startedAt, ...terminal,
+      type: "session.status", status: "idle", turnId: turn.id, startedAt: turn.startedAt, ...terminal, ...(overlapping && {overlapping: true}),
+      ...(terminal.outcome === "completed" && this.store.holdsCompletion(session.summary.id) && { completionDeferred: true }),
     }, sequence + 1);
-    const summary = { ...session.summary, status: "idle" as const, turnId: null, updatedAt: status.at };
+    const summary = overlapping ? session.summary : { ...session.summary, status: "idle" as const, turnId: null, updatedAt: status.at };
     // Commit final text, tool states and the terminal result before releasing turn ownership.
     this.store.record(summary, [...messages, ...tools, ...deliveryEvents, status], status.sequence, { failIfBusy: true });
+    if (overlapping) {
+      session.overlapping!.delete(turn);
+      this.publish(session, ...messages, ...tools, ...deliveryEvents, status);
+      return;
+    }
     session.summary = summary;
     session.active = undefined;
     this.syncTelemetry(session);
     session.idleSince = performance.now();
     this.publish(session, ...messages, ...tools, ...deliveryEvents, status);
+    const continuing = session.overlapping?.values().next().value;
+    if (continuing && !this.stopping && !session.closing) {
+      session.overlapping!.delete(continuing);
+      session.active = continuing;
+      session.idleSince = undefined;
+      this.status(session, "running", continuing.id);
+      this.turnPhase(session, continuing, "running");
+    }
     session.drainWhenIdle = terminal.outcome === "completed";
     if (session.pending?.size) this.refreshRequestStatus(session);
     this.drainQueue(session);
@@ -969,7 +1054,7 @@ export class SessionManager {
   }
 
   private update(session: ManagedSession, turn: ActiveTurn, update: ProviderUpdate): void {
-    if (session.active !== turn || turn.settlement) return;
+    if ((session.active !== turn && !session.overlapping?.has(turn)) || turn.settlement) return;
     if (update.type === "media.output") {
       const base = {type:"tool.updated" as const,category:update.category ?? "media",itemId:update.itemId,name:update.name ?? (update.category === "image" ? "Image" : "Media")};
       this.update(session,turn,{...base,status:"running"});
@@ -1119,6 +1204,26 @@ export class SessionManager {
     for (const event of events) {
       const wire = this.store.wireEvent(event);
       for (const listener of this.listeners) listener(wire);
+    }
+    for (const event of events) {
+      if (event.type !== "message.user" || this.stopping) continue;
+      const { id, provider, cwd, model, title } = session.summary;
+      const generate = this.registry.get(provider).generateTitle;
+      if (!generate) continue;
+      const text = event.text.trim() || event.attachments?.map(file => file.name).join(", ") || "";
+      this.titles.update(id, text, title, async (instructions, input, signal) => {
+        const { models } = await this.registry.details(provider, cwd);
+        signal.throwIfAborted();
+        return generate({ instructions, input, cwd, model, models, signal });
+      }, value => {
+        const current = this.get(id);
+        if (current.summary.title === value) return;
+        const change = this.event(current, { type: "session.title", title: value });
+        const summary = { ...current.summary, title: value };
+        this.store.record(summary, [change], change.sequence);
+        current.summary = summary;
+        this.publish(current, change);
+      });
     }
   }
 }

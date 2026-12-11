@@ -1,6 +1,6 @@
 import { splitItem, itemMetadata, hydrateItem, ConversationBodies } from "./content.js";
 import { DatabaseSync } from "node:sqlite";
-import { isConversationItemActive, applyConversationEvent, conversationActivity, conversationItemId, mergeConversationItems, type ConversationItem, type PendingRequest, type Attachment } from "@unimux/daemon-protocol";
+import { isConversationItemActive, holdsCompletion, applyConversationEvent, conversationActivity, conversationItemId, mergeConversationItems, type ConversationItem, type PendingRequest, type Attachment } from "@unimux/daemon-protocol";
 import type { ContextWindow, FinishedTurn, Observation, QueuedMessage, SessionEvent, SessionListCursor, SessionSummary, SteeringDelivery, ActivityUpdate } from "@unimux/daemon-protocol";
 
 const SESSION_ROWS = "SELECT sessions.*, options FROM sessions LEFT JOIN session_options ON session_id = id";
@@ -14,8 +14,9 @@ interface StagedItem {
   checkpointed: boolean;
   tail?: string;
 }
-const FINISHED_TURN = "json_extract(item,'$.type')='session.status' AND json_extract(item,'$.outcome') IN ('completed','failed')";
+const FINISHED_TURN = "json_extract(item,'$.type')='session.status' AND json_extract(item,'$.completionDeferred') IS NULL AND json_extract(item,'$.overlapping') IS NULL AND json_extract(item,'$.outcome') IN ('completed','failed')";
 const ACTIVE_BACKGROUND = "(json_extract(item,'$.type')='background.updated' AND json_extract(item,'$.work.status') IN ('running','finishing'))";
+const PENDING_REPORT = "json_extract(item,'$.work.reportPending')=1";
 const ACTIVE_ITEM = `
   ${ACTIVE_BACKGROUND}
   OR json_extract(item,'$.streaming')=1
@@ -51,6 +52,7 @@ interface SessionRow {
   cwd: string;
   options: string | null;
   model: string | null;
+  title: string | null;
   status: SessionSummary["status"];
   turn_id: string | null;
   native_id: string | null;
@@ -70,6 +72,7 @@ function readSession(row: SessionRow): StoredSession {
     summary: {
       id: row.id,
       provider: row.provider,
+      ...(row.title && { title: row.title }),
       cwd: row.cwd,
       options: JSON.parse(row.options ?? "{}"),
       model: row.model ?? undefined,
@@ -113,6 +116,9 @@ export class SessionStore {
           COMMIT;
         `);
       }
+      if (!this.db.prepare("PRAGMA table_info(sessions)").all().some(column => column.name === "title")) {
+        this.db.exec("ALTER TABLE sessions ADD COLUMN title TEXT");
+      }
       this.bodies = new ConversationBodies(this.db);
       if (version === 1) {
         this.db.exec(`BEGIN;
@@ -136,6 +142,7 @@ export class SessionStore {
       this.db.exec("CREATE TABLE IF NOT EXISTS session_context (session_id TEXT PRIMARY KEY REFERENCES sessions(id), observation TEXT NOT NULL)");
       this.db.exec("CREATE INDEX IF NOT EXISTS sessions_created ON sessions (created_at DESC, id DESC)");
       this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_active ON conversation_items(session_id) WHERE ${ACTIVE_ITEM}`);
+      this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_background_gate ON conversation_items(session_id) WHERE ${ACTIVE_BACKGROUND} OR ${PENDING_REPORT}`);
       this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_finished ON conversation_items(session_id,sequence) WHERE ${FINISHED_TURN}`);
       this.checkpoint = setInterval(() => {
         for (const id of this.pendingCheckpoints()) {
@@ -166,7 +173,7 @@ export class SessionStore {
     this.db.exec("BEGIN");
     try {
       this.db.prepare(`
-        INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)
+        INSERT INTO sessions (id, provider, cwd, model, status, turn_id, created_at, updated_at, sequence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
       `).run(session.id, session.provider, session.cwd, session.model ?? null,
         session.status, session.turnId, session.createdAt, session.updatedAt);
       this.saveOptions(session);
@@ -326,6 +333,13 @@ export class SessionStore {
     return this.activeItems(id,true).flatMap(item => item.type === "request.opened" ? [item.request] : []);
   }
 
+  backgroundWork(id: string) {
+    return this.items(id, `${ACTIVE_BACKGROUND} OR ${PENDING_REPORT}`, true)
+      .flatMap(item => item.type === "background.updated" && (item.work.reportPending || ["running","finishing"].includes(item.work.status)) ? [item.work] : []);
+  }
+
+  holdsCompletion(id: string) { return this.backgroundWork(id).some(holdsCompletion); }
+
   latestFinishedTurn(id: string): FinishedTurn | undefined {
     const row = this.db.prepare(`SELECT sequence, json_extract(item,'$.turnId') AS turnId,
       json_extract(item,'$.outcome') AS outcome FROM conversation_items
@@ -335,16 +349,17 @@ export class SessionStore {
 
   recoverBackgroundWork() {
     // The new daemon has no native authority over tasks owned by the old runtime.
-    const sessions = this.db.prepare(`SELECT DISTINCT session_id FROM conversation_items WHERE ${ACTIVE_BACKGROUND}`).all();
+    const condition = `${ACTIVE_BACKGROUND} OR ${PENDING_REPORT}`;
+    const sessions = this.db.prepare(`SELECT DISTINCT session_id FROM conversation_items WHERE ${condition}`).all();
     const at = new Date().toISOString();
     for (const row of sessions) {
       const sessionId = String(row.session_id);
       const session = this.get(sessionId)!;
       let sequence = session.sequence;
       const updates: SessionEvent[] = [];
-      for (const item of this.items(sessionId, ACTIVE_BACKGROUND, true)) {
+      for (const item of this.items(sessionId, condition, true)) {
         if (item.type !== "background.updated") continue;
-        const { canStop: _, ...work } = item.work;
+        const { canStop: _, reportPending: _report, ...work } = item.work;
         updates.push({ type: "background.updated", turnId: item.turnId, sessionId, sequence: ++sequence, at,
           work: { ...work, status: "unconfirmed", endedAt: at } });
       }
@@ -403,6 +418,9 @@ export class SessionStore {
         if (events.some((event) => event.type === "session.settings")) {
           this.db.prepare("UPDATE sessions SET model = ? WHERE id = ?").run(summary.model ?? null, summary.id);
           this.saveOptions(summary);
+        }
+        if (events.some(event => event.type === "session.title")) {
+          this.db.prepare("UPDATE sessions SET title = ? WHERE id = ?").run(summary.title!, summary.id);
         }
         if (receipt) {
           this.db.prepare("INSERT INTO receipts VALUES (?, ?, ?, ?)").run(

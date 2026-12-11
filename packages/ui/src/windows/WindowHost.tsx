@@ -30,10 +30,14 @@ export function useWorkspaceWindows() {
   return windows;
 }
 
+const passiveTitle = () => () => {};
+
 export function useWindow(windowId: string | undefined) {
   const { store, workspaceId, registry } = useWorkspaceWindows();
   const record = useSyncExternalStore(store.subscribe, () => windowId ? store.getWindow(workspaceId, windowId) : undefined);
-  return useMemo(() => registry.resolve(record), [registry, record]);
+  const resolved = useMemo(() => registry.resolve(record), [registry, record]);
+  useSyncExternalStore(resolved?.subscribeTitle ?? passiveTitle, () => resolved?.title);
+  return resolved;
 }
 
 export function WindowHost({ api }: IDockviewPanelProps) {
