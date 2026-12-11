@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Unimux · Gravity well</title>
+<link rel="stylesheet" href="../../packages/ui/src/design/tokens.css">
+<style>
+  * { box-sizing: border-box; }
+  html { color-scheme: dark; background: var(--canvas); color: var(--text); font-family: var(--font-ui); }
+  body { margin: 0; }
+  main { max-width: 1240px; margin: auto; padding: clamp(24px,4vw,56px); }
+  header, .toolbar, .dialog-bar, .dialog-footer, .switch { display: flex; align-items: center; }
+  header { gap: 16px; padding-bottom: 20px; border-bottom: 1px solid var(--border); }
+  .earlier { margin-left: auto; font-size: 12px; color: var(--text-muted); }
+  header strong { letter-spacing: -.05em; font-size: 20px; }
+  header span, .subject, .number, .hint, .dialog-bar, .sizes small { color: var(--text-muted); }
+  header span { padding-left: 16px; border-left: 1px solid var(--border); font-size: 13px; }
+  .toolbar { justify-content: space-between; gap: 12px; margin: 24px 0 26px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: clamp(26px,3vw,39px); font-weight: 550; letter-spacing: -.055em; }
+  button, a { font: inherit; color: inherit; }
+  button { border: 0; cursor: pointer; }
+  button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+  .switch { gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: var(--radius-control); }
+  .switch button, .plain { background: var(--transparent); color: var(--text-muted); padding: 5px 10px; border-radius: 5px; font-size: 12px; }
+  .switch [aria-pressed="true"] { background: var(--surface-selected); color: var(--text); }
+  .switch button:hover, .plain:hover, a:hover { color: var(--text); }
+  .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 30px 20px; }
+  .card { display: block; text-align: left; padding: 0; background: var(--transparent); min-width: 0; }
+  .stage { display: grid; place-items: center; background: var(--surface); border-radius: var(--radius-surface); height: clamp(160px,20vw,255px); }
+  .card:hover .stage { box-shadow: inset 0 0 0 1px var(--border-strong); }
+  img { display: block; aspect-ratio: 1; object-fit: contain; }
+  .stage img { width: min(83%, 210px); border-radius: 21%; }
+  [data-size="dock"] .stage img { width: 32px; }
+  .caption { display: grid; grid-template-columns: auto 1fr; gap: 4px 9px; margin: 11px 1px 0; align-items: baseline; }
+  .number { grid-row: span 2; font: 11px ui-monospace, monospace; }
+  .name { font-weight: 600; letter-spacing: -.025em; font-size: 16px; }
+  .subject { font-size: 12px; line-height: 1.35; }
+  .hint { font-size: 12px; margin: 24px 0 0; }
+  dialog { width: min(440px, calc(100% - 32px)); padding: 20px; border: 1px solid var(--border); border-radius: var(--radius-surface); background: var(--surface); color: var(--text); }
+  dialog::backdrop { background: var(--scrim); }
+  .dialog-bar, .dialog-footer { justify-content: space-between; gap: 12px; font-size: 12px; }
+  .hero { width: min(56%, 215px); margin: 12px auto 24px; border-radius: 21%; }
+  h2 { margin: 0 0 6px; font-size: 26px; letter-spacing: -.04em; }
+  .description { margin: 0; line-height: 1.5; color: var(--text-muted); font-size: 14px; }
+  .sizes { display: flex; align-items: end; justify-content: center; gap: 30px; margin: 21px 0; padding: 16px; background: var(--canvas); border-radius: var(--radius-control); }
+  .sizes figure { display: grid; justify-items: center; gap: 8px; margin: 0; }
+  .sizes img { border-radius: 21%; }
+  .sizes small { font: 10px ui-monospace,monospace; }
+  .dialog-footer a { color: var(--text-muted); }
+  @media(max-width: 820px) { .grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+  @media(max-width: 520px) { main { padding: 20px 16px; } .grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px 12px; } .stage { height: 136px; } }
+</style>
+<main>
+  <header><strong>unimux</strong><span>Icon studies</span><a class="earlier" href="../gravity-well/index.html">First gravity studies ↗</a></header>
+  <div class="toolbar">
+    <h1>Gravity well · Inverse radius</h1>
+    <div class="switch" role="group" aria-label="Preview size">
+      <button data-mode="gallery" aria-pressed="true">Gallery</button>
+      <button data-mode="dock" aria-pressed="false">Dock · 32 px</button>
+    </div>
+  </div>
+  <div class="grid" aria-label="Four gravity well proposals"></div>
+  <p class="hint">Open a study to compare it at 16, 32 and 64 px. <a href="prompts.txt">ImageGen prompts</a></p>
+</main>
+<dialog aria-labelledby="study-title">
+  <div class="dialog-bar"><span id="counter"></span><button class="plain" id="close">Close</button></div>
+  <img class="hero" alt="">
+  <h2 id="study-title"></h2><p class="description"></p>
+  <div class="sizes" aria-label="Actual icon sizes"></div>
+  <div class="dialog-footer"><a id="original" target="_blank" rel="noopener">Full artwork ↗</a>
+  <div><button class="plain" id="prev">← Previous</button><button class="plain" id="next">Next →</button></div></div>
+</dialog>
+<script>
+const studies = [["01-transit","Transit","Left to right · low view","A low view exposes the steepening profile."],["02-infall","Infall","Bottom to top · from the foreground","A foreground signal runs over the near shoulder."],["03-bank","Bank","Lower left · tilted axis","A tilted mouth and throat give the well a diagonal silhouette."],["04-overlook","Overlook","Upper right · looking down","The higher camera looks into successive contour levels."]];
+const grid = document.querySelector('.grid');
+const dialog = document.querySelector('dialog');
+const number = i => String(i + 1).padStart(2, '0');
+const src = i => 'assets/' + studies[i][0] + '.png';
+let current = 0;
+function show(i) {
+  current = (i + studies.length) % studies.length;
+  const [, name, , description] = studies[current];
+  document.querySelector('#counter').textContent = 'Study ' + number(current) + ' / ' + studies.length;
+  document.querySelector('#study-title').textContent = name;
+  document.querySelector('.description').textContent = description;
+  dialog.querySelectorAll('img').forEach(img => img.src = src(current));
+  document.querySelector('#original').href = src(current);
+  if (!dialog.open) dialog.showModal();
+}
+for (const size of [16,32,64]) {
+  const fig = document.createElement('figure');
+  fig.innerHTML = '<img alt="" width="' + size + '" height="' + size + '"><small>' + size + ' px</small>';
+  document.querySelector('.sizes').append(fig);
+}
+for (const [i, [, name, subject]] of studies.entries()) {
+  const card = document.createElement('button');
+  card.className = 'card';
+  card.innerHTML = '<span class="stage"><img alt="" src="' + src(i) + '"></span><span class="caption"><span class="number">' + number(i) + '</span><span class="name"></span><span class="subject"></span></span>';
+  card.querySelector('.name').textContent = name;
+  card.querySelector('.subject').textContent = subject;
+  card.addEventListener('click', () => show(i));
+  grid.append(card);
+}
+document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
+  grid.dataset.size = b.dataset.mode;
+  document.querySelectorAll('[data-mode]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+});
+document.querySelector('#close').onclick = () => dialog.close();
+document.querySelector('#prev').onclick = () => show(current - 1);
+document.querySelector('#next').onclick = () => show(current + 1);
+dialog.onkeydown = e => { if (e.key === 'ArrowLeft') show(current - 1); if (e.key === 'ArrowRight') show(current + 1); };
+dialog.onclick = e => { if (e.target === dialog) {
+  const r = dialog.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
+} };
+</script>
+</html>
