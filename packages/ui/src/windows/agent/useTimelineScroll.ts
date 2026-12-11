@@ -21,7 +21,9 @@ function renderWindow(virtual: Virtualizer<HTMLDivElement, HTMLDivElement>) {
 }
 
 function awayFromLatest(list: HTMLDivElement) {
-  return list.scrollHeight - list.clientHeight - list.scrollTop > END_THRESHOLD;
+  const end = list.scrollHeight - list.clientHeight;
+  // Even a short folded page has a distinct top from which to request history.
+  return end > 0 && end - list.scrollTop > Math.min(END_THRESHOLD, end / 2);
 }
 
 function useInteractionPins(viewport: React.RefObject<HTMLDivElement | null>) {
@@ -101,13 +103,15 @@ export function useTimelineScroll(
     }),
     observeElementOffset: useCallback(
       (instance, callback) => {
+        let lastOffset = instance.scrollElement?.scrollTop ?? 0;
         // A page may arrive after wheel input but before the browser dispatches scroll.
         syncScroll.current = () => {
           const list = instance.scrollElement;
           if (list?.clientHeight && list.scrollTop !== instance.scrollOffset) callback(list.scrollTop, false);
         };
         const unsubscribe = observeElementOffset(instance, (offset, scrolling) => {
-          if (scrolling) onScroll(instance.scrollOffset !== null && offset < instance.scrollOffset);
+          if (scrolling) onScroll(offset < lastOffset);
+          lastOffset = offset;
           callback(offset, scrolling);
           syncRenderWindow(instance);
         });
@@ -175,7 +179,6 @@ export function useTimelineScroll(
     if (!rows.length || !viewport.current?.clientHeight) return;
     if (needsRestore.current) {
       needsRestore.current = false;
-      if (!readingRow.current) virtual.scrollToEnd();
       restorePosition();
     } else if (atEndBeforeCommit || readingRow.current?.clampedAt !== undefined) {
       restorePosition();
