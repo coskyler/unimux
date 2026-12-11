@@ -136,6 +136,9 @@ export class SessionStore {
           throw error;
         }
       }
+      this.db.exec("CREATE TABLE IF NOT EXISTS provider_title_models (provider TEXT PRIMARY KEY, model TEXT NOT NULL)");
+      this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_messages ON conversation_items(session_id,sequence)
+        WHERE json_extract(item,'$.type') IN ('message.user','message.assistant')`);
       this.db.exec("CREATE TABLE IF NOT EXISTS session_options (session_id TEXT PRIMARY KEY REFERENCES sessions(id), options TEXT NOT NULL)");
       this.db.exec("CREATE TABLE IF NOT EXISTS queued_messages (session_id TEXT NOT NULL REFERENCES sessions(id), client_message_id TEXT NOT NULL, message TEXT NOT NULL, PRIMARY KEY(session_id, client_message_id))");
       this.db.exec("CREATE TABLE IF NOT EXISTS queue_withdrawals (session_id TEXT NOT NULL REFERENCES sessions(id), client_message_id TEXT NOT NULL, withdrawal_id TEXT NOT NULL, PRIMARY KEY(session_id, client_message_id))");
@@ -156,6 +159,22 @@ export class SessionStore {
       this.db.close();
       throw error;
     }
+  }
+
+  titleModel(provider: string) {
+    return this.db.prepare("SELECT model FROM provider_title_models WHERE provider=?").get(provider)?.model as string | undefined;
+  }
+
+  saveTitleModel(provider: string, override: string | undefined) {
+    if (override === undefined) this.db.prepare("DELETE FROM provider_title_models WHERE provider=?").run(provider);
+    else this.db.prepare("INSERT OR REPLACE INTO provider_title_models VALUES (?,?)").run(provider, override);
+  }
+
+  precedingMessages(sessionId: string, sequence: number, limit: number) {
+    const rows = this.db.prepare(`SELECT item FROM conversation_items WHERE session_id=? AND sequence<?
+      AND json_extract(item,'$.type') IN ('message.user','message.assistant')
+      ORDER BY sequence DESC LIMIT ?`).all(sessionId, sequence, limit);
+    return rows.reverse().map(row => JSON.parse(String(row.item)) as Extract<ConversationItem, {type: "message.user" | "message.assistant"}>);
   }
 
   context(id: string): Observation<ContextWindow> | undefined {

@@ -1,10 +1,7 @@
-import { selectModel } from "@unimux/daemon-protocol";
 import type { TitleRequest } from "../types.js";
 import type { CodexRpc } from "./rpc.js";
 
-export async function codexTitle(rpc: CodexRpc, { instructions, input, model, models, cwd, signal }: TitleRequest) {
-  const selected = models.find(entry => /(?:mini|luna)/i.test(entry.id)) ?? selectModel(models, model);
-  if (!selected) return;
+export async function codexTitle(rpc: CodexRpc, { instructions, input, model, cwd, signal }: TitleRequest) {
   const { config } = await rpc.request("config/read", { cwd, includeLayers: false }) as { config: Record<string, unknown> };
   // Keep custom backends and their credentials inside the configured provider.
   if ((config.model_provider && config.model_provider !== "openai") || config.openai_base_url ||
@@ -16,7 +13,7 @@ export async function codexTitle(rpc: CodexRpc, { instructions, input, model, mo
   if (!endpoint) return;
   const result = await fetch(endpoint, { method: "POST", signal, redirect: "error",
     headers: { authorization: "Bearer " + auth.authToken, "content-type": "application/json", accept: "text/event-stream" },
-    body: JSON.stringify({ model: selected.id, instructions,
+    body: JSON.stringify({ model, instructions,
       input: [{ role: "user", content: [{ type: "input_text", text: input }] }], tools: [], store: false, stream: true }),
   });
   if (!result.ok) { await result.body?.cancel(); return; }

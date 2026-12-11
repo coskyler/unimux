@@ -1,5 +1,5 @@
 import type {
-  DesktopResults, DesktopRequest, DesktopReply, GitResults, Attachment, ConnectionGroup, SessionTelemetry, ProviderDetails, QuotaWindow, MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
+  DesktopResults, DesktopRequest, DesktopReply, GitResults, Attachment, ConnectionGroup, SessionTelemetry, ProviderDetails, TitleModelSettings, QuotaWindow, MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
 } from "@unimux/daemon-protocol";
 import { MessageFrames } from "@unimux/daemon-protocol";
 import { rpcError } from "@unimux/daemon-protocol/constants";
@@ -8,6 +8,7 @@ import type { AgentConnection, AgentTransport } from "./transport";
 
 interface Results extends GitResults, DesktopResults {
   "providers.list": ProviderStatus[];
+  "provider.titleModel": TitleModelSettings;
   "provider.details": ProviderDetails;
   "provider.usage.watch": null;
   "session.telemetry.watch": SessionTelemetry | null;

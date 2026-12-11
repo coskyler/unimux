@@ -51,6 +51,7 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
             send(notification("provider.usage.changed", { provider, windows }))));
         }
       }),
+      "provider.titleModel": route(agentMethods["provider.titleModel"], ({ provider, model }) => manager.titles.settings(provider, model)),
       "provider.details": route(agentMethods["provider.details"], ({ provider, cwd }) => registry.details(provider, cwd)),
       "session.background.list": route(agentMethods["session.background.list"], ({sessionId}) => manager.backgroundTasks(sessionId)),
       "session.background.await": route(agentMethods["session.background.await"], ({sessionId,workId,waiting}) => manager.awaitBackground(sessionId,workId,waiting)),

@@ -78,13 +78,12 @@ export interface TitleRequest {
   instructions: string;
   input: string;
   cwd: string;
-  model?: string;
-  models: ProviderDetails["models"];
+  model: string;
   signal: AbortSignal;
 }
 
 export interface Provider {
-  generateTitle?(request: TitleRequest): Promise<string | undefined>;
+  titles?: { defaultModel: string; generate(request: TitleRequest): Promise<string | undefined> };
   id: string;
   name: string;
   capabilities?: ProviderCapabilities;

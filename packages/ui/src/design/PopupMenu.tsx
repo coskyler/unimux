@@ -36,7 +36,7 @@ export function PopupSurface({ anchor, children, onClose, className, label }: {
 
     function outside(event: PointerEvent) {
       if (!(event.target instanceof Node) || menu?.contains(event.target)) return;
-      if (anchor.placement === "above" && anchor.element.contains(event.target)) return;
+      if ((label || anchor.placement === "above") && anchor.element.contains(event.target)) return;
       onClose();
     }
     function scroll(event: Event) {

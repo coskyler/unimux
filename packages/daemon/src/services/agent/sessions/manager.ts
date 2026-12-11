@@ -83,7 +83,7 @@ interface ManagedSession extends StoredSession {
 }
 
 export class SessionManager {
-  private readonly titles = new SessionTitles();
+  readonly titles: SessionTitles;
   private readonly sessions = new Map<string, ManagedSession>();
   private readonly configuration = new Map<string, Promise<SessionSummary>>();
   private readonly listeners = new Set<(event: SessionEvent) => void>();
@@ -99,6 +99,7 @@ export class SessionManager {
     private readonly instructions?: string,
     private readonly shellEnv?: Record<string, string>,
   ) {
+    this.titles = new SessionTitles(registry, store);
     store.recoverSteering();
     store.recoverBackgroundWork();
     store.recoverInteractions();
@@ -1207,15 +1208,8 @@ export class SessionManager {
     }
     for (const event of events) {
       if (event.type !== "message.user" || this.stopping) continue;
-      const { id, provider, cwd, model, title } = session.summary;
-      const generate = this.registry.get(provider).generateTitle;
-      if (!generate) continue;
-      const text = event.text.trim() || event.attachments?.map(file => file.name).join(", ") || "";
-      this.titles.update(id, text, title, async (instructions, input, signal) => {
-        const { models } = await this.registry.details(provider, cwd);
-        signal.throwIfAborted();
-        return generate({ instructions, input, cwd, model, models, signal });
-      }, value => {
+      const { id } = session.summary;
+      this.titles.update(session.summary, event, value => {
         const current = this.get(id);
         if (current.summary.title === value) return;
         const change = this.event(current, { type: "session.title", title: value });

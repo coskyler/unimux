@@ -1,4 +1,4 @@
-import { Keyboard, Palette, Plug } from "lucide-react";
+import { Bot, Keyboard, Palette, Plug } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "../design/Button";
 import { ProviderChecklist } from "../providers/ProviderChecklist";
@@ -7,11 +7,13 @@ import { bindingLabel, bindShortcuts } from "../shortcuts/commands";
 import { getDesktopShell } from "../desktopShell";
 import { rememberSection } from "./host";
 import { Updates } from "./Updates";
+import { AgentSettings } from "./AgentSettings";
 import { ThemePicker } from "./ThemePicker";
 
 const sections = [
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "providers", label: "Providers", icon: Plug },
+  { id: "agents", label: "Agents", icon: Bot },
   { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
 ] as const;
 
@@ -59,6 +61,7 @@ export function Settings() {
       <h1 id="section-heading">{section.label}</h1>
       {section.id === "appearance" && <><ThemePicker /><Updates /></>}
       {section.id === "providers" && <ProviderChecklist />}
+      {section.id === "agents" && <AgentSettings />}
       {section.id === "shortcuts" && <Shortcuts />}
       {error && <p role="alert">{error}</p>}
     </section>

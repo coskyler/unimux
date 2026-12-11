@@ -30,6 +30,11 @@ export interface ProviderCapabilities {
   attachments?: AttachmentInputs;
 }
 
+export interface TitleModelSettings {
+  model: string;
+  models: Pick<ProviderModel, "id" | "name" | "description">[];
+}
+
 export interface ProviderDetails {
   capabilities?: ProviderCapabilities;
   models: ProviderModel[];

@@ -13,7 +13,7 @@ import { codexElicitation } from "./elicitation.js";
 import { codexActivity, codexPlan } from "./activity.js";
 import type { BackgroundWork, Interaction, InteractionResponse, ProviderCommand, Question, TurnResult } from "@unimux/daemon-protocol";
 import { errorMessage } from "../../../../errors.js";
-import type { Provider, ProviderConfig, ProviderSession, ProviderTurn } from "../types.js";
+import type { Provider, ProviderConfig, ProviderSession, ProviderTurn, TitleRequest } from "../types.js";
 import type { InitializeParams } from "./generated/InitializeParams.js";
 import type { AgentMessageDeltaNotification } from "./generated/v2/AgentMessageDeltaNotification.js";
 import type { ThreadResumeParams } from "./generated/v2/ThreadResumeParams.js";
@@ -987,8 +987,9 @@ function codexErrorCode(info: unknown): TurnResult["errorCode"] {
   if (info === "unauthorized" || status.includes(401)) return "authentication_required";
 }
 
+export const codexTitles = { defaultModel: "gpt-6-luna", generate: generateCodexTitle };
 
-export async function generateCodexTitle(request: import("../types.js").TitleRequest) {
+async function generateCodexTitle(request: TitleRequest) {
   const rpc = new CodexRpc(process.env.UNIMUX_CODEX_PATH || "codex", request.cwd, ["app-server"]);
   const cancel = () => { void rpc.close(); };
   request.signal.addEventListener("abort", cancel, { once: true });

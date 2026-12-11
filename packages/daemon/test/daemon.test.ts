@@ -622,10 +622,14 @@ test("session titles follow admitted user messages and survive stale inference, 
   t.after(() => rm(directory, { recursive: true, force: true }));
   const path = join(directory, "sessions.db");
   const provider = fakeProvider([]);
-  const jobs: { input: string; signal: AbortSignal; finish: (title: string) => void }[] = [];
-  provider.generateTitle = ({ input, signal }) => new Promise(resolve => jobs.push({ input, signal, finish: resolve }));
+  const jobs: { input: string; model: string; signal: AbortSignal; finish: (title: string) => void }[] = [];
+  provider.titles = { defaultModel: "fast", generate: ({ input, model, signal }) => new Promise(resolve => jobs.push({ input, model, signal, finish: resolve })) };
+  provider.details = async () => ({ models: ["fast", "custom"].map(id => ({ id, name: id, options: [] })) });
   provider.open = async () => ({
-    closed: false, async close() {}, async interrupt() {}, async run() { return { outcome: "completed" }; },
+    closed: false, async close() {}, async interrupt() {}, async run(_text, turn) {
+      turn.update({ type: "message.completed", itemId: "reply-" + turn.turnId, text: "Assistant context" });
+      return { outcome: "completed" };
+    },
   });
   const store = new SessionStore(path);
   const manager = new SessionManager(new ProviderRegistry([provider]), store);
@@ -635,18 +639,30 @@ test("session titles follow admitted user messages and survive stale inference, 
     await delay(0);
     assert.equal(store.get(id)?.summary.title, "Repair the scrollbar");
     await manager.send(id, "one", "Repair the scrollbar");
+    assert.equal(jobs[0]!.model, "fast");
+    await assert.rejects(manager.titles.settings("fake", "other-provider-only"), /Unknown title model/);
+    await manager.titles.settings("fake", "custom");
     await manager.send(id, "two", "Switch to diagram rendering");
     await delay(0);
     assert.equal(jobs.length, 2);
     assert.equal(jobs[0]!.signal.aborted, true);
     assert.match(jobs[1]!.input, /Repair the scrollbar/);
+    assert.match(jobs[1]!.input, /Assistant context/);
+    assert.equal(jobs[1]!.model, "custom");
     jobs[1]!.finish("Diagram rendering");
     jobs[0]!.finish("Old topic");
     await delay(0);
     assert.equal(store.get(id)?.summary.title, "Diagram rendering");
+    await manager.send(id, "three", "Go ahead");
+    await delay(0);
+    jobs[2]!.finish("");
+    await delay(0);
+    assert.equal(store.get(id)?.summary.title, "Diagram rendering");
     await manager.shutdown();
     const reopened = new SessionStore(path);
-    try { assert.equal(reopened.get(id)?.summary.title, "Diagram rendering"); }
-    finally { reopened.close(); }
+    try {
+      assert.equal(reopened.titleModel("fake"), "custom");
+      assert.equal(reopened.get(id)?.summary.title, "Diagram rendering");
+    } finally { reopened.close(); }
   } finally { await manager.shutdown(); store.close(); }
 });

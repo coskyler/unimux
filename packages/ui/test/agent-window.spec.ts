@@ -213,6 +213,11 @@ async function agentDaemon(page: Page, options: { sourceFileReady?: Promise<void
         await options.providerListReady;
         return respond([{ id: "claude", name: "Claude Code", available: true, canSignIn: true, commandActions: fixtureActions },
           { id: "codex", name: "Codex", available: true, commandActions: fixtureActions }]);
+      case "provider.titleModel": {
+        const models = params.provider === "claude" ? ["haiku", "sonnet"] : ["gpt-6-luna", "codex-test"];
+        const selected = calls.findLast(call => call.method === method && call.params.provider === params.provider && call.params.model)?.params.model;
+        return respond({ model: selected ?? models[0], models: models.map(id => ({ id, name: id })) });
+      }
       case "provider.details":
         await options.detailsReady;
         const mode = { id: "agentMode", name: "Plan mode", role: "mode", type: "select", toggleChoice: "plan", defaultValue: "agent",
@@ -3723,7 +3728,7 @@ test("background work remains visible after foreground completion, reconnects, a
   await expect(page.getByRole("button",{name:"1 Agent"})).toBeVisible();
   await expect(popup).toHaveCount(0);
   await daemon.emit({type:"background.updated",turnId:"turn-1",work:{...subagent,status:"completed",canStop:undefined,progress:"Review finished",endedAt:new Date().toISOString()}});
-  await expect(page.getByRole("button",{name:/^(Agents|Terminals) \(/})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:/^\d+ (Agents?|Terminals?)$/})).toHaveCount(0);
   await expect(popup).toHaveCount(0);
   await page.locator('[data-chat-row="work:turn-1"] button').click();
   const row = page.locator('[data-chat-row="background:subagent-one"]');
@@ -4446,4 +4451,27 @@ test("an open agent tab adopts its session title independently of the current tu
   await daemon.emit({type:"session.title", title:"Workspace navigation"});
   await expect(page.getByRole("tab", {name:"Workspace navigation"})).toBeVisible();
   await expect(page.getByRole("article", {name:"You"})).toHaveCount(1);
+});
+
+test("Agents settings isolates each provider’s title models and remembers the selection", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/settings.html#agents");
+  const claude = page.getByRole("button", { name: "Claude Code title model" });
+  const codex = page.getByRole("button", { name: "Codex title model" });
+  await claude.click();
+  await expect(page.getByRole("menuitemradio")).toHaveText(["haiku", "sonnet"]);
+  await page.getByRole("menuitemradio", { name: "sonnet" }).click();
+  await expect(claude).toHaveText("sonnet");
+  await codex.click();
+  await expect(page.getByRole("menuitemradio")).toHaveText(["gpt-6-luna", "codex-test"]);
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(claude).toHaveText("sonnet");
+  await expect(codex).toHaveText("gpt-6-luna");
+  await page.getByRole("button", { name: "Providers", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Codex" }).uncheck();
+  await page.getByRole("button", { name: "Agents", exact: true }).click();
+  await expect(claude).toBeVisible();
+  await expect(codex).toHaveCount(0);
+  expect(daemon.calls.filter(call => call.method === "session.configure")).toHaveLength(0);
 });
