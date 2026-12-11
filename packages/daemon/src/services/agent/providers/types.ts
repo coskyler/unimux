@@ -21,6 +21,7 @@ export interface ProviderConfig {
   nativeSessionId?: string;
   /** A parent turn started by the runtime, independent of a submitted prompt. */
   openTurn?(run: (context: ProviderTurn) => Promise<TurnResult>): boolean;
+  backgroundReported?(id: string): void;
   onBackgroundWork?(work: BackgroundWork): void;
   onUsage?(windows: QuotaWindow[]): void;
   onContext?(context: ContextWindow): void;
@@ -61,6 +62,7 @@ export interface ProviderSession {
   readContext?(): Promise<ContextWindow | undefined>;
   connections?(): Promise<ConnectionSource>;
   permissionSummary?(): string | undefined;
+  deliverAwaitedTerminal?(work: BackgroundWork): void;
   stopBackgroundWork?(workId: string): Promise<void>;
   configureLive?(settings: ChatSettings): Promise<void>;
   interrupt(): Promise<void>;

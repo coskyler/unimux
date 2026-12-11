@@ -22,6 +22,8 @@ export const agentMethods = {
   "provider.usage.watch": z.object({ provider: id, enabled: z.boolean() }).strict(),
   "provider.details": z.object({ provider: id, cwd: z.string().min(1).max(32768).optional() }).strict(),
   "session.telemetry.watch": session.extend({ enabled: z.boolean() }),
+  "session.background.list": session,
+  "session.background.await": session.extend({ workId: id, waiting: z.boolean() }),
   "session.background.stop": session.extend({ workId: id }),
   "connections.open": z.union([session, z.object({ provider: id, cwd }).strict()]),
   "connections.read": z.object({ handle: id, refresh: z.boolean().optional() }).strict(),

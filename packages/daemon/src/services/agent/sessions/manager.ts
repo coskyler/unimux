@@ -3,7 +3,7 @@ import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  acceptsAttachmentType, attachmentKey, parseSlash, type BackgroundWork, mergeSettings, selectModel, validOption, conversationActivity, mergeConversationItems, normalizeWebCitations, rpcError, mergeActivity, type Attachment, type Delivery, type QueuedMessage, validForm, type ChatSettings, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
+  holdsCompletion, isBackgroundActive, acceptsAttachmentType, attachmentKey, parseSlash, type BackgroundWork, mergeSettings, selectModel, validOption, conversationActivity, mergeConversationItems, normalizeWebCitations, rpcError, mergeActivity, type Attachment, type Delivery, type QueuedMessage, validForm, type ChatSettings, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
   type ProviderCommand, type ProviderDetails, type ProviderUpdate, type SessionEvent, type SessionEventBody, type SessionListCursor,
   type SessionTelemetry, type SessionSnapshot, type SessionSummary, type SteeringDelivery, type ActivityUpdate, type ActiveTurnView, type TurnOutcome, type TurnResult, type InteractionResolution,
 } from "@unimux/daemon-protocol";
@@ -267,7 +267,38 @@ export class SessionManager {
 
   private recordBackgroundWork(session: ManagedSession, work: BackgroundWork): void {
     const previous = this.store.item(session.summary.id, `background:${work.id}`);
-    const turnId = previous?.type === "background.updated" ? previous.turnId ?? work.originTurnId ?? null : work.originTurnId ?? null;
+    const prior = previous?.type === "background.updated" ? previous.work : undefined;
+    if (prior?.awaited) work = { ...work, awaited: true };
+    const needsReport = prior && isBackgroundActive(prior) && holdsCompletion(prior)
+      && (work.status === "completed" || work.status === "failed");
+    if ((needsReport || prior?.reportPending) && !isBackgroundActive(work) && work.status !== "unconfirmed" && work.status !== "interrupted") {
+      work = { ...work, reportPending: true };
+    }
+    this.writeBackgroundWork(session, work, previous?.type === "background.updated" ? previous.turnId : null);
+    if (needsReport && work.awaited && (work.kind === "command" || work.kind === "monitor")) session.runtime?.deliverAwaitedTerminal?.(work);
+  }
+
+  backgroundTasks(id: string) { return this.store.backgroundWork(this.get(id).summary.id); }
+
+  awaitBackground(id: string, workId: string, waiting: boolean) {
+    const session = this.get(id);
+    const item = this.store.item(id, `background:${workId}`);
+    if (item?.type !== "background.updated" || (!isBackgroundActive(item.work) && !item.work.reportPending))
+      throw new RpcError(rpcError.conflict, "Task is no longer pending");
+    if (item.work.kind !== "command" && item.work.kind !== "monitor") throw new RpcError(rpcError.invalidParams, "Only terminals need an explicit wait");
+    const { awaited, reportPending, ...work } = item.work;
+    this.writeBackgroundWork(session, waiting ? {...work, awaited: true, reportPending} : work, item.turnId);
+  }
+
+  private backgroundReported(session: ManagedSession, id: string) {
+    const item = this.store.item(session.summary.id, `background:${id}`);
+    if (item?.type !== "background.updated" || !item.work.reportPending) return;
+    const {reportPending, ...work} = item.work;
+    this.writeBackgroundWork(session, work, item.turnId);
+  }
+
+  private writeBackgroundWork(session: ManagedSession, work: BackgroundWork, origin: string | null) {
+    const turnId = origin ?? work.originTurnId ?? null;
     const event = this.event(session, { type: "background.updated", turnId, work });
     try { this.store.record(session.summary, [event], event.sequence); }
     catch (error) {
@@ -278,9 +309,8 @@ export class SessionManager {
   }
 
   private retireBackgroundWork(session: ManagedSession): void {
-    for (const item of this.store.activeItems(session.summary.id)) {
-      if (item.type !== "background.updated") continue;
-      const { canStop: _, ...work } = item.work;
+    for (const current of this.store.backgroundWork(session.summary.id)) {
+      const { canStop: _, reportPending: _report, ...work } = current;
       this.recordBackgroundWork(session, { ...work, status: "unconfirmed", endedAt: new Date().toISOString() });
     }
   }
@@ -820,6 +850,9 @@ export class SessionManager {
         if (field !== "metadata") this.telemetry(session).invalidate();
       },
       openTurn: run => session.runtimeLifetime === lifetime && !lifetime.signal.aborted && this.openProviderTurn(session, run),
+      backgroundReported: id => {
+        if (session.runtimeLifetime === lifetime && !lifetime.signal.aborted) this.backgroundReported(session, id);
+      },
       onBackgroundWork: work => {
         if (session.runtimeLifetime === lifetime && !lifetime.signal.aborted) this.recordBackgroundWork(session, work);
       },
@@ -976,6 +1009,7 @@ export class SessionManager {
     const overlapping = session.overlapping?.has(turn);
     const status = this.event(session, {
       type: "session.status", status: "idle", turnId: turn.id, startedAt: turn.startedAt, ...terminal, ...(overlapping && {overlapping: true}),
+      ...(terminal.outcome === "completed" && this.store.holdsCompletion(session.summary.id) && { completionDeferred: true }),
     }, sequence + 1);
     const summary = overlapping ? session.summary : { ...session.summary, status: "idle" as const, turnId: null, updatedAt: status.at };
     // Commit final text, tool states and the terminal result before releasing turn ownership.

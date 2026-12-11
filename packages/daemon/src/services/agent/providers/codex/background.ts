@@ -44,6 +44,8 @@ export class CodexBackgroundWork {
     this.tracker.observe(key, { kind: "subagent", title: name, originTurnId: origin, status: "running" }, this.childStop(thread));
   }
 
+  childId(thread: string) { return this.tracker.get(childKey(thread))?.id; }
+
   collaboration(item: Native, origin?: string) {
     if (item.type === "subAgentActivity") {
       const child = str(item.agentThreadId);
@@ -111,8 +113,14 @@ export class CodexBackgroundWork {
           if (!turns) this.foreground.set(thread, turns = new Map());
           let commands = turns.get(turn);
           if (!commands) turns.set(turn, commands = new Set());
-          if (itemId) commands.add(commandKey(thread, itemId));
-          if (process) commands.add(terminalKey(thread, process));
+          if (itemId) {
+            const key = commandKey(thread, itemId);
+            if (method === "item/completed") commands.delete(key); else commands.add(key);
+          }
+          if (process) {
+            const key = terminalKey(thread, process);
+            if (method === "item/completed") commands.delete(key); else commands.add(key);
+          }
         }
         if (method === "item/started" && !settled) {
           if (itemId) this.terminalOutcomes.delete(commandKey(thread, itemId));

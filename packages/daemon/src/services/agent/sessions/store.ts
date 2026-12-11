@@ -1,6 +1,6 @@
 import { splitItem, itemMetadata, hydrateItem, ConversationBodies } from "./content.js";
 import { DatabaseSync } from "node:sqlite";
-import { isConversationItemActive, applyConversationEvent, conversationActivity, conversationItemId, mergeConversationItems, type ConversationItem, type PendingRequest, type Attachment } from "@unimux/daemon-protocol";
+import { isConversationItemActive, holdsCompletion, applyConversationEvent, conversationActivity, conversationItemId, mergeConversationItems, type ConversationItem, type PendingRequest, type Attachment } from "@unimux/daemon-protocol";
 import type { ContextWindow, FinishedTurn, Observation, QueuedMessage, SessionEvent, SessionListCursor, SessionSummary, SteeringDelivery, ActivityUpdate } from "@unimux/daemon-protocol";
 
 const SESSION_ROWS = "SELECT sessions.*, options FROM sessions LEFT JOIN session_options ON session_id = id";
@@ -14,8 +14,9 @@ interface StagedItem {
   checkpointed: boolean;
   tail?: string;
 }
-const FINISHED_TURN = "json_extract(item,'$.type')='session.status' AND json_extract(item,'$.overlapping') IS NULL AND json_extract(item,'$.outcome') IN ('completed','failed')";
+const FINISHED_TURN = "json_extract(item,'$.type')='session.status' AND json_extract(item,'$.completionDeferred') IS NULL AND json_extract(item,'$.overlapping') IS NULL AND json_extract(item,'$.outcome') IN ('completed','failed')";
 const ACTIVE_BACKGROUND = "(json_extract(item,'$.type')='background.updated' AND json_extract(item,'$.work.status') IN ('running','finishing'))";
+const PENDING_REPORT = "json_extract(item,'$.work.reportPending')=1";
 const ACTIVE_ITEM = `
   ${ACTIVE_BACKGROUND}
   OR json_extract(item,'$.streaming')=1
@@ -136,6 +137,7 @@ export class SessionStore {
       this.db.exec("CREATE TABLE IF NOT EXISTS session_context (session_id TEXT PRIMARY KEY REFERENCES sessions(id), observation TEXT NOT NULL)");
       this.db.exec("CREATE INDEX IF NOT EXISTS sessions_created ON sessions (created_at DESC, id DESC)");
       this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_active ON conversation_items(session_id) WHERE ${ACTIVE_ITEM}`);
+      this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_background_gate ON conversation_items(session_id) WHERE ${ACTIVE_BACKGROUND} OR ${PENDING_REPORT}`);
       this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_finished ON conversation_items(session_id,sequence) WHERE ${FINISHED_TURN}`);
       this.checkpoint = setInterval(() => {
         for (const id of this.pendingCheckpoints()) {
@@ -326,6 +328,13 @@ export class SessionStore {
     return this.activeItems(id,true).flatMap(item => item.type === "request.opened" ? [item.request] : []);
   }
 
+  backgroundWork(id: string) {
+    return this.items(id, `${ACTIVE_BACKGROUND} OR ${PENDING_REPORT}`, true)
+      .flatMap(item => item.type === "background.updated" && (item.work.reportPending || ["running","finishing"].includes(item.work.status)) ? [item.work] : []);
+  }
+
+  holdsCompletion(id: string) { return this.backgroundWork(id).some(holdsCompletion); }
+
   latestFinishedTurn(id: string): FinishedTurn | undefined {
     const row = this.db.prepare(`SELECT sequence, json_extract(item,'$.turnId') AS turnId,
       json_extract(item,'$.outcome') AS outcome FROM conversation_items
@@ -335,16 +344,17 @@ export class SessionStore {
 
   recoverBackgroundWork() {
     // The new daemon has no native authority over tasks owned by the old runtime.
-    const sessions = this.db.prepare(`SELECT DISTINCT session_id FROM conversation_items WHERE ${ACTIVE_BACKGROUND}`).all();
+    const condition = `${ACTIVE_BACKGROUND} OR ${PENDING_REPORT}`;
+    const sessions = this.db.prepare(`SELECT DISTINCT session_id FROM conversation_items WHERE ${condition}`).all();
     const at = new Date().toISOString();
     for (const row of sessions) {
       const sessionId = String(row.session_id);
       const session = this.get(sessionId)!;
       let sequence = session.sequence;
       const updates: SessionEvent[] = [];
-      for (const item of this.items(sessionId, ACTIVE_BACKGROUND, true)) {
+      for (const item of this.items(sessionId, condition, true)) {
         if (item.type !== "background.updated") continue;
-        const { canStop: _, ...work } = item.work;
+        const { canStop: _, reportPending: _report, ...work } = item.work;
         updates.push({ type: "background.updated", turnId: item.turnId, sessionId, sequence: ++sequence, at,
           work: { ...work, status: "unconfirmed", endedAt: at } });
       }

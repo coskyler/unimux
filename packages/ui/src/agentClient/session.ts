@@ -7,7 +7,7 @@ export type HistoryPage = Pick<SessionSnapshot, "timeline" | "historyBefore">;
 const LIVE_PAGE = 100;
 
 function finishedTurn(event: SessionEvent): FinishedTurn | undefined {
-  if (event.type === "session.status" && event.turnId && (event.outcome === "completed" || event.outcome === "failed")) {
+  if (event.type === "session.status" && !event.completionDeferred && event.turnId && (event.outcome === "completed" || event.outcome === "failed")) {
     return { turnId: event.turnId, sequence: event.sequence, outcome: event.outcome };
   }
 }

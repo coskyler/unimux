@@ -10,7 +10,7 @@ import { SteeringRejected, type ResolvedAttachment, type SteeringInput } from ".
 import { codexApprovalChoices, codexApprovalDescription, codexApprovalItem, type ApprovalItem } from "./approval.js";
 import { codexElicitation } from "./elicitation.js";
 import { codexActivity, codexPlan } from "./activity.js";
-import type { Interaction, InteractionResponse, ProviderCommand, Question, TurnResult } from "@unimux/daemon-protocol";
+import type { BackgroundWork, Interaction, InteractionResponse, ProviderCommand, Question, TurnResult } from "@unimux/daemon-protocol";
 import { errorMessage } from "../../../../errors.js";
 import type { Provider, ProviderConfig, ProviderSession, ProviderTurn } from "../types.js";
 import type { InitializeParams } from "./generated/InitializeParams.js";
@@ -154,7 +154,7 @@ class CodexSession implements ProviderSession {
   private active?: ActiveTurn;
   private readonly wakes = new Map<string, ActiveTurn>();
   private readonly directChildren = new Set<string>();
-  private readonly reports = new Map<string, string>();
+  private readonly reports = new Map<string, { text: string; taskId?: string }>();
   private parentCompleted = false;
   private activityRevision = 0;
   private context?: ContextWindow;
@@ -220,7 +220,7 @@ class CodexSession implements ProviderSession {
     onBackgroundWork: ProviderConfig["onBackgroundWork"],
     private readonly permissionPolicy: CodexPermissions,
     private readonly initialModel?: string,
-    private readonly telemetry: Pick<ProviderConfig, "onContext" | "onTelemetryChanged" | "openTurn"> = {},
+    private readonly telemetry: Pick<ProviderConfig, "onContext" | "onTelemetryChanged" | "openTurn" | "backgroundReported"> = {},
   ) {
     this.inventory = new CodexConnections(rpc, cwd, threadId);
     this.background = new CodexBackgroundWork(rpc, threadId, () => [threadId, ...this.childThreads], onBackgroundWork);
@@ -250,10 +250,18 @@ class CodexSession implements ProviderSession {
 
   private continueParent() {
     if (!this.parentCompleted || this.closed || this.rootTurns.size || this.active && !this.active.terminal || !this.reports.size) return;
-    const reports = [...this.reports.entries()].map(([id, result]) => `Child ${id}: ${result}`).join("\n");
+    const reports = [...this.reports.values()];
     this.reports.clear();
     this.parentCompleted = false;
-    this.telemetry.openTurn?.(context => this.runTurn(context, codexInput(reports)));
+    this.telemetry.openTurn?.(context => {
+      for (const report of reports) if (report.taskId) this.telemetry.backgroundReported?.(report.taskId);
+      return this.runTurn(context, codexInput(reports.map(report => report.text).join("\n")));
+    });
+  }
+
+  deliverAwaitedTerminal(work: BackgroundWork) {
+    this.reports.set(work.id, { taskId: work.id, text: `Awaited terminal ${work.title} ${work.status}. ${work.progress ?? ""}` });
+    setImmediate(() => this.continueParent());
   }
 
   private async restoreBackgroundWork() {
@@ -580,7 +588,6 @@ class CodexSession implements ProviderSession {
       if (this.completedTurns.has(key)) return;
       if (threadId === this.threadId && nativeId) {
         this.parentCompleted = false;
-        this.reports.clear();
         if (!this.active || this.active.terminal || this.active.remoteId && this.active.remoteId !== nativeId) this.observeWake(nativeId);
       }
       this.nativeTurns.set(key, new Map());
@@ -593,7 +600,8 @@ class CodexSession implements ProviderSession {
         const turn = record(params.turn);
         if (turn?.status === "completed" || turn?.status === "failed") {
           const messages = Array.isArray(turn.items) ? turn.items.map(record).filter(i => i?.type === "agentMessage" && typeof i.text === "string").map(i => i!.text) : [];
-          this.reports.set(threadId, messages.join("\n") || `The child turn ${turn.status}. Retrieve its result and continue the user's task.`);
+          const detail = messages.join("\n") || `The child turn ${turn.status}. Retrieve its result and continue the user's task.`;
+          this.reports.set(threadId, { text: `Child ${threadId}: ${detail}`, taskId: this.background.childId(threadId) });
           setImmediate(() => this.continueParent());
         }
       }
@@ -617,7 +625,14 @@ class CodexSession implements ProviderSession {
     }
     const origin = threadId === this.threadId && nativeId && nativeId === this.active?.remoteId ? this.active.context.turnId : undefined;
     this.background.observe(threadId, method, params, origin);
-    if (threadId === this.threadId && method === "turn/completed") void this.restoreBackgroundWork();
+    if (threadId !== this.threadId && method === "turn/completed" && !this.reports.has(threadId)) {
+      const id = this.background.childId(threadId);
+      if (id) this.telemetry.backgroundReported?.(id);
+    }
+    if (threadId === this.threadId && method === "turn/completed") {
+      void this.restoreBackgroundWork();
+      if (this.reports.size) setImmediate(() => this.continueParent());
+    }
     if (key && (method === "item/started" || method === "item/completed")) {
       const item = record(params.item);
       const cache = this.nativeTurns.get(key);

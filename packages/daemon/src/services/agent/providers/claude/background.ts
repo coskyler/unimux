@@ -91,7 +91,7 @@ export class ClaudeBackgroundWork {
         if (!task || task.ambient || !work || message.ambient || message.skip_transcript) return;
         const status = message.status === "stopped" ? "interrupted" : message.status;
         this.tracker.observe(task.key, { ...work, status, progress: message.summary || work.progress });
-        return;
+        return work.id;
       }
     }
   }

@@ -206,6 +206,8 @@ test("a completed direct Codex child wakes its idle parent without adding a user
   const {turnId} = await client.rpc<{turnId:string}>("session.send",{sessionId,clientMessageId:"review",text:"dispatch reviewer"});
   await client.event(e => e.type === "session.status" && e.turnId !== turnId && e.outcome === "completed");
   const {timeline} = await client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
+  const outcomes = timeline.flatMap(i => i.type === "session.status" ? [i] : []);
+  assert.deepEqual(outcomes.map(i => !!i.completionDeferred), [true, false]);
   assert.deepEqual(timeline.flatMap(i => i.type === "message.user" ? [i.text] : []), ["dispatch reviewer"]);
   assert.deepEqual(timeline.flatMap(i => i.type === "message.assistant" ? [i.text] : []), ["Review dispatched","Review summarized"]);
 });

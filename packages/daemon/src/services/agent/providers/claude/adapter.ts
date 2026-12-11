@@ -160,6 +160,7 @@ class ClaudeSession implements ProviderSession {
   private active?: ActiveTurn;
   private owner?: ActiveTurn;
   private wake?: ActiveTurn;
+  private readonly notifications = new Set<string>();
   private mainTurnInFlight = false;
   private receivedRuntimeActivity = false;
   private query?: ClaudeQuery;
@@ -402,11 +403,16 @@ class ClaudeSession implements ProviderSession {
       for await (const message of query) {
         this.receivedRuntimeActivity = true;
         this.runtimeSafety.observe(message);
-        this.background.observe(message, toolId => {
+        const report = this.background.observe(message, toolId => {
           const active = this.owner;
           const tool = active?.tools.get(toolId);
           return tool ? { turnId: active?.context.turnId, command: tool.category === "command" ? tool.target : undefined } : undefined;
         });
+        if (report) this.notifications.add(report);
+        if (message.type === "system" && message.subtype === "init") {
+          for (const id of this.notifications) this.config.backgroundReported?.(id);
+          this.notifications.clear();
+        }
         this.route(message);
       }
     } catch (error) {
