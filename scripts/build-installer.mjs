@@ -28,4 +28,4 @@ await writeFile(join(bin, "unimux"), '#!/bin/sh\nbin=$(dirname "$0")\nexec "$bin
 await chmod(join(bin, "unimux"), 0o755);
 
 if (!windows && process.platform !== "darwin") throw new Error("Build the installer on macOS or Windows");
-execSync(`pnpm --filter @unimux/ui tauri build --config src-tauri/tauri.official.conf.json --bundles ${windows ? "nsis" : "dmg"} -- --locked`, { cwd: root, stdio: "inherit" });
+execSync(`pnpm --filter @unimux/ui tauri build --config src-tauri/tauri.official.conf.json --bundles ${windows ? "nsis" : "app,dmg"} -- --locked`, { cwd: root, stdio: "inherit" });
