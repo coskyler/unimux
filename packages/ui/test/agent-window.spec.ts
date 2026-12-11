@@ -2362,7 +2362,9 @@ test("a folded latest page waits for an upward scroll before fetching older work
   await expect(list.locator('[data-chat-row="work:turn-1"]')).toBeInViewport();
   await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
   expect(daemon.calls.filter(call => call.method === "session.history")).toHaveLength(0);
-  await list.evaluate(el => { el.scrollTop = 0; });
+  await expect(list.locator(".agent-transcript-messages")).toBeVisible();
+  await list.hover();
+  await page.mouse.wheel(0, -240);
   await expect(list.getByText("Earlier prompt")).toBeInViewport();
 });
 
@@ -3890,21 +3892,21 @@ test("a restored transcript first shows the measured HTML and Mermaid layout", a
     text:'<div style="height:126px">Widget</div>\n\n```mermaid\nflowchart LR\nA --> B\n```'});
   await expect(page.getByRole("img", {name:"Mermaid diagram"})).toBeVisible();
   pauseShell = true;
-  // Sample the mounted frame in the page. A remote assertion can first run after the reveal deadline.
-  await page.addInitScript(() => {
-    const observer = new MutationObserver(() => {
-      const lane = document.querySelector(".agent-transcript-messages:has(iframe)");
-      if (!lane) return;
-      document.documentElement.dataset.firstRichVisibility = getComputedStyle(lane).visibility;
-      observer.disconnect();
-    });
-    observer.observe(document, { subtree: true, childList: true });
-  });
+  // Module loading can outlast the reveal deadline on a cold runner.
+  await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-01-01T01:00:00Z"));
   await page.reload({waitUntil:"commit"});
   const lane = page.locator(".agent-transcript-messages");
   try {
-    await expect(page.locator("html")).toHaveAttribute("data-first-rich-visibility", "hidden");
-  } finally { shell.resolve(); }
+    await expect.poll(async () => {
+      await page.clock.runFor(16);
+      return lane.locator("iframe").count();
+    }, { timeout: 15_000 }).toBe(1);
+    await expect(lane).toHaveCSS("visibility", "hidden");
+  } finally {
+    shell.resolve();
+    await page.clock.resume();
+  }
   await expect(lane).toBeVisible();
   await expect(lane.locator(".agent-html-widget")).toHaveCSS("height","126px");
   await expect(lane.getByRole("img", {name:"Mermaid diagram"})).toBeVisible();
