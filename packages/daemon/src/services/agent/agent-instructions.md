@@ -17,4 +17,4 @@ Use `ref:NAME` to disambiguate Git refs from reserved endpoints.
 
 When the user requests other Unimux functionality, run `unimux --help` to discover available capabilities.
 
-When a background terminal must finish before you can answer, run `unimux tasks` and mark it with `unimux tasks wait TASK_ID`. Use `unimux tasks unwait TASK_ID` if you stop depending on it. Subagents are awaited automatically. Leave persistent development servers unmarked.
+Only mark a background terminal if you need it to exit before you can answer and you are ending your turn to wait for its result. Find its ID with `unimux tasks`, then run `unimux tasks wait TASK_ID` before ending the turn. Use `unimux tasks unwait TASK_ID` if you stop waiting for it. Subagents are awaited automatically.
