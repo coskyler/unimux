@@ -1,0 +1,72 @@
+# WebSocket API
+
+## Connect
+
+Read `discovery.json` from the daemon’s data directory as the current user. The directory is under `$XDG_STATE_HOME` (default `~/.local/state`) on macOS and Linux, or `%LOCALAPPDATA%` on Windows. The official build uses the `app.unimux.release` subdirectory. Development uses `unimux` unless `UNIMUX_DATA_DIR` overrides it.
+
+Connect to the loopback URL in the file. Send a JSON-RPC 2.0 `hello` as the first request, using the client’s supported protocol version and the per-process token from discovery.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"version":14,"token":"<token from discovery.json>"}}
+```
+
+Small requests fit in one text frame. For larger messages, use the shared [frame encoder and reassembler](../packages/daemon-protocol/src/frames.ts). The [protocol package](../packages/daemon-protocol/src/index.ts) defines the wire types.
+
+## Methods
+
+| Method | Parameters |
+| --- | --- |
+| `cli.help` | Optional caller `sessionId` and command `prefix`. Returns help for commands available in that context. |
+| `desktop.identify`, `desktop.tree` | Caller `sessionId` for identify, optional for tree. Tree also takes `all`. The desktop reports workspace-qualified pane handles, ordered split geometry and matching tabs. |
+| `desktop.open` | A `launch: { kind: "source", options }` object, `placement`, optional explicit `pane` and optional `sessionId`. Returns the opened window, workspace, pane and tab IDs. |
+| `desktop.host`, `desktop.reply` | Webviews register with `enabled` on each connection, receive `desktop.request` notifications and return the correlated result. |
+| `git.resolve` | Absolute `cwd` with optional `ref` or `diff: {from, to}`. Resolves revision expressions to commit IDs. Each diff endpoint is `{ref}`, `workingTree`, `index`, or `emptyTree`. |
+| `git.open`, `git.close` | Open a resolved target and receive a connection-scoped `handle`. Live targets emit `git.changed` with that handle. Close it when the tab is hidden. Disconnect releases all handles. |
+| `git.directory`, `git.changes` | Read the children of one directory (optional relative `path`) or the scoped comparison’s changed paths and line counts. Both take a `handle`. |
+| `git.file`, `git.external` | Read the selected relative `path` on a handle, supplying `previousPath` for renamed patches. External open materializes a file from the chosen side (`from` or `to` in a comparison) under its original filename. |
+| `providers.list` | Empty. Reports whether each executable is installed and runnable, whether the provider has a sign-in flow, and its opted-in app command actions. |
+| `provider.titleModel` | `provider`. Returns its title model and available choices. Supply `model` to select an advertised model for future naming requests. |
+| `provider.details` | `provider`. Optional absolute `cwd`. Returns provider capabilities and a model catalog with typed option descriptors, native defaults, choice descriptions, and live-change support. Discovery sends no user prompt. |
+| `provider.usage.watch` | `provider`, `enabled`. A visible meter watches account usage and receives `provider.usage.changed` notifications with `{ provider, windows }`. Disabling the watch or disconnecting releases it. |
+| `provider.auth` | `provider` and `action` (`status`, `start`, `cancel`, or `code`). Authenticated clients receive `provider.auth.changed` on status changes. Poll `status` while `signing_in`. Send a verification `code` only when `acceptsCode` is reported. |
+| `provider.commands` | `sessionId` or `provider` and absolute `cwd`. Lists native commands and skills without submitting a turn; the adapter's explicit app overrides are excluded. Entries marked `requiresSession` need a prior conversation. |
+| `sessions.list` | Optional `limit` (1–200) and exclusive `before` with the last summary's `createdAt` and `id`. Returns summaries newest first. Continue until the page is empty. Pass a limit to read a bounded page of any catalog. |
+| `session.configure` | `sessionId` and a `settings` patch with the same optional controls as creation. Publishes `session.settings` to subscribers. Each turn captures the settings in effect when admitted; supported live changes are reported by the active runtime. |
+| `session.create` | `provider`, absolute `cwd`, optional client-assigned `sessionId` for idempotent creation, and optional `model` and `options` (a map of option IDs to choice IDs or booleans). |
+| `session.telemetry.watch` | `sessionId`, `enabled`. Enabling returns a telemetry snapshot and starts `session.telemetry.changed` notifications with `{ sessionId, state }`. Disabling or disconnecting releases the watch. Watches never start or retain a native runtime. |
+| `connections.open` | `sessionId` or `provider` and absolute `cwd`. Returns a socket-scoped inspection handle. |
+| `connections.read` | `handle`. Set `refresh: true` on open or manual refresh. Each group reports discovery progress (`discovering`, `ready`, or `incomplete`) independently of the rows and their connection status. Refresh after a `connections.changed` notification for the handle. |
+| `connections.action` | `handle`, `connectionId`, and advertised `action`. May return an authorization URL. |
+| `connections.close` | `handle`. Releases the inspection. Disconnect releases all handles. |
+| `session.subscribe` | `sessionId`. Returns a snapshot and starts live `session.event` notifications. The snapshot includes the latest completed or failed turn even when its item falls outside the timeline page. |
+| `session.unsubscribe` | `sessionId`. |
+| `session.history` | `sessionId`, optional exclusive `before` and `after` sequences and `limit`. Reads backward by default, or forward from `after`. Results are chronological. Use `historyBefore` to continue backward. |
+| `attachment.stage` | Absolute local `path` selected by the user. Returns immutable attachment metadata (ID, name, MIME type, size). |
+| `attachment.upload` | `uploadId`, `name`, `mimeType`, `size`, `offset`, and bounded base64 `data`. Final chunk returns an immutable staged attachment and draft capability. |
+| `attachment.upload.abort` | `uploadId`. Abandons an incomplete upload. |
+| `session.send` | `sessionId`, unique `clientMessageId`, and `text`. Set optional `literal: true` to pass leading slash syntax as prompt text. Optional `attachments` are staged references. Optional `delivery: "queue"` queues behind current work; `delivery: "steer"` requires `expectedTurnId` from the current session snapshot and targets only that foreground turn. Returns a `turnId` on durable admission, not proof of native delivery. Reuse the same ID and payload to recover a lost receipt. |
+| `session.command` | `sessionId`, unique `clientMessageId`, opaque `commandId` from the provider catalog, and `text` (the complete slash invocation, including arguments). Supports optional `attachments` and `delivery: "queue"`. Uses the same receipt rules as `session.send`. |
+| `session.queue.remove` | `sessionId` and `clientMessageId`. Removes an unsent follow-up. |
+| `session.queue.withdraw` | `sessionId`, `clientMessageId`, and unique `withdrawalId`. Atomically returns an unsent follow-up; retry with the same ID to recover the receipt. |
+| `session.queue.steer` | `sessionId`, `clientMessageId`, and `expectedTurnId`. Promotes an eligible queued message into the current turn using native steering. |
+| `session.queue.start` | `sessionId`. Starts the oldest held follow-up when idle. |
+| `session.background.list`, `session.background.await` | List background tasks for `sessionId`, or set the wait marker with `workId` and `waiting` if the session’s provider enables that command. |
+| `session.background.stop` | `sessionId`, `workId`. Stops an independently tracked task only when the provider advertises a native, task-scoped stop. |
+| `session.interrupt` | `sessionId`, `turnId`. Returns whether the daemon accepted the interrupt. Watch for terminal status. If the turn does not settle within five seconds, the daemon attempts to retire its provider runtime. |
+| `session.item.text` | `sessionId`, `itemId`, observed `revision`, and UTF-16 `offset`. Returns a bounded `text` suffix and the current total `length` of a streaming assistant message. Newer streaming revisions preserve its prefix. Read the settled revision for authoritative final text. |
+| `session.item.read` | `sessionId`, `itemId`, `revision`, `offset`. Reads a page of the complete deferred item body. |
+| `attachment.url` | `file`, optional `sessionId`. Returns a signed, range-readable local media URL for a conversation attachment or staged draft. |
+| `html.preview.url` | No parameters. Returns the loopback URL for an isolated HTML widget document. |
+| `session.file.url` | `sessionId`, `source`. Returns a signed, range-readable URL and MIME type for a readable local file. Relative paths resolve from the conversation directory. |
+| `session.respond` | `sessionId`, `requestId`, and `response` of `{ "choice": "..." }`, `{ "answers": { "question-id": ["..."] } }`, `{ "form": { "field": "value" } }`, or `{ "cancel": true }`. Message-mode question answers may include staged `attachments` when supported. A form response can include `scope: "session"` or `"always"` only when the native request explicitly advertises that scope. |
+| `session.close` | `sessionId`. Stops the runtime and keeps the saved conversation. |
+| `session.reopen` | `sessionId`. Makes a closed session eligible for another prompt. |
+
+## Session lifecycle
+
+- **Subscribe and reconnect.** Start with the snapshot returned by `session.subscribe`, then apply `session.event` notifications in sequence. Resubscribe after each disconnect. Reset the live cursor when the daemon’s `instanceId` changes.
+- **Merge history.** Each item has a stable ID and initial sequence. Paginate by sequence, merge by ID, and keep the newest revision. A snapshot includes active items and outstanding interactions even when they fall outside its history page. Large item bodies are readable by revision.
+- **Retry a send.** Reuse the original session ID, client message ID, and payload after a lost receipt. A returned turn ID confirms admission. For steering, `message.delivery` tracks native delivery separately. Only a provider echo confirms application. An uncertain steer must not be replayed automatically.
+- **Track completion.** A terminal `session.status` carries the turn ID and outcome. While `turn.settlementPending` is set, the turn still holds the session. Background work has its own lifecycle and can remain active after foreground completion. Crash recovery marks unfinished turns interrupted.
+- **Maintain the queue.** Each `queue.changed` replaces the previous queue. Stop, failure, and daemon restart leave queued follow-ups held until explicitly started or withdrawn.
+- **Answer interactions.** Send only a choice or scope advertised by the provider. Disconnecting a view leaves the request pending. Live provider callbacks expire on daemon restart. Message-mode questions survive and accept an explicit answer after reconnect.

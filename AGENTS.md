@@ -78,7 +78,7 @@ sessions started through unimux and can resume saved conversations.
   measurements persist across daemon restart. Native runtime identity scopes reads and MCP actions. Model-specific quota buckets
   remain distinct from account quotas. MCP actions are available only when the adapter can perform them natively.
 - [Daemon protocol](packages/daemon-protocol/src/index.ts) defines the shared WebSocket
-  schemas and event types. The [README](README.md#websocket-api) describes the
+  schemas and event types. The [WebSocket API reference](docs/websocket-api.md) describes the
   client contract. The daemon binds to loopback and publishes discovery
   information locally. The first request is an authenticated `hello`.
   Logical messages can span bounded transport frames.
@@ -150,7 +150,7 @@ sessions started through unimux and can resume saved conversations.
 - Dockview owns pane and tab placement. Each panel ID identifies a window
   record, and the window host renders its registered React component. Keep
   window kinds out of workspace and tab code. App features open registered
-  types through `useWindowApi().open`. The [workspace CLI](README.md#workspace-cli) locates
+  types through `useWindowApi().open`. The [workspace CLI](packages/daemon/src/cli/main.ts) locates
   a provider shell by its Unimux session ID against live tabs. The daemon’s
   [CLI catalog](packages/daemon/src/cli/catalog.ts) defines command defaults for both help and execution.
   Adapters can override individual commands and append instructions to the shared agent prompt. The desktop catalog
