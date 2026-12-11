@@ -2632,6 +2632,15 @@ test("Markdown and grouped tools fit a narrow split and streaming respects the r
   expect(await transcript.evaluate((element) => element.scrollTop)).toBeCloseTo(position, 0);
   await jump.click();
   await expect(jump).toHaveCount(0);
+
+  await transcript.hover();
+  const bottom = await transcript.evaluate(element => element.scrollTop);
+  await page.mouse.wheel(0, -12);
+  await expect.poll(() => transcript.evaluate(element => element.scrollTop)).toBeLessThan(bottom);
+  const nearBottom = await transcript.evaluate(element => element.scrollTop);
+  await daemon.emit({type:"message.delta", turnId:"turn-1", itemId:"tail", delta:"\n\nAnother paragraph while reading."});
+  await expect(original.getByText("Another paragraph while reading.")).toBeAttached();
+  await expect.poll(() => transcript.evaluate(element => element.scrollTop)).toBeCloseTo(nearBottom, 0);
 });
 
 test("Markdown links open and copy independently of provider-confirmed citation groups", async ({ page }) => {

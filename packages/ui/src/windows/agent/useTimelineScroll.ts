@@ -175,6 +175,10 @@ export function useTimelineScroll(
     if (needsRestore.current) {
       needsRestore.current = false;
       restorePosition();
+    } else if (!readingRow.current && viewport.current.scrollTop + 1 < (virtual.scrollOffset ?? 0)
+      && viewport.current.scrollTop + viewport.current.clientHeight + 1 < viewport.current.scrollHeight) {
+      // WebKit can apply a wheel offset before delivering its scroll event.
+      onScroll(true);
     } else if (!readingRow.current || readingRow.current.clampedAt !== undefined) {
       restorePosition();
     } else {
