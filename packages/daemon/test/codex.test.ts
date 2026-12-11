@@ -196,6 +196,20 @@ test("Codex runs through WebSocket and stdio, handles requests, and recovers its
   assert.ok(snapshot.timeline.some((event) => event.type === "message.assistant" && event.text === "resumed"));
 });
 
+test("a completed direct Codex child wakes its idle parent without adding a user message", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-wake-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, {recursive:true,force:true}); });
+  const client = await connect(daemon.discovery);
+  const {id: sessionId} = await client.rpc<SessionSummary>("session.create",{provider:"codex",cwd:dataDir});
+  await client.rpc("session.subscribe",{sessionId});
+  const {turnId} = await client.rpc<{turnId:string}>("session.send",{sessionId,clientMessageId:"review",text:"dispatch reviewer"});
+  await client.event(e => e.type === "session.status" && e.turnId !== turnId && e.outcome === "completed");
+  const {timeline} = await client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
+  assert.deepEqual(timeline.flatMap(i => i.type === "message.user" ? [i.text] : []), ["dispatch reviewer"]);
+  assert.deepEqual(timeline.flatMap(i => i.type === "message.assistant" ? [i.text] : []), ["Review dispatched","Review summarized"]);
+});
+
 test("Codex approvals are scoped to the native turn and describe the precise operation", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-approvals-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);

@@ -62,7 +62,7 @@ export function withEvent(state: SessionState,event: SessionEvent): SessionState
       if (item.type === "tool.updated" && item.turnId === next.lastPrompt?.turnId) next.lastPromptUsedTool = true;
     }
   }
-  if (event.type === "session.status") {
+  if (event.type === "session.status" && !event.overlapping) {
     const finished = finishedTurn(event);
     if (finished) next.latestFinishedTurn = finished;
     const turnId = event.status === "running" || event.status === "waiting" ? event.turnId : null;

@@ -14,7 +14,7 @@ interface StagedItem {
   checkpointed: boolean;
   tail?: string;
 }
-const FINISHED_TURN = "json_extract(item,'$.type')='session.status' AND json_extract(item,'$.outcome') IN ('completed','failed')";
+const FINISHED_TURN = "json_extract(item,'$.type')='session.status' AND json_extract(item,'$.overlapping') IS NULL AND json_extract(item,'$.outcome') IN ('completed','failed')";
 const ACTIVE_BACKGROUND = "(json_extract(item,'$.type')='background.updated' AND json_extract(item,'$.work.status') IN ('running','finishing'))";
 const ACTIVE_ITEM = `
   ${ACTIVE_BACKGROUND}

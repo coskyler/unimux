@@ -96,7 +96,7 @@ export type ProviderUpdate =
 export type SteeringDelivery = { status: "pending" | "accepted" | "applied" | "rejected" | "uncertain"; detail?: string };
 
 export type SessionEventBody =
-  | ({ type: "session.status"; status: SessionStatus; turnId: string | null; startedAt?: string } & Partial<TurnResult>)
+  | ({ type: "session.status"; status: SessionStatus; turnId: string | null; startedAt?: string; overlapping?: true } & Partial<TurnResult>)
   | { type: "conversation.item"; item: ConversationItem }
   | { type: "session.settings"; settings: ChatSettings }
   | { type: "message.user"; turnId: string; text: string; clientMessageId?: string; attachments?: Attachment[]; steering?: SteeringDelivery }

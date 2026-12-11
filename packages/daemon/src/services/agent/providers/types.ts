@@ -19,6 +19,8 @@ export interface ProviderConfig {
   instructions?: string;
   model?: string;
   nativeSessionId?: string;
+  /** A parent turn started by the runtime, independent of a submitted prompt. */
+  openTurn?(run: (context: ProviderTurn) => Promise<TurnResult>): boolean;
   onBackgroundWork?(work: BackgroundWork): void;
   onUsage?(windows: QuotaWindow[]): void;
   onContext?(context: ContextWindow): void;
