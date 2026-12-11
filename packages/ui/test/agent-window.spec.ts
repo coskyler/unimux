@@ -3703,7 +3703,7 @@ test("background work remains visible after foreground completion, reconnects, a
   await daemon.emit({type:"background.updated",turnId:"turn-1",work:command});
   await daemon.emit({type:"message.assistant",itemId:"response",turnId:"turn-1",startSequence:5,startedAt,text:"The review is still running."});
   await daemon.emit({type:"session.status",status:"idle",outcome:"completed",turnId:"turn-1",startedAt});
-  const trigger = page.getByRole("button",{name:"Agents (1)"});
+  const trigger = page.getByRole("button",{name:"1 Agent"});
   await expect(trigger).toBeVisible();
   await expect(sendButton(page)).toBeVisible();
   await page.reload();
@@ -3713,14 +3713,14 @@ test("background work remains visible after foreground completion, reconnects, a
   await expect(agents).toContainText("Review design consistency");
   await expect(agents).not.toContainText("pnpm test");
   await page.keyboard.press("Escape");
-  await page.getByRole("button",{name:"Terminals (1)"}).click();
+  await page.getByRole("button",{name:"1 Terminal"}).click();
   const popup = page.getByRole("dialog",{name:"Terminals"});
   await expect(popup).toContainText("pnpm test");
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/background.png`});
   await popup.getByRole("button",{name:"Stop Background command"}).click();
   await expect.poll(()=>daemon.calls.find(c=>c.method==="session.background.stop")?.params.workId).toBe("cmd-one");
   await daemon.emit({type:"background.updated",turnId:"turn-1",work:{...command,status:"interrupted",canStop:undefined,endedAt:new Date().toISOString()}});
-  await expect(page.getByRole("button",{name:"Agents (1)"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"1 Agent"})).toBeVisible();
   await expect(popup).toHaveCount(0);
   await daemon.emit({type:"background.updated",turnId:"turn-1",work:{...subagent,status:"completed",canStop:undefined,progress:"Review finished",endedAt:new Date().toISOString()}});
   await expect(page.getByRole("button",{name:/^(Agents|Terminals) \(/})).toHaveCount(0);

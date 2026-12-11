@@ -72,7 +72,7 @@
 .agent-math-display { display: block; max-width: 100%; }
 .agent-math-display > .katex { display: block; width: max-content; min-width: 100%; }
 .agent-link {
-  color: inherit;
+  color: var(--markdown-link);
   text-decoration: underline;
   text-underline-offset: 2px;
   overflow-wrap: anywhere;
