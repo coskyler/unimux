@@ -147,6 +147,7 @@ class CodexSession implements ProviderSession {
   private readonly nativeTurns = new Map<string, Map<string, ApprovalItem>>();
   private readonly completedTurns = new Set<string>();
   private readonly childThreads = new Set<string>();
+  private readonly childReplies = new Map<string, string>();
   private readonly background: CodexBackgroundWork;
   private discoveringBackground = false;
   private readonly pendingRequests = new Map<string | number, { controller: AbortController; threadId: string; turnId: string | null }>();
@@ -563,7 +564,7 @@ class CodexSession implements ProviderSession {
       const threadPrefix = JSON.stringify([threadId]).slice(0, -1) + ",";
       for (const key of this.resolvedRequests) if (key.startsWith(threadPrefix)) this.resolvedRequests.delete(key);
       for (const key of this.nativeTurns.keys()) {
-        if (key.startsWith(threadPrefix)) this.nativeTurns.delete(key);
+        if (key.startsWith(threadPrefix)) { this.nativeTurns.delete(key); this.childReplies.delete(key); }
       }
       if (threadId === this.threadId) {
         this.rootTurns.clear();
@@ -601,11 +602,12 @@ class CodexSession implements ProviderSession {
         const turn = record(params.turn);
         if (turn?.status === "completed" || turn?.status === "failed") {
           const messages = Array.isArray(turn.items) ? turn.items.map(record).filter(i => i?.type === "agentMessage" && typeof i.text === "string").map(i => i!.text) : [];
-          const detail = messages.join("\n") || `The child turn ${turn.status}. Retrieve its result and continue the user's task.`;
+          const detail = messages.join("\n") || this.childReplies.get(key) || `The child turn ${turn.status}. Retrieve its result and continue the user's task.`;
           this.reports.set(threadId, { text: `Child ${threadId}: ${detail}`, taskId: this.background.childId(threadId) });
           setImmediate(() => this.continueParent());
         }
       }
+      this.childReplies.delete(key);
       this.nativeTurns.delete(key);
       if (threadId === this.threadId) this.rootTurns.delete(nativeId);
       this.completedTurns.add(key);
@@ -622,6 +624,7 @@ class CodexSession implements ProviderSession {
         }
       } else if (item?.type === "subAgentActivity" && item.kind === "started" && typeof item.agentThreadId === "string" && item.agentThreadId !== this.threadId) {
         this.childThreads.add(item.agentThreadId);
+        if (threadId === this.threadId) this.directChildren.add(item.agentThreadId);
       }
     }
     const origin = threadId === this.threadId && nativeId && nativeId === this.active?.remoteId ? this.active.context.turnId : undefined;
@@ -636,6 +639,7 @@ class CodexSession implements ProviderSession {
     }
     if (key && (method === "item/started" || method === "item/completed")) {
       const item = record(params.item);
+      if (method === "item/completed" && this.directChildren.has(threadId) && item?.type === "agentMessage" && typeof item.text === "string") this.childReplies.set(key, item.text);
       const cache = this.nativeTurns.get(key);
       if (cache && item && typeof item.id === "string") {
         if (method === "item/completed") cache.delete(item.id);

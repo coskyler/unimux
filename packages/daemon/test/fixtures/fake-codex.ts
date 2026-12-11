@@ -259,11 +259,13 @@ lines.on("line", (line) => {
         } });
         break;
       case "dispatch reviewer":
-        send({ method: "thread/started", params: { thread: { id: "reviewer", parentThreadId: threadId } } });
+        notify("item/completed", { item: { type: "subAgentActivity", id: "spawn", kind: "started", agentThreadId: "reviewer", agentPath: "/root/reviewer" } });
         notify("turn/started", {threadId:"reviewer", turn:{id:"review",status:"inProgress"}});
         finish("Review dispatched");
-        setTimeout(() => notify("turn/completed", {threadId:"reviewer",turn:{id:"review",status:"completed",
-          items:[{type:"agentMessage",text:"REVIEW_COMPLETE"}]}}), 35);
+        setTimeout(() => {
+          notify("item/completed", {threadId:"reviewer",turnId:"review",item:{id:"reply",type:"agentMessage",text:"REVIEW_COMPLETE"}});
+          notify("turn/completed", {threadId:"reviewer",turn:{id:"review",status:"completed",items:[]}});
+        }, 35);
         break;
       case "Child reviewer: REVIEW_COMPLETE": finish("Review summarized"); break;
       case "child approval":
