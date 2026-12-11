@@ -24,6 +24,15 @@ jobs:
         with:
           runtime: node@24
           require-lockfile: true
+      - name: Install Codex CLI for packaged provider discovery
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/codex-cli" --global @openai/codex@0.173.0
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            cygpath -w "$RUNNER_TEMP/codex-cli" >> "$GITHUB_PATH"
+          else
+            echo "$RUNNER_TEMP/codex-cli/bin" >> "$GITHUB_PATH"
+          fi
       - run: pnpm run release:build
       - if: runner.os == 'macOS'
         shell: bash

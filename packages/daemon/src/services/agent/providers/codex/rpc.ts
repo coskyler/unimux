@@ -1,3 +1,4 @@
+import { codexLaunch } from "./executable.js";
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
@@ -23,7 +24,8 @@ export class CodexRpc {
   private readonly decoder = new StringDecoder("utf8");
 
   constructor(command: string, cwd: string, args: readonly string[] = ["app-server"], env?: NodeJS.ProcessEnv) {
-    this.child = spawn(command, args, { cwd, env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+    const launch = codexLaunch(command, args);
+    this.child = spawn(launch.command, launch.args, { cwd, env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
     this.peer = new JSONRPCServerAndClient(this.server, new JSONRPCClient((frame) => {
       if (this.failure) return Promise.reject(this.failure);
       const { jsonrpc: _, ...native } = frame;

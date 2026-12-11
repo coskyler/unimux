@@ -20,7 +20,7 @@ const env = { ...process.env, [windows ? "LOCALAPPDATA" : "XDG_STATE_HOME"]: scr
   UNIMUX_DATA_DIR: devDir, CLAUDE_CONFIG_DIR: join(scratch, "claude"), CODEX_HOME: join(scratch, "codex"),
   ANTHROPIC_BASE_URL: api.url, ANTHROPIC_API_KEY: "unimux-local-fixture",
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1", NO_PROXY: "127.0.0.1,localhost" };
-for (const key of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "UNIMUX_CLAUDE_PATH", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]) delete env[key];
+for (const key of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "UNIMUX_CLAUDE_PATH", "UNIMUX_CODEX_PATH", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]) delete env[key];
 await mkdir(env.CLAUDE_CONFIG_DIR);
 const options = { cwd: scratch, env };
 const exec = promisify(execFile);
@@ -59,6 +59,8 @@ try {
   await Promise.all([devDir, officialDir].map(dir => access(join(dir, "sessions.sqlite"))));
   await waitFor(tree);
   client = await connect(discovery);
+  const providers = await client.rpc("providers.list");
+  assert.equal(providers.find(provider => provider.id === "codex")?.available, true, "Installed Codex CLI must be available");
   const { id: sessionId } = await client.rpc("session.create", { provider: "claude", cwd: scratch });
   await client.rpc("session.subscribe", { sessionId });
   const { turnId } = await client.rpc("session.send", { sessionId, clientMessageId: crypto.randomUUID(), text: "Check the installed build." });

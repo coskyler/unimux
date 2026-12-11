@@ -4,6 +4,8 @@ import { join, resolve } from "node:path";
 
 const { unimuxProfile } = createRequire(import.meta.url)("#manifest") as { unimuxProfile?: string };
 
+export const isPackaged = !!unimuxProfile;
+
 export interface DaemonConfig {
   dataDir: string;
   port: number;

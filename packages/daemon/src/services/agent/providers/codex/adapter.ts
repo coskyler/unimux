@@ -1,3 +1,4 @@
+import { codexLaunch } from "./executable.js";
 import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -66,7 +67,8 @@ export function codexProvider(
     ...codexAccount(command, args, initialize),
     async probe() {
       try {
-        const { stdout } = await execFileAsync(command, ["--version"], { timeout: 5000, windowsHide: true });
+        const launch = codexLaunch(command, ["--version"]);
+        const { stdout } = await execFileAsync(launch.command, launch.args, { timeout: 5000, windowsHide: true });
         return { available: true, detail: stdout.trim() };
       } catch {
         return { available: false, detail: "Install Codex or point UNIMUX_CODEX_PATH at its executable" };
