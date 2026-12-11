@@ -11,7 +11,7 @@ import { SteeringRejected, type ResolvedAttachment, type SteeringInput } from ".
 import { codexApprovalChoices, codexApprovalDescription, codexApprovalItem, type ApprovalItem } from "./approval.js";
 import { codexElicitation } from "./elicitation.js";
 import { codexActivity, codexPlan } from "./activity.js";
-import type { BackgroundWork, Interaction, InteractionResponse, ProviderCommand, Question, TurnResult } from "@unimux/daemon-protocol";
+import type { Interaction, InteractionResponse, ProviderCommand, Question, TurnResult } from "@unimux/daemon-protocol";
 import { errorMessage } from "../../../../errors.js";
 import type { Provider, ProviderConfig, ProviderSession, ProviderTurn, TitleRequest } from "../types.js";
 import type { InitializeParams } from "./generated/InitializeParams.js";
@@ -263,11 +263,6 @@ class CodexSession implements ProviderSession {
       for (const report of reports) if (report.taskId) this.telemetry.backgroundReported?.(report.taskId);
       return this.runTurn(context, codexInput(input));
     });
-  }
-
-  deliverAwaitedTerminal(work: BackgroundWork) {
-    this.reports.set(work.id, { taskId: work.id, text: `Awaited terminal ${work.title} ${work.status}. ${work.progress ?? ""}` });
-    setImmediate(() => this.continueParent());
   }
 
   private async restoreBackgroundWork() {

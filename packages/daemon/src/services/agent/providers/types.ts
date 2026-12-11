@@ -63,7 +63,6 @@ export interface ProviderSession {
   readContext?(): Promise<ContextWindow | undefined>;
   connections?(): Promise<ConnectionSource>;
   permissionSummary?(): string | undefined;
-  deliverAwaitedTerminal?(work: BackgroundWork): void;
   stopBackgroundWork?(workId: string): Promise<void>;
   configureLive?(settings: ChatSettings): Promise<void>;
   interrupt(): Promise<void>;

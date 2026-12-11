@@ -278,7 +278,6 @@ export class SessionManager {
       work = { ...work, reportPending: true };
     }
     this.writeBackgroundWork(session, work, previous?.type === "background.updated" ? previous.turnId : null);
-    if (needsReport && work.awaited && (work.kind === "command" || work.kind === "monitor")) session.runtime?.deliverAwaitedTerminal?.(work);
   }
 
   providerForSession(id: string) { return this.registry.get(this.get(id).summary.provider); }
