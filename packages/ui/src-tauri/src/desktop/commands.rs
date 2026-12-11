@@ -981,7 +981,7 @@ pub fn reopen(app: &AppHandle) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::desktop::catalog::FIRST_WINDOW;
+    use crate::desktop::catalog::{populated_catalog, FIRST_WINDOW};
     use serde_json::json;
 
     fn board(tabs: &[&str]) -> Board {
@@ -1018,6 +1018,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("catalog.json");
         let mut store = Store::open(path.clone()).unwrap();
+        store.catalog = populated_catalog();
         assert!(save_tabs(&mut store, 0, &["one", "two"]).unwrap().2);
 
         let unread = json!({ "unread": ["notice"], "cursor": 5 });
@@ -1072,6 +1073,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("catalog.json");
             let mut store = Store::open(path.clone()).unwrap();
+            store.catalog = populated_catalog();
             let mut tabs = remaining_tabs.clone();
             tabs.push("moves");
             save_tabs(&mut store, 0, &tabs).unwrap();
@@ -1134,7 +1136,7 @@ mod tests {
 
     #[test]
     fn sidebar_width_belongs_to_the_desktop_window() {
-        let mut catalog = Catalog::default();
+        let mut catalog = populated_catalog();
         catalog.windows.insert(
             "desktop-other".into(),
             DesktopWindow::new(Some("experiments".into())),
@@ -1158,7 +1160,7 @@ mod tests {
 
     #[test]
     fn reject_save_from_another_window_or_an_old_revision() {
-        let mut catalog = Catalog::default();
+        let mut catalog = populated_catalog();
         catalog.windows.insert(
             "desktop-other".into(),
             DesktopWindow::new(Some("experiments".into())),
@@ -1225,7 +1227,7 @@ mod tests {
 
     #[test]
     fn both_windows_see_the_same_workspace_list_after_switching() {
-        let mut catalog = Catalog::default();
+        let mut catalog = populated_catalog();
         catalog.windows.insert(
             "desktop-other".into(),
             DesktopWindow::new(Some("experiments".into())),

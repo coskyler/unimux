@@ -12,6 +12,9 @@ import { projectTranscriptWindow } from "../src/windows/agent/transcriptWindow";
 import { projectTimeline, isActivity } from "../src/windows/agent/timelineModel";
 import { lookupCommand, resolveCommands, searchCommands } from "../src/windows/agent/commandCatalog";
 import { expectThemeRepaint } from "./theme";
+import { workspaceStorage } from "./fixtures/workspaceStorage";
+
+test.use({ storageState: workspaceStorage });
 
 const previewImage = readFileSync(new URL("./fixtures/preview.png",import.meta.url));
 const previewVideo = readFileSync(new URL("./fixtures/preview.webm",import.meta.url));

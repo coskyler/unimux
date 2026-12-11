@@ -1,6 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { bindingLabel } from "../src/shortcuts/commands";
 import { shortcutGroups } from "../src/shortcuts/catalog";
+import { workspaceStorage } from "./fixtures/workspaceStorage";
+
+test.use({ storageState: workspaceStorage });
 
 test("theme previews match live windows and the choice survives reopening", async ({ page, context }) => {
   await page.goto("/");

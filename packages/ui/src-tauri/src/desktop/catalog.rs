@@ -104,18 +104,8 @@ pub struct Catalog {
 impl Default for Catalog {
     fn default() -> Self {
         Self {
-            windows: BTreeMap::from([(
-                FIRST_WINDOW.into(),
-                DesktopWindow::new(Some("unimux".into())),
-            )]),
-            workspaces: [
-                ("unimux", "unimux"),
-                ("experiments", "Experiments"),
-                ("scratch", "Scratch"),
-            ]
-            .into_iter()
-            .map(|(id, name)| Workspace::new(id.into(), name.into()))
-            .collect(),
+            windows: BTreeMap::from([(FIRST_WINDOW.into(), DesktopWindow::new(None))]),
+            workspaces: Vec::new(),
         }
     }
 }
@@ -285,12 +275,30 @@ impl Store {
 }
 
 #[cfg(test)]
+pub(super) fn populated_catalog() -> Catalog {
+    Catalog {
+        windows: BTreeMap::from([(
+            FIRST_WINDOW.into(),
+            DesktopWindow::new(Some("unimux".into())),
+        )]),
+        workspaces: [
+            ("unimux", "unimux"),
+            ("experiments", "Experiments"),
+            ("scratch", "Scratch"),
+        ]
+        .into_iter()
+        .map(|(id, name)| Workspace::new(id.into(), name.into()))
+        .collect(),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn deletes_active_workspace_and_selects_an_available_neighbor() {
-        let mut catalog = Catalog::default();
+        let mut catalog = populated_catalog();
         catalog.windows.insert(
             "desktop-other".into(),
             DesktopWindow::new(Some("experiments".into())),
@@ -312,6 +320,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("catalog.json");
         let mut store = Store::open(path.clone()).unwrap();
+        store.catalog = populated_catalog();
         store
             .commit(|catalog| {
                 catalog.delete_active(FIRST_WINDOW, "unimux")?;
@@ -336,6 +345,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("catalog.json");
         let mut store = Store::open(path.clone()).unwrap();
+        store.catalog = populated_catalog();
         fs::create_dir(&path).unwrap();
         assert!(store
             .commit(|catalog| {
@@ -352,6 +362,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("catalog.json");
         let mut store = Store::open(path.clone()).unwrap();
+        store.catalog = populated_catalog();
         store
             .commit(|catalog| {
                 catalog.windows.insert(
@@ -374,7 +385,7 @@ mod tests {
 
     #[test]
     fn scans_up_from_the_deleted_workspace_after_exhausting_rows_below() {
-        let mut catalog = Catalog::default();
+        let mut catalog = populated_catalog();
         catalog.workspaces.extend([
             Workspace::new("selected".into(), "Selected".into()),
             Workspace::new("below".into(), "Below".into()),
@@ -406,7 +417,7 @@ mod tests {
 
     #[test]
     fn new_window_claims_an_available_neighbor_without_adding_a_workspace() {
-        let mut catalog = Catalog::default();
+        let mut catalog = populated_catalog();
         catalog.select(FIRST_WINDOW, "experiments").unwrap();
         let scratch = catalog.workspace_mut("scratch").unwrap();
         scratch.board.layout = Some(serde_json::json!({ "panels": { "saved-tab": {} } }));

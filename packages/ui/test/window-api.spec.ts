@@ -4,6 +4,10 @@ const storageKey = "unimux.workspaces.v3";
 
 test("panes fill the board before the first paint of each sidebar toggle", async ({ page }) => {
   await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Create a workspace" })).toBeVisible();
+  await expect(page.locator(".workspace-link")).toHaveCount(0);
+  await page.getByRole("main").getByRole("button", { name: "New workspace" }).click();
+  await page.getByRole("textbox", { name: "Workspace name" }).press("Enter");
   await expect(page.locator(".agent-window")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+d");
   await expect(page.locator(".agent-window:visible")).toHaveCount(2);

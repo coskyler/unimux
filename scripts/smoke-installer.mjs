@@ -38,7 +38,7 @@ async function tree() {
   const { stdout } = windows
     ? await exec("cmd.exe", ["/d", "/s", "/c", `""${cli}" tree --all --json"`], { ...options, windowsVerbatimArguments: true, timeout: 8000 })
     : await exec(cli, ["tree", "--all", "--json"], { ...options, timeout: 8000 });
-  assert.ok(JSON.parse(stdout).length > 0);
+  assert.deepEqual(JSON.parse(stdout), []);
 }
 async function stop(child) {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;

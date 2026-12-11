@@ -38,12 +38,8 @@ interface WorkspaceCatalog {
 }
 
 const defaultShell: WorkspaceShell = {
-  workspaces: [
-    { id: "unimux", name: "unimux" },
-    { id: "experiments", name: "Experiments" },
-    { id: "scratch", name: "Scratch" },
-  ],
-  activeId: "unimux",
+  workspaces: [],
+  activeId: "",
   sidebarVisible: true,
 };
 const emptyBoard: WorkspaceBoardState = { windows: {} };
