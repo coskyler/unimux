@@ -52,6 +52,7 @@ interface SessionRow {
   cwd: string;
   options: string | null;
   model: string | null;
+  title: string | null;
   status: SessionSummary["status"];
   turn_id: string | null;
   native_id: string | null;
@@ -71,6 +72,7 @@ function readSession(row: SessionRow): StoredSession {
     summary: {
       id: row.id,
       provider: row.provider,
+      ...(row.title && { title: row.title }),
       cwd: row.cwd,
       options: JSON.parse(row.options ?? "{}"),
       model: row.model ?? undefined,
@@ -113,6 +115,9 @@ export class SessionStore {
           PRAGMA user_version=2;
           COMMIT;
         `);
+      }
+      if (!this.db.prepare("PRAGMA table_info(sessions)").all().some(column => column.name === "title")) {
+        this.db.exec("ALTER TABLE sessions ADD COLUMN title TEXT");
       }
       this.bodies = new ConversationBodies(this.db);
       if (version === 1) {
@@ -168,7 +173,7 @@ export class SessionStore {
     this.db.exec("BEGIN");
     try {
       this.db.prepare(`
-        INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)
+        INSERT INTO sessions (id, provider, cwd, model, status, turn_id, created_at, updated_at, sequence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
       `).run(session.id, session.provider, session.cwd, session.model ?? null,
         session.status, session.turnId, session.createdAt, session.updatedAt);
       this.saveOptions(session);
@@ -413,6 +418,9 @@ export class SessionStore {
         if (events.some((event) => event.type === "session.settings")) {
           this.db.prepare("UPDATE sessions SET model = ? WHERE id = ?").run(summary.model ?? null, summary.id);
           this.saveOptions(summary);
+        }
+        if (events.some(event => event.type === "session.title")) {
+          this.db.prepare("UPDATE sessions SET title = ? WHERE id = ?").run(summary.title!, summary.id);
         }
         if (receipt) {
           this.db.prepare("INSERT INTO receipts VALUES (?, ?, ?, ?)").run(

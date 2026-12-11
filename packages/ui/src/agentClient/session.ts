@@ -71,6 +71,8 @@ export function withEvent(state: SessionState,event: SessionEvent): SessionState
       next.settlementPending = false;
       next.activeTurn = turnId ? { id: turnId, startedAt: event.startedAt ?? event.at, phase: "starting" } : undefined;
     }
+  } else if (event.type === "session.title") {
+    next.session = { ...state.session, title: event.title };
   } else if (event.type === "session.settings") {
     next.session = { ...state.session, ...event.settings, updatedAt: event.at };
   } else if (event.type === "queue.changed") {

@@ -8,6 +8,7 @@ import {
   type SessionTelemetry, type SessionSnapshot, type SessionSummary, type SteeringDelivery, type ActivityUpdate, type ActiveTurnView, type TurnOutcome, type TurnResult, type InteractionResolution,
 } from "@unimux/daemon-protocol";
 import { errorMessage, RpcError } from "../../../errors.js";
+import { SessionTitles } from "./titles.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import { isLocalCommand } from "../providers/commands.js";
 import { conversationAttachment, type AttachmentStore } from "./attachments.js";
@@ -82,6 +83,7 @@ interface ManagedSession extends StoredSession {
 }
 
 export class SessionManager {
+  private readonly titles = new SessionTitles();
   private readonly sessions = new Map<string, ManagedSession>();
   private readonly configuration = new Map<string, Promise<SessionSummary>>();
   private readonly listeners = new Set<(event: SessionEvent) => void>();
@@ -702,6 +704,7 @@ export class SessionManager {
 
   async shutdown(): Promise<void> {
     this.stopping = true;
+    this.titles.clear();
     clearInterval(this.idleTimer);
     const closed = await Promise.allSettled([...this.sessions.values()].map(
       (session) => session.closing ?? this.closeRuntime(session),
@@ -1201,6 +1204,26 @@ export class SessionManager {
     for (const event of events) {
       const wire = this.store.wireEvent(event);
       for (const listener of this.listeners) listener(wire);
+    }
+    for (const event of events) {
+      if (event.type !== "message.user" || this.stopping) continue;
+      const { id, provider, cwd, model, title } = session.summary;
+      const generate = this.registry.get(provider).generateTitle;
+      if (!generate) continue;
+      const text = event.text.trim() || event.attachments?.map(file => file.name).join(", ") || "";
+      this.titles.update(id, text, title, async (instructions, input, signal) => {
+        const { models } = await this.registry.details(provider, cwd);
+        signal.throwIfAborted();
+        return generate({ instructions, input, cwd, model, models, signal });
+      }, value => {
+        const current = this.get(id);
+        if (current.summary.title === value) return;
+        const change = this.event(current, { type: "session.title", title: value });
+        const summary = { ...current.summary, title: value };
+        this.store.record(summary, [change], change.sequence);
+        current.summary = summary;
+        this.publish(current, change);
+      });
     }
   }
 }

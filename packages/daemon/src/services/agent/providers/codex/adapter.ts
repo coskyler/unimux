@@ -1,3 +1,4 @@
+import { codexTitle } from "./title.js";
 import { codexLaunch } from "./executable.js";
 import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -971,4 +972,19 @@ function codexErrorCode(info: unknown): TurnResult["errorCode"] {
   const status = Object.values(record(info) ?? {}).map(value => record(value)?.httpStatusCode);
   if (info === "usageLimitExceeded" || info === "rateLimitExceeded" || status.includes(429)) return "rate_limit";
   if (info === "unauthorized" || status.includes(401)) return "authentication_required";
+}
+
+
+export async function generateCodexTitle(request: import("../types.js").TitleRequest) {
+  const rpc = new CodexRpc(process.env.UNIMUX_CODEX_PATH || "codex", request.cwd, ["app-server"]);
+  const cancel = () => { void rpc.close(); };
+  request.signal.addEventListener("abort", cancel, { once: true });
+  try {
+    request.signal.throwIfAborted();
+    await initialize(rpc);
+    return await codexTitle(rpc, request);
+  } finally {
+    request.signal.removeEventListener("abort", cancel);
+    await rpc.close();
+  }
 }

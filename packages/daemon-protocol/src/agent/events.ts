@@ -38,6 +38,7 @@ export interface ProviderDetails {
 }
 
 export interface SessionSummary extends ChatSettings {
+  title?: string;
   id: string;
   provider: string;
   cwd: string;
@@ -98,6 +99,7 @@ export type SteeringDelivery = { status: "pending" | "accepted" | "applied" | "r
 export type SessionEventBody =
   | ({ type: "session.status"; status: SessionStatus; turnId: string | null; startedAt?: string; overlapping?: true; completionDeferred?: true } & Partial<TurnResult>)
   | { type: "conversation.item"; item: ConversationItem }
+  | { type: "session.title"; title: string }
   | { type: "session.settings"; settings: ChatSettings }
   | { type: "message.user"; turnId: string; text: string; clientMessageId?: string; attachments?: Attachment[]; steering?: SteeringDelivery }
   | { type: "message.delivery"; turnId: string; clientMessageId: string; steering: SteeringDelivery }

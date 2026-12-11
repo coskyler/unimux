@@ -33,12 +33,14 @@ interface WindowDefinition<State extends JsonValue> {
   keepMounted?: boolean;
   Component: ComponentType<WindowProps<State>>;
   readState(value: JsonValue): State | undefined;
-  getTitle?(state: State): string;
+  getTitle?(state: State): string | undefined;
+  subscribeTitle?(state: State, change: () => void): () => void;
   sessionId?(state: State): string | undefined;
   attention?(state: State): WindowAttentionSource | undefined;
 }
 
 interface ResolvedWindow {
+  subscribeTitle?(change: () => void): () => void;
   keepMounted?: boolean;
   sessionId?: string;
   title: string;
@@ -76,9 +78,10 @@ export function defineWindow<State extends JsonValue>(definition: WindowDefiniti
     resolve(record: WindowRecord): ResolvedWindow | undefined {
       const state = read(record);
       if (state === undefined) return;
-      const label = getTitle?.(state);
+      const subscribe = definition.subscribeTitle;
       return {
-        title: typeof label === "string" ? label : title,
+        get title() { return getTitle?.(state) ?? title; },
+        subscribeTitle: subscribe && (change => subscribe(state, change)),
         keepMounted: definition.keepMounted,
         sessionId: definition.sessionId?.(state),
         attention: attention?.(state),

@@ -74,7 +74,17 @@ export interface ProviderCommandAction extends AppCommand {
   replaces?: readonly string[];
 }
 
+export interface TitleRequest {
+  instructions: string;
+  input: string;
+  cwd: string;
+  model?: string;
+  models: ProviderDetails["models"];
+  signal: AbortSignal;
+}
+
 export interface Provider {
+  generateTitle?(request: TitleRequest): Promise<string | undefined>;
   id: string;
   name: string;
   capabilities?: ProviderCapabilities;

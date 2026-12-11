@@ -4425,3 +4425,16 @@ test("the Source Viewer presents its tree and diff together and keeps them on ta
   await expect(viewer.getByRole("status")).toHaveCount(0);
   await expect(line.first()).toBeVisible();
 });
+
+test("an open agent tab adopts its session title independently of the current turn", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  await composer(page).fill("Name this conversation");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+  await daemon.emit({type:"session.title", title:"Transcript rendering"});
+  await expect(page.getByRole("tab", {name:"Transcript rendering"})).toBeVisible();
+  await daemon.emit({type:"session.title", title:"Workspace navigation"});
+  await expect(page.getByRole("tab", {name:"Workspace navigation"})).toBeVisible();
+  await expect(page.getByRole("article", {name:"You"})).toHaveCount(1);
+});
