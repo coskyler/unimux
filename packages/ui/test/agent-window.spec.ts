@@ -3709,6 +3709,8 @@ test("background work remains visible after foreground completion, reconnects, a
   await daemon.emit({type:"message.assistant",itemId:"response",turnId:"turn-1",startSequence:5,startedAt,text:"The review is still running."});
   await daemon.emit({type:"session.status",status:"idle",outcome:"completed",turnId:"turn-1",startedAt});
   const trigger = page.getByRole("button",{name:"1 Agent"});
+  await expect(trigger.locator(".agent-work-spinner")).toBeVisible();
+  await expect(page.getByRole("button",{name:"1 Terminal"}).locator(".lucide-terminal")).toBeVisible();
   await expect(trigger).toBeVisible();
   await expect(sendButton(page)).toBeVisible();
   await page.reload();

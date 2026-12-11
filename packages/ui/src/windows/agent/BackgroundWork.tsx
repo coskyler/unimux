@@ -1,4 +1,4 @@
-import { Radio, Terminal, Users, Workflow, type LucideIcon } from "lucide-react";
+import { ChevronDown, LoaderCircle, Radio, Terminal, Users, Workflow, type LucideIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { isBackgroundActive, type BackgroundKind, type BackgroundWork, type ConversationItem } from "@unimux/daemon-protocol";
 import { useAgentClient } from "../../agentClient/context";
@@ -62,11 +62,13 @@ export function BackgroundWorkPanel({ sessionId, items, online, visible, onError
   return <div className="agent-background-track">
     {(["Agents", "Terminals"] as const).map(group => {
       const count = groups[group].length;
+      const Icon = group === "Agents" ? LoaderCircle : Terminal;
       const label = count === 1 ? (group === "Agents" ? "1 Agent" : "1 Terminal") : `${count} ${group}`;
       return count > 0 && <Button key={group} variant="ghost" className="agent-background-trigger" data-group={group}
         aria-expanded={popup?.group === group} aria-haspopup="dialog"
         onClick={event => setPopup(popup?.group === group ? undefined : { group, anchor: above(event.currentTarget) })}>
-        {label}
+        <Icon className={group === "Agents" && online ? "agent-work-spinner" : undefined} size={14} aria-hidden="true"/>
+        <span>{label}</span><ChevronDown size={13} aria-hidden="true"/>
       </Button>;
     })}
     {popup && !!work?.length && <PopupSurface anchor={popup.anchor} label={popup.group} onClose={close} className="agent-background-popup">
