@@ -2841,7 +2841,7 @@ test("attach, steer, queue and remove follow-ups through capability-driven compo
   expect(sent.map(c => c.params.delivery)).toEqual([undefined, "queue", "steer"]);
   expect(sent[2]?.params.expectedTurnId).toBe("turn-1");
   await daemon.emit({ type: "message.delivery", turnId: "turn-1", clientMessageId: String(sent[2]?.params.clientMessageId), steering: { status: "applied" } });
-  await expect(page.locator(".agent-steering-status")).toHaveCount(0);
+  await expect(page.locator(".agent-message-status")).toHaveCount(0);
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page.getByRole("region", { name: "Queued follow-ups" })).toHaveCount(0);
   await daemon.emit({ type: "request.opened", request: { id: "mcp", turnId: null, kind: "form", title: "Connector", description: "Choose a value", approvalScopes: ["session"], fields: [{ id: "enabled", type: "boolean", label: "Enabled", required: true }, { id: "tags", type: "strings", label: "Tags", required: true }] } });
@@ -2866,16 +2866,16 @@ test("steering delivery is delayed, outside the bubble and layout-stable", async
   const delivery = (id:string,status:"accepted"|"applied"|"rejected"|"uncertain") => daemon.emit({type:"message.delivery",turnId:"turn-1",clientMessageId:id,steering:{status}});
   await send("fast");
   const fast = page.locator('[data-chat-row="user:fast"]');
-  await expect(fast.locator(".agent-steering-status")).toBeAttached();
-  await expect(fast.locator(".agent-steering-status")).toBeHidden();
+  await expect(fast.locator(".agent-message-status")).toBeAttached();
+  await expect(fast.locator(".agent-message-status")).toBeHidden();
   await delivery("fast","accepted");
   await delivery("fast","applied");
-  await expect(fast.locator(".agent-steering-status")).toHaveCount(0);
+  await expect(fast.locator(".agent-message-status")).toHaveCount(0);
 
   await send("slow");
   const slow = page.locator('[data-chat-row="user:slow"]');
   const bubble = slow.locator(".agent-message-content");
-  const status = slow.locator(".agent-steering-status");
+  const status = slow.locator(".agent-message-status");
   await expect(bubble).toBeVisible();
   const initial = await bubble.boundingBox();
   const height = await slow.evaluate(el=>el.getBoundingClientRect().height);
@@ -2893,7 +2893,7 @@ test("steering delivery is delayed, outside the bubble and layout-stable", async
 
   await send("failed");
   await delivery("failed","rejected");
-  const failure = page.locator('[data-chat-row="user:failed"] .agent-steering-status');
+  const failure = page.locator('[data-chat-row="user:failed"] .agent-message-status');
   await expect(failure).toBeVisible();
   await expect(failure).toHaveAccessibleName("Guidance was not delivered");
   await delivery("failed","uncertain");
@@ -4380,7 +4380,7 @@ test("long live assistant text keeps its visible prefix while successive ranges 
     await metadata(8);
     const subscriptions = daemon.calls.filter(call => call.method === "session.subscribe").length;
     await daemon.disconnect();
-    await expect(page.getByText("Full content unavailable while disconnected.", {exact:true})).toBeVisible();
+    await expect(page.getByRole("status", {name:"Full content unavailable while disconnected."})).toBeVisible();
     await expect(row).toContainText("more streamed text");
     gate.resolve();
     await expect.poll(() => daemon.calls.filter(call => call.method === "session.subscribe").length).toBeGreaterThan(subscriptions);
