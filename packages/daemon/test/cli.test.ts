@@ -11,16 +11,17 @@ import { claudeProvider } from "../src/services/agent/providers/claude/adapter.j
 import { codexProvider } from "../src/services/agent/providers/codex/adapter.js";
 import { connect } from "./client.js";
 
-test("CLI help and dispatch use the calling session's command overrides", async t => {
+test("CLI help and dispatch use the calling session's command overrides", async () => {
+  await using cleanup = new AsyncDisposableStack();
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-cli-"));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  cleanup.defer(() => rm(dataDir, { recursive: true, force: true }));
   const claude = claudeProvider();
   const daemon = await startDaemon({ dataDir, port: 0 }, [claude, codexProvider(), {
     ...claude, id: "limited", cliOverrides: { identify: false, tree: false, "open source": false, tasks: false },
   }]);
-  t.after(() => daemon.close());
+  cleanup.defer(() => daemon.close());
   const client = await connect(daemon.discovery);
-  t.after(() => client.close());
+  cleanup.defer(() => client.close());
   async function session(provider: string) {
     const created = await client.rpc<{ id: string }>("session.create", { provider, cwd: dataDir });
     return created.id;
