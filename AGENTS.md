@@ -123,6 +123,10 @@ sessions started through unimux and can resume saved conversations.
 - Give each distinct logical change its own commit, including its relevant tests
   and documentation. Use Conventional Commits with a scope where helpful.
   Keep PR descriptions concise with the problem, resulting behavior, and relevant validation.
+- Always keep the development and official apps on separate daemons and data directories.
+  Agent shells inherit `UNIMUX_DATA_DIR` from the app that started them. When launching
+  or restarting the dev app or daemon, unset it for the dev default or explicitly set
+  both to the same dedicated dev directory. Verify the app connects to the dev daemon.
 - When restarting a running desktop app for verification, preserve its window bounds,
   display, and macOS Space. Use an isolated preview if the original placement cannot be restored.
 - Use Playwright for browser automation. Find setup and check commands in
