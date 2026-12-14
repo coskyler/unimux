@@ -9,7 +9,7 @@ import { WorkspaceIndicators } from "./workspace/WorkspaceIndicators";
 import type { Workspace, WorkspaceShell } from "./workspaces";
 
 export function WorkspaceSidebar({
-  workingCounts, noticeCounts, workspaces, activeId, visible, moving, editingId, onEdit, onRename, onReorder, onSelect, ref,
+  workingCounts, noticeCounts, workspaces, activeId, visible, moving, editingId, onEdit, onRename, onReorder, onSelect, onOpenInNewWindow, ref,
 }: {
   workingCounts: ReadonlyMap<string, number>;
   noticeCounts: ReadonlyMap<string, number>;
@@ -23,13 +23,14 @@ export function WorkspaceSidebar({
   onRename(id: string, name: string): void;
   onReorder(id: string, targetId: string): void;
   onSelect(id: string): void;
+  onOpenInNewWindow?(id: string): void;
 }) {
   const [menu, setMenu] = useState<{ id: string; anchor: PopupAnchor }>();
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const restoreFocus = useRef<string | undefined>(undefined);
   const closeMenu = useCallback(() => setMenu(undefined), []);
   const menuId = menu?.id;
-  const menuOpen = !!menu && visible && !moving && workspaces.some(({ id }) => id === menuId);
+  const menuWorkspace = menu && visible && !moving ? workspaces.find(({ id }) => id === menuId) : undefined;
 
   useLayoutEffect(() => {
     if (!visible || moving) closeMenu();
@@ -96,7 +97,7 @@ export function WorkspaceSidebar({
                   aria-current={selected ? "page" : undefined}
                   aria-description={[open && !selected && "Open in another window", working > 0 && `${working} working ${working === 1 ? "agent" : "agents"}`, notices].filter(Boolean).join(". ") || undefined}
                   aria-haspopup="menu"
-                  aria-expanded={menuOpen && menuId === workspace.id}
+                  aria-expanded={menuWorkspace === workspace}
                   onClick={() => onSelect(workspace.id)}
                   onContextMenu={(event) => showMenu(workspace.id, event)}
                   onKeyDown={(event) => workspaceKey(workspace.id, event)}
@@ -109,10 +110,16 @@ export function WorkspaceSidebar({
           );
         })}
       </WorkspaceList>
-      {menuOpen && menu && (
+      {menuWorkspace && menu && (
         <PopupMenu
           anchor={menu.anchor}
-          actions={[{ label: "Rename", run: () => onEdit(menu.id) }]}
+          actions={[
+            { label: "Rename", run: () => onEdit(menu.id) },
+            ...(onOpenInNewWindow ? [{
+              label: menuWorkspace.open && menu.id !== activeId ? "Focus Window" : "Open in New Window",
+              run: () => onOpenInNewWindow(menu.id),
+            }] : []),
+          ]}
           onClose={closeMenu}
         />
       )}

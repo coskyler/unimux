@@ -405,6 +405,7 @@ export function App({ windows, headerActions, desktop, agentClient }: {
           onRename={renameWorkspace}
           onReorder={reorderWorkspace}
           onSelect={selectWorkspace}
+          onOpenInNewWindow={host && (id => switchDesktop(() => host.openWorkspace(id, true)))}
         />
         {sidebarVisible && <ResizeDivider className="workspace-divider" target={sidebar} label="Resize workspace sidebar"
           onPreview={setDragWidth} onCommit={width => {

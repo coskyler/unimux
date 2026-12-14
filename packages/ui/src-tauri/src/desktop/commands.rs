@@ -313,6 +313,7 @@ pub async fn desktop_open_workspace(
     window: WebviewWindow,
     desktop: State<'_, Desktop>,
     id: String,
+    new_window: bool,
 ) -> Result<Option<View>> {
     let label = window.label();
     let target = {
@@ -321,8 +322,10 @@ pub async fn desktop_open_workspace(
         catalog.window(label)?;
         catalog.workspace(&id)?;
         match catalog.open_window(&id) {
-            Some(target) if state.ready.contains(target) => target.to_owned(),
+            Some(target) if new_window && target == label => None,
+            Some(target) if state.ready.contains(target) => Some(target.to_owned()),
             Some(_) => return Ok(None), // desktop_ready will show the window.
+            None if new_window => None,
             None => {
                 let result = state.store.commit(|catalog| {
                     catalog.select(label, &id)?;
@@ -334,12 +337,30 @@ pub async fn desktop_open_workspace(
             }
         }
     };
-    let target = window
-        .app_handle()
-        .get_webview_window(&target)
-        .ok_or("The workspace window is unavailable")?;
-    windows::focus(&target);
-    Ok(None)
+    if let Some(target) = target {
+        let target = window
+            .app_handle()
+            .get_webview_window(&target)
+            .ok_or("The workspace window is unavailable")?;
+        windows::focus(&target);
+        return Ok(None);
+    }
+
+    let new_label = format!("desktop-{}", Uuid::new_v4().simple());
+    let mut replacement = None;
+    create_registered_window(
+        window.app_handle(),
+        &desktop,
+        &new_label,
+        None,
+        |catalog, bounds| {
+            if catalog.open_workspace_window(label, &new_label, bounds, &id)? {
+                replacement = Some(current_view(catalog, label)?);
+            }
+            Ok(())
+        },
+    )?;
+    Ok(replacement)
 }
 
 fn workspace_name(name: &str) -> Result<&str> {

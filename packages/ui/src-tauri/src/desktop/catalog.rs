@@ -198,6 +198,25 @@ impl Catalog {
             .map(|id| self.workspace_index(id))
             .transpose()?;
         let next = self.next_available_workspace(anchor);
+        self.add_window(label, bounds, next.as_deref())
+    }
+
+    pub fn open_workspace_window(
+        &mut self,
+        source_label: &str,
+        label: &str,
+        bounds: Option<Bounds>,
+        id: &str,
+    ) -> Result<bool> {
+        let moving = self.window(source_label)?.active_id.as_deref() == Some(id);
+        if moving {
+            self.select_neighbor(source_label, id)?;
+        }
+        self.add_window(label, bounds, Some(id))?;
+        Ok(moving)
+    }
+
+    fn add_window(&mut self, label: &str, bounds: Option<Bounds>, id: Option<&str>) -> Result<()> {
         self.windows.insert(
             label.into(),
             DesktopWindow {
@@ -205,19 +224,18 @@ impl Catalog {
                 ..DesktopWindow::new(None)
             },
         );
-        if let Some(id) = next {
-            self.select(label, &id)?;
+        if let Some(id) = id {
+            self.select(label, id)?;
         }
         Ok(())
     }
 
-    pub fn delete_active(&mut self, label: &str, id: &str) -> Result<()> {
+    fn select_neighbor(&mut self, label: &str, id: &str) -> Result<usize> {
         if self.window(label)?.active_id.as_deref() != Some(id) {
             return Err("The active workspace changed".into());
         }
         let index = self.workspace_index(id)?;
         let replacement = self.next_available_workspace(Some(index));
-        self.workspaces.remove(index);
         if let Some(replacement) = replacement {
             self.select(label, &replacement)?;
         } else {
@@ -226,6 +244,12 @@ impl Catalog {
                 .expect("window validated")
                 .active_id = None;
         }
+        Ok(index)
+    }
+
+    pub fn delete_active(&mut self, label: &str, id: &str) -> Result<()> {
+        let index = self.select_neighbor(label, id)?;
+        self.workspaces.remove(index);
         Ok(())
     }
 
@@ -450,6 +474,43 @@ mod tests {
         assert!(catalog.window(FIRST_WINDOW).unwrap().active_id.is_none());
         assert_eq!(catalog.open_window("scratch"), Some("desktop-above"));
         assert_eq!(catalog.open_window("below"), Some("desktop-below"));
+    }
+
+    #[test]
+    fn opening_a_specific_workspace_preserves_the_board_and_window_ownership() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("catalog.json");
+        let mut store = Store::open(path.clone()).unwrap();
+        store.catalog = populated_catalog();
+        let source = store.catalog.workspace_mut("unimux").unwrap();
+        source.board.layout = Some(serde_json::json!({"panels": {"a": {}, "b": {}}}));
+        source
+            .board
+            .windows
+            .insert("a".into(), serde_json::json!({"draft": "unsent"}));
+        let board = serde_json::to_value(&source.board).unwrap();
+        let revision = source.revision;
+        let open = |store: &mut Store, label: &str, id: &str| {
+            store.commit(|catalog| catalog.open_workspace_window(FIRST_WINDOW, label, None, id))
+        };
+        assert!(!open(&mut store, "third", "scratch").unwrap());
+        assert_eq!(store.catalog.open_window("unimux"), Some(FIRST_WINDOW));
+        assert!(open(&mut store, "duplicate", "scratch").is_err());
+        assert!(open(&mut store, "missing", "unknown").is_err());
+        assert!(open(&mut store, "first", "unimux").unwrap());
+        assert_eq!(store.catalog.open_window("experiments"), Some(FIRST_WINDOW));
+        assert!(open(&mut store, "second", "experiments").unwrap());
+
+        let catalog = Store::open(path).unwrap().catalog;
+        assert!(catalog.window(FIRST_WINDOW).unwrap().active_id.is_none());
+        assert_eq!(catalog.windows.len(), 4);
+        assert_eq!(catalog.workspaces.len(), 3);
+        assert_eq!(catalog.open_window("unimux"), Some("first"));
+        assert_eq!(catalog.open_window("experiments"), Some("second"));
+        assert_eq!(catalog.open_window("scratch"), Some("third"));
+        let moved = catalog.workspace("unimux").unwrap();
+        assert_eq!(serde_json::to_value(&moved.board).unwrap(), board);
+        assert_eq!(moved.revision, revision + 1);
     }
 
     #[test]

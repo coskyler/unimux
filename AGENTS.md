@@ -174,9 +174,11 @@ sessions started through unimux and can resume saved conversations.
   through the host. Use `runTask` for async work that writes tab state during a workspace change.
   Its checkpoint flushes state before an external side effect. The desktop host applies each
   authorized change to the latest catalog and replaces the single state file atomically.
-- Each workspace can be displayed in at most one native window.
-- Closing the last tab deletes its workspace. Deletion and
-  New Window find the next available workspace in the desktop catalog.
+- Each workspace can be displayed in at most one native window. Opening the active
+  workspace in a new window moves it intact and selects a neighbor in the original
+  window. A workspace open elsewhere focuses its existing window.
+- Closing the last tab deletes its workspace. Deletion, moving the active workspace,
+  and New Window find the next available workspace in the desktop catalog.
   Search below the current row first, then above it starting with the closest
   row. Start at the top when the source window has no workspace. Skip open
   workspaces and show the create workspace page when none are available.

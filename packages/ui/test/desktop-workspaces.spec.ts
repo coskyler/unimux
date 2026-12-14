@@ -4,6 +4,8 @@ import type { WorkspaceBoardState } from "../src/workspaces";
 interface HostCall {
   command: string;
   arguments?: {
+    id?: string;
+    newWindow?: boolean;
     patch?: { sidebarWidth?: number; workspace?: { board: WorkspaceBoardState } };
   };
 }
@@ -25,13 +27,14 @@ test("a failed bootstrap asks the desktop host to present the startup error", as
   expect(await page.evaluate(() => Reflect.get(window, "desktopCalls"))).toContain("desktop_startup_failed");
 });
 
-async function desktop(page: Page) {
-  await page.addInitScript(() => {
+async function desktop(page: Page, failOpen = false) {
+  await page.addInitScript((failOpen) => {
     const id = "unimux";
     const calls: { command: string; arguments?: Record<string, unknown> }[] = [];
     Object.assign(window, { desktopCalls: calls });
     let revision = 0;
     let created = false;
+    let opened = false;
     Object.assign(window, {
       __TAURI__: {
         window: { getCurrentWindow: () => ({ label: "desktop-test", setTitle: async () => {} }) },
@@ -54,8 +57,17 @@ async function desktop(page: Page) {
             };
             if (command === "desktop_save") return ++revision;
             if (command === "desktop_workspaces") return created
-              ? [{id,name:id,open:false},{id:"workspace-new",name:"Workspace 1",open:true}]
+              ? [{id,name:id,open:opened},{id:"workspace-new",name:"Workspace 1",open:true}]
               : [{ id, name: id, open: true }];
+            if (command === "desktop_open_workspace" && args?.newWindow && args.id === id) {
+              if (failOpen) throw new Error("Unable to create window");
+              opened = true;
+              if (created) return null;
+              return {
+                shell: { activeId: "", sidebarVisible: true, workspaces: [{ id, name: id, open: true }] },
+                revision: 0, board: { windows: {} },
+              };
+            }
             if (command === "desktop_create_workspace") {
               created = true;
               return {
@@ -70,7 +82,7 @@ async function desktop(page: Page) {
         },
       },
     });
-  });
+  }, failOpen);
   await page.goto("/test/fixtures/layout.html");
   await expect(page.locator(".app-chrome").getByRole("button", { name: "New workspace", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "New window", exact: true })).toHaveCount(0);
@@ -119,6 +131,53 @@ test("the desktop tab menu only offers pane splits", async ({ page }) => {
   await expect(page.getByRole("menuitem")).toHaveText(["Split right", "Split down"]);
   await page.keyboard.press("Escape");
   await expect(tab).toBeFocused();
+});
+
+test("opening the active workspace in a new window saves the entire layout and keeps its sidebar row", async ({ page }) => {
+  await desktop(page);
+  const row = page.getByRole("button", { name: "unimux", exact: true });
+  const action = page.getByRole("menuitem", { name: "Open in New Window" });
+  const notes = page.getByRole("tab", { name: "Notes", exact: true });
+  await notes.click();
+  await expect(notes).toHaveAttribute("aria-selected", "true");
+  await row.click({ button: "right" });
+  await expect(action).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(row).toBeFocused();
+  await expect(notes).toHaveAttribute("aria-selected", "true");
+  await row.press("Shift+F10");
+  await page.keyboard.press("ArrowDown");
+  await expect(action).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu")).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Create a workspace" })).toBeVisible();
+  await expect(row).toHaveAttribute("aria-description", "Open in another window");
+  const calls = await page.evaluate(() => (window as Window & { desktopCalls?: HostCall[] }).desktopCalls ?? []);
+  const index = calls.findIndex(call => call.command === "desktop_open_workspace");
+  expect(calls[index]?.arguments).toEqual({ id: "unimux", newWindow: true });
+  const saved = calls.slice(0, index).findLast(call => call.arguments?.patch?.workspace)?.arguments?.patch?.workspace?.board;
+  expect(Object.keys(saved!.windows).sort()).toEqual(["Layout", "Notes", "Preview", "Scratchpad"]);
+  expect(saved?.focusHistory?.[0]?.tabs[0]).toBe("Notes");
+});
+
+test("opening a closed workspace in a new window leaves the current workspace selected", async ({ page }) => {
+  await desktop(page);
+  await page.getByRole("button", { name: "New workspace", exact: true }).click();
+  await page.getByRole("textbox", { name: "Workspace name" }).press("Escape");
+  const row = page.getByRole("button", { name: "unimux", exact: true });
+  await row.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Open in New Window" }).click();
+  await expect(row).toHaveAttribute("aria-description", "Open in another window");
+  await expect(page.getByRole("button", { name: "Workspace 1" })).toHaveAttribute("aria-current", "page");
+});
+
+test("a failed window creation leaves the active workspace intact", async ({ page }) => {
+  await desktop(page, true);
+  await page.getByRole("button", { name: "unimux", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Open in New Window" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Unable to create window" })).toBeVisible();
+  await expect(page.getByRole("tablist")).toHaveCount(3);
+  await expect(page.getByRole("tab")).toHaveCount(4);
 });
 
 test("a failed workspace deletion restores its last tab", async ({ page }) => {
@@ -231,6 +290,10 @@ test("desktop windows share workspace order and highlight only their own workspa
   await expect(link(second, "Experiments")).toHaveAttribute("aria-current", "page");
 
   await page.keyboard.press("ControlOrMeta+2");
+  await expect.poll(() => focused).toBe(second);
+  focused = undefined;
+  await link(page, "Experiments").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Focus Window" }).click();
   await expect.poll(() => focused).toBe(second);
   await link(second, "Experiments").dragTo(link(second, "unimux"), { steps: 12 });
   for (const window of [page, second]) {
