@@ -6,7 +6,7 @@ import test from "node:test";
 import { setImmediate as flush } from "node:timers/promises";
 import type { QuotaWindow } from "@unimux/daemon-protocol";
 import { readClaudeUsage } from "../src/services/agent/providers/claude/usage.js";
-import { codexUsageEvent, codexUsageSnapshot, readCodexUsage } from "../src/services/agent/providers/codex/usage.js";
+import { codexResetCredits, codexUsageEvent, codexUsageSnapshot, readCodexUsage } from "../src/services/agent/providers/codex/usage.js";
 import { ProviderUsage, USAGE_POLL_MS } from "../src/services/agent/providers/usage.js";
 
 test("watchers share the five-minute poll, and a live window wins over a pending snapshot", async t => {
@@ -163,7 +163,8 @@ test("Claude reset offers are scoped and consumed once, followed by an authorita
       return Response.json({result:"reset"});
     }
     const grants = [
-      {id:"all",type:"full"}, {id:"opus",clears:["seven_day_opus"]}, {id:"unused",type:"unknown"},
+      {id:"all",type:"full",ends_at:"2099-01-01T00:00:00Z"}, {id:"opus",clears:["seven_day_opus"]},
+      {id:"fable",clears:["seven_day_overage_included"],gives_back_weekly:true}, {id:"unused",type:"unknown"},
       {id:"expired",type:"session",ends_at:"2001-01-01T00:00:00Z"}, {id:"blocked",type:"full",paused:true},
     ].map(g=>({...g,resets_left:1,usable_now:true}));
     return Response.json({seven_day:{utilization:82},seven_day_opus:{utilization:spent?0:90},
@@ -174,7 +175,11 @@ test("Claude reset offers are scoped and consumed once, followed by an authorita
   const stop=usage.watch((windows,details)=>reports.push({windows,...details}));
   await usage.refresh();
   const offers=reports.at(-1)!.resets!;
-  assert.deepEqual(offers.map(o=>o.label),["Full reset","Opus reset"]);
+  assert.deepEqual(offers.map(o=>o.label),["Full reset","Opus reset","Fable reset"]);
+  assert.match(offers[0]!.description, /5-hour session and weekly/);
+  assert.equal(Date.parse(offers[0]!.expiresAt!), Date.UTC(2099, 0, 1));
+  assert.match(offers[1]!.description, /only.*Opus.*weekly/i);
+  assert.match(offers[2]!.description, /Fable.*weekly/);
   const reset=usage.reset(offers[1]!.id);
   await assert.rejects(usage.reset(offers[0]!.id),/Usage changed/);
   assert.equal(await reset,"reset");
@@ -183,4 +188,32 @@ test("Claude reset offers are scoped and consumed once, followed by an authorita
   assert.equal(reports.at(-1)?.resets?.length,1);
   await assert.rejects(usage.reset(offers[1]!.id),/Usage changed/);
   stop();
+});
+
+test("a credit expiry refreshes the balance before the regular poll", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000 });
+  let reads = 0;
+  const usage = new ProviderUsage(async () => {
+    reads++;
+    return { windows: [{ label: "Session", used: 50 }], offers: [{
+      label: "Session reset", description: "Refills your session.", count: 1,
+      expiresAt: new Date(3_000).toISOString(), redeem: async () => "reset",
+    }] };
+  });
+  const balances: number[] = [];
+  const stop = usage.watch((_, {resets}) => balances.push(resets?.length ?? 0));
+  await flush();
+  t.mock.timers.tick(2_000);
+  await flush();
+  assert.equal(reads, 2);
+  assert.equal(balances[0], 1);
+  assert.deepEqual([...new Set(balances.slice(1))], [0]);
+  stop();
+});
+
+test("Codex distinguishes non-expiring credits from incomplete expiry information", () => {
+  const credits = [{ status: "available", expiresAt: null }];
+  assert.match(codexResetCredits({ availableCount: 1, credits })!.description, /No expiration/);
+  assert.match(codexResetCredits({ availableCount: 2, credits })!.description, /Expiration not provided/);
+  assert.match(codexResetCredits({ availableCount: 1 })!.description, /Expiration not provided/);
 });

@@ -462,6 +462,15 @@ test("Codex offers reset credits through App Server without creating a conversat
   const provider=codexProvider(process.execPath,[fixture,"--credit"]);
   const result=await provider.readUsage!();
   assert.ok(result && !Array.isArray(result));
-  assert.equal(result.offers[0]?.count,2);
+  assert.equal(result.offers[0]?.count,3);
+  assert.equal(result.offers[0]?.expiresAt, undefined);
   assert.equal(await result.offers[0]?.redeem(crypto.randomUUID()),"reset");
+});
+
+test("Codex preserves the credit count and reports the earliest known available expiry", async () => {
+  const provider = codexProvider(process.execPath, [fixture, "--credit", "--expiry"]);
+  const result = await provider.readUsage!();
+  assert.ok(result && !Array.isArray(result));
+  assert.equal(result.offers[0]?.count, 3);
+  assert.equal(result.offers[0]?.expiresAt, "2099-01-01T00:00:00.000Z");
 });

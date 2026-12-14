@@ -1,5 +1,5 @@
 import { fields } from "../quota-http.js";
-import { codexUsageSnapshot, readCodexUsage } from "./usage.js";
+import { codexResetCredits, codexUsageSnapshot, readCodexUsage } from "./usage.js";
 import type { UsageRead } from "../types.js";
 import { homedir } from "node:os";
 import type { ProviderAuthAction, ProviderAuthState, ProviderDetails, ProviderModel, ProviderOption, SettingIcon, SettingChoice } from "@unimux/daemon-protocol";
@@ -135,12 +135,12 @@ export function codexAccount(command: string, args: readonly string[], initializ
         const limits = fields(await rpc.request("account/rateLimits/read", {}));
         const windows = codexUsageSnapshot(limits);
         if (!windows.length) return undefined;
-        const count = fields(limits.rateLimitResetCredits).availableCount;
-        if (typeof count !== "number" || !Number.isSafeInteger(count) || count <= 0) return windows;
+        const credits = codexResetCredits(limits.rateLimitResetCredits);
+        if (!credits) return windows;
         const account = await accountIdentity(rpc);
         if (!account) return windows;
         return {windows, offers:[{
-          label:"Account reset",description:"Refill eligible Codex usage windows using one account credit.",count,
+          ...credits,
           redeem: idempotencyKey => read(async client => {
             if (await accountIdentity(client) !== account) throw new Error("Account changed");
             const {outcome} = fields(await client.request("account/rateLimitResetCredit/consume", {idempotencyKey}));

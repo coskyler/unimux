@@ -84,7 +84,8 @@ export async function readClaudeUsage() {
     const scope = resetScope(grant);
     if (!scope) continue;
     offers.push({
-      ...scope,
+      label: scope.label,
+      description: expiresAt ? scope.description : scope.description + " Expiration not provided.",
       count,
       expiresAt,
       async redeem(requestId) {
@@ -129,22 +130,24 @@ function resetScope(grant: Record<string, unknown>) {
   const clears = Array.isArray(grant.clears) ? grant.clears : [];
   if (grant.gives_back_weekly === true) {
     const key = clears.find((limit) => typeof limit === "string" && limit.startsWith("seven_day_"));
-    const name = (key && claudeBucket(key)?.name) || "Fable";
+    // Claude uses this internal bucket for Fable credits that also restore weekly usage.
+    const name = key && key !== "seven_day_overage_included" ? claudeBucket(key)?.name : "Fable";
+    if (!name) return;
     return {
       label: name + " reset",
-      description: "Refill " + name + " and return its usage to the weekly allowance. Other weekly usage remains.",
+      description: `Refills ${name} and restores the part of your weekly limit used by ${name}.`,
     };
   }
   if (clears.length === 1 && typeof clears[0] === "string") {
     const model = claudeBucket(clears[0]);
-    if (model) return { label: model.name + " reset", description: "Refill only the " + model.name + " allowance." };
+    if (model) return { label: model.name + " reset", description: `Refills only your ${model.name} weekly limit.` };
   }
   if (grant.type === "full" || (clears.includes("five_hour") && clears.includes("seven_day")))
-    return { label: "Full reset", description: "Refill the session and weekly allowances." };
+    return { label: "Full reset", description: "Refills your 5-hour session and weekly limits." };
   if (grant.type === "session" || (clears.length === 1 && clears[0] === "five_hour"))
-    return { label: "Session reset", description: "Refill the five-hour session allowance." };
+    return { label: "Session reset", description: "Refills only your 5-hour session limit." };
   if (grant.type === "weekly" || (clears.length === 1 && clears[0] === "seven_day"))
-    return { label: "Weekly reset", description: "Refill the weekly allowance." };
+    return { label: "Weekly reset", description: "Refills only your weekly limit." };
 }
 
 function claudeBucket(key: string) {

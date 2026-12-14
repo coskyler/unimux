@@ -107,7 +107,12 @@ lines.on("line", (line) => {
   if (method === "account/login/start") reply(id, { loginId: "fixture-login", authUrl: "https://auth.openai.com/oauth/authorize" });
   if (method === "account/rateLimits/read") {
     const account = { limitId: "codex", primary: { usedPercent: 42, windowDurationMins: 300 } };
-    reply(id, { ...(process.argv.includes("--credit") ? {rateLimitResetCredits:{availableCount:2}} : {}), rateLimits: account, rateLimitsByLimitId: { codex: account,
+    const credits = process.argv.includes("--expiry") ? [
+      { status: "available", expiresAt: 4102444800 },
+      { status: "redeemed", expiresAt: 4039372800 },
+      { status: "available", expiresAt: 4070908800 },
+    ] : null;
+    reply(id, { ...(process.argv.includes("--credit") ? {rateLimitResetCredits:{availableCount:3, credits}} : {}), rateLimits: account, rateLimitsByLimitId: { codex: account,
       special: { limitId: null, limitName: "Special model", primary: { usedPercent: 15, windowDurationMins: 300 } },
     } });
   }

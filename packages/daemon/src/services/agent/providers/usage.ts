@@ -57,7 +57,9 @@ export class ProviderUsage {
 
   private details() {
     const resets: UsageReset[] = [];
-    for (const [id, { redeem: _, ...offer }] of this.offers) resets.push({ ...offer, id });
+    for (const [id, { redeem: _, ...offer }] of this.offers) {
+      if (!offer.expiresAt || Date.parse(offer.expiresAt) > Date.now()) resets.push({ ...offer, id });
+    }
     return {
       resets,
       issue: this.issue,
@@ -137,7 +139,14 @@ export class ProviderUsage {
       this.pending = undefined;
       const windows = Array.isArray(result) ? result : result?.windows;
       this.offers.clear();
-      if (result && !Array.isArray(result)) for (const offer of result.offers) this.offers.set(randomUUID(), offer);
+      if (result && !Array.isArray(result)) for (const offer of result.offers) {
+        if (offer.expiresAt) {
+          const expiry = Date.parse(offer.expiresAt);
+          if (!(expiry > Date.now())) continue;
+          this.nextRead = Math.min(this.nextRead, expiry);
+        }
+        this.offers.set(randomUUID(), offer);
+      }
       this.issue = issue ?? (!windows?.length && !this.offers.size ? "unavailable" : undefined);
       if (issue !== "rateLimited") this.retryAt = 0;
       // Only a live patch received during this read outranks its matching window.

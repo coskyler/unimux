@@ -57,3 +57,22 @@ function appServerWindows(limits: Record<string, unknown>, id: unknown) {
       typeof window.windowDurationMins === "number" ? window.windowDurationMins * 60 : undefined, window.resetsAt, bucket);
   });
 }
+
+// App Server can return fewer detail rows than available credits.
+export function codexResetCredits(value: unknown) {
+  const { availableCount: count, credits } = fields(value);
+  if (typeof count !== "number" || !Number.isSafeInteger(count) || count <= 0) return;
+  const available = Array.isArray(credits) ? credits.map(fields).filter(row => row.status === "available") : [];
+  let next = Infinity;
+  const now = Date.now();
+  for (const { expiresAt } of available) {
+    if (typeof expiresAt !== "number") continue;
+    const expiry = new Date(expiresAt * 1000).getTime();
+    if (expiry > now && expiry < next) next = expiry;
+  }
+  const expiresAt = Number.isFinite(next) ? new Date(next).toISOString() : undefined;
+  const neverExpires = available.length === count && available.every(row => row.expiresAt === null);
+  let description = "Refills your current Codex account limits.";
+  if (!expiresAt) description += neverExpires ? " No expiration." : " Expiration not provided.";
+  return { label: "Account reset", description, count, expiresAt };
+}
