@@ -32,8 +32,9 @@ const workspaceTheme = {
   ...themeDark,
   name: "unimux",
   className: "dockview-theme-dark unimux-dock-theme",
+  dndTabIndicator: "line",
   gap: 1,
-};
+} as const;
 const workspaceStyle: CSSProperties & { "--workspace-divider-width": string } = {
   "--workspace-divider-width": `${workspaceTheme.gap}px`,
 };

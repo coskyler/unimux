@@ -516,6 +516,42 @@ test("a tab reorders, splits into its own pane, and stacks again", async ({ page
   await expect(view(page, "Notes")).toBeVisible();
 });
 
+test("a tab drag marks the insertion gap with one accent line", async ({ page }) => {
+  await page.getByRole("button", { name: "New tab in Layout pane" }).click();
+  const from = await tab(page, "Layout").boundingBox();
+  const middle = await tab(page, "Notes").boundingBox();
+  const last = await tab(page, "Tab 1").boundingBox();
+  if (!from || !middle || !last) throw new Error("Missing tab");
+  const { height } = from;
+  const y = from.y + height / 2;
+  const accent = await tokenColor(page, "--accent");
+  const line = page.locator(".dv-drop-target-selection:visible");
+  async function checkLine(x: number, expectedX: number) {
+    await page.mouse.move(x - 3, y, { steps: 12 });
+    await page.mouse.move(x, y, { steps: 5 });
+    await expect(line).toHaveCSS("background-color", accent);
+    await expect(line).toHaveCSS("width", "2px");
+    await expect(line).toHaveCSS("height", `${height}px`);
+    const box = await line.boundingBox();
+    expect(Math.abs(box!.x - expectedX)).toBeLessThan(1);
+  }
+
+  const start = from.x + from.width / 3;
+  await page.mouse.move(start, y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(start + 12, y, { steps: 3 });
+    const end = last.x + last.width;
+    await checkLine(last.x + last.width * .65, end - 2);
+    await checkLine(end + 10, end - 2);
+    await checkLine(middle.x + middle.width * .65, last.x - 1);
+    await checkLine(last.x + last.width * .25, last.x - 1);
+  } finally {
+    await page.mouse.up();
+  }
+  await expect(pane(page, "Layout").locator(titles)).toHaveText(["Notes", "Layout", "Tab 1"]);
+});
+
 test("the split preview outlines and fills the half of the pane that will receive the tab", async ({ page }) => {
   const from = await tab(page, "Notes").boundingBox();
   const target = await pane(page, "Scratchpad").locator(".dv-content-container").boundingBox();

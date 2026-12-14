@@ -149,6 +149,24 @@
   border-radius: var(--radius-window-overlay);
 }
 
+/* The empty strip after the last tab is also an insertion point. */
+.unimux-dock-theme .dv-tabs-and-actions-container {
+  .dv-drop-target-selection {
+    --dv-drag-over-background-color: var(--accent);
+    --dv-drag-over-border-color: var(--accent);
+    --dv-drag-over-border: none;
+    --dv-transition-duration: 0ms;
+    border-radius: 0;
+    max-width: 2px;
+  }
+
+  /* Center Dockview's 4px marker on shared dividers, keeping both ends inside the strip. */
+  .dv-tab:not(:first-child) .dv-drop-target-left { translate: -1px; }
+  .dv-tab:not(:last-child) .dv-drop-target-right { translate: 3px; }
+  .dv-tab:last-child .dv-drop-target-right { translate: 2px; }
+  .dv-void-container .dv-drop-target-selection { translate: -2px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .unimux-dock-theme :is(.dv-drop-target-container, .dv-drop-target) { --dv-transition-duration: 0ms; }
 }
