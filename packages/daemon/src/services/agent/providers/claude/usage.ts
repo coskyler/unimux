@@ -151,12 +151,8 @@ function futureTime(value: unknown, now: number) {
 }
 
 function claudeReset(grant: Record<string, unknown>) {
-  const nativeLabel = typeof grant.label === "string" ? grant.label.trim() : "";
   function reset(groupKey: string, name: string, description: string) {
-    // A campaign label can omit the affected model. Keep the target explicit.
-    const label = nativeLabel.toLowerCase().includes(name.toLowerCase()) && /\bresets?\b/i.test(nativeLabel)
-      ? nativeLabel : name + " reset";
-    return { groupKey, label, description };
+    return { groupKey, label: name + " reset", description };
   }
 
   const clears = Array.isArray(grant.clears) ? grant.clears : [];

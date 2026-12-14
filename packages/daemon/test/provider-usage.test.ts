@@ -169,7 +169,9 @@ test("Claude reset offers are scoped and consumed once, followed by an authorita
     const grants = [
       {id:"all",type:"full",ends_at:"2099-01-01T00:00:00Z"}, {id:"opus",clears:["seven_day_opus"]},
       {id:"preferred",label:"Bonus Opus reset",clears:["seven_day_opus"]},
-      {id:"fable",label:"Full reset",type:"full",clears:["five_hour","seven_day_overage_included"],gives_back_weekly:true}, {id:"unused",type:"unknown"},
+      { id: "fable", label: "Use your complimentary Fable reset to restore your session and weekly allowance",
+        type: "full", clears: ["five_hour", "seven_day_overage_included"], gives_back_weekly: true },
+      {id:"unused",type:"unknown"},
       {id:"expired",type:"session",ends_at:"2001-01-01T00:00:00Z"}, {id:"blocked",type:"full",paused:true},
     ].map(g=>({...g,resets_left:1,usable_now:true}));
     return Response.json({seven_day:{utilization:82},seven_day_opus:{utilization:spent?0:90},
@@ -180,7 +182,7 @@ test("Claude reset offers are scoped and consumed once, followed by an authorita
   const stop=usage.watch((windows,details)=>reports.push({windows,...details}));
   await usage.refresh();
   const offers=reports.at(-1)!.resets!;
-  assert.deepEqual(offers.map(o => o.label), ["Bonus Opus reset", "Full reset", "Fable reset", "Full reset"]);
+  assert.deepEqual(offers.map(o => o.label), ["Opus reset", "Full reset", "Fable reset", "Full reset"]);
   assert.equal(offers[0]!.description, "Refills only your Opus weekly limit.");
   assert.equal(offers[1]!.description, "Refills your session and weekly limits.");
   assert.equal(offers[2]!.description, "Refills your session and Fable limits. Restores Fable’s share of your weekly limit.");
