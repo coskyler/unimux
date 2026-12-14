@@ -1,3 +1,4 @@
+import { Clock3, RefreshCw } from "lucide-react";
 import { useContext, useEffect, useRef, useState } from "react";
 import type { ResetOutcome, UsageReport, UsageReset, QuotaWindow } from "@unimux/daemon-protocol";
 import { useAgentClient } from "../agentClient/context";
@@ -110,10 +111,14 @@ function UsagePanel({ provider, name, report }: { provider: string; name: string
   const [confirm, setConfirm] = useState<UsageReset>();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
-  const [, tick] = useState(0);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
   useEffect(() => {
     if (!report?.retryAt || report.retryAt <= Date.now()) return;
-    const timer = setTimeout(() => tick((n) => n + 1), report.retryAt - Date.now() + 1);
+    const timer = setTimeout(() => setNow(Date.now()), report.retryAt - Date.now() + 1);
     return () => clearTimeout(timer);
   }, [report?.retryAt]);
   const pending = busy || report?.refreshing;
@@ -137,81 +142,103 @@ function UsagePanel({ provider, name, report }: { provider: string; name: string
   }
   return (
     <div ref={panel} className="usage-panel" tabIndex={-1}>
-      <QuotaDetails name={name} report={report} />
-      <div className="usage-actions">
-        <Button size="compact" disabled={pending || coolingDown} onClick={() => void update()}>
-          {pending ? "Refreshing…" : "Refresh usage"}
+      <div className="usage-heading">
+        <ProviderIcon provider={provider} size={14} />
+        <strong>{name}</strong>
+        <Button size="compact" variant="ghost" aria-label="Refresh usage" disabled={pending || coolingDown}
+          onClick={() => void update()}>
+          <RefreshCw size={12} aria-hidden="true" />
+          {pending ? "Refreshing…" : "Refresh"}
         </Button>
-        {report?.issue === "auth" && accounts?.entries.find((p) => p.id === provider)?.canSignIn && (
-          <Button
-            size="compact"
-            onClick={() => {
-              focusPanel();
-              accounts.signIn(provider);
-            }}
-          >
-            Sign in
-          </Button>
-        )}
       </div>
-      {report?.resets?.map((offer) => (
-        <div key={offer.id} className="usage-offer">
-          <strong>
-            {offer.label} · {offer.count} available
-          </strong>
-          {offer.expiresAt && <small>Expires {new Date(offer.expiresAt).toLocaleString()}</small>}
-          {confirm?.id === offer.id ? (
-            <>
-              <p>{offer.description} This spends one credit.</p>
-              <div className="usage-actions">
-                <Button
-                  size="compact"
-                  onClick={() => {
-                    focusPanel();
-                    setConfirm(undefined);
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button size="compact" variant="primary" disabled={pending} onClick={() => void update(offer)}>
-                  Confirm reset
-                </Button>
+      <QuotaDetails name={name} report={report} now={now} />
+      {report?.issue === "auth" && accounts?.entries.find((p) => p.id === provider)?.canSignIn && (
+        <Button size="compact" onClick={() => {
+          focusPanel();
+          accounts.signIn(provider);
+        }}>
+          Sign in
+        </Button>
+      )}
+      {!!report?.resets?.length && (
+        <section className="usage-credits" aria-label="Reset credits">
+          <strong>Reset credits</strong>
+          {report.resets.map(offer => {
+            const confirming = confirm?.id === offer.id;
+            return (
+              <div key={offer.id} className="usage-offer">
+                <div className="usage-heading">
+                  <strong>{offer.label}</strong>
+                  <span>{offer.count} left</span>
+                  {!confirming && (
+                    <Button size="compact" disabled={pending} aria-label={"Use " + offer.label}
+                      onClick={() => {
+                        focusPanel();
+                        setConfirm(offer);
+                      }}>
+                      Use credit
+                    </Button>
+                  )}
+                </div>
+                <p>{offer.description}</p>
+                {offer.expiresAt && (
+                  <div className="usage-expiry">
+                    <Clock3 size={12} aria-hidden="true" />
+                    <time dateTime={offer.expiresAt}>{creditExpiry(offer.expiresAt, offer.count, now)}</time>
+                  </div>
+                )}
+                {confirming && (
+                  <>
+                    <p>This uses one credit and can’t be undone.</p>
+                    <div className="usage-actions">
+                      <Button size="compact" onClick={() => {
+                        focusPanel();
+                        setConfirm(undefined);
+                      }}>Cancel</Button>
+                      <Button size="compact" variant="primary" disabled={pending} onClick={() => void update(offer)}>
+                        Confirm reset
+                      </Button>
+                    </div>
+                  </>
+                )}
               </div>
-            </>
-          ) : (
-            <Button
-              size="compact"
-              disabled={pending}
-              aria-label={"Use " + offer.label}
-              onClick={() => {
-                focusPanel();
-                setConfirm(offer);
-              }}
-            >
-              Use credit
-            </Button>
-          )}
-        </div>
-      ))}
+            );
+          })}
+        </section>
+      )}
       {status && <p role="status">{status}</p>}
     </div>
   );
 }
 
+function timeLabel(date: Date, now: number) {
+  return date.toLocaleString(undefined, {
+    month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+    ...(date.getFullYear() !== new Date(now).getFullYear() && { year: "numeric" }),
+  });
+}
+
+function remaining(minutes: number) {
+  if (minutes < 60) return minutes + "m";
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d ${hours % 24}h`;
+}
+
+function creditExpiry(value: string, count: number, now: number) {
+  const date = new Date(value);
+  const minutes = Math.ceil((date.getTime() - now) / 60_000);
+  const label = count > 1 ? "Next credit expires in " : "Credit expires in ";
+  return minutes > 0 ? label + remaining(minutes) + " · " + timeLabel(date, now) : "Credit expired";
+}
+
 function resetTime(value: string, now: number) {
   const date = new Date(value);
   const minutes = Math.ceil((date.getTime() - now) / 60_000);
-  if (minutes <= 0) return "Resets at " + date.toLocaleString() + " · refresh due";
-  const remaining = minutes < 60 ? minutes + "m" : Math.floor(minutes / 60) + "h " + (minutes % 60) + "m";
-  return "Resets in " + remaining + " · " + date.toLocaleString();
+  if (minutes <= 0) return "Resets at " + timeLabel(date, now) + " · refresh due";
+  return "Resets in " + remaining(minutes) + " · " + timeLabel(date, now);
 }
 
-function QuotaDetails({ name, report }: { name: string; report?: UsageReport }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, []);
+function QuotaDetails({ name, report, now }: { name: string; report?: UsageReport; now: number }) {
   if (!report) return <>Loading…</>;
   const { windows, issue, retryAt } = report;
   const groups = new Map<string | undefined, QuotaWindow[]>();
@@ -225,7 +252,7 @@ function QuotaDetails({ name, report }: { name: string; report?: UsageReport }) 
     <div className="provider-limits">
       {[...groups].map(([id, rows]) => (
         <section key={id ?? ""}>
-          <strong>{rows[0]!.bucket?.name ?? name}</strong>
+          {id && <strong>{rows[0]!.bucket?.name}</strong>}
           {rows.map((row) => (
             <div className="provider-limit" key={row.label}>
               <span>{row.label}</span>

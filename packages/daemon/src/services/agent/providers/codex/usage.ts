@@ -73,6 +73,6 @@ export function codexResetCredits(value: unknown) {
   const expiresAt = Number.isFinite(next) ? new Date(next).toISOString() : undefined;
   const neverExpires = available.length === count && available.every(row => row.expiresAt === null);
   let description = "Refills your current Codex account limits.";
-  if (!expiresAt) description += neverExpires ? " No expiration." : " Expiration not provided.";
+  if (!expiresAt) description += neverExpires ? "\nNo expiration." : "\nExpiration not provided.";
   return { label: "Account reset", description, count, expiresAt };
 }

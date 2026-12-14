@@ -85,7 +85,7 @@ export async function readClaudeUsage() {
     if (!scope) continue;
     offers.push({
       label: scope.label,
-      description: expiresAt ? scope.description : scope.description + " Expiration not provided.",
+      description: expiresAt ? scope.description : scope.description + "\nExpiration not provided.",
       count,
       expiresAt,
       async redeem(requestId) {

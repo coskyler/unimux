@@ -245,8 +245,8 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
           options: modelOptions(), isDefault: true }, ...(params.provider === "codex" ? [{ id: "codex-mini", name: "Codex mini", options: modelOptions(true) }] : [])] });
       case "provider.usage.refresh":
         await usage(String(params.provider), [{label:"Weekly",used:80},{label:"Weekly",used:93,bucket:{id:"opus",name:"Opus"}}], {
-          resets:[{id:"all",label:"Full reset",description:"Refill session and weekly usage.",count:2},
-            {id:"model",label:"Opus reset",description:"Refill only Opus.",count:1}],
+          resets:[{id:"all",label:"Full reset",description:"Refills your 5-hour session and weekly limits.",count:2,expiresAt:new Date(Date.now() + 181_800_000).toISOString()},
+            {id:"model",label:"Opus reset",description:"Refills only your Opus weekly limit.\nExpiration not provided.",count:1}],
         });
         return respond(null);
       case "provider.usage.reset":
@@ -5002,11 +5002,18 @@ test("hovered usage confirms a specific reset before refreshing the bars", async
   await trigger.hover();
   const popup=page.getByRole("group",{name:"Claude Code usage"});
   await popup.getByRole("button",{name:"Refresh usage"}).click();
-  await expect(popup).toContainText("Full reset · 2 available");
-  await popup.locator(".usage-offer").filter({hasText:"Full reset"}).getByRole("button").click();
+  const full = popup.locator(".usage-offer").filter({hasText:"Full reset"});
+  const opus = popup.locator(".usage-offer").filter({hasText:"Opus reset"});
+  await expect(full).toContainText("2 left");
+  await expect(full).toContainText("Refills your 5-hour session and weekly limits.");
+  await expect(full.locator("time")).toContainText(/expires in 2d 2h.*·.*\d/i);
+  await expect(opus).toContainText("Refills only your Opus weekly limit.");
+  await expect(opus).toContainText("Expiration not provided");
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await popup.screenshot({scale:"css", path: process.env.UNIMUX_VISUAL_AUDIT_DIR+"/usage-credits.png"});
+  await full.getByRole("button").click();
   await popup.getByRole("button",{name:"Cancel"}).click();
-  await popup.locator(".usage-offer").filter({hasText:"Opus reset"}).getByRole("button").click();
-  await expect(popup).toContainText("Refill only Opus");
+  await opus.getByRole("button").click();
+  await expect(opus).toContainText("Refills only your Opus weekly limit.");
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await popup.screenshot({path: process.env.UNIMUX_VISUAL_AUDIT_DIR+"/usage-reset.png"});
   const claims=()=>daemon.calls.filter(call=>call.method==="provider.usage.reset");
   expect(claims()).toHaveLength(0);
