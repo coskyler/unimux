@@ -1,6 +1,6 @@
 import { fields } from "../quota-http.js";
 import { codexResetCredits, codexUsageSnapshot, readCodexUsage } from "./usage.js";
-import type { UsageRead } from "../types.js";
+import type { ResetOffer, UsageRead } from "../types.js";
 import { homedir } from "node:os";
 import type { ProviderAuthAction, ProviderAuthState, ProviderDetails, ProviderModel, ProviderOption, SettingIcon, SettingChoice } from "@unimux/daemon-protocol";
 import { codexPages } from "./pages.js";
@@ -134,21 +134,26 @@ export function codexAccount(command: string, args: readonly string[], initializ
       const report = await read(async (rpc): Promise<UsageRead> => {
         const limits = fields(await rpc.request("account/rateLimits/read", {}));
         const windows = codexUsageSnapshot(limits);
-        if (!windows.length) return undefined;
         const credits = codexResetCredits(limits.rateLimitResetCredits);
+        if (!windows.length && !credits?.length) return undefined;
         if (!credits) return windows;
-        const account = await accountIdentity(rpc);
-        if (!account) return windows;
-        return {windows, offers:[{
-          ...credits,
-          redeem: idempotencyKey => read(async client => {
-            if (await accountIdentity(client) !== account) throw new Error("Account changed");
-            const {outcome} = fields(await client.request("account/rateLimitResetCredit/consume", {idempotencyKey}));
-            if (outcome === "reset" || outcome === "nothingToReset" || outcome === "noCredit" || outcome === "alreadyRedeemed")
-              return outcome;
-            throw new Error("Unconfirmed reset");
-          }),
-        }]};
+        const account = credits.length ? await accountIdentity(rpc).catch(() => undefined) : undefined;
+        const offers = credits.map(({ creditId, supported, ...terms }): ResetOffer => {
+          const details = { ...terms, scope: "account" as const };
+          if (!supported) return { ...details, blocked: "unavailable" };
+          if (!account) return { ...details, blocked: "account" };
+          return {
+            ...details,
+            redeem: idempotencyKey => read(async client => {
+              if (await accountIdentity(client) !== account) throw new Error("Account changed");
+              const { outcome } = fields(await client.request("account/rateLimitResetCredit/consume", { idempotencyKey, creditId }));
+              if (outcome === "reset" || outcome === "nothingToReset" || outcome === "noCredit" || outcome === "alreadyRedeemed")
+                return outcome;
+              throw new Error("Unconfirmed reset");
+            }),
+          };
+        });
+        return { windows, offers };
       });
       if (report) return report;
     } catch { /* Older App Servers may lack account usage discovery. */ }

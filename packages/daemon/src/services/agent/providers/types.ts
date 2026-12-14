@@ -3,9 +3,10 @@ import type {
   AppCommand, Attachment, BackgroundWork, ChatSettings, ContextWindow, ConnectionGroup, ConnectionAction, QuotaWindow, UsageReset, ResetOutcome, ProviderDetails, Interaction, InteractionResponse, ProviderAuthAction, ProviderAuthState, ProviderCommand, ProviderStatus, ProviderUpdate, ToolUpdate, TurnResult, ProviderCapabilities, SteeringDelivery,
 } from "@unimux/daemon-protocol";
 
-export interface ResetOffer extends Omit<UsageReset,"id"> {
-  redeem(requestId:string): Promise<ResetOutcome>;
-}
+export type ResetOffer = Omit<UsageReset, "id" | "blocked"> & (
+  | { blocked?: never; redeem(requestId: string): Promise<ResetOutcome> }
+  | { blocked: NonNullable<UsageReset["blocked"]>; redeem?: never }
+);
 export type UsageRead = QuotaWindow[] | {windows: QuotaWindow[]; offers: ResetOffer[]} | undefined;
 
 export interface ResolvedAttachment extends Attachment { path: string }

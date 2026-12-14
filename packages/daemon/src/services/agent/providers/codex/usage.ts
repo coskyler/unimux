@@ -58,21 +58,29 @@ function appServerWindows(limits: Record<string, unknown>, id: unknown) {
   });
 }
 
-// App Server can return fewer detail rows than available credits.
+// Only split a balance by expiry when App Server identifies every credit we can select.
 export function codexResetCredits(value: unknown) {
   const { availableCount: count, credits } = fields(value);
-  if (typeof count !== "number" || !Number.isSafeInteger(count) || count <= 0) return;
-  const available = Array.isArray(credits) ? credits.map(fields).filter(row => row.status === "available") : [];
-  let next = Infinity;
+  if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return;
+  if (!count) return [];
+  const rows = Array.isArray(credits) ? credits.map(fields).filter(row => row.status === "available") : [];
   const now = Date.now();
-  for (const { expiresAt } of available) {
-    if (typeof expiresAt !== "number") continue;
-    const expiry = new Date(expiresAt * 1000).getTime();
-    if (expiry > now && expiry < next) next = expiry;
+  const available = rows.map(row => {
+    const date = typeof row.expiresAt === "number" ? new Date(row.expiresAt * 1000) : undefined;
+    return {
+      creditId: typeof row.id === "string" && row.id ? row.id : undefined,
+      expiresAt: row.expiresAt === null ? null : date && Number.isFinite(date.getTime()) ? date.toISOString() : undefined,
+      supported: row.resetType == null || row.resetType === "codexRateLimits",
+    };
+  });
+  if (available.length === count && available.every(row => row.creditId)) {
+    return available.map(row => ({ ...row, count: 1 }));
   }
-  const expiresAt = Number.isFinite(next) ? new Date(next).toISOString() : undefined;
-  const neverExpires = available.length === count && available.every(row => row.expiresAt === null);
-  let description = "Refills your current Codex account limits.";
-  if (!expiresAt) description += neverExpires ? "\nNo expiration." : "\nExpiration not provided.";
-  return { label: "Account reset", description, count, expiresAt };
+  const dates = available.flatMap(row => row.expiresAt && Date.parse(row.expiresAt) > now ? [row.expiresAt] : []);
+  const noExpiry = available.length === count && available.every(row => row.expiresAt === null);
+  const expiresAt = noExpiry ? null : dates.sort()[0];
+  return [{
+    count, creditId: undefined, expiresAt, supported: available.every(row => row.supported),
+    ...(expiresAt && count > 1 && { earliestOnly: true as const }),
+  }];
 }

@@ -28,13 +28,18 @@ export interface QuotaWindow {
 export type ResetOutcome = "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed";
 export interface UsageReset {
   id: string;
-  label: string;
-  description: string;
+  scope: "account" | "full" | "session" | "weekly" | { model: string; session: boolean; restoresWeekly: boolean };
   count: number;
-  expiresAt?: string;
+  /** null means no expiration. Omitted when the provider gives no date. */
+  expiresAt?: string | null;
+  /** A provider-managed balance may only report the earliest known expiry. */
+  earliestOnly?: true;
+  blocked?: "account" | "paused" | "limit" | "waiting" | "unavailable";
+  availableAt?: string;
 }
 export interface UsageReport {
   windows: QuotaWindow[];
+  /** An empty list confirms zero resets. Omitted when discovery is unavailable. */
   resets?: UsageReset[];
   issue?: "auth" | "rateLimited" | "unavailable" | "unsupported";
   retryAt?: number;

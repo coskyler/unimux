@@ -102,17 +102,25 @@ lines.on("line", (line) => {
   if (method === "model/list") reply(id, { data: [{ model: "fixture", displayName: "Fixture", isDefault: true,
     supportedReasoningEfforts: [{ reasoningEffort: "high" }], serviceTiers: [{ id: "priority", name: "Fast" },
       ...(process.argv.includes("--flex") ? [{ id: "flex", name: "Catalog Flex" }] : [])] }], nextCursor: null });
-  if (method === "account/rateLimitResetCredit/consume") reply(id, { outcome: typeof params?.idempotencyKey === "string" ? "reset" : "noCredit" });
+  if (method === "account/rateLimitResetCredit/consume") {
+    const expected = process.argv.includes("--complete") ? "dated" : undefined;
+    reply(id, { outcome: typeof params?.idempotencyKey === "string" && params.creditId === expected ? "reset" : "noCredit" });
+  }
   if (method === "account/read") reply(id, { account: process.argv.includes("--credit") ? {type:"chatgpt",email:"fixture@example.test",planType:"pro"} : null, requiresOpenaiAuth: true });
   if (method === "account/login/start") reply(id, { loginId: "fixture-login", authUrl: "https://auth.openai.com/oauth/authorize" });
   if (method === "account/rateLimits/read") {
     const account = { limitId: "codex", primary: { usedPercent: 42, windowDurationMins: 300 } };
-    const credits = process.argv.includes("--expiry") ? [
+    const credits = process.argv.includes("--complete") ? [
+      { id: "first", resetType: "codexRateLimits", status: "available", expiresAt: null },
+      { id: "dated", resetType: "codexRateLimits", status: "available", expiresAt: 4070908800 },
+      { id: "last", resetType: "codexRateLimits", status: "available", expiresAt: null },
+    ] : process.argv.includes("--expiry") ? [
       { status: "available", expiresAt: 4102444800 },
       { status: "redeemed", expiresAt: 4039372800 },
       { status: "available", expiresAt: 4070908800 },
     ] : null;
-    reply(id, { ...(process.argv.includes("--credit") ? {rateLimitResetCredits:{availableCount:3, credits}} : {}), rateLimits: account, rateLimitsByLimitId: { codex: account,
+    const resets = process.argv.includes("--credit") ? { rateLimitResetCredits: { availableCount: 3, credits } } : {};
+    reply(id, process.argv.includes("--no-windows") ? resets : { ...resets, rateLimits: account, rateLimitsByLimitId: { codex: account,
       special: { limitId: null, limitName: "Special model", primary: { usedPercent: 15, windowDurationMins: 300 } },
     } });
   }

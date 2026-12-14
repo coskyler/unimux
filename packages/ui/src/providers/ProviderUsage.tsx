@@ -108,7 +108,7 @@ function UsagePanel({ provider, name, report }: { provider: string; name: string
   const client = useAgentClient();
   const accounts = useContext(AccountsContext);
   const panel = useRef<HTMLDivElement>(null);
-  const [confirm, setConfirm] = useState<UsageReset>();
+  const [confirm, setConfirm] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [now, setNow] = useState(Date.now);
@@ -163,49 +163,17 @@ function UsagePanel({ provider, name, report }: { provider: string; name: string
       <section className="usage-resets" aria-label="Usage Resets">
         <strong>Usage Resets</strong>
         {!report?.resets?.length && (
-          <p>{!report || pending ? "Checking availability…" : report.issue ? "Reset availability unknown." : "No usage resets available."}</p>
+          <p>{!report || pending ? "Checking availability…" : report.resets ? "No usage resets available." : "Reset availability unknown."}</p>
         )}
-        {report?.resets?.map(offer => {
-          const confirming = confirm?.id === offer.id;
-          return (
-            <div key={offer.id} className="usage-offer" role="group" aria-label={offer.label}>
-              <div className="usage-heading">
-                <strong>{offer.label}</strong>
-                <span>{offer.count} left</span>
-                {!confirming && (
-                  <Button size="compact" disabled={pending}
-                    onClick={() => {
-                      focusPanel();
-                      setConfirm(offer);
-                    }}>
-                    Use reset
-                  </Button>
-                )}
-              </div>
-              <p>{offer.description}</p>
-              {offer.expiresAt && (
-                <div className="usage-expiry">
-                  <Clock3 size={12} aria-hidden="true" />
-                  <time dateTime={offer.expiresAt}>{resetExpiry(offer.expiresAt, now)}</time>
-                </div>
-              )}
-              {confirming && (
-                <>
-                  <p>This uses one reset and can’t be undone.</p>
-                  <div className="usage-actions">
-                    <Button size="compact" onClick={() => {
-                      focusPanel();
-                      setConfirm(undefined);
-                    }}>Cancel</Button>
-                    <Button size="compact" variant="primary" disabled={pending} onClick={() => void update(offer)}>
-                      Confirm reset
-                    </Button>
-                  </div>
-                </>
-              )}
-            </div>
-          );
-        })}
+        {report?.resets?.map(offer => (
+          <ResetRow key={offer.id} offer={offer} now={now} pending={!!pending}
+            confirming={confirm === offer.id}
+            onConfirm={show => {
+              focusPanel();
+              setConfirm(show ? offer.id : undefined);
+            }}
+            onUse={() => void update(offer)} />
+        ))}
       </section>
       {status && <p role="status">{status}</p>}
     </div>
@@ -222,13 +190,85 @@ function timeLabel(date: Date, now: number) {
 function remaining(minutes: number) {
   if (minutes < 60) return minutes + "m";
   const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d ${hours % 24}h`;
+  if (hours < 24) return minutes % 60 ? `${hours}h ${minutes % 60}m` : `${hours}h`;
+  const days = Math.floor(hours / 24);
+  return hours % 24 ? `${days}d ${hours % 24}h` : `${days}d`;
 }
 
-function resetExpiry(value: string, now: number) {
-  const date = new Date(value);
+function resetDetails(scope: UsageReset["scope"]): [string, string] {
+  switch (scope) {
+    case "account": return ["Account reset", "Refills your account limits."];
+    case "full": return ["Full reset", "Refills your session and weekly limits."];
+    case "session": return ["Session reset", "Refills only your session limit."];
+    case "weekly": return ["Weekly reset", "Refills only your weekly limit."];
+    default: {
+      const { model, session, restoresWeekly } = scope;
+      const refill = session ? `Refills your session and ${model} limits.` : `Refills your ${model} limit.`;
+      const effect = restoresWeekly ? `${refill} Restores ${model}’s share of your weekly limit.`
+        : session ? refill : `Refills only your ${model} weekly limit.`;
+      return [model + " reset", effect];
+    }
+  }
+}
+
+function resetExpiry(offer: UsageReset, now: number) {
+  if (offer.expiresAt === null) return "No expiration";
+  if (!offer.expiresAt) return "Expiration not provided";
+  const date = new Date(offer.expiresAt);
   const minutes = Math.ceil((date.getTime() - now) / 60_000);
-  return minutes > 0 ? "Expires in " + remaining(minutes) + " · " + timeLabel(date, now) : "Expired";
+  if (minutes <= 0) return "Expired";
+  if (offer.earliestOnly) return "Earliest known expiry · " + timeLabel(date, now);
+  return "Expires in " + remaining(minutes) + " · " + timeLabel(date, now);
+}
+
+function blockedReason(offer: UsageReset, now: number) {
+  switch (offer.blocked) {
+    case "paused": return "Paused by provider";
+    case "limit": return "Available when you reach the limit";
+    case "account": return "Couldn’t verify this account";
+    case "waiting": return offer.availableAt ? "Available " + timeLabel(new Date(offer.availableAt), now) : "Temporarily unavailable";
+    case "unavailable": return "Currently unavailable";
+  }
+}
+
+function ResetRow({ offer, now, pending, confirming, onConfirm, onUse }: {
+  offer: UsageReset;
+  now: number;
+  pending: boolean;
+  confirming: boolean;
+  onConfirm(show: boolean): void;
+  onUse(): void;
+}) {
+  const [label, description] = resetDetails(offer.scope);
+  const expired = !!offer.expiresAt && Date.parse(offer.expiresAt) <= now;
+  const expiry = resetExpiry(offer, now);
+  return (
+    <div className="usage-offer" role="group" aria-label={label}>
+      <div className="usage-offer-details">
+        <div className="usage-heading">
+          <strong>{label}</strong>
+          <span>{offer.count} left</span>
+        </div>
+        <p>{description}</p>
+        <div className="usage-expiry">
+          <Clock3 size={12} aria-hidden="true" />
+          {offer.expiresAt ? <time dateTime={offer.expiresAt}>{expiry}</time> : expiry}
+        </div>
+        {offer.blocked && <p>{blockedReason(offer, now)}</p>}
+      </div>
+      {!offer.blocked && !expired && (confirming ? (
+        <div className="usage-confirm">
+          <p>This uses one reset and can’t be undone.</p>
+          <div className="usage-actions">
+            <Button size="compact" onClick={() => onConfirm(false)}>Cancel</Button>
+            <Button size="compact" variant="primary" disabled={pending} onClick={onUse}>Confirm reset</Button>
+          </div>
+        </div>
+      ) : (
+        <Button size="compact" disabled={pending} onClick={() => onConfirm(true)}>Use reset</Button>
+      ))}
+    </div>
+  );
 }
 
 function resetTime(value: string, now: number) {

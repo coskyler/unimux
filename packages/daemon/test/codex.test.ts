@@ -464,7 +464,7 @@ test("Codex offers reset credits through App Server without creating a conversat
   assert.ok(result && !Array.isArray(result));
   assert.equal(result.offers[0]?.count,3);
   assert.equal(result.offers[0]?.expiresAt, undefined);
-  assert.equal(await result.offers[0]?.redeem(crypto.randomUUID()),"reset");
+  assert.equal(await result.offers[0]?.redeem?.(crypto.randomUUID()),"reset");
 });
 
 test("Codex preserves the credit count and reports the earliest known available expiry", async () => {
@@ -472,5 +472,15 @@ test("Codex preserves the credit count and reports the earliest known available 
   const result = await provider.readUsage!();
   assert.ok(result && !Array.isArray(result));
   assert.equal(result.offers[0]?.count, 3);
+  assert.equal(result.offers[0]?.earliestOnly, true);
   assert.equal(result.offers[0]?.expiresAt, "2099-01-01T00:00:00.000Z");
+});
+
+test("Codex can select the confirmed expiry even if App Server omits usage windows", async () => {
+  const provider = codexProvider(process.execPath, [fixture, "--credit", "--complete", "--no-windows"]);
+  const result = await provider.readUsage!();
+  assert.ok(result && !Array.isArray(result));
+  assert.deepEqual(result.windows, []);
+  assert.deepEqual(result.offers.map(row => row.expiresAt), [null, "2099-01-01T00:00:00.000Z", null]);
+  assert.equal(await result.offers[1]?.redeem?.(crypto.randomUUID()), "reset");
 });

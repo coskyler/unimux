@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { setImmediate as flush } from "node:timers/promises";
-import type { QuotaWindow } from "@unimux/daemon-protocol";
+import type { QuotaWindow, UsageReport } from "@unimux/daemon-protocol";
 import { readClaudeUsage } from "../src/services/agent/providers/claude/usage.js";
 import { codexResetCredits, codexUsageEvent, codexUsageSnapshot, readCodexUsage } from "../src/services/agent/providers/codex/usage.js";
 import { ProviderUsage, USAGE_POLL_MS } from "../src/services/agent/providers/usage.js";
@@ -157,7 +157,7 @@ test("Claude reset offers are scoped and consumed once, followed by an authorita
     if (init.method==="POST") {
       assert.equal(url,"https://api.anthropic.com/api/organizations/org-1/reset_rate_limits");
       const payload=JSON.parse(String(init.body));
-      assert.equal(payload.grant_id,"opus");
+      assert.equal(payload.grant_id,"preferred");
       assert.equal(payload.program,"cedar_ember");
       assert.ok(payload.request_id);
       spent++;
@@ -165,29 +165,33 @@ test("Claude reset offers are scoped and consumed once, followed by an authorita
     }
     const grants = [
       {id:"all",type:"full",ends_at:"2099-01-01T00:00:00Z"}, {id:"opus",clears:["seven_day_opus"]},
+      {id:"preferred",clears:["seven_day_opus"]},
       {id:"fable",type:"full",clears:["five_hour","seven_day_overage_included"],gives_back_weekly:true}, {id:"unused",type:"unknown"},
       {id:"expired",type:"session",ends_at:"2001-01-01T00:00:00Z"}, {id:"blocked",type:"full",paused:true},
     ].map(g=>({...g,resets_left:1,usable_now:true}));
     return Response.json({seven_day:{utilization:82},seven_day_opus:{utilization:spent?0:90},
-      cedar_ember:{eligible:true,grants:spent?grants.slice(0,1):grants}});
+      cedar_ember:{eligible:true,next_grant_id:"preferred",grants:spent?grants.slice(0,1):grants}});
   });
   const usage = new ProviderUsage(() => readClaudeUsage("2.1.332"));
   const reports:import("@unimux/daemon-protocol").UsageReport[] = [];
   const stop=usage.watch((windows,details)=>reports.push({windows,...details}));
   await usage.refresh();
   const offers=reports.at(-1)!.resets!;
-  assert.deepEqual(offers.map(o=>o.label),["Full reset","Opus reset","Fable reset"]);
-  assert.match(offers[0]!.description, /5-hour session and weekly/);
-  assert.equal(Date.parse(offers[0]!.expiresAt!), Date.UTC(2099, 0, 1));
-  assert.match(offers[1]!.description, /only.*Opus.*weekly/i);
-  assert.match(offers[2]!.description, /Fable.*weekly/);
-  const reset=usage.reset(offers[1]!.id);
-  await assert.rejects(usage.reset(offers[0]!.id),/Usage changed/);
+  assert.deepEqual(offers.map(o => o.scope), [
+    { model: "Opus", session: false, restoresWeekly: false }, "full",
+    { model: "Fable", session: true, restoresWeekly: true }, "full",
+  ]);
+  assert.equal(offers[0]!.count, 2);
+  assert.equal(Date.parse(offers[1]!.expiresAt!), Date.UTC(2099, 0, 1));
+  assert.equal(offers[3]!.blocked, "paused");
+  await assert.rejects(usage.reset(offers[3]!.id), /Usage changed/);
+  const reset=usage.reset(offers[0]!.id);
+  await assert.rejects(usage.reset(offers[1]!.id),/Usage changed/);
   assert.equal(await reset,"reset");
   assert.equal(spent,1);
   assert.deepEqual(reports.at(-1)?.windows.map(w=>w.used),[82,0]);
   assert.equal(reports.at(-1)?.resets?.length,1);
-  await assert.rejects(usage.reset(offers[1]!.id),/Usage changed/);
+  await assert.rejects(usage.reset(offers[0]!.id),/Usage changed/);
   stop();
 });
 
@@ -197,7 +201,7 @@ test("a credit expiry refreshes the balance before the regular poll", async t =>
   const usage = new ProviderUsage(async () => {
     reads++;
     return { windows: [{ label: "Session", used: 50 }], offers: [{
-      label: "Session reset", description: "Refills your session.", count: 1,
+      scope: "session", count: 1,
       expiresAt: new Date(3_000).toISOString(), redeem: async () => "reset",
     }] };
   });
@@ -214,7 +218,66 @@ test("a credit expiry refreshes the balance before the regular poll", async t =>
 
 test("Codex distinguishes non-expiring credits from incomplete expiry information", () => {
   const credits = [{ status: "available", expiresAt: null }];
-  assert.match(codexResetCredits({ availableCount: 1, credits })!.description, /No expiration/);
-  assert.match(codexResetCredits({ availableCount: 2, credits })!.description, /Expiration not provided/);
-  assert.match(codexResetCredits({ availableCount: 1 })!.description, /Expiration not provided/);
+  assert.equal(codexResetCredits({ availableCount: 1, credits })![0]!.expiresAt, null);
+  assert.equal(codexResetCredits({ availableCount: 2, credits })![0]!.expiresAt, undefined);
+  assert.equal(codexResetCredits({ availableCount: 1 })![0]!.expiresAt, undefined);
+  assert.deepEqual(codexResetCredits({ availableCount: 0 }), []);
+  assert.equal(codexResetCredits(undefined), undefined);
+});
+
+test("Claude distinguishes surface rejection, exhausted grants and limits that cannot be reset yet", async t => {
+  process.env.CLAUDE_CODE_OAUTH_TOKEN = "fixture";
+  const dir = await mkdtemp(join(tmpdir(), "usage-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  let program: object = { eligible: false, ineligible_reason: "surface", grants: [] };
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    limits: [{ kind: "weekly_scoped", percent: 42, scope: { model: { display_name: "Fable" } } }],
+    cedar_ember: program,
+  }));
+  const usage = new ProviderUsage(readClaudeUsage);
+  let report: UsageReport = { windows: [] };
+  const stop = usage.watch((windows, details) => { report = { windows, ...details }; });
+  await usage.refresh();
+  assert.equal(report.windows[0]?.bucket?.name, "Fable");
+  assert.equal(report.resets, undefined);
+  const grant = { id: "fable", resets_left: 0, gives_back_weekly: true, usable_now: false };
+  program = { eligible: true, grants: [grant] };
+  await usage.refresh();
+  assert.deepEqual(report.resets, []);
+  program = { eligible: true, at_limit: false, grants: [
+    { ...grant, resets_left: 1, use_requires_limit: true },
+    { id: "week", type: "weekly", resets_left: 2, usable_now: true },
+  ] };
+  await usage.refresh();
+  const blocked = (report as UsageReport).resets!;
+  assert.deepEqual(blocked.map(o => o.blocked), ["limit", "account"]);
+  for (const row of blocked) await assert.rejects(usage.reset(row.id), /Usage changed/);
+  stop();
+});
+
+test("equivalent resets group by terms, refresh after cooldown and only redeem the confirmed target", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
+  const spent: string[] = [];
+  const offer = (id: string, time: number) => ({
+    scope: "session" as const, count: 1, expiresAt: new Date(time).toISOString(),
+    async redeem() { spent.push(id); return "reset" as const; },
+  });
+  const usage = new ProviderUsage(async () => ({ windows: [], offers: [
+    offer("first", 6000), offer("second", 6000), offer("third", 8000),
+    Date.now() < 3000 ? { scope: "session", count: 1, expiresAt: new Date(6000).toISOString(),
+      blocked: "waiting", availableAt: new Date(3000).toISOString() } : offer("later", 6000),
+  ] }));
+  let rows: NonNullable<UsageReport["resets"]> = [];
+  const stop = usage.watch((_, { resets }) => { rows = resets ?? []; });
+  await flush();
+  assert.deepEqual(rows.map(r => r.count), [2, 1, 1]);
+  const stale = rows[0]!.id;
+  t.mock.timers.tick(2000);
+  await flush();
+  assert.deepEqual(rows.map(r => r.count), [3, 1]);
+  await assert.rejects(usage.reset(stale), /Usage changed/);
+  await usage.reset(rows[0]!.id);
+  assert.deepEqual(spent, ["first"]);
+  stop();
 });

@@ -127,7 +127,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
 
   function usage(provider: string, windows: QuotaWindow[], details: Partial<UsageReport> = {}) {
     return send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", method: "provider.usage.changed",
-      params: { provider, windows, ...details } }) });
+      params: { provider, windows, resets: [], ...details } }) });
   }
 
   async function emit(body: SessionEventBody, at = fixtureAt, target = latest) {
@@ -245,8 +245,8 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
           options: modelOptions(), isDefault: true }, ...(params.provider === "codex" ? [{ id: "codex-mini", name: "Codex mini", options: modelOptions(true) }] : [])] });
       case "provider.usage.refresh":
         await usage(String(params.provider), [{label:"Weekly",used:80},{label:"Weekly",used:93,bucket:{id:"opus",name:"Opus"}}], {
-          resets:[{id:"all",label:"Full reset",description:"Refills your 5-hour session and weekly limits.",count:2,expiresAt:new Date(Date.now() + 181_800_000).toISOString()},
-            {id:"model",label:"Opus reset",description:"Refills only your Opus weekly limit.\nExpiration not provided.",count:1}],
+          resets:[{id:"all",scope:"full",count:2,expiresAt:new Date(Date.now() + 181_800_000).toISOString()},
+            {id:"model",scope:{model:"Opus",session:false,restoresWeekly:false},count:1}],
         });
         return respond(null);
       case "provider.usage.reset":
@@ -4998,6 +4998,82 @@ test("usage hands off to sign-in when authorization expires", async ({ page }) =
   await expect(panel).toHaveCount(0);
 });
 
+test("usage reset rows group effects and expiration with their own action", async ({ page }, testInfo) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  const claude = page.getByRole("button", { name: "Claude Code usage" });
+  const codex = page.getByRole("button", { name: "Codex usage" });
+  await expect(claude.getByRole("progressbar").first()).toBeVisible();
+  await expect(codex.getByRole("progressbar").first()).toBeVisible();
+  const windows: QuotaWindow[] = [{ label: "Session", used: 19 }, { label: "Weekly", used: 37 }];
+  const expiresAt = new Date(Date.now() + 85 * 86400000).toISOString();
+  const panel = page.locator(".tooltip");
+  const screenshot = async (name: string) => {
+    if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await panel.screenshot({
+      scale: "css", path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/" + name + "-" + testInfo.project.name + ".png",
+    });
+  };
+  await daemon.usage("codex", windows, { resets: [
+    { id: "account", scope: "account", count: 2, expiresAt: null },
+    { id: "dated", scope: "account", count: 1, expiresAt },
+  ] });
+  await codex.hover();
+  const accounts = panel.getByRole("group", { name: "Account reset" });
+  await expect(accounts).toHaveCount(2);
+  await expect(accounts.first()).toContainText("No expiration");
+  await expect(accounts.last()).toContainText("Expires in");
+  await screenshot("account");
+  const geometry = await accounts.first().evaluate(row => {
+    const title = row.querySelector("strong")!.getBoundingClientRect();
+    const description = row.querySelector("p")!.getBoundingClientRect();
+    const details = row.firstElementChild!.getBoundingClientRect();
+    const button = row.querySelector("button")!.getBoundingClientRect();
+    return { gap: description.top - title.bottom, beside: button.left >= details.right,
+      offset: Math.abs((button.top + button.bottom - details.top - details.bottom) / 2) };
+  });
+  expect(geometry.gap).toBeLessThanOrEqual(4);
+  expect(geometry.beside).toBe(true);
+  expect(geometry.offset).toBeLessThan(1);
+  await accounts.last().getByRole("button").click();
+  await expect(accounts.last()).toContainText("Confirm reset");
+  await daemon.usage("codex", windows, { resets: [{ id: "fresh", scope: "account", count: 3, expiresAt, earliestOnly: true }] });
+  await expect(panel).toContainText("Earliest known expiry");
+  await expect(panel.getByRole("button", { name: "Confirm reset" })).toHaveCount(0);
+  await page.mouse.move(10, 180);
+  await daemon.usage("claude", windows, { resets: undefined });
+  await claude.hover();
+  await expect(panel).toContainText("Reset availability unknown.");
+  await daemon.usage("claude", [...windows, { label: "Weekly", bucket: { id: "fable", name: "Fable" }, used: 63 }], {
+    resets: [
+      { id: "fable", scope: { model: "Fable", session: true, restoresWeekly: true }, count: 1, expiresAt },
+      { id: "paused", scope: "weekly", count: 2, blocked: "paused" },
+    ],
+  });
+  const fable = panel.getByRole("group", { name: "Fable reset" });
+  await expect(fable).toContainText("Refills your session and Fable limits. Restores Fable’s share of your weekly limit.");
+  await expect(fable).toContainText("1 left");
+  await expect(fable.getByRole("button", { name: "Use reset" })).toBeEnabled();
+  const paused = panel.getByRole("group", { name: "Weekly reset" });
+  await expect(paused).toContainText("Paused by provider");
+  await expect(paused.getByRole("button")).toHaveCount(0);
+  await screenshot("fable");
+  await page.mouse.move(10, 180);
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await page.setViewportSize({ width: 305, height: 700 });
+  await page.getByRole("button", { name: /^Model:/ }).hover();
+  await expect(fable).toBeVisible();
+  await expect.poll(() => fable.evaluate(el => {
+    const details = el.firstElementChild!.getBoundingClientRect();
+    const button = el.querySelector("button")!.getBoundingClientRect();
+    return button.top >= details.bottom && el.scrollWidth <= el.clientWidth;
+  })).toBe(true);
+  await screenshot("narrow");
+  await fable.getByRole("button", { name: "Use reset" }).click();
+  await expect(fable.getByRole("button", { name: "Confirm reset" })).toBeVisible();
+  await fable.getByRole("button", { name: "Cancel" }).click();
+  expect(daemon.calls.some(c => c.method === "provider.usage.reset")).toBe(false);
+});
+
 test("hovered usage confirms a specific reset before refreshing the bars", async ({page})=>{
   const daemon=await agentDaemon(page);
   await page.goto("/");
@@ -5013,7 +5089,7 @@ test("hovered usage confirms a specific reset before refreshing the bars", async
   const full = resets.getByRole("group", { name: "Full reset" });
   const opus = resets.getByRole("group", { name: "Opus reset" });
   await expect(full).toContainText("2 left");
-  await expect(full).toContainText("Refills your 5-hour session and weekly limits.");
+  await expect(full).toContainText("Refills your session and weekly limits.");
   await expect(full.locator("time")).toHaveText(/^Expires in 2d 2h.*·.*\d/);
   await expect(opus).toContainText("Refills only your Opus weekly limit.");
   await expect(opus).toContainText("Expiration not provided");

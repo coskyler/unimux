@@ -4,6 +4,7 @@ import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
+import type { ResetOutcome } from "@unimux/daemon-protocol";
 import type { ResetOffer } from "../types.js";
 import { fields, loginFile, quotaJson, quotaWindow } from "../quota-http.js";
 
@@ -64,94 +65,105 @@ export async function readClaudeUsage(version?: string) {
   });
   const windows = claudeQuotaWindows(usage);
   const program = fields(usage.cedar_ember);
-  if (program.eligible !== true || !Array.isArray(program.grants)) return windows;
+  if (!Array.isArray(program.grants)) return windows;
   const org = await organization();
-  if (!org) return windows;
   const identity = createHash("sha256").update(token).digest("hex");
   const offers: ResetOffer[] = [];
+  const now = Date.now();
+  const cooldown = futureTime(program.cooldown_until, now);
+  let complete = program.eligible === true;
   for (const raw of program.grants) {
     const grant = fields(raw);
-    const id = grant.id,
-      count = grant.resets_left;
-    if (
-      typeof id !== "string" ||
-      !/^[a-z0-9_-]{1,40}$/.test(id) ||
-      grant.paused ||
-      grant.usable_now !== true ||
-      typeof count !== "number" ||
-      !Number.isSafeInteger(count) ||
-      count <= 0
-    )
-      continue;
-    const expiresAt = typeof grant.ends_at === "string" ? grant.ends_at : undefined;
-    if (grant.ends_at != null && (!expiresAt || !(Date.parse(expiresAt) > Date.now()))) continue;
+    const { id, resets_left: count } = grant;
+    if (count === 0) continue;
     const scope = resetScope(grant);
-    if (!scope) continue;
-    offers.push({
-      label: scope.label,
-      description: expiresAt ? scope.description : scope.description + "\nExpiration not provided.",
-      count,
-      expiresAt,
-      async redeem(requestId) {
-        const current = await claudeToken();
-        if (
-          !current ||
-          createHash("sha256").update(current).digest("hex") !== identity ||
-          (await organization()) !== org
-        )
-          throw new Error("Account changed");
-        const response = await fetch("https://api.anthropic.com/api/organizations/" + org + "/reset_rate_limits", {
-          method: "POST",
-          redirect: "error",
-          signal: AbortSignal.timeout(12000),
-          headers: {
-            Authorization: "Bearer " + current,
-            ...headers,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ program: "cedar_ember", grant_id: id, request_id: requestId }),
-        });
-        if (response.ok) {
-          switch (fields(await response.json()).result) {
-            case "reset":
-              return "reset";
-            case "not_limited":
-              return "nothingToReset";
-            case "already_used":
-              return "alreadyRedeemed";
-            case "ineligible":
-              return "noCredit";
-          }
+    const expiresAt = typeof grant.ends_at === "string" ? grant.ends_at : undefined;
+    if (
+      !scope || typeof count !== "number" || !Number.isSafeInteger(count) || count < 0 ||
+      (grant.ends_at != null && (!expiresAt || !Number.isFinite(Date.parse(expiresAt))))
+    ) {
+      complete = false;
+      continue;
+    }
+    if (expiresAt && Date.parse(expiresAt) <= now) continue;
+    const details = { scope, count, expiresAt };
+    const start = futureTime(grant.starts_at, now);
+    const availableAt = Math.max(start, cooldown);
+    if (grant.paused) offers.push({ ...details, blocked: "paused" });
+    else if (availableAt) offers.push({ ...details, blocked: "waiting", availableAt: new Date(availableAt).toISOString() });
+    else if (program.eligible !== true || typeof id !== "string" || !/^[a-z0-9_-]{1,40}$/.test(id))
+      offers.push({ ...details, blocked: "unavailable" });
+    else if (grant.usable_now !== true)
+      offers.push({ ...details, blocked: grant.use_requires_limit && !program.at_limit ? "limit" : "unavailable" });
+    else if (!org) offers.push({ ...details, blocked: "account" });
+    else {
+      const offer: ResetOffer = { ...details, redeem };
+      if (id === program.next_grant_id) offers.unshift(offer);
+      else offers.push(offer);
+    }
+
+    async function redeem(requestId: string): Promise<ResetOutcome> {
+      const current = await claudeToken();
+      if (
+        !current ||
+        createHash("sha256").update(current).digest("hex") !== identity ||
+        (await organization()) !== org
+      )
+        throw new Error("Account changed");
+      const response = await fetch("https://api.anthropic.com/api/organizations/" + org + "/reset_rate_limits", {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(12000),
+        headers: {
+          Authorization: "Bearer " + current,
+          ...headers,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ program: "cedar_ember", grant_id: id, request_id: requestId }),
+      });
+      if (response.ok) {
+        switch (fields(await response.json()).result) {
+          case "reset":
+            return "reset";
+          case "not_limited":
+            return "nothingToReset";
+          case "already_used":
+            return "alreadyRedeemed";
+          case "ineligible":
+            return "noCredit";
         }
-        throw new Error("Unconfirmed reset");
-      },
-    });
+      }
+      throw new Error("Unconfirmed reset");
+    }
   }
-  return { windows, offers };
+  return complete || offers.length ? { windows, offers } : windows;
 }
 
-function resetScope(grant: Record<string, unknown>) {
+function futureTime(value: unknown, now: number) {
+  const time = typeof value === "string" ? Date.parse(value) : NaN;
+  return time > now ? time : 0;
+}
+
+function resetScope(grant: Record<string, unknown>): ResetOffer["scope"] | undefined {
   const clears = Array.isArray(grant.clears) ? grant.clears : [];
-  if (grant.gives_back_weekly === true) {
-    const key = clears.find((limit) => typeof limit === "string" && limit.startsWith("seven_day_"));
-    // Claude uses this internal bucket for Fable credits that also restore weekly usage.
-    const name = key && key !== "seven_day_overage_included" ? claudeBucket(key)?.name : "Fable";
-    if (!name) return;
-    return {
-      label: name + " reset",
-      description: `Refills ${name} and restores the part of your weekly limit used by ${name}.`,
-    };
+  const session = clears.includes("five_hour");
+  const weekly = clears.includes("seven_day");
+  const restoresWeekly = grant.gives_back_weekly === true;
+  const models = clears.filter(key => typeof key === "string" && key.startsWith("seven_day_"));
+  if (clears.some(key => key !== "five_hour" && key !== "seven_day" && !models.includes(key))) return;
+  // A Fable grant can be typed "full" even though it only restores Fable's share of the week.
+  if (restoresWeekly || models.length) {
+    if (models.length > 1 || weekly) return;
+    const key = models[0];
+    const model = !key || key === "seven_day_overage_included" ? (restoresWeekly ? "Fable" : undefined) : claudeBucket(key)?.name;
+    if (model) return { model, session, restoresWeekly };
+    return;
   }
-  if (clears.length === 1 && typeof clears[0] === "string") {
-    const model = claudeBucket(clears[0]);
-    if (model) return { label: model.name + " reset", description: `Refills only your ${model.name} weekly limit.` };
-  }
-  if (grant.type === "full" || (clears.includes("five_hour") && clears.includes("seven_day")))
-    return { label: "Full reset", description: "Refills your 5-hour session and weekly limits." };
-  if (grant.type === "session" || (clears.length === 1 && clears[0] === "five_hour"))
-    return { label: "Session reset", description: "Refills only your 5-hour session limit." };
-  if (grant.type === "weekly" || (clears.length === 1 && clears[0] === "seven_day"))
-    return { label: "Weekly reset", description: "Refills only your weekly limit." };
+  if (session && weekly) return "full";
+  if (session) return "session";
+  if (weekly) return "weekly";
+  if (!clears.length && (grant.type === "full" || grant.type === "session" || grant.type === "weekly"))
+    return grant.type;
 }
 
 function claudeBucket(key: string) {

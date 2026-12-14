@@ -11,7 +11,7 @@ type Listener = (windows: QuotaWindow[], details: Omit<UsageReport, "windows">) 
 export class ProviderUsage {
   private readonly listeners = new Set<Listener>();
   private windows?: QuotaWindow[];
-  private offers = new Map<string, ResetOffer>();
+  private offers?: Map<string, ResetOffer>;
   private issue?: UsageReport["issue"];
   private retryAt = 0;
   private nextRead = 0;
@@ -48,7 +48,7 @@ export class ProviderUsage {
     this.pending = undefined;
     this.nextRead = this.retryAt = 0;
     this.issue = undefined;
-    this.offers.clear();
+    this.offers = undefined;
     clearTimeout(this.timer);
     this.timer = undefined;
     this.publish([]);
@@ -57,11 +57,11 @@ export class ProviderUsage {
 
   private details() {
     const resets: UsageReset[] = [];
-    for (const [id, { redeem: _, ...offer }] of this.offers) {
+    for (const [id, { redeem: _, ...offer }] of this.offers ?? []) {
       if (!offer.expiresAt || Date.parse(offer.expiresAt) > Date.now()) resets.push({ ...offer, id });
     }
     return {
-      resets,
+      resets: this.offers ? resets : undefined,
       issue: this.issue,
       retryAt: this.retryAt || undefined,
       refreshing: this.resetting || !!this.pending,
@@ -91,13 +91,34 @@ export class ProviderUsage {
     } else void this.refresh();
   }
 
+  private collectOffers(offers: ResetOffer[]) {
+    const groups = new Map<string, ResetOffer>();
+    const now = Date.now();
+    for (const offer of offers) {
+      if (offer.expiresAt != null) {
+        const expiry = Date.parse(offer.expiresAt);
+        if (!(expiry > now)) continue;
+        this.nextRead = Math.min(this.nextRead, expiry);
+      }
+      const available = offer.availableAt && Date.parse(offer.availableAt);
+      if (available && available > now) this.nextRead = Math.min(this.nextRead, available);
+      // Equivalent grants share a row. Only the first provider-selected target is consumed.
+      const { count, redeem: _, ...terms } = offer;
+      const key = JSON.stringify(terms);
+      const group = groups.get(key);
+      if (group) group.count += count;
+      else groups.set(key, { ...offer });
+    }
+    return new Map(Array.from(groups.values(), offer => [randomUUID(), offer] as const));
+  }
+
   async reset(id: string) {
-    const offer = this.offers.get(id);
-    if (!offer || this.pending || this.resetting || (offer.expiresAt && Date.parse(offer.expiresAt) <= Date.now()))
+    const offer = this.offers?.get(id);
+    if (!offer?.redeem || this.pending || this.resetting || (offer.expiresAt && Date.parse(offer.expiresAt) <= Date.now()))
       throw new RpcError(rpcError.conflict, "Usage changed. Refresh and select a current reset.");
     // Withdraw every previous offer before yielding so a second window cannot spend it.
     this.resetting = true;
-    this.offers.clear();
+    this.offers = undefined;
     this.publish(this.windows ?? []);
     try {
       return await offer.redeem(id);
@@ -138,16 +159,8 @@ export class ProviderUsage {
       if (generation !== this.generation) return;
       this.pending = undefined;
       const windows = Array.isArray(result) ? result : result?.windows;
-      this.offers.clear();
-      if (result && !Array.isArray(result)) for (const offer of result.offers) {
-        if (offer.expiresAt) {
-          const expiry = Date.parse(offer.expiresAt);
-          if (!(expiry > Date.now())) continue;
-          this.nextRead = Math.min(this.nextRead, expiry);
-        }
-        this.offers.set(randomUUID(), offer);
-      }
-      this.issue = issue ?? (!windows?.length && !this.offers.size ? "unavailable" : undefined);
+      this.offers = result && !Array.isArray(result) ? this.collectOffers(result.offers) : undefined;
+      this.issue = issue ?? (!windows?.length ? "unavailable" : undefined);
       if (issue !== "rateLimited") this.retryAt = 0;
       // Only a live patch received during this read outranks its matching window.
       const newer = (this.windows ?? []).filter((w) => !before?.includes(w));
@@ -155,7 +168,7 @@ export class ProviderUsage {
       this.schedule();
     };
     this.pending = run();
-    if (this.windows && this.offers.size) this.publish(this.windows);
+    if (this.windows && this.offers?.size) this.publish(this.windows);
     return this.pending;
   }
 }
