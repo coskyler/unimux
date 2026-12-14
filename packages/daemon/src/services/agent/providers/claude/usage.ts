@@ -4,6 +4,7 @@ import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
+import type { ResetOffer } from "../types.js";
 import { fields, loginFile, quotaJson, quotaWindow } from "../quota-http.js";
 
 async function claudeLogin() {
@@ -15,31 +16,147 @@ async function claudeLogin() {
     const user = env.USER || userInfo().username;
     const account = /^[a-zA-Z0-9._-]+$/.test(user) ? user : "claude-code-user";
     try {
-      const { stdout } = await promisify(execFile)("/usr/bin/security",
-        ["find-generic-password", "-a", account, "-s", "Claude Code-credentials" + suffix, "-w"], { timeout: 3000 });
+      const { stdout } = await promisify(execFile)(
+        "/usr/bin/security",
+        ["find-generic-password", "-a", account, "-s", "Claude Code-credentials" + suffix, "-w"],
+        { timeout: 3000 },
+      );
       return fields(JSON.parse(stdout));
-    } catch { /* Claude also supports a file-backed login on macOS. */ }
+    } catch {
+      /* Claude also supports a file-backed login on macOS. */
+    }
   }
   return loginFile(join(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), ".credentials.json"));
 }
 
-export async function readClaudeUsage() {
+async function claudeToken() {
   const env = process.env;
-  if (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN ||
-      (env.ANTHROPIC_BASE_URL && env.ANTHROPIC_BASE_URL.replace(/\/+$/, "") !== "https://api.anthropic.com") ||
-      [env.CLAUDE_CODE_USE_BEDROCK, env.CLAUDE_CODE_USE_VERTEX, env.CLAUDE_CODE_USE_FOUNDRY].some(v => /^(1|true|yes)$/i.test(v ?? ""))) return undefined;
+  if (
+    env.ANTHROPIC_API_KEY ||
+    env.ANTHROPIC_AUTH_TOKEN ||
+    (env.ANTHROPIC_BASE_URL && env.ANTHROPIC_BASE_URL.replace(/\/+$/, "") !== "https://api.anthropic.com") ||
+    [env.CLAUDE_CODE_USE_BEDROCK, env.CLAUDE_CODE_USE_VERTEX, env.CLAUDE_CODE_USE_FOUNDRY].some((v) =>
+      /^(1|true|yes)$/i.test(v ?? ""),
+    )
+  )
+    return undefined;
   const token = env.CLAUDE_CODE_OAUTH_TOKEN || fields((await claudeLogin()).claudeAiOauth).accessToken;
   if (typeof token !== "string" || !token) return undefined;
-  const usage = await quotaJson("https://api.anthropic.com/api/oauth/usage", {
-    Authorization: "Bearer " + token, "anthropic-beta": "oauth-2025-04-20",
+  return token;
+}
+
+async function organization() {
+  const config = await loginFile(join(process.env.CLAUDE_CONFIG_DIR || homedir(), ".claude.json"));
+  const id = fields(config.oauthAccount).organizationUuid;
+  return typeof id === "string" && /^[a-z0-9-]+$/i.test(id) ? id : undefined;
+}
+
+export async function readClaudeUsage() {
+  const token = await claudeToken();
+  if (!token) return undefined;
+  const usage = await quotaJson("https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1", {
+    Authorization: "Bearer " + token,
+    "anthropic-beta": "oauth-2025-04-20",
   });
-  return claudeQuotaWindows(usage);
+  const windows = claudeQuotaWindows(usage);
+  const program = fields(usage.cedar_ember);
+  if (program.eligible !== true || !Array.isArray(program.grants)) return windows;
+  const org = await organization();
+  if (!org) return windows;
+  const identity = createHash("sha256").update(token).digest("hex");
+  const offers: ResetOffer[] = [];
+  for (const raw of program.grants) {
+    const grant = fields(raw);
+    const id = grant.id,
+      count = grant.resets_left;
+    if (
+      typeof id !== "string" ||
+      !/^[a-z0-9_-]{1,40}$/.test(id) ||
+      grant.paused ||
+      grant.usable_now !== true ||
+      typeof count !== "number" ||
+      !Number.isSafeInteger(count) ||
+      count <= 0
+    )
+      continue;
+    const expiresAt = typeof grant.ends_at === "string" ? grant.ends_at : undefined;
+    if (grant.ends_at != null && (!expiresAt || !(Date.parse(expiresAt) > Date.now()))) continue;
+    const scope = resetScope(grant);
+    if (!scope) continue;
+    offers.push({
+      ...scope,
+      count,
+      expiresAt,
+      async redeem(requestId) {
+        const current = await claudeToken();
+        if (
+          !current ||
+          createHash("sha256").update(current).digest("hex") !== identity ||
+          (await organization()) !== org
+        )
+          throw new Error("Account changed");
+        const response = await fetch("https://api.anthropic.com/api/organizations/" + org + "/reset_rate_limits", {
+          method: "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(12000),
+          headers: {
+            Authorization: "Bearer " + current,
+            "anthropic-beta": "oauth-2025-04-20",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ program: "cedar_ember", grant_id: id, request_id: requestId }),
+        });
+        if (response.ok) {
+          switch (fields(await response.json()).result) {
+            case "reset":
+              return "reset";
+            case "not_limited":
+              return "nothingToReset";
+            case "already_used":
+              return "alreadyRedeemed";
+            case "ineligible":
+              return "noCredit";
+          }
+        }
+        throw new Error("Unconfirmed reset");
+      },
+    });
+  }
+  return { windows, offers };
+}
+
+function resetScope(grant: Record<string, unknown>) {
+  const clears = Array.isArray(grant.clears) ? grant.clears : [];
+  if (grant.gives_back_weekly === true) {
+    const key = clears.find((limit) => typeof limit === "string" && limit.startsWith("seven_day_"));
+    const name = (key && claudeBucket(key)?.name) || "Fable";
+    return {
+      label: name + " reset",
+      description: "Refill " + name + " and return its usage to the weekly allowance. Other weekly usage remains.",
+    };
+  }
+  if (clears.length === 1 && typeof clears[0] === "string") {
+    const model = claudeBucket(clears[0]);
+    if (model) return { label: model.name + " reset", description: "Refill only the " + model.name + " allowance." };
+  }
+  if (grant.type === "full" || (clears.includes("five_hour") && clears.includes("seven_day")))
+    return { label: "Full reset", description: "Refill the session and weekly allowances." };
+  if (grant.type === "session" || (clears.length === 1 && clears[0] === "five_hour"))
+    return { label: "Session reset", description: "Refill the five-hour session allowance." };
+  if (grant.type === "weekly" || (clears.length === 1 && clears[0] === "seven_day"))
+    return { label: "Weekly reset", description: "Refill the weekly allowance." };
 }
 
 function claudeBucket(key: string) {
   const model = key.startsWith("seven_day_") ? key.slice(10) : undefined;
   if (!model || !/^[a-zA-Z0-9_-]{1,80}$/.test(model)) return;
-  return { id: key, name: model.split(/[_-]/).map(word => word[0]?.toUpperCase() + word.slice(1)).join(" ") };
+  return {
+    id: key,
+    name: model
+      .split(/[_-]/)
+      .map((word) => word[0]?.toUpperCase() + word.slice(1))
+      .join(" "),
+  };
 }
 
 export function claudeQuotaWindows(usage: Record<string, unknown>) {
@@ -49,7 +166,11 @@ export function claudeQuotaWindows(usage: Record<string, unknown>) {
     const window = fields(raw);
     return label ? quotaWindow(label, window.utilization, window.resets_at, bucket) : [];
   });
-  const normalized = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  const normalized = (name: string) =>
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "");
   for (const raw of Array.isArray(usage.limits) ? usage.limits : []) {
     const limit = fields(raw);
     if (limit.kind !== "weekly_scoped") continue;
@@ -57,10 +178,17 @@ export function claudeQuotaWindows(usage: Record<string, unknown>) {
     const id = typeof model.id === "string" ? model.id.trim() : "";
     const name = typeof model.display_name === "string" ? model.display_name.trim() : id;
     if (!name) continue;
-    const twin = windows.findIndex(w => w.bucket && (w.bucket.id === "seven_day_" + normalized(name) || w.bucket.id === id));
+    const twin = windows.findIndex(
+      (w) => w.bucket && (w.bucket.id === "seven_day_" + normalized(name) || w.bucket.id === id),
+    );
     const previous = twin >= 0 ? windows[twin] : undefined;
-    const bucket = {id: previous?.bucket?.id ?? (id ? "model:" + id : "seven_day_" + normalized(name)), name};
-    const [window] = quotaWindow("Weekly", limit.percent ?? previous?.used, limit.resets_at ?? previous?.resetsAt, bucket);
+    const bucket = { id: previous?.bucket?.id ?? (id ? "model:" + id : "seven_day_" + normalized(name)), name };
+    const [window] = quotaWindow(
+      "Weekly",
+      limit.percent ?? previous?.used,
+      limit.resets_at ?? previous?.resetsAt,
+      bucket,
+    );
     if (!window) continue;
     if (twin >= 0) windows[twin] = window;
     else windows.push(window);
@@ -72,5 +200,7 @@ export function claudeUsageEvent(info: SDKRateLimitInfo) {
   const key = info.rateLimitType ?? "";
   const bucket = claudeBucket(key);
   const label = key === "five_hour" ? "Session" : key === "seven_day" || bucket ? "Weekly" : undefined;
-  return label && typeof info.utilization === "number" ? quotaWindow(label, info.utilization * 100, info.resetsAt, bucket) : [];
+  return label && typeof info.utilization === "number"
+    ? quotaWindow(label, info.utilization * 100, info.resetsAt, bucket)
+    : [];
 }

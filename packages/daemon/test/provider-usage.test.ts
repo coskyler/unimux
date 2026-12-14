@@ -67,7 +67,7 @@ test("native account quota readers use fixed HTTPS origins and normalize only su
   const requests = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     const headers = new Headers(init.headers);
     assert.equal(init.redirect, "error");
-    if (url === "https://api.anthropic.com/api/oauth/usage") {
+    if (url === "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1") {
       assert.equal(headers.get("authorization"), "Bearer fixture-claude");
       return Response.json({ five_hour: { utilization: 12 }, seven_day: { utilization: 31 } });
     }
@@ -114,4 +114,73 @@ test("Codex quota snapshots use the native bucket map and fall back to a single 
   assert.deepEqual(codexUsageSnapshot({ rateLimits, rateLimitsByLimitId: { special: rateLimits } }), [
     { label: "Session", bucket: { id: "special", name: "special" }, used: 7 },
   ]);
+});
+
+test("manual quota refresh coalesces across windows, retains failed reads and respects backoff", async t => {
+  const {QuotaRetry,QuotaAuth} = await import("../src/services/agent/providers/quota-http.js");
+  t.mock.timers.enable({apis:["Date","setTimeout"],now:1000});
+  const gate = Promise.withResolvers<void>();
+  let count = 0;
+  const usage = new ProviderUsage(async () => {
+    if (++count === 2) {await gate.promise; throw new QuotaRetry(3000);}
+    if (count === 3) throw new QuotaAuth();
+    return [{label:"Session",used:10}];
+  });
+  const seen:import("@unimux/daemon-protocol").UsageReport[] = [];
+  const stop = usage.watch((windows,details)=>seen.push({windows,...details}));
+  await flush();
+  const first = usage.refresh();
+  assert.equal(usage.refresh(),first);
+  gate.resolve();
+  await first;
+  await usage.refresh();
+  assert.equal(count,2);
+  assert.equal(seen.at(-1)?.issue,"rateLimited");
+  assert.equal(seen.at(-1)?.windows[0]?.used,10);
+  t.mock.timers.tick(2000);
+  await usage.refresh();
+  assert.equal(seen.at(-1)?.issue,"auth");
+  await usage.refresh();
+  assert.equal(seen.at(-1)?.issue,undefined);
+  stop();
+});
+
+test("Claude reset offers are scoped and consumed once, followed by an authoritative refresh", async t => {
+  const dir = await mkdtemp(join(tmpdir(),"usage-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  process.env.CLAUDE_CONFIG_DIR=dir;
+  process.env.CLAUDE_CODE_OAUTH_TOKEN="fixture";
+  await writeFile(join(dir,".claude.json"),JSON.stringify({oauthAccount:{organizationUuid:"org-1"}}));
+  let spent = 0;
+  t.mock.method(globalThis,"fetch",async (url:string,init:RequestInit)=>{
+    if (init.method==="POST") {
+      assert.equal(url,"https://api.anthropic.com/api/organizations/org-1/reset_rate_limits");
+      const payload=JSON.parse(String(init.body));
+      assert.equal(payload.grant_id,"opus");
+      assert.equal(payload.program,"cedar_ember");
+      assert.ok(payload.request_id);
+      spent++;
+      return Response.json({result:"reset"});
+    }
+    const grants = [
+      {id:"all",type:"full"}, {id:"opus",clears:["seven_day_opus"]}, {id:"unused",type:"unknown"},
+      {id:"expired",type:"session",ends_at:"2001-01-01T00:00:00Z"}, {id:"blocked",type:"full",paused:true},
+    ].map(g=>({...g,resets_left:1,usable_now:true}));
+    return Response.json({seven_day:{utilization:82},seven_day_opus:{utilization:spent?0:90},
+      cedar_ember:{eligible:true,grants:spent?grants.slice(0,1):grants}});
+  });
+  const usage = new ProviderUsage(readClaudeUsage);
+  const reports:import("@unimux/daemon-protocol").UsageReport[] = [];
+  const stop=usage.watch((windows,details)=>reports.push({windows,...details}));
+  await usage.refresh();
+  const offers=reports.at(-1)!.resets!;
+  assert.deepEqual(offers.map(o=>o.label),["Full reset","Opus reset"]);
+  const reset=usage.reset(offers[1]!.id);
+  await assert.rejects(usage.reset(offers[0]!.id),/Usage changed/);
+  assert.equal(await reset,"reset");
+  assert.equal(spent,1);
+  assert.deepEqual(reports.at(-1)?.windows.map(w=>w.used),[82,0]);
+  assert.equal(reports.at(-1)?.resets?.length,1);
+  await assert.rejects(usage.reset(offers[1]!.id),/Usage changed/);
+  stop();
 });

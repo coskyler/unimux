@@ -10,6 +10,8 @@ export async function loginFile(path: string) {
   catch { return {}; }
 }
 
+export class QuotaAuth extends Error {}
+
 export class QuotaRetry extends Error {
   constructor(readonly at: number) { super("Quota endpoint requested a later refresh"); }
 }
@@ -17,11 +19,11 @@ export class QuotaRetry extends Error {
 export async function quotaJson(url: string, headers: Record<string, string>) {
   const response = await fetch(url, { headers: { Accept: "application/json", ...headers },
     redirect: "error", signal: AbortSignal.timeout(12_000) });
-  if (response.status === 401 || response.status === 403) return {};
+  if (response.status === 401) throw new QuotaAuth();
   if (response.status === 429) {
     const retry = response.headers.get("retry-after");
     const at = retry && (/^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry));
-    if (typeof at === "number" && Number.isFinite(at)) throw new QuotaRetry(at);
+    throw new QuotaRetry(typeof at === "number" && Number.isFinite(at) ? at : Date.now()+60_000);
   }
   if (!response.ok) throw new Error("Quota endpoint unavailable");
   return fields(await response.json());

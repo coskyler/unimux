@@ -20,7 +20,7 @@ import type { ThreadResumeParams } from "./generated/v2/ThreadResumeParams.js";
 import type { ThreadStartParams } from "./generated/v2/ThreadStartParams.js";
 import type { TurnInterruptParams } from "./generated/v2/TurnInterruptParams.js";
 import type { TurnStartParams } from "./generated/v2/TurnStartParams.js";
-import { codexUsageEvent, codexUsageSnapshot, readCodexUsage } from "./usage.js";
+import { codexUsageEvent, codexUsageSnapshot } from "./usage.js";
 import { codexAccount } from "./account.js";
 import { codexPages } from "./pages.js";
 import { CodexConnections } from "./connections.js";
@@ -71,7 +71,6 @@ export function codexProvider(
     name: "Codex",
     commandActions: [commandAction("freshChat"), commandAction("login")],
     capabilities: { steer: true, attachments: ATTACHMENT_INPUTS },
-    readUsage: readCodexUsage,
     ...codexAccount(command, args, initialize),
     async probe() {
       try {

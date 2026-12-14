@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import type { AppCommand, ProviderCommand, SessionTelemetry } from "@unimux/daemon-protocol";
 import { expect, test, type Page } from "@playwright/test";
 import { parseSlash, projectConversation } from "@unimux/daemon-protocol";
-import type { Attachment, InteractionResponse, QueuedMessage, PendingRequest, QuotaWindow, ProviderAuthState, SessionEvent, SessionEventBody, SessionSummary } from "@unimux/daemon-protocol";
+import type { Attachment, InteractionResponse, QueuedMessage, PendingRequest, UsageReport, QuotaWindow, ProviderAuthState, SessionEvent, SessionEventBody, SessionSummary } from "@unimux/daemon-protocol";
 
 import type { WorkspaceBoardState } from "../src/workspaces";
 import { fromSnapshot, withEvent } from "../src/agentClient/session";
@@ -123,9 +123,9 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
     }, { id: activeConnection, packet });
   }
 
-  function usage(provider: string, windows: QuotaWindow[]) {
+  function usage(provider: string, windows: QuotaWindow[], details: Partial<UsageReport> = {}) {
     return send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", method: "provider.usage.changed",
-      params: { provider, windows } }) });
+      params: { provider, windows, ...details } }) });
   }
 
   async function emit(body: SessionEventBody, at = fixtureAt, target = latest) {
@@ -241,6 +241,15 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
         return respond({ ...(options.parity && { capabilities: { steer: true, attachments: {nativeMimeTypes:["image/png"],fileReferences:true} } }), models: [{
           id: params.provider === "claude" ? "sonnet" : "codex-test", name: params.provider === "claude" ? "Sonnet" : "Codex model",
           options: modelOptions(), isDefault: true }, ...(params.provider === "codex" ? [{ id: "codex-mini", name: "Codex mini", options: modelOptions(true) }] : [])] });
+      case "provider.usage.refresh":
+        await usage(String(params.provider), [{label:"Weekly",used:80},{label:"Weekly",used:93,bucket:{id:"opus",name:"Opus"}}], {
+          resets:[{id:"all",label:"Full reset",description:"Refill session and weekly usage.",count:2},
+            {id:"model",label:"Opus reset",description:"Refill only Opus.",count:1}],
+        });
+        return respond(null);
+      case "provider.usage.reset":
+        await usage(String(params.provider), [{label:"Weekly",used:params.offer==="model"?80:0},{label:"Weekly",used:0,bucket:{id:"opus",name:"Opus"}}]);
+        return respond("reset");
       case "provider.usage.watch":
         if (params.enabled) {
           await options.usageReady;
@@ -4675,4 +4684,34 @@ test("switching providers and restricted models preserves explicit choices", asy
   await page.getByRole("menuitemradio",{name:"High"}).click();
   await expect(page.getByRole("button",{name:"Speed: Flex"})).toBeVisible();
   await expect(page.getByRole("button",{name:"Permissions: Auto-review"})).toBeVisible();
+});
+
+test("usage opens immediately and confirms a specific reset before refreshing the bars", async ({page})=>{
+  const daemon=await agentDaemon(page);
+  await page.goto("/");
+  const meter=page.getByRole("region",{name:"Claude Code",exact:true});
+  const trigger=meter.getByRole("button",{name:"Claude Code usage"});
+  await expect(meter.getByRole("progressbar").first()).toBeVisible();
+  await page.getByRole("button",{name:/^Model:/}).hover();
+  await expect(page.getByRole("tooltip")).toContainText("Weekly",{timeout:350});
+  await daemon.usage("claude",[],{issue:"unavailable"});
+  await expect(trigger).toContainText("Usage unavailable");
+  await trigger.click();
+  const popup=page.getByRole("dialog",{name:"Claude Code usage"});
+  await popup.getByRole("button",{name:"Refresh usage"}).click();
+  await expect(popup).toContainText("Full reset · 2 available");
+  await popup.locator(".usage-offer").filter({hasText:"Full reset"}).getByRole("button").click();
+  await popup.getByRole("button",{name:"Cancel"}).click();
+  await popup.locator(".usage-offer").filter({hasText:"Opus reset"}).getByRole("button").click();
+  await expect(popup).toContainText("Refill only Opus");
+  const claims=()=>daemon.calls.filter(call=>call.method==="provider.usage.reset");
+  expect(claims()).toHaveLength(0);
+  await popup.getByRole("button",{name:"Confirm reset"}).click();
+  await expect(popup).toContainText("Reset applied.");
+  expect(claims().map(c=>c.params)).toEqual([{provider:"claude",offer:"model"}]);
+  await expect(popup.getByRole("progressbar",{name:"Opus Weekly used"})).toHaveAttribute("value","0");
+  await expect(meter.getByRole("progressbar")).toHaveAttribute("value","80");
+  await page.keyboard.press("Escape");
+  await expect(popup).toHaveCount(0);
+  await expect(trigger).toBeFocused();
 });

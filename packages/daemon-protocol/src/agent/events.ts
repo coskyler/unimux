@@ -25,6 +25,22 @@ export interface QuotaWindow {
   resetsAt?: string;
 }
 
+export type ResetOutcome = "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed";
+export interface UsageReset {
+  id: string;
+  label: string;
+  description: string;
+  count: number;
+  expiresAt?: string;
+}
+export interface UsageReport {
+  windows: QuotaWindow[];
+  resets?: UsageReset[];
+  issue?: "auth" | "rateLimited" | "unavailable" | "unsupported";
+  retryAt?: number;
+  refreshing?: boolean;
+}
+
 export interface ProviderCapabilities {
   steer?: true;
   attachments?: AttachmentInputs;

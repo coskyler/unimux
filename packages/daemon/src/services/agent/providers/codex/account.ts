@@ -1,3 +1,6 @@
+import { fields } from "../quota-http.js";
+import { codexUsageSnapshot, readCodexUsage } from "./usage.js";
+import type { UsageRead } from "../types.js";
 import { homedir } from "node:os";
 import type { ProviderAuthAction, ProviderAuthState, ProviderDetails, ProviderModel, ProviderOption, SettingIcon, SettingChoice } from "@unimux/daemon-protocol";
 import { codexPages } from "./pages.js";
@@ -125,7 +128,39 @@ export function codexAccount(command: string, args: readonly string[], initializ
       return { models, ...(configuredPolicy.length && { permissionSummary: configuredPolicy.join(" · ") }) };
     }, cwd);
   }
-  return { auth, details, shutdown };
+  async function readUsage(): Promise<UsageRead> {
+    if (process.env.OPENAI_BASE_URL || process.env.CODEX_API_KEY || process.env.CODEX_ACCESS_TOKEN) return undefined;
+    try {
+      const report = await read(async (rpc): Promise<UsageRead> => {
+        const limits = fields(await rpc.request("account/rateLimits/read", {}));
+        const windows = codexUsageSnapshot(limits);
+        if (!windows.length) return undefined;
+        const count = fields(limits.rateLimitResetCredits).availableCount;
+        if (typeof count !== "number" || !Number.isSafeInteger(count) || count <= 0) return windows;
+        const account = await accountIdentity(rpc);
+        if (!account) return windows;
+        return {windows, offers:[{
+          label:"Account reset",description:"Refill eligible Codex usage windows using one account credit.",count,
+          redeem: idempotencyKey => read(async client => {
+            if (await accountIdentity(client) !== account) throw new Error("Account changed");
+            const {outcome} = fields(await client.request("account/rateLimitResetCredit/consume", {idempotencyKey}));
+            if (outcome === "reset" || outcome === "nothingToReset" || outcome === "noCredit" || outcome === "alreadyRedeemed")
+              return outcome;
+            throw new Error("Unconfirmed reset");
+          }),
+        }]};
+      });
+      if (report) return report;
+    } catch { /* Older App Servers may lack account usage discovery. */ }
+    return readCodexUsage();
+  }
+  return { auth, details, shutdown, readUsage };
 }
 
 function effortName(id: string) { return id === "xhigh" ? "Extra high" : id.charAt(0).toUpperCase() + id.slice(1); }
+
+async function accountIdentity(rpc: CodexRpc) {
+  const account = fields(fields(await rpc.request("account/read", {})).account);
+  return account.type === "chatgpt" && typeof account.email === "string" && account.email
+    ? JSON.stringify([account.email,account.planType]) : undefined;
+}

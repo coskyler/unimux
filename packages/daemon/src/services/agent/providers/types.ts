@@ -1,7 +1,12 @@
 import type { CliOverrides } from "../../../cli/catalog.js";
 import type {
-  AppCommand, Attachment, BackgroundWork, ChatSettings, ContextWindow, ConnectionGroup, ConnectionAction, QuotaWindow, ProviderDetails, Interaction, InteractionResponse, ProviderAuthAction, ProviderAuthState, ProviderCommand, ProviderStatus, ProviderUpdate, TurnResult, ProviderCapabilities, SteeringDelivery,
+  AppCommand, Attachment, BackgroundWork, ChatSettings, ContextWindow, ConnectionGroup, ConnectionAction, QuotaWindow, UsageReset, ResetOutcome, ProviderDetails, Interaction, InteractionResponse, ProviderAuthAction, ProviderAuthState, ProviderCommand, ProviderStatus, ProviderUpdate, TurnResult, ProviderCapabilities, SteeringDelivery,
 } from "@unimux/daemon-protocol";
+
+export interface ResetOffer extends Omit<UsageReset,"id"> {
+  redeem(requestId:string): Promise<ResetOutcome>;
+}
+export type UsageRead = QuotaWindow[] | {windows: QuotaWindow[]; offers: ResetOffer[]} | undefined;
 
 export interface ResolvedAttachment extends Attachment { path: string }
 export interface SteeringInput {
@@ -89,7 +94,7 @@ export interface Provider {
   id: string;
   name: string;
   capabilities?: ProviderCapabilities;
-  readUsage?(): Promise<QuotaWindow[] | undefined>;
+  readUsage?(): Promise<UsageRead>;
   details?(cwd?: string): Promise<ProviderDetails>;
   probe(): Promise<Omit<ProviderStatus, "id" | "name">>;
   auth?(input: ProviderAuthAction): Promise<ProviderAuthState>;

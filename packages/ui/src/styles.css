@@ -372,3 +372,13 @@ button, h1, h2, p { margin: 0; }
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+.provider-summary .provider-trigger {
+  display: flex; align-items: center; gap: 5px; padding: 0; height: 100%; min-height: 0;
+  color: inherit; font: inherit; min-width: 0;
+}
+.provider-limit .usage-progress { grid-column: 1 / -1; width: 100%; margin-block: 3px; }
+.popup-surface.usage-popup { --popup-max-width: 310px; width: min(310px, var(--overlay-width)); padding: var(--surface-padding); }
+.usage-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.usage-offer { display: grid; justify-items: start; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.usage-popup p { white-space: normal; overflow-wrap: anywhere; }

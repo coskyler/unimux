@@ -19,6 +19,8 @@ const response = z.union([
 
 export const agentMethods = {
   "providers.list": empty,
+  "provider.usage.refresh": z.object({ provider: id }).strict(),
+  "provider.usage.reset": z.object({ provider: id, offer: id }).strict(),
   "provider.usage.watch": z.object({ provider: id, enabled: z.boolean() }).strict(),
   "provider.titleModel": z.object({ provider: id, model: id.optional() }).strict(),
   "provider.details": z.object({ provider: id, cwd: z.string().min(1).max(32768).optional() }).strict(),

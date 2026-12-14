@@ -448,3 +448,11 @@ test("Codex exposes explicit Full access only when native requirements allow it 
   assert.deepEqual(await inspect("default"), { approval: "on-request", reviewer: "user", sandbox: { type: "readOnly", networkAccess: false } });
   client.close();
 });
+
+test("Codex offers reset credits through App Server without creating a conversation",async()=>{
+  const provider=codexProvider(process.execPath,[fixture,"--credit"]);
+  const result=await provider.readUsage!();
+  assert.ok(result && !Array.isArray(result));
+  assert.equal(result.offers[0]?.count,2);
+  assert.equal(await result.offers[0]?.redeem(crypto.randomUUID()),"reset");
+});

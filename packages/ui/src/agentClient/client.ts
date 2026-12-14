@@ -1,5 +1,5 @@
 import type {
-  DesktopResults, DesktopRequest, DesktopReply, GitResults, Attachment, ConnectionGroup, SessionTelemetry, ProviderDetails, TitleModelSettings, QuotaWindow, MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
+  DesktopResults, DesktopRequest, DesktopReply, GitResults, Attachment, ConnectionGroup, SessionTelemetry, ProviderDetails, TitleModelSettings, UsageReport, ResetOutcome, MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
 } from "@unimux/daemon-protocol";
 import { MessageFrames } from "@unimux/daemon-protocol";
 import { rpcError } from "@unimux/daemon-protocol/constants";
@@ -11,6 +11,8 @@ interface Results extends GitResults, DesktopResults {
   "provider.titleModel": TitleModelSettings;
   "provider.details": ProviderDetails;
   "provider.usage.watch": null;
+  "provider.usage.refresh": null;
+  "provider.usage.reset": ResetOutcome;
   "session.telemetry.watch": SessionTelemetry | null;
   "session.background.stop": null;
   "connections.open": {handle: string};
@@ -124,7 +126,7 @@ export class AgentClient {
   }
 
   private providerList?: Promise<ProviderStatus[]>;
-  private quotaWatches = new Map<string, { listeners: Set<(windows: QuotaWindow[]) => void>; windows?: QuotaWindow[] }>();
+  private quotaWatches = new Map<string, { listeners: Set<(report: UsageReport) => void>; report?: UsageReport }>();
   private telemetryWatches = new Map<string, {
     listeners: Set<Listener>; state?: SessionTelemetry; attempt?: object; remote: boolean;
   }>();
@@ -212,18 +214,18 @@ export class AgentClient {
     return this.providerList;
   }
 
-  watchUsage(provider: string, listener: (windows: QuotaWindow[]) => void) {
+  watchUsage(provider: string, listener: (report: UsageReport) => void) {
     let watch = this.quotaWatches.get(provider);
     if (!watch) {
       watch = { listeners: new Set() };
       this.quotaWatches.set(provider, watch);
       void this.request("provider.usage.watch", { provider, enabled: true }).catch(() => {
-        if (this.quotaWatches.get(provider) === watch) this.usageChanged(provider, []);
+        if (this.quotaWatches.get(provider) === watch) this.usageChanged(provider, {windows:[],issue:"unavailable"});
       });
     }
     const current = watch;
     current.listeners.add(listener);
-    if (current.windows) listener(current.windows);
+    if (current.report) listener(current.report);
     return () => {
       current.listeners.delete(listener);
       if (current.listeners.size || this.quotaWatches.get(provider) !== current) return;
@@ -274,11 +276,11 @@ export class AgentClient {
     for (const listener of entry.listeners) listener();
   }
 
-  private usageChanged(provider: string, windows: QuotaWindow[]) {
+  private usageChanged(provider: string, report: UsageReport) {
     const watch = this.quotaWatches.get(provider);
     if (!watch) return;
-    watch.windows = windows;
-    for (const listener of watch.listeners) listener(windows);
+    watch.report = report;
+    for (const listener of watch.listeners) listener(report);
   }
 
   commands(scope: MethodParameters<"provider.commands">) {
@@ -450,8 +452,8 @@ export class AgentClient {
       const { provider, state } = packet.params as { provider: string; state: ProviderAuthState };
       for (const listener of this.authListeners) listener(provider, state);
     } else if ("method" in packet && packet.method === "provider.usage.changed" && "params" in packet) {
-      const { provider, windows } = packet.params as { provider: string; windows: QuotaWindow[] };
-      this.usageChanged(provider, windows);
+      const report = packet.params as UsageReport & { provider: string };
+      this.usageChanged(report.provider, report);
     }
   }
 

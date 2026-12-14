@@ -42,14 +42,16 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
     const handlers: Record<keyof typeof agentMethods, Handler> = {
       "html.preview.url": route(agentMethods["html.preview.url"], () => ({ url: httpOrigin + "/html-preview" })),
       "providers.list": route(agentMethods["providers.list"], () => registry.list()),
+      "provider.usage.refresh": route(agentMethods["provider.usage.refresh"], ({provider}) => registry.usage(provider).refresh()),
+      "provider.usage.reset": route(agentMethods["provider.usage.reset"], ({provider,offer}) => registry.usage(provider).reset(offer)),
       "provider.usage.watch": route(agentMethods["provider.usage.watch"], ({ provider, enabled }) => {
         const usage = registry.usage(provider);
         if (!enabled) {
           quotaWatches.get(provider)?.();
           quotaWatches.delete(provider);
         } else if (!quotaWatches.has(provider)) {
-          quotaWatches.set(provider, usage.watch(windows =>
-            send(notification("provider.usage.changed", { provider, windows }))));
+          quotaWatches.set(provider, usage.watch((windows, details) =>
+            send(notification("provider.usage.changed", { provider, windows, ...details }))));
         }
       }),
       "provider.titleModel": route(agentMethods["provider.titleModel"], ({ provider, model }) => manager.titles.settings(provider, model)),

@@ -1,3 +1,4 @@
+import { ModelUsage } from "../../providers/ProviderUsage";
 import { optionsForModel } from "../../providers/preferences";
 import { Tooltip } from "../../design/Tooltip";
 import { Ban, Clock, CodeXml, FastForward, Gauge, ListChecks, LockKeyhole, PenLine, Settings2, Shield, ShieldAlert, ShieldCheck, Waypoints, Zap, type LucideIcon } from "lucide-react";
@@ -64,11 +65,13 @@ export function ComposerOptions({ chat, visible, focus, children }: { chat: Retu
     else apply({ model: next.id, options: optionsForModel(next, chat.model, options) }, next.provider);
   }
   return <div className="agent-context">
+    <Tooltip delayMs={0} content={!open && chat.provider ? <ModelUsage key={chat.provider} provider={chat.provider} name={chat.selectedProvider?.name ?? chat.provider}/> : undefined}>
     <Button variant="ghost" size="compact" className="agent-control" aria-label={`Model: ${modelLabel}`}
       aria-haspopup="dialog" aria-expanded={open?.field === "model"} disabled={disabled}
       onClick={e => setOpen(open?.field === "model" ? undefined : {field:"model",anchor:above(e.currentTarget)})}>
       <ProviderIcon provider={chat.provider} size={12} /><span className="agent-control-label">{modelLabel}</span>
     </Button>
+    </Tooltip>
     {chat.model?.options.filter(o => o !== reasoning && (o.type === "toggle" || o.choices.length > 0)).map(option => {
       if (option.type === "select" && option.toggleChoice && option.choices.length === 1 && option.choices[0]?.id !== option.toggleChoice) return null;
       const current = options[option.id] ?? option.defaultValue;
