@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { RpcError } from "../../../errors.js";
 import { rpcError, type QuotaWindow, type UsageReport, type UsageReset } from "@unimux/daemon-protocol";
-import type { ResetOffer, UsageRead } from "./types.js";
+import type { ResetOffer, UsageObservation, UsageRead } from "./types.js";
 import { QuotaAuth, QuotaRetry } from "./quota-http.js";
 
 export const USAGE_POLL_MS = 5 * 60_000;
 const USAGE_RETRY_MS = 60_000;
+const SIGNAL_COOLDOWN_MS = 15_000;
 type Listener = (windows: QuotaWindow[], details: Omit<UsageReport, "windows">) => void;
 
 /** One quota snapshot and polling clock per provider across all watching windows. */
@@ -17,6 +18,7 @@ export class ProviderUsage {
   private retryAt = 0;
   private lastRead = 0;
   private nextRead = 0;
+  private nextSignalAt = 0;
   private timer?: NodeJS.Timeout;
   private pending?: Promise<void>;
   private resetting = false;
@@ -39,9 +41,18 @@ export class ProviderUsage {
 
   observer() {
     const generation = this.generation;
-    return (updates: QuotaWindow[]) => {
-      if (!updates.length || generation !== this.generation) return;
-      this.publish([...(this.windows ?? []), ...updates]);
+    return (observation: UsageObservation) => {
+      if (generation !== this.generation) return;
+      if (observation.type === "refresh") {
+        // A burst of rejections across sessions needs only one account read.
+        const now = Date.now();
+        if (!this.read || this.pending || this.resetting || now < this.nextSignalAt) return;
+        this.nextSignalAt = now + SIGNAL_COOLDOWN_MS;
+        this.nextRead = now;
+      } else {
+        if (!observation.windows.length) return;
+        this.publish([...(this.windows ?? []), ...observation.windows]);
+      }
       this.schedule();
     };
   }
@@ -49,7 +60,7 @@ export class ProviderUsage {
   invalidate() {
     this.generation++;
     this.pending = undefined;
-    this.lastRead = this.nextRead = this.retryAt = 0;
+    this.lastRead = this.nextRead = this.nextSignalAt = this.retryAt = 0;
     this.issue = undefined;
     this.offers = undefined;
     clearTimeout(this.timer);

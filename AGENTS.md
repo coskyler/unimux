@@ -66,8 +66,9 @@ sessions started through unimux and can resume saved conversations.
   separately from admission. Never infer permission decisions
   from UI presence or convert a native request into a less specific approval.
 - Provider adapters discover models, supported settings, and account quotas without creating a conversation.
-  Adapters can implement `readUsage` for direct quota reads and report partial live windows through
-  `ProviderConfig.onUsage`. The daemon owns polling, merging, and subscriptions across windows.
+  Adapters can implement `readUsage` for direct quota reads and use `ProviderConfig.onUsage` to report
+  partial measurements or request a refresh. The daemon shares polling, retry and reset
+  scheduling, merging, and subscriptions across windows.
   Provider selection and last-used model/options are app preferences. The daemon owns each conversation’s
   provider and settings. Adapters advertise typed option descriptors, expose native defaults, and validate
   selections. Permission choices and native mode application share adapter-owned definitions;

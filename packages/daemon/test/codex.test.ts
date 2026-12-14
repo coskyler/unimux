@@ -382,7 +382,11 @@ test("Codex native reasoning, tool output and plan progress use one resumable ac
 
 test("native configured defaults, runtime context, MCP identity and structured rate limit are exposed", async t => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-runtime-state-"));
-  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath,[fixture,"unimux/0.173.0","--runtime-status","--configured"])]);
+  let reads = 0;
+  const daemon = await startDaemon({ dataDir, port: 0 }, [{
+    ...codexProvider(process.execPath, [fixture, "unimux/0.173.0", "--runtime-status", "--configured"]),
+    readUsage: async () => [{ id: "primary", label: "Session", shortLabel: "sess", order: 0, used: ++reads === 1 ? 93 : 100 }],
+  }]);
   t.after(async()=>{await daemon.close();await rm(dataDir,{recursive:true,force:true});});
   const client = await connect(daemon.discovery);
   const details = await client.rpc<ProviderDetails>("provider.details",{provider:"codex",cwd:dataDir});
@@ -391,9 +395,12 @@ test("native configured defaults, runtime context, MCP identity and structured r
   assert.notEqual(speed?.live,true);
   const { id:sessionId } = await client.rpc<SessionSummary>("session.create",{provider:"codex",cwd:dataDir});
   await client.rpc("session.subscribe",{sessionId});
+  await client.rpc("provider.usage.watch", { provider: "codex", enabled: true });
   await client.rpc("session.send",{sessionId,clientMessageId:"limit",text:"rate limit failure"});
   const failure = await client.event(e=>e.type==="session.status" && e.outcome==="failed");
   assert.equal(failure.type === "session.status" && failure.errorCode,"rate_limit");
+  assert.equal(reads, 2);
+  assert.equal(client.quotas.get("codex")?.[0]?.used, 100);
   await client.rpc("session.telemetry.watch", { sessionId, enabled: true });
   const { handle } = await client.rpc<{handle: string}>("connections.open", { sessionId });
   const groups = await client.rpc<import("@unimux/daemon-protocol").ConnectionGroup[]>("connections.read", {handle});

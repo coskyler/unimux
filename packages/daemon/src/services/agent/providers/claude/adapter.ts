@@ -478,7 +478,8 @@ class ClaudeSession implements ProviderSession {
       return;
     }
     if (message.type === "rate_limit_event") {
-      this.config.onUsage?.(claudeUsageEvent(message.rate_limit_info));
+      const observation = claudeUsageEvent(message.rate_limit_info);
+      if (observation) this.config.onUsage?.(observation);
       return;
     }
     const lifecycle = commandLifecycle(message);
@@ -633,6 +634,7 @@ class ClaudeSession implements ProviderSession {
     } else if (message.type === "assistant" && message.parent_tool_use_id === null) {
       const { id, content } = message.message;
       if (message.error) {
+        if (message.error === "rate_limit") this.config.onUsage?.({ type: "refresh" });
         active.diagnostic = {
           code: message.error,
           text: content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n"),

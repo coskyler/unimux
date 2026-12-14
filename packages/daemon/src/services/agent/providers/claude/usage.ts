@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
 import type { ResetOutcome } from "@unimux/daemon-protocol";
-import type { ResetOffer } from "../types.js";
+import type { ResetOffer, UsageObservation } from "../types.js";
 import { fields, loginFile, quotaJson, quotaWindow } from "../quota-http.js";
 
 async function claudeLogin() {
@@ -236,11 +236,13 @@ export function claudeQuotaWindows(usage: Record<string, unknown>) {
   return windows;
 }
 
-export function claudeUsageEvent(info: SDKRateLimitInfo) {
+export function claudeUsageEvent(info: SDKRateLimitInfo): UsageObservation | undefined {
   const key = info.rateLimitType ?? "";
   const bucket = claudeBucket(key);
   const period = claudePeriod(key, bucket);
-  return period && typeof info.utilization === "number"
-    ? quotaWindow(period, info.utilization * 100, info.resetsAt, bucket)
-    : [];
+  if (period && typeof info.utilization === "number") {
+    const windows = quotaWindow(period, info.utilization * 100, info.resetsAt, bucket);
+    if (windows.length) return { type: "update", windows };
+  }
+  if (info.status === "rejected") return { type: "refresh" };
 }

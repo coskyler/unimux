@@ -40,6 +40,16 @@ function claudeFixture(observed: Options[], inputs?: SDKUserMessage[]) {
           yield { type: "system", subtype: "init", session_id: nativeId, claude_code_version: "2.1.400" } as SDKMessage;
           const text = input.message.content;
           if (text === "exit") return;
+          if (text === "limit") {
+            yield started(input);
+            yield { type: "rate_limit_event", rate_limit_info: { rateLimitType: "five_hour", status: "rejected" },
+              session_id: nativeId, uuid: input.uuid } as SDKMessage;
+            yield { type: "assistant", parent_tool_use_id: null, error: "rate_limit",
+              message: { id: "limit", content: [{ type: "text", text: "Limit reached" }] } } as SDKMessage;
+            yield { type: "result", subtype: "success", is_error: true, session_id: nativeId,
+              uuid: "result", result: "Limit reached" } as unknown as SDKMessage;
+            continue;
+          }
           yield { type: "rate_limit_event", rate_limit_info: { rateLimitType: "five_hour", status: "allowed", utilization: 0.32 },
             session_id: nativeId, uuid: input.uuid } as SDKMessage;
           yield started(input);
@@ -318,6 +328,24 @@ test("Claude keeps autonomous results separate, and background permissions wait 
   assert.ok(replies.some(item => item.text === "background answer" && item.turnId === awake.session.turnId));
   assert.ok(replies.some(item => item.text === "racing background answer" && item.turnId !== next));
   assert.equal(nativeInterrupts, 0);
+});
+
+test("Claude rejection and diagnostic refresh stale usage once without a manual read", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-limit-"));
+  let reads = 0;
+  const daemon = await startDaemon({ dataDir, port: 0 }, [{
+    ...claudeProvider({ executable: process.execPath, loadQuery: async () => claudeFixture([]) }),
+    readUsage: async () => [{ id: "five_hour", label: "Session", shortLabel: "sess", order: 0, used: ++reads === 1 ? 94 : 100 }],
+  }]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  await client.rpc("provider.usage.watch", { provider: "claude", enabled: true });
+  await client.rpc("session.send", { sessionId, clientMessageId: "limit", text: "limit" });
+  await client.event(e => e.type === "session.status" && e.outcome === "failed");
+  assert.equal(reads, 2);
+  assert.equal(client.quotas.get("claude")?.[0]?.used, 100);
 });
 
 test("Claude streams through the WebSocket, answers SDK callbacks and resumes after exit", async (t) => {

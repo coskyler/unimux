@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { setImmediate as flush } from "node:timers/promises";
 import type { QuotaWindow, UsageReport } from "@unimux/daemon-protocol";
-import { readClaudeUsage } from "../src/services/agent/providers/claude/usage.js";
+import { claudeUsageEvent, readClaudeUsage } from "../src/services/agent/providers/claude/usage.js";
 import { codexResetCredits, codexUsageEvent, codexUsageSnapshot, readCodexUsage } from "../src/services/agent/providers/codex/usage.js";
 import { QuotaAuth, QuotaRetry } from "../src/services/agent/providers/quota-http.js";
 import { ProviderUsage, USAGE_POLL_MS } from "../src/services/agent/providers/usage.js";
@@ -22,7 +22,7 @@ test("watchers share the five-minute poll, and a live window wins over a pending
   const stopA = usage.watch(windows => a.push(windows));
   const stopB = usage.watch(windows => b.push(windows));
   assert.equal(calls, 1);
-  usage.observer()([{ ...sessionQuota, used: 34 }]);
+  usage.observer()({ type: "update", windows: [{ ...sessionQuota, used: 34 }] });
   first.resolve([{ ...sessionQuota, used: 20 }, { ...weeklyQuota, used: 22 }]);
   await flush();
   assert.deepEqual(a.at(-1), [{ ...sessionQuota, used: 34 }, { ...weeklyQuota, used: 22 }]);
@@ -80,7 +80,7 @@ test("retry deadlines replace the poll interval and constrain reset and manual r
   });
   const stop = usage.watch(() => {});
   await flush();
-  usage.observer()([{ ...sessionQuota, used: 100, resetsAt: new Date(5_000).toISOString() }]);
+  usage.observer()({ type: "update", windows: [{ ...sessionQuota, used: 100, resetsAt: new Date(5_000).toISOString() }] });
   for (const delay of [10_000, 400_000, 60_000, USAGE_POLL_MS, USAGE_POLL_MS]) {
     const before = calls;
     t.mock.timers.tick(delay - 1);
@@ -102,7 +102,7 @@ test("live and snapshot reset times share one timer and expired windows do not l
   });
   const stop = usage.watch(() => {});
   await flush();
-  usage.observer()([{ ...sessionQuota, used: 100, resetsAt: new Date(3_000).toISOString() }]);
+  usage.observer()({ type: "update", windows: [{ ...sessionQuota, used: 100, resetsAt: new Date(3_000).toISOString() }] });
   t.mock.timers.tick(2_000);
   await flush();
   assert.equal(calls, 2);
@@ -114,6 +114,51 @@ test("live and snapshot reset times share one timer and expired windows do not l
   stop();
 });
 
+test("Claude requests a read only when a rejection lacks a usable measurement", () => {
+  const rateLimitType = "five_hour";
+  assert.equal(claudeUsageEvent({ status: "allowed_warning", rateLimitType }), undefined);
+  assert.deepEqual(claudeUsageEvent({ status: "rejected", rateLimitType }), { type: "refresh" });
+  const measured = claudeUsageEvent({ status: "rejected", rateLimitType, utilization: 1 });
+  assert.ok(measured?.type === "update");
+  assert.equal(measured.windows[0]?.used, 100);
+});
+
+test("session refresh signals share reads, respect provider cooldowns and wait for watchers", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000 });
+  let calls = 0;
+  const usage = new ProviderUsage(async () => {
+    if (++calls === 3) throw new QuotaRetry(Date.now() + 90_000);
+    return [{ ...sessionQuota, used: calls === 1 ? 94 : 100 }];
+  });
+  const signal = () => usage.observer()({ type: "refresh" });
+  let used: number | undefined;
+  const stop = usage.watch(windows => { used = windows[0]?.used; });
+  await flush();
+  assert.equal(used, 94);
+  for (let i = 0; i < 50; i++) signal();
+  await flush();
+  signal();
+  assert.equal(used, 100);
+  assert.equal(calls, 2);
+  t.mock.timers.tick(15_000);
+  signal();
+  await flush();
+  assert.equal(calls, 3);
+  t.mock.timers.tick(89_999);
+  signal();
+  assert.equal(calls, 3);
+  t.mock.timers.tick(1);
+  await flush();
+  assert.equal(calls, 4);
+  stop();
+  t.mock.timers.tick(15_000);
+  signal();
+  assert.equal(calls, 4);
+  const unwatch = usage.watch(() => {});
+  assert.equal(calls, 5);
+  unwatch();
+});
+
 test("an old login's poll and session cannot repopulate a newly signed-in account", async () => {
   const old = Promise.withResolvers<QuotaWindow[]>();
   let calls = 0;
@@ -123,8 +168,10 @@ test("an old login's poll and session cannot repopulate a newly signed-in accoun
   const stop = usage.watch(w => seen.push(w));
   usage.invalidate();
   old.resolve([{ ...weeklyQuota, used: 99 }]);
-  stale([{ ...sessionQuota, used: 93 }]);
+  stale({ type: "update", windows: [{ ...sessionQuota, used: 93 }] });
   await flush();
+  stale({ type: "refresh" });
+  assert.equal(calls, 2);
   assert.deepEqual(seen, [[], [{ ...sessionQuota, used: 2 }]]);
   stop();
 });
@@ -178,7 +225,7 @@ test("native model-specific quota buckets are independent and legacy model limit
   const snapshots: QuotaWindow[][] = [];
   const stop = usage.watch(value=>snapshots.push(value));
   await flush();
-  usage.observer()([{...sessionQuota,used:65,bucket:{id:"model",name:"Special model"}}]);
+  usage.observer()({ type: "update", windows: [{...sessionQuota,used:65,bucket:{id:"model",name:"Special model"}}] });
   assert.deepEqual(snapshots.at(-1)?.map(w=>w.used),[12,65]);
   stop();
 });
@@ -395,7 +442,7 @@ test("live usage patches address a window by bucket and ID even if display label
   const stop = usage.watch(rows => snapshots.push(rows));
   await usage.refresh();
   assert.equal(snapshots.at(-1)?.length, 2);
-  usage.observer()([{ id: "a", label: "Per day", shortLabel: "1d", order: 0, used: 45 }]);
+  usage.observer()({ type: "update", windows: [{ id: "a", label: "Per day", shortLabel: "1d", order: 0, used: 45 }] });
   assert.deepEqual(snapshots.at(-1)?.map(row => [row.label, row.used]), [["Per day", 45], ["Daily", 20]]);
   stop();
 });
