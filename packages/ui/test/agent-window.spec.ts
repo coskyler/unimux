@@ -4750,3 +4750,19 @@ test("background controls and queued work resize the transcript without changing
   await expect(composer(page)).toHaveValue("");
   await expect.poll(gap).toBe(0);
 });
+
+test("editing a new draft pins its initial permissions while another pane changes defaults", async ({page})=>{
+  await agentDaemon(page);
+  await page.goto("/");
+  await expect(page.getByRole("button",{name:"Model: Sonnet Low"})).toBeVisible();
+  await composer(page).fill("Keep these permissions");
+  await page.keyboard.press("ControlOrMeta+d");
+  const original = page.locator(".agent-window").first();
+  const active = page.locator('.agent-window[data-active="true"]');
+  await active.getByRole("button",{name:/^Permissions:/}).click();
+  await page.getByRole("menuitemradio",{name:"Auto-review"}).click();
+  await expect(active.getByRole("button",{name:"Permissions: Auto-review"})).toBeVisible();
+  await page.reload();
+  await expect(original.getByRole("textbox",{name:"Message"})).toHaveValue("Keep these permissions");
+  await expect(original.getByRole("button",{name:"Permissions: Default permissions"})).toBeVisible();
+});

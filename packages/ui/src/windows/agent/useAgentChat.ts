@@ -133,6 +133,13 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const settings: ChatSettings = { model: setup ? model?.id : data?.session.model ?? model?.id,
     options: setup && model && setup.provider !== provider ? optionsForModel(model) :
       setup ? modelOptions(model, setup.options) : wanted?.options ?? modelOptions(model) };
+  // Once editing begins, another tab changing its preferences must not reconfigure this draft.
+  useEffect(() => {
+    if (setup && !setup.provider && !unconfirmed && !footerLoading && provider && model && (draft || attachments.length)) {
+      setSavedState(current => current.mode === "setup" && !current.provider && !current.pending
+        ? {...current, provider, ...settings} : current);
+    }
+  }, [setup, provider, model?.id, footerLoading, draft, attachments.length, unconfirmed]);
   const available = selectedProvider?.available === true;
   const canSignIn = selectedProvider?.canSignIn === true;
   const cwd = data?.session.cwd ?? setup?.cwd;
