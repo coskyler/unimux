@@ -23,16 +23,19 @@ export interface PreviewNotices {
 }
 type Update = (before: NoticeState | null) => NoticeState | null;
 
+interface NoticeConnection {
+  starting?: Promise<void>;
+  ready?: boolean;
+  unlisten?: () => void;
+  retry?: ReturnType<typeof setTimeout>;
+}
+
 export class AttentionLedger {
   private records = new Map<string, NoticeRecord>();
   private pending = new Map<string, { change: Update; owner?: string }[]>();
   private projected = new Map<string, NoticeState>();
   private running = new Map<string, Promise<boolean>>();
-  private starting?: Promise<void>;
-  private ready = false;
-  private disposed = false;
-  private unlisten?: () => void;
-  private retry?: ReturnType<typeof setTimeout>;
+  private connection?: NoticeConnection;
 
   constructor(private changed: (id: string) => void, private transport?: NoticeTransport, private preview?: PreviewNotices, initial: NoticeRecord[] = []) {
     // The bootstrap snapshot is visible on the first render. Once subscribed, reconcile
@@ -48,39 +51,47 @@ export class AttentionLedger {
       for (const [id, state] of Object.entries(this.preview?.states ?? {})) this.project(id, state);
       return;
     }
-    return this.starting ??= this.connect(this.transport).finally(() => { this.starting = undefined; });
+    const connection: NoticeConnection = this.connection ??= {};
+    if (connection.ready) return;
+    return connection.starting ??= this.connect(this.transport, connection).finally(() => { connection.starting = undefined; });
   }
 
-  private async connect(transport: NoticeTransport) {
+  private async connect(transport: NoticeTransport, connection: NoticeConnection) {
     try {
-      this.unlisten ??= await transport.listen(record => this.receive(record));
-      if (this.disposed) { this.unlisten(); return; }
-      for (const record of await transport.snapshot()) this.receive(record);
-      if (this.disposed) return;
-      this.ready = true;
+      if (!connection.unlisten) {
+        const unlisten = await transport.listen(record => {
+          if (connection === this.connection) this.receive(record);
+        });
+        if (connection !== this.connection) { unlisten(); return; }
+        connection.unlisten = unlisten;
+      }
+      const snapshot = await transport.snapshot();
+      if (connection !== this.connection) return;
+      for (const record of snapshot) this.receive(record);
+      connection.ready = true;
       for (const id of new Set([...this.projected.keys(), ...this.records.keys(), ...this.pending.keys()])) this.rebase(id);
       for (const id of this.pending.keys()) void this.flush(id);
-    } catch { this.scheduleRetry(); }
+    } catch { if (connection === this.connection) this.scheduleRetry(); }
   }
 
   update(id: string, change: Update, owner?: string) {
     const before = this.get(id) ?? null;
     const after = change(before);
-    if (before === after && (!this.transport || this.ready)) return;
+    if (before === after && (!this.transport || this.connection?.ready)) return;
     if (this.transport) {
       const queue = this.pending.get(id) ?? [];
       queue.push({ change, owner });
       this.pending.set(id, queue);
     }
     // Seeded tabs already have a baseline even while the post-subscription snapshot is in flight.
-    if (this.transport && !this.ready && !before) return;
+    if (this.transport && !this.connection?.ready && !before) return;
     if (this.preview) {
       if (after) this.preview.states[id] = after;
       else delete this.preview.states[id];
       this.preview.scheduleSave();
     }
     this.project(id, after);
-    if (this.ready) void this.flush(id);
+    if (this.connection?.ready) void this.flush(id);
   }
 
   private project(id: string, state: NoticeState | null) {
@@ -91,9 +102,9 @@ export class AttentionLedger {
   }
 
   private receive(record: NoticeRecord) {
-    if (this.disposed || (this.records.get(record.id)?.revision ?? -1) >= record.revision) return;
+    if ((this.records.get(record.id)?.revision ?? -1) >= record.revision) return;
     this.records.set(record.id, record);
-    if (this.ready) this.rebase(record.id);
+    if (this.connection?.ready) this.rebase(record.id);
   }
 
   private rebase(id: string) {
@@ -104,8 +115,8 @@ export class AttentionLedger {
 
   async settle() {
     if (!this.transport || !this.pending.size) return true;
-    if (!this.ready) await this.start();
-    if (!this.ready) return false;
+    if (!this.connection?.ready) await this.start();
+    if (!this.connection?.ready) return false;
     while (this.pending.size) {
       const saved = await Promise.all([...this.pending.keys()].map(id => this.flush(id)));
       if (!saved.every(Boolean)) return false;
@@ -119,7 +130,7 @@ export class AttentionLedger {
     // Register the write before its broadcast can enqueue another change.
     const write = Promise.resolve().then(() => this.writePending(id)).then(saved => {
       this.running.delete(id);
-      if (saved && this.pending.has(id)) void this.flush(id);
+      if (saved && this.connection?.ready && this.pending.has(id)) void this.flush(id);
       return saved;
     });
     this.running.set(id, write);
@@ -127,10 +138,10 @@ export class AttentionLedger {
   }
 
   private async writePending(id: string) {
-    if (!this.transport || this.disposed) return false;
+    if (!this.transport || !this.connection?.ready) return false;
     try {
       const queue = this.pending.get(id);
-      while (queue?.length && !this.disposed) {
+      while (queue?.length && this.connection?.ready) {
         const before = this.records.get(id);
         const revision = before?.revision ?? 0;
         const state = before?.state ?? null;
@@ -148,17 +159,21 @@ export class AttentionLedger {
   }
 
   private scheduleRetry() {
-    if (this.retry || this.disposed) return;
-    this.retry = setTimeout(() => {
-      this.retry = undefined;
-      if (this.ready) for (const id of this.pending.keys()) void this.flush(id);
+    const connection = this.connection;
+    if (!connection || connection.retry) return;
+    connection.retry = setTimeout(() => {
+      connection.retry = undefined;
+      if (connection.ready) for (const id of this.pending.keys()) void this.flush(id);
       else void this.start();
     }, 1000);
   }
 
   dispose() {
-    this.disposed = true;
-    clearTimeout(this.retry);
-    this.unlisten?.();
+    const connection = this.connection;
+    this.connection = undefined;
+    clearTimeout(connection?.retry);
+    connection?.unlisten?.();
+    // The next binding gets a new snapshot. Keep local edits until the host accepts them.
+    this.records.clear();
   }
 }

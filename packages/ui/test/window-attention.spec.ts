@@ -226,3 +226,43 @@ test("a pane click during startup acknowledges only the completion present at th
     ui.dispose();
   }
 });
+
+test("rebinding workspace observers keeps pending acknowledgments and ignores late subscriptions", async () => {
+  const initial = { id: "tab", revision: 1, state: { workspaceId: "ws", unread: ["notice:1"] } };
+  let stored: NoticeRecord = initial;
+  const listeners = new Set<(record: NoticeRecord) => void>();
+  const gate = Promise.withResolvers<void>();
+  let subscriptions = 0;
+  const transport: NoticeTransport = {
+    async listen(listener) {
+      if (++subscriptions === 1) await gate.promise;
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    async snapshot() { return [stored]; },
+    async write(id, revision, state) {
+      stored = { id, revision: revision + 1, state };
+      return { ...stored, outcome: "saved" };
+    },
+  };
+  const ui = new WindowAttention(() => undefined, transport, undefined, [initial]);
+  ui.start();
+  ui.acknowledge("tab");
+  ui.dispose();
+  ui.start();
+  gate.resolve();
+  expect(await ui.settle()).toBe(true);
+  expect(stored.state?.unread).toEqual([]);
+  expect(listeners.size).toBe(1);
+  ui.dispose();
+  expect(listeners.size).toBe(0);
+
+  ui.start();
+  await expect.poll(() => listeners.size).toBe(1);
+  for (const notify of listeners) notify({ ...initial, revision: 3 });
+  await expect.poll(() => ui.get("tab").count).toBe(1);
+  ui.acknowledge("tab");
+  expect(await ui.settle()).toBe(true);
+  expect(stored.revision).toBe(4);
+  ui.dispose();
+});
