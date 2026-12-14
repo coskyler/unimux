@@ -24,7 +24,6 @@ export function Updates() {
       .catch(e => { if (live) { setEnabled(true); setError(String(e)); } });
     return () => { live = false; void release.then(stop => stop()); };
   }, []);
-  if (!enabled) return null;
   async function act() {
     const host = getDesktopShell()!;
     setBusy(version ? "restart" : "check");
@@ -43,7 +42,7 @@ export function Updates() {
   return <SettingsSection title="App updates">
     <SettingsGroup>
       <SettingsRow label="Unimux" description={version && `Version ${version} is ready. Restarting ends active agent work.`}>
-        <Button variant={version ? "primary" : "secondary"} disabled={!!busy} onClick={() => void act()}>
+        <Button variant={version ? "primary" : "secondary"} disabled={!enabled || !!busy} onClick={() => void act()}>
           {busy === "check" ? "Checking…" : busy === "restart" ? "Restarting…" : version ? "Restart to update" : "Check for updates"}
         </Button>
       </SettingsRow>

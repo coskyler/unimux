@@ -4049,7 +4049,7 @@ test("adjacent HTML streams with styling before its sibling script activates onc
   await delta(" and more prose.");
   await expect(frame.getByRole("button",{name:"1"})).toBeVisible();
   const settings = await page.context().newPage();
-  await settings.goto("/settings.html");
+  await settings.goto("/settings.html#appearance");
   await settings.getByText("Ember", { exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-unimux-theme", "Ember");
   await expect(frame.locator("output")).toHaveCSS("color", await preview.evaluate(el => getComputedStyle(el).color));

@@ -1,5 +1,5 @@
 import { SettingsPage, SettingsGroup, SettingsSection, SettingsRow } from "./Layout";
-import { Bot, Keyboard, Palette, Plug } from "lucide-react";
+import { Bot, Keyboard, Palette, Plug, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "../design/Button";
 import { ProviderChecklist } from "../providers/ProviderChecklist";
@@ -12,6 +12,7 @@ import { AgentSettings } from "./AgentSettings";
 import { ThemePicker } from "./ThemePicker";
 
 const sections = [
+  { id: "general", label: "General", icon: SlidersHorizontal },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "providers", label: "Providers", icon: Plug },
   { id: "agents", label: "Agents", icon: Bot },
@@ -57,7 +58,8 @@ export function Settings() {
       </Button>)}
     </nav>
     <SettingsPage key={section.id} title={section.label}>
-      {section.id === "appearance" && <><SettingsSection title="Themes"><ThemePicker /></SettingsSection><Updates /></>}
+      {section.id === "general" && <Updates />}
+      {section.id === "appearance" && <SettingsSection title="Themes"><ThemePicker /></SettingsSection>}
       {section.id === "providers" && <SettingsSection title="Enabled providers"><ProviderChecklist /></SettingsSection>}
       {section.id === "agents" && <AgentSettings />}
       {section.id === "shortcuts" && <Shortcuts />}

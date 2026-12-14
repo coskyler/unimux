@@ -8,9 +8,11 @@ test.use({ storageState: workspaceStorage });
 test("theme previews match live windows and the choice survives reopening", async ({ page, context }) => {
   await page.goto("/");
   const [settings] = await Promise.all([page.waitForEvent("popup"), page.getByRole("button", { name: "Settings", exact: true }).click()]);
+  await settings.getByRole("button", { name: "Appearance" }).click();
   const picker = settings.getByRole("group", { name: "Themes" });
   const choices = picker.getByRole("radio");
   await expect(choices).toHaveCount(6);
+  await expect(settings.getByRole("region", { name: "App updates" })).toHaveCount(0);
   await expect(choices.first()).toBeChecked();
   const canvases = new Set<string>();
   for (const choice of await choices.all()) {
@@ -38,7 +40,9 @@ test("Settings opens once, keeps its section, and lists the registered shortcuts
   await page.goto("/");
   const gear = page.getByRole("button", { name: "Settings", exact: true });
   const [popup] = await Promise.all([page.waitForEvent("popup"), gear.click()]);
-  await expect(popup.getByRole("heading", { name: "Appearance" })).toBeVisible();
+  await expect(popup.getByRole("navigation").getByRole("button").first()).toHaveText("General");
+  await expect(popup.getByRole("heading", { name: "General" })).toBeVisible();
+  await expect(popup.getByRole("button", { name: "Check for updates" })).toBeDisabled();
   await popup.getByRole("button", { name: "Shortcuts" }).click();
   for (const group of shortcutGroups) {
     const section = popup.locator("section.settings-section").filter({ has: popup.getByRole("heading", { name: group.label }) });
@@ -59,6 +63,20 @@ test("Settings opens once, keeps its section, and lists the registered shortcuts
   const [reopened] = await Promise.all([page.waitForEvent("popup"), page.keyboard.press("ControlOrMeta+,")]);
   await expect(reopened.getByRole("heading", { name: "Shortcuts", exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Agent" })).toHaveCount(1);
+});
+
+test("development builds show the disabled update action in General", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { __TAURI__: {
+      window: { getCurrentWindow: () => ({ label: "settings" }) },
+      event: { listen: async () => () => {} },
+      core: { invoke: async () => null },
+    } });
+  });
+  await page.goto("/settings.html");
+  const button = page.getByRole("region", { name: "General" }).getByRole("button", { name: "Check for updates" });
+  await expect(button).toBeVisible();
+  await expect(button).toBeDisabled();
 });
 
 test("updates use the section layout and an explicit restart", async ({page}) => {
