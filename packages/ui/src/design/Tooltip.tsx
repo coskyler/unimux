@@ -80,6 +80,6 @@ export function Tooltip({ children, content, delayMs = 400, placement = "top", i
           {panel}
         </FloatingFocusManager>
       </FloatingPortal>
-    ) : createPortal(panel, document.body))}
+    ) : createPortal(panel, refs.domReference.current?.closest("dialog") ?? document.body))}
   </>;
 }

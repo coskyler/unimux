@@ -1,3 +1,4 @@
+import { MediaViewerProvider } from "./media/MediaViewer";
 import { arrayMove } from "@dnd-kit/sortable";
 import { TooltipProvider } from "./design/Tooltip";
 import { bindShortcuts } from "./shortcuts/commands";
@@ -368,7 +369,7 @@ export function App({ windows, headerActions, desktop, agentClient }: {
   const toggleLabel = sidebarVisible ? "Hide sidebar" : "Show sidebar";
   const width = dragWidth ?? sidebarWidth;
   return (
-    <TooltipProvider><WindowApiContext value={windowApi}>
+    <TooltipProvider><MediaViewerProvider><WindowApiContext value={windowApi}>
       <div className="app" data-window-focused={focused} data-sidebar={sidebarVisible ? "visible" : "hidden"} data-native-chrome={nativeChrome} inert={moving || exiting}
         style={width === undefined ? undefined : { "--workspace-sidebar-width": `${width}px` } as CSSProperties}>
         <header className="app-chrome" data-tauri-drag-region="">
@@ -432,6 +433,6 @@ export function App({ windows, headerActions, desktop, agentClient }: {
         )}
         {(actionError ?? saveError) && <p className="workspace-save-error" role="alert">{actionError ?? saveError}</p>}
       </div>
-    </WindowApiContext></TooltipProvider>
+    </WindowApiContext></MediaViewerProvider></TooltipProvider>
   );
 }

@@ -593,6 +593,16 @@
 .agent-background-row p { margin: 0; overflow-wrap: anywhere; }
 
 .agent-transcript-copy { position: fixed; inset-inline-start: -200vw; white-space: pre-wrap; }
+img[data-media], .agent-attachment-thumb[data-media] { cursor: zoom-in; }
+.agent-inline-video { display: block; position: relative; width: fit-content; max-width: 100%; }
+.agent-inline-video .icon-button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  --icon-button-size: var(--button-height);
+  background: var(--surface);
+  box-shadow: 0 1px 4px var(--scrim);
+}
 .agent-media-video video { background: var(--canvas); border: 1px solid var(--border); }
 
 .agent-html-widget {

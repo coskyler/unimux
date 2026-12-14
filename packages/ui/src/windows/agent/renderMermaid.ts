@@ -13,7 +13,7 @@ mermaid.initialize({
   },
 });
 
-export async function diagramUrl(source: string) {
+export async function diagramBlob(source: string) {
   const stage = document.createElement("div");
   stage.className = "agent-mermaid-measure";
   stage.inert = true;
@@ -28,7 +28,7 @@ export async function diagramUrl(source: string) {
       root.setAttribute("width", String(box.width));
       root.setAttribute("height", String(box.height));
     }
-    return URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(root)], {type: "image/svg+xml"}));
+    return new Blob([new XMLSerializer().serializeToString(root)], {type: "image/svg+xml"});
   } finally {
     stage.remove();
   }

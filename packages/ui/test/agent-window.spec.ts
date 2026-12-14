@@ -4638,6 +4638,72 @@ test("HTML videos show a paused preview and preserve authored posters and seeks"
   await expect(frame.locator("#poster")).toHaveJSProperty("currentTime", 0);
 });
 
+test("the media viewer keeps one message in order, restores focus and survives virtual row removal", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.route("https://example.test/picture.png", route => route.fulfill({contentType:"image/png", body:previewImage}));
+  await page.route("**/fixture-media/clip", route => route.fulfill({contentType:"video/webm", body:previewVideo}));
+  await page.goto("/");
+  await composer(page).fill("Tall message\n".repeat(260));
+  await sendButton(page).click();
+  const list = page.getByRole("region", {name:"Conversation"});
+  await expect(list.getByRole("article", {name:"You"})).toBeAttached();
+  const picture = "https://example.test/picture.png";
+  await daemon.emit({type:"message.assistant", turnId:"turn-1", itemId:"other", startSequence:5, startedAt:startAt,
+    text:`![Other](${picture})`});
+  await daemon.emit({type:"message.assistant", turnId:"turn-1", itemId:"gallery", startSequence:6, startedAt:startAt,
+    text:`[![First](${picture})](https://example.test)\n\n![Video](clip)\n\n~~~mermaid\nflowchart LR\nA --> B\n~~~\n\n![Last](${picture})`});
+  const first = list.getByRole("img", {name:"First"});
+  const viewer = page.getByRole("dialog", {name:"Media viewer"});
+  await expect(list.locator("video")).toHaveJSProperty("videoWidth", 320);
+  await expect(list.getByRole("img", {name:"Mermaid diagram"})).toBeVisible();
+  await first.focus();
+  const offset = await list.evaluate(el => el.scrollTop);
+  await page.keyboard.press("Enter");
+  await expect(viewer).toContainText("1 / 4");
+  expect(await viewer.boundingBox()).toEqual({ x:0, y:0, ...page.viewportSize() });
+  expect(daemon.openedLinks).toEqual([]);
+  await viewer.getByRole("button", {name:"Open in browser"}).click();
+  await expect.poll(() => daemon.openedLinks).toEqual([picture]);
+  const enlarged = viewer.getByRole("img");
+  await expect(enlarged).toHaveJSProperty("naturalWidth", 320);
+  const original = (await enlarged.boundingBox())!;
+  await viewer.getByRole("button", {name:"Zoom in"}).click();
+  expect((await enlarged.boundingBox())!.width).toBeGreaterThan(original.width);
+  await page.mouse.move(630, 400);
+  await page.mouse.down();
+  await page.mouse.move(670, 420);
+  await page.mouse.up();
+  expect((await enlarged.boundingBox())!.x).toBeGreaterThan(original.x - original.width * 0.25);
+  await enlarged.dblclick();
+  expect(await enlarged.boundingBox()).toEqual(original);
+  await page.keyboard.press("ArrowRight");
+  const video = viewer.locator("video");
+  await expect(video).toHaveJSProperty("videoWidth", 320);
+  const handle = await video.elementHandle();
+  await video.evaluate((el: HTMLVideoElement) => el.play());
+  await viewer.getByRole("button", {name:"Next media"}).click();
+  await expect(viewer.getByRole("img", {name:"Mermaid diagram"})).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(viewer.getByRole("img", {name:"Last"})).toBeVisible();
+  expect(await handle!.evaluate((el: HTMLVideoElement) => el.paused)).toBe(true);
+  await expect(viewer.getByRole("button", {name:"Next media"})).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(first).toBeFocused();
+  expect(await list.evaluate(el => el.scrollTop)).toBe(offset);
+
+  await list.getByRole("button", {name:"Expand video"}).click();
+  await expect(viewer).toContainText("2 / 4");
+  await list.evaluate(el => { el.scrollTop = -el.scrollHeight; });
+  await expect(first).toHaveCount(0);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => viewer.locator("img").evaluate((el:HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await expect(viewer.getByRole("img", {name:"First"})).toBeVisible();
+  await page.mouse.click(14, 4);
+  await expect(viewer).toHaveCount(0);
+});
+
 test("Markdown renders local media and automatically loads external HTTPS images inline",async({page})=>{
   const daemon=await agentDaemon(page);
   await page.route("https://example.test/picture.png",route=>route.fulfill({contentType:"image/png",body:previewImage}));
@@ -4844,6 +4910,12 @@ test("arbitrary file drops use compact durable sent-message cards above the orig
   await expect(sent.getByRole("button",{name:/Remove/})).toHaveCount(0);
   await expect(sent.locator(".agent-attachment-thumb img")).toBeVisible();
   await expect(sent.locator(".agent-attachment-thumb video")).toBeVisible();
+  await sent.locator(".agent-attachment-thumb img").click();
+  const viewer = page.getByRole("dialog", {name:"Media viewer"});
+  await expect(viewer).toContainText("2 / 2");
+  await viewer.getByRole("button", {name:"Previous media"}).click();
+  await expect(viewer.locator("video")).toHaveJSProperty("videoWidth", 320);
+  await viewer.getByRole("button", {name:"Close viewer"}).click();
   expect(await sent.locator(".agent-message-content").evaluate(el=>el.firstElementChild?.classList.contains("agent-message-attachments"))).toBe(true);
   expect(await sent.locator(".agent-message-content").evaluate(el=>{
     const text=el.querySelector("p")!.getBoundingClientRect();

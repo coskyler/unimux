@@ -1,5 +1,7 @@
-import { File, FileArchive, FileCode, FileSpreadsheet, FileText, Image as ImageIcon, Music, Play, X } from "lucide-react";
-import { useState } from "react";
+import { useMediaTrigger, useOpenMessageMedia } from "./messageMedia";
+import { Tooltip } from "../../design/Tooltip";
+import { Expand, File, FileArchive, FileCode, FileSpreadsheet, FileText, Image as ImageIcon, Music, Play, X } from "lucide-react";
+import { useRef, useState } from "react";
 import { prepareVideoPreview } from "@unimux/daemon-protocol/browser/video-preview";
 import { attachmentKey, isPreviewMedia, type Attachment } from "@unimux/daemon-protocol";
 import { TranscriptImage, type ImageDimensions } from "./TranscriptImage";
@@ -33,9 +35,10 @@ export function AttachmentCard({file,sessionId,online=true,onRemove,disabled,rem
   file:Attachment;sessionId?:string;online?:boolean;onRemove?():void;disabled?:boolean;removeSuffix?:string;
 }) {
   const {image,video,url,failed,onError} = useMediaPreview(file,sessionId,online);
+  const trigger = useMediaTrigger(file.name);
   const Placeholder = fileIcon(file.mimeType);
   return <span className="agent-attachment">
-    <span className="agent-attachment-thumb">
+    <span className="agent-attachment-thumb" {...(url && !failed && { ...trigger, role: "button", "aria-label": "View " + file.name })}>
       {url && !failed && image ? <img src={url} alt="" decoding="async" onError={onError}/> :
         url && !failed && video ? <><video src={url} preload="metadata" onLoadedMetadata={event => prepareVideoPreview(event.currentTarget)} muted playsInline onError={onError}/><Play className="agent-attachment-play" size={13}/></> :
         <Placeholder size={16} aria-hidden="true"/>}
@@ -48,12 +51,24 @@ export function AttachmentCard({file,sessionId,online=true,onRemove,disabled,rem
 export function MediaPreviewContent({name, imageKey, video, url, failed, loading, caption, onError, dimensions}: {
   dimensions?:ImageDimensions; name:string; imageKey:string; video:boolean; url?:string; failed?:boolean; loading:boolean; caption:boolean; onError():void;
 }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const open = useOpenMessageMedia();
   const placeholder = <span className="agent-muted">{name}{failed ? " — Media unavailable" : loading ? " — Loading media…" : ""}</span>;
   if (failed) return placeholder;
   if (!video) return <TranscriptImage dimensions={dimensions} imageKey={imageKey} url={url} alt={name} placeholder={placeholder} caption={caption} onError={onError}/>;
   if (!url) return placeholder;
   return <>
-    <video src={url} aria-label={name} controls playsInline preload="metadata" onLoadedMetadata={event => prepareVideoPreview(event.currentTarget)} onError={onError}/>
+    <span className="agent-inline-video">
+      <video ref={ref} data-media={name} src={url} aria-label={name} controls playsInline preload="metadata"
+        onLoadedMetadata={event => prepareVideoPreview(event.currentTarget)} onError={onError}/>
+      <Tooltip content="Expand video">
+        <IconButton aria-label="Expand video" onClick={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (ref.current) open(ref.current);
+        }}><Expand size={16}/></IconButton>
+      </Tooltip>
+    </span>
     {caption && <span className="agent-media-caption">{name}</span>}
   </>;
 }
