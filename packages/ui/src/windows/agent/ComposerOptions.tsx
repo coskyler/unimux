@@ -1,7 +1,8 @@
+import { optionsForModel } from "../../providers/preferences";
 import { Tooltip } from "../../design/Tooltip";
 import { Ban, Clock, CodeXml, FastForward, Gauge, ListChecks, LockKeyhole, PenLine, Settings2, Shield, ShieldAlert, ShieldCheck, Waypoints, Zap, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { modelOptions, type ChatSettings, type ProviderOption, type OptionSelections, type SettingIcon, type OptionValue } from "@unimux/daemon-protocol";
+import { type ChatSettings, type ProviderOption, type OptionSelections, type SettingIcon, type OptionValue } from "@unimux/daemon-protocol";
 import { Button, IconButton } from "../../design/Button";
 import { ChoicePicker } from "../../design/ChoicePicker";
 import { above, type PopupAnchor } from "../../design/PopupMenu";
@@ -48,7 +49,7 @@ export function ComposerOptions({ chat, visible, focus, children }: { chat: Retu
   const modelLabel = currentName ? `${currentName}${reasoning ? " " + optionLabel(reasoning, options) : ""}` : "Model";
   const candidate = open?.field === "model" && open.candidate ? models.find(m => modelKey(m.provider, m.id) === open.candidate) : undefined;
   const candidateReasoning = candidate?.options.find(o => o.role === "reasoning" && (o.type === "toggle" || o.choices.length));
-  const candidateOptions = modelOptions(candidate, candidate?.provider === chat.provider ? options : {});
+  const candidateOptions = candidate ? optionsForModel(candidate, chat.model, options) : {};
   const activeOption = open?.field === "option" ? chat.model?.options.find(o => o.id === open.id) : undefined;
   const disabled = !chat.ready || !!chat.operation || chat.attaching || !!chat.unconfirmed;
   function apply(patch: ChatSettings, provider = chat.provider) {
@@ -60,7 +61,7 @@ export function ComposerOptions({ chat, visible, focus, children }: { chat: Retu
     const next = models.find(m => modelKey(m.provider, m.id) === id);
     if (!next || open?.field !== "model") return;
     if (next.options.some(o => o.role === "reasoning" && (o.type === "toggle" || o.choices.length))) setOpen({ ...open, candidate: id });
-    else apply({ model: next.id, options: modelOptions(next, next.provider === chat.provider ? options : {}) }, next.provider);
+    else apply({ model: next.id, options: optionsForModel(next, chat.model, options) }, next.provider);
   }
   return <div className="agent-context">
     <Button variant="ghost" size="compact" className="agent-control" aria-label={`Model: ${modelLabel}`}

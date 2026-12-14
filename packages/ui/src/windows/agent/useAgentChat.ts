@@ -10,7 +10,7 @@ import { isObject, type JsonValue, type WindowProps } from "../registry";
 import { useProviderCatalogs } from "../../providers/catalog";
 import { useAccounts } from "../../providers/Providers";
 import { builtInProviders } from "../../providers/icons";
-import { lastAgentConfiguration, rememberAgentConfiguration } from "../../providers/preferences";
+import { lastAgentConfiguration, rememberAgentConfiguration, rememberModel, rememberedModel, optionsForModel } from "../../providers/preferences";
 import { commandScope, providerCommandKey, type DraftIntent } from "./commandCatalog";
 
 export type AgentSetup = ChatSettings & { mode: "setup"; provider?: string; cwd: string };
@@ -124,11 +124,15 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const candidates = models.filter(m => !wantedProvider || m.provider === wantedProvider);
   const wantedModel = !setup?.provider || wantedProvider ? wanted?.model : undefined;
   const preferred = wantedModel ? candidates.find(m => m.id === wantedModel) ?? candidates.find(m => m.resolvedModel === wantedModel) : undefined;
-  const model = !setup && wantedModel ? preferred : preferred ?? candidates.find(m => m.isDefault) ?? candidates[0];
+  const fallback = candidates.find(m => m.isDefault) ?? candidates[0];
+  const savedModel = setup && !preferred && fallback && rememberedModel(fallback.provider);
+  const model = !setup && wantedModel ? preferred : preferred ??
+    (savedModel ? candidates.find(m => m.provider === fallback?.provider && m.id === savedModel) : undefined) ?? fallback;
   const provider = fixedProvider ?? model?.provider ?? wantedProvider;
   const selectedProvider = providers.find((entry) => entry.id === provider);
   const settings: ChatSettings = { model: setup ? model?.id : data?.session.model ?? model?.id,
-    options: setup ? modelOptions(model, setup.provider === provider ? setup.options : undefined) : wanted?.options ?? modelOptions(model) };
+    options: setup && model && setup.provider !== provider ? optionsForModel(model) :
+      setup ? modelOptions(model, setup.options) : wanted?.options ?? modelOptions(model) };
   const available = selectedProvider?.available === true;
   const canSignIn = selectedProvider?.canSignIn === true;
   const cwd = data?.session.cwd ?? setup?.cwd;
@@ -405,9 +409,17 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     configure: async (patch: ChatSettings, nextProvider = provider) => {
       if (!nextProvider || unconfirmed) return;
       setError(undefined);
-      if (setup) updateSetup({ ...mergeSettings(settings, patch), provider: nextProvider });
+      const target = models.find(m => m.provider === nextProvider && m.id === (patch.model ?? model?.id));
+      const remember = (result: ChatSettings) => {
+        if (target && result.options) rememberModel(target, result.options, patch.model ? undefined : patch.options);
+      };
+      if (setup) {
+        const next = mergeSettings(settings, patch);
+        updateSetup({ ...next, provider: nextProvider });
+        remember(next);
+      }
       else if (id && ready) {
-        try { await client.request("session.configure", { sessionId: id, settings: patch }); }
+        try { remember(await client.request("session.configure", { sessionId: id, settings: patch })); }
         catch (failure) { setError(errorText(failure)); }
       }
     },

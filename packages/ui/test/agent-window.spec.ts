@@ -4649,3 +4649,28 @@ for (const size of [10, 100, 1_000, 10_000, 100_000]) {
     expect(stats.drift[3]).toBeLessThanOrEqual(1);
   });
 }
+
+test("switching providers and restricted models preserves explicit choices", async ({page}) => {
+  await agentDaemon(page);
+  await page.goto("/");
+  await selectProvider(page,"Codex","High");
+  for (const [field, choice] of [["Permissions","Auto-review"],["Speed","Flex"]]) {
+    await page.getByRole("button",{name:new RegExp("^"+field+":")}).click();
+    await page.getByRole("menuitemradio",{name:choice}).click();
+  }
+  await selectProvider(page,"Claude");
+  await expect(page.getByRole("button",{name:"Permissions: Default permissions"})).toBeVisible();
+  await page.reload();
+  await selectProvider(page,"Codex","High");
+  await expect(page.getByRole("button",{name:"Permissions: Auto-review"})).toBeVisible();
+  await page.getByRole("button",{name:/^Model:/}).click();
+  await page.getByRole("menuitemradio",{name:"Codex mini"}).click();
+  await page.getByRole("menuitemradio",{name:"Low"}).click();
+  await expect(page.getByRole("button",{name:"Permissions: Default permissions"})).toBeVisible();
+  await page.getByRole("button",{name:/^Model:/}).click();
+  await page.getByRole("menuitemradio",{name:"Codex model"}).click();
+  await expect(page.getByRole("menuitemradio",{name:"High"})).toBeChecked();
+  await page.getByRole("menuitemradio",{name:"High"}).click();
+  await expect(page.getByRole("button",{name:"Speed: Flex"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Permissions: Auto-review"})).toBeVisible();
+});
