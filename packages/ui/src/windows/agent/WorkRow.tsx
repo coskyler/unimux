@@ -1,10 +1,11 @@
 import { Brain, Check, Circle, ClipboardList, FileText, Globe, Image, List, LoaderCircle, Minimize2, Pencil, Plug, Search, Shield, Terminal, Users, type LucideIcon } from "lucide-react";
-import { activityCategory, type ActivityCategory, type ActivityUpdate } from "@unimux/daemon-protocol";
+import { attachmentKey, activityCategory, type ActivityCategory, type ActivityUpdate } from "@unimux/daemon-protocol";
 import { memo, useState, type ReactNode } from "react";
 import { activityLabel, type ActivityItem, type RequestItem } from "./timelineModel";
 import { ApprovalActions, ApprovalContext } from "./ApprovalContent";
 import { InteractionForm } from "./InteractionForm";
 import { QuestionPrompt } from "./QuestionForm";
+import { AttachmentPreview } from "./AttachmentPreview";
 import { AssistantProse } from "./AssistantProse";
 
 const icons = {
@@ -49,7 +50,8 @@ function PlanSteps({activity}: {activity:ActivityUpdate}) {
 
 const STATUS = {running:"Running",completed:undefined,failed:"Failed",interrupted:"Stopped",unconfirmed:"Completion unconfirmed"} as const;
 
-export const ActivityRow = memo(function ActivityRow({item,nested,blocked,embedded}: {item:ActivityItem;nested?:boolean;blocked?:boolean;embedded?:boolean}) {
+export const ActivityRow = memo(function ActivityRow({item,nested,blocked,embedded,online}: {item:ActivityItem;online?:boolean;nested?:boolean;blocked?:boolean;embedded?:boolean}) {
+  const files = embedded ? undefined : item.attachments;
   return <WorkRow id={embedded ? undefined : item.id} nested={nested} icon={icons[activityCategory(item)]} title={activityLabel(item)}
     status={blocked && item.status === "running" ? "Awaiting approval" : STATUS[item.status]} running={!blocked && item.status === "running"}>
     {item.steps?.length ? <PlanSteps activity={item}/> : null}
@@ -59,7 +61,10 @@ export const ActivityRow = memo(function ActivityRow({item,nested,blocked,embedd
     {item.fileChanges?.map((change,index)=><WorkDetail key={index} summary={<>{change.operation === "add" ? "Added" : change.operation === "delete" ? "Deleted" : "Changed"} {change.path}{change.movePath && ` → ${change.movePath}`}</>}>
       {()=><pre className="agent-work-block agent-diff scroll-y" data-selectable>{change.diff.split("\n").map((line,index)=><span key={index} data-diff={line.startsWith("+") ? "add" : line.startsWith("-") ? "delete" : undefined}>{line}{"\n"}</span>)}</pre>}
     </WorkDetail>)}
-    {item.output && <WorkDetail summary="Output">{()=><pre className="agent-work-block scroll-y" data-selectable>{item.output}</pre>}</WorkDetail>}
+    {(item.output || !!files?.length) && <WorkDetail summary="Output">{() => <>
+      {item.output && <pre className="agent-work-block scroll-y" data-selectable>{item.output}</pre>}
+      {files?.map(file => <AttachmentPreview key={attachmentKey(file)} file={file} sessionId={item.sessionId} online={online}/>)}
+    </>}</WorkDetail>}
     {item.truncated && <small className="agent-muted">Activity detail truncated</small>}
   </WorkRow>;
 });

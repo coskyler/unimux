@@ -777,17 +777,6 @@ class CodexSession implements ProviderSession {
     if (complete) active.approvalItems.delete(itemId);
     else this.rememberApprovalItem(active.approvalItems, itemId, item);
     active.context.update(activity);
-    if (complete && item.type === "mcpToolCall") {
-      const content = record(item.result)?.content;
-      if (Array.isArray(content)) for (const [index,value] of content.entries()) {
-        const image = record(value);
-        const resource = image?.type === "resource" ? record(image.resource) : undefined;
-        const data = image?.type === "image" || image?.type === "video" ? image.data : resource?.blob;
-        const mimeType = resource?.mimeType ?? image?.mimeType;
-        if (typeof data === "string" && typeof mimeType === "string" && /^(image|video)\//.test(mimeType))
-          active.context.update({type:"media.output",itemId:itemId+":media:"+index,source:{data,mimeType}});
-      }
-    }
   }
 
   private rememberApprovalItem(items: Map<string, ApprovalItem>, id: string, item: Record<string, unknown>): void {

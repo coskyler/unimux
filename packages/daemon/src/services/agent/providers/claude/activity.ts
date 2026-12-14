@@ -1,3 +1,4 @@
+import { toolResult, type ToolFile } from "../types.js";
 import type { PlanStep, ToolCategory, ToolUpdate } from "@unimux/daemon-protocol";
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -31,12 +32,17 @@ export function claudeTool(itemId: string, name: string, input: unknown): ToolUp
     ...(steps?.length && { steps }) };
 }
 
-export function claudeToolOutput(content: unknown): string | undefined {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return;
-  const lines = content.flatMap(raw => {
+export function claudeToolResult(tool: ToolUpdate, content: unknown, failed: boolean) {
+  const files: ToolFile[] = [];
+  const text: string[] = [];
+  if (typeof content === "string") text.push(content);
+  if (Array.isArray(content)) for (const raw of content) {
     const block = record(raw);
-    return block?.type === "text" && typeof block.text === "string" ? [block.text] : [];
-  });
-  return lines.length ? lines.join("\n") : undefined;
+    if (block?.type === "text" && typeof block.text === "string") text.push(block.text);
+    if (block?.type !== "image") continue;
+    const source = record(block.source);
+    if (source?.type === "base64" && typeof source.data === "string" && typeof source.media_type === "string")
+      files.push({ data: source.data, mimeType: source.media_type });
+  }
+  return toolResult({ ...tool, status: failed ? "failed" : "completed", output: text.length ? text.join("\n") : undefined }, files);
 }

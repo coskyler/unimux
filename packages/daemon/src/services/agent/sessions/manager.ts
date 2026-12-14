@@ -12,7 +12,7 @@ import { SessionTitles } from "./titles.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import { isLocalCommand } from "../providers/commands.js";
 import { conversationAttachment, type AttachmentStore } from "./attachments.js";
-import { SteeringRejected, type ConnectionLease, type ProviderSession, type ResolvedAttachment } from "../providers/types.js";
+import { SteeringRejected, type ConnectionLease, type ProviderSession, type ToolResult, type ResolvedAttachment } from "../providers/types.js";
 import { Telemetry } from "./telemetry.js";
 import { isDatabaseBusy, type HistoryQuery, type SessionStore, type StoredSession } from "./store.js";
 
@@ -1055,8 +1055,28 @@ export class SessionManager {
     return Array.from(activities, activity => this.event(session, { ...activity, turnId, status }, ++sequence));
   }
 
-  private update(session: ManagedSession, turn: ActiveTurn, update: ProviderUpdate): void {
+  private update(session: ManagedSession, turn: ActiveTurn, update: ProviderUpdate | ToolResult): void {
     if ((session.active !== turn && !session.overlapping?.has(turn)) || turn.settlement) return;
+    if (update.type === "tool.result") {
+      const { tool, files } = update;
+      // Establish the row before later provider events arrive. Settlement waits for mediaTail.
+      this.update(session, turn, { ...tool, status: "running" });
+      turn.mediaTail = (turn.mediaTail ?? Promise.resolve()).then(async () => {
+        const attachments: Attachment[] = [];
+        const errors: string[] = [];
+        for (const [index, file] of files.entries()) {
+          try {
+            if (!this.attachments) throw new Error("Media storage unavailable");
+            attachments.push(await this.attachments.toolFile(file, index + 1));
+          } catch (error) {
+            errors.push(`Attachment ${index + 1} could not be saved (${errorMessage(error)})`);
+          }
+        }
+        const output = errors.length ? [tool.output, ...errors].filter(Boolean).join("\n") : tool.output;
+        this.update(session, turn, { ...tool, output, attachments });
+      }).catch(error => console.error("Tool settlement failed:", errorMessage(error)));
+      return;
+    }
     if (update.type === "media.output") {
       const base = {type:"tool.updated" as const,category:update.category ?? "media",itemId:update.itemId,name:update.name ?? (update.category === "image" ? "Image" : "Media")};
       this.update(session,turn,{...base,status:"running"});

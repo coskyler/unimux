@@ -1,6 +1,6 @@
 import type { CliOverrides } from "../../../cli/catalog.js";
 import type {
-  AppCommand, Attachment, BackgroundWork, ChatSettings, ContextWindow, ConnectionGroup, ConnectionAction, QuotaWindow, UsageReset, ResetOutcome, ProviderDetails, Interaction, InteractionResponse, ProviderAuthAction, ProviderAuthState, ProviderCommand, ProviderStatus, ProviderUpdate, TurnResult, ProviderCapabilities, SteeringDelivery,
+  AppCommand, Attachment, BackgroundWork, ChatSettings, ContextWindow, ConnectionGroup, ConnectionAction, QuotaWindow, UsageReset, ResetOutcome, ProviderDetails, Interaction, InteractionResponse, ProviderAuthAction, ProviderAuthState, ProviderCommand, ProviderStatus, ProviderUpdate, ToolUpdate, TurnResult, ProviderCapabilities, SteeringDelivery,
 } from "@unimux/daemon-protocol";
 
 export interface ResetOffer extends Omit<UsageReset,"id"> {
@@ -35,6 +35,14 @@ export interface ProviderConfig {
   request?(interaction: Interaction, signal?: AbortSignal): Promise<InteractionResponse>;
 }
 
+// Transport the bytes to the attachment store without putting them on the event stream.
+export type ToolFile = { data: string; mimeType: string };
+export type ToolResult = { type: "tool.result"; tool: ToolUpdate; files: ToolFile[] };
+
+export function toolResult(tool: ToolUpdate, files: ToolFile[]): ToolResult | ToolUpdate {
+  return files.length ? { type: "tool.result", tool, files } : tool;
+}
+
 export interface ProviderTurn {
   turnId?: string;
   settings?: ChatSettings;
@@ -42,7 +50,7 @@ export interface ProviderTurn {
   literal?: true;
   attachments?: readonly ResolvedAttachment[];
   saveSessionId(id: string): void;
-  update(event: ProviderUpdate): void;
+  update(event: ProviderUpdate | ToolResult): void;
   request(interaction: Interaction, signal?: AbortSignal): Promise<InteractionResponse>;
 }
 

@@ -3641,6 +3641,29 @@ test("async question cards survive reload, commentary is muted live, and final a
   await expect(history).toContainText("Answered");
 });
 
+test("tool images are requested only inside the original activity output", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  await composer(page).fill("Inspect this image");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  const file = { id: "b".repeat(64), name: "Tool result 1.png", mimeType: "image/png", size: 68 };
+  await daemon.emit({ type: "tool.updated", turnId: "turn-1", itemId: "read", category: "read", name: "Read",
+    status: "completed", paths: ["preview.png"], attachments: [file] });
+  await daemon.emit({ type: "session.status", turnId: "turn-1", status: "idle", outcome: "completed", startedAt: startAt });
+  await page.reload();
+  const fold = page.locator('[data-chat-row="work:turn-1"] button');
+  await fold.click();
+  const read = page.locator('[data-chat-row="activity:turn-1:read"]');
+  await expect(read).toContainText("Read preview.png");
+  expect(daemon.calls.filter(call => call.method === "attachment.url")).toHaveLength(0);
+  await read.getByText("Output", { exact: true }).click();
+  const image = page.getByRole("img", { name: file.name });
+  await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  await fold.click();
+  await expect(image).toHaveCount(0);
+});
+
 test("generated image, native diff and highlighted fenced code render from durable items",async({page})=>{
   const daemon=await agentDaemon(page);
   await page.goto("/");

@@ -4,7 +4,7 @@ import { mkdir, open, rename, rm, lstat, readFile, writeFile, type FileHandle } 
 import { basename, isAbsolute, join } from "node:path";
 import { previewMediaExtension, previewMediaMime, rpcError, type Attachment } from "@unimux/daemon-protocol";
 import { RpcError } from "../../../errors.js";
-import type { ResolvedAttachment } from "../providers/types.js";
+import type { ResolvedAttachment, ToolFile } from "../providers/types.js";
 import { detectFileMime } from "./file-format.js";
 
 function validateFilename(name: string) {
@@ -105,11 +105,21 @@ export class AttachmentStore {
     }
     const extension = previewMediaExtension(source.mimeType);
     if (!extension) throw new RpcError(rpcError.invalidParams,"Unsupported media format");
+    return this.decode(source, name ?? "Media." + extension, source.mimeType);
+  }
+
+  toolFile(file: ToolFile, number: number): Promise<Attachment> {
+    const extension = previewMediaExtension(file.mimeType);
+    const name = "Tool result " + number + (extension ? "." + extension : "");
+    return this.decode(file, name, extension ? file.mimeType : undefined);
+  }
+
+  private async decode(source: ToolFile, name: string, requiredMime?: string): Promise<Attachment> {
     // Decode aligned groups rather than allocating the full decoded image/video.
     const length = source.data.length;
     if (!length || length % 4 !== 0) throw new RpcError(rpcError.invalidParams, "Invalid media content");
     const size = length / 4 * 3 - (source.data.endsWith("==") ? 2 : source.data.endsWith("=") ? 1 : 0);
-    const writer = await this.begin(name ?? "Media." + extension, source.mimeType, size, {requiredMime:source.mimeType});
+    const writer = await this.begin(name, source.mimeType, size, {requiredMime});
     try {
       let offset = 0;
       for (let start = 0; start < length; start += CHUNK_BYTES) {

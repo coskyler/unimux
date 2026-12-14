@@ -1,3 +1,4 @@
+import { toolResult, type ToolFile, type ToolResult } from "../types.js";
 import type { ActivityUpdate, PlanStep, ToolCategory, ToolUpdate } from "@unimux/daemon-protocol";
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -9,6 +10,25 @@ const preview = (value: unknown) => value == null ? undefined : JSON.stringify(v
   const block = record(entry);
   return block?.type === "image" && typeof block.data === "string" ? {type:"image",mimeType:block.mimeType} : entry;
 });
+
+// Only extract native content blocks. Structured results can legitimately
+// have fields named data or blob.
+function resultBlock(value: unknown, files: ToolFile[]): unknown {
+  const block = record(value);
+  if (!block) return value;
+  if (block.type === "inputImage" && typeof block.imageUrl === "string") {
+    const match = /^data:(image\/[^;,]+);base64,/.exec(block.imageUrl);
+    if (!match) return block;
+    files.push({ mimeType: match[1]!, data: block.imageUrl.slice(match[0].length) });
+    return { ...block, mimeType: match[1], imageUrl: undefined };
+  }
+  const resource = block.type === "resource" ? record(block.resource) : undefined;
+  const data = resource ? resource.blob : block.type === "image" || block.type === "video" || block.type === "audio" ? block.data : undefined;
+  if (typeof data !== "string") return block;
+  const mimeType = string(resource?.mimeType ?? block.mimeType) ?? "application/octet-stream";
+  files.push({ data, mimeType });
+  return resource ? { ...block, resource: { ...resource, blob: undefined } } : { ...block, data: undefined };
+}
 
 export function codexPlan(params: Record<string, unknown>, itemId: string): ActivityUpdate | undefined {
   if (!Array.isArray(params.plan)) return;
@@ -23,7 +43,7 @@ export function codexPlan(params: Record<string, unknown>, itemId: string): Acti
 }
 
 /** Normalize native facts. Do not infer intentions by parsing arbitrary shell commands. */
-export function codexActivity(item: Record<string, unknown>, complete: boolean): ActivityUpdate | undefined {
+export function codexActivity(item: Record<string, unknown>, complete: boolean): ActivityUpdate | ToolResult | undefined {
   if (typeof item.id !== "string") return;
   const itemId = item.id;
   const failed = item.status === "failed" || item.status === "declined" || item.success === false ||
@@ -63,11 +83,20 @@ export function codexActivity(item: Record<string, unknown>, complete: boolean):
       return tool("File change", "edit", { ...(paths.length && { paths }), ...(fileChanges.length && {fileChanges:[...fileChanges]}) });
     }
     case "webSearch": return tool("Web search", "webSearch", { target: string(item.query), detail: string(item.query) });
-    case "mcpToolCall": return tool(string(item.tool) ?? "MCP tool", "mcp", {
-      target: [string(item.server), string(item.tool)].filter(Boolean).join(" / ") || undefined,
-      detail: preview(item.arguments), output: preview(item.result ?? item.error),
-    });
-    case "dynamicToolCall": return tool(string(item.tool) ?? "Tool", "tool", { detail: preview(item.arguments), output: preview(item.contentItems) });
+    case "mcpToolCall":
+    case "dynamicToolCall": {
+      const mcp = item.type === "mcpToolCall";
+      const result = mcp ? item.result ?? item.error : item.contentItems;
+      const content = mcp ? record(item.result)?.content : result;
+      const files: ToolFile[] = [];
+      const blocks = Array.isArray(content) ? content.map(value => resultBlock(value, files)) : undefined;
+      const output = blocks ? mcp ? { ...record(result), content: blocks } : blocks : result;
+      const update = tool(string(item.tool) ?? (mcp ? "MCP tool" : "Tool"), mcp ? "mcp" : "tool", {
+        target: mcp ? [string(item.server), string(item.tool)].filter(Boolean).join(" / ") || undefined : undefined,
+        detail: preview(item.arguments), output: output == null ? undefined : JSON.stringify(output),
+      });
+      return complete ? toolResult(update, files) : update;
+    }
     case "collabAgentToolCall": return tool("Agent", "subagent", { target: string(item.tool), detail: string(item.prompt) });
     case "subAgentActivity": return tool("Agent", "subagent", { target: string(item.agentPath), detail: string(item.kind) });
     case "imageView": return tool("Image", "read", { target: string(item.path), detail: string(item.path) });

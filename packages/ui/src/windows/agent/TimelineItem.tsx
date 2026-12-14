@@ -60,7 +60,7 @@ const ItemRow = memo(function ItemRow({item,nested,blocked,online,stopping,stopT
     case "tool.updated":
     case "activity.updated": {
       const media = mediaOutput(item);
-      if (!media) return <ActivityRow item={item} nested={nested} blocked={blocked}/>;
+      if (!media) return <ActivityRow item={item} nested={nested} blocked={blocked} online={online}/>;
       return <div data-chat-row={item.id}>
         {nested && <ActivityRow item={item} nested blocked={blocked} embedded/>}
         {media.map(file=><AttachmentPreview key={attachmentKey(file)} sessionId={item.sessionId} file={file} online={online}/>)}

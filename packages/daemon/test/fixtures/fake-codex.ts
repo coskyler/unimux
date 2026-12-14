@@ -205,6 +205,21 @@ lines.on("line", (line) => {
         if (text !== "async question hold") finish("Let me know which color you prefer.");
         break;
       }
+      case "tool media fixture": {
+        const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDh8AAAAASUVORK5CYII=";
+        const mimeType = "image/png";
+        notify("item/completed", { item: { id: "mcp", type: "mcpToolCall", server: "local", tool: "read", status: "completed",
+          result: { content: [
+            { type: "text", text: "file contents" }, { type: "image", data, mimeType },
+            { type: "resource", resource: { uri: "example:preview", blob: data, mimeType } },
+            { type: "image", data: "invalid", mimeType },
+            { type: "resource", resource: { uri: "example:binary", blob: "AQIDBA==" } },
+          ], structuredContent: { type: "image", data: "ordinary JSON" } } } });
+        notify("item/completed", { item: { id: "dynamic", type: "dynamicToolCall", tool: "capture",
+          contentItems: [{ type: "inputImage", imageUrl: "data:image/png;base64," + data }] } });
+        finish("Checked the files.");
+        break;
+      }
       case "image output fixture": {
         notify("item/started",{item:{id:"generated",type:"imageGeneration",status:"inProgress"}});
         notify("item/completed",{item:{id:"generated",type:"imageGeneration",status:"completed",failure:null,result:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDh8AAAAASUVORK5CYII="}});

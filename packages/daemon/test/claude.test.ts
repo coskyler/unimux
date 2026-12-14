@@ -61,7 +61,13 @@ function claudeFixture(observed: Options[], inputs?: SDKUserMessage[]) {
               { type: "thinking", thinking: "Checking the code" }, { type: "text", text: "Looking" },
               { type: "tool_use", id: "read", name: "Read", input: { file_path: "app.ts" } },
             ] } } as unknown as SDKMessage;
-            yield { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "read", content: "file contents" }] } } as unknown as SDKMessage;
+            yield { type: "user", parent_tool_use_id: "child", message: { content: [
+              { type: "tool_result", tool_use_id: "read", content: "nested" },
+            ] } } as unknown as SDKMessage;
+            yield { type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "read", content: [
+              { type: "text", text: "file contents" },
+              { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDh8AAAAASUVORK5CYII=" } },
+            ] }] } } as unknown as SDKMessage;
             yield { type: "system", subtype: "status", status: "compacting", uuid: "compact" } as unknown as SDKMessage;
             yield { type: "system", subtype: "compact_boundary", uuid: "boundary", compact_metadata: { trigger: "auto", pre_tokens: 100 } } as unknown as SDKMessage;
             reply = "Done";
@@ -548,6 +554,9 @@ test("Claude streams reasoning and native tool lifecycle independently of assist
   assert.ok(thought.some(e => e.type === "activity.updated" && e.status === "completed" && e.detail === "Checking the code"));
   assert.ok(snapshot.timeline.some(e => e.type === "tool.updated" && e.status === "completed" && e.category === "read" && e.paths?.[0] === "app.ts" && e.output === "file contents"));
   assert.ok(snapshot.timeline.some(e => e.type === "activity.updated" && e.category === "compaction" && e.status === "completed"));
+  const tools = snapshot.timeline.filter(e => e.type === "tool.updated");
+  assert.equal(tools.length, 1);
+  assert.equal(tools[0]?.attachments?.[0]?.mimeType, "image/png");
   assert.deepEqual(snapshot.timeline.flatMap(e => e.type === "message.assistant" ? [[e.text, e.phase]] : []),
     [["Looking", "commentary"], ["Done", "final"]]);
 });

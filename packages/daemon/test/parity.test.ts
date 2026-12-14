@@ -531,6 +531,39 @@ test("async answers queue when the active provider cannot steer, then drain norm
   assert.equal(manager.snapshot(id).queued?.length, 0);
 });
 
+test("Codex tool results keep files, text and failures on the original activity", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-image-activity-"));
+  const store = new SessionStore(join(dataDir, "sessions.sqlite"));
+  const manager = new SessionManager(new ProviderRegistry([codexProvider(process.execPath, [fixture])]), store,
+    {}, new AttachmentStore(join(dataDir, "attachments")));
+  t.after(async () => { await manager.shutdown(); store.close(); await rm(dataDir, {recursive:true,force:true}); });
+  const {id} = await manager.create({provider:"codex",cwd:dataDir});
+  const completed = Promise.withResolvers<void>();
+  manager.listen(event => {
+    if (event.type === "session.status" && event.outcome === "completed") completed.resolve();
+  });
+  await manager.send(id, "tools", "tool media fixture");
+  await completed.promise;
+  const tools = manager.snapshot(id).timeline.filter(e => e.type === "tool.updated");
+  assert.deepEqual(tools.map(tool => tool.itemId), ["mcp", "dynamic"]);
+  const [mcp, dynamic] = tools;
+  assert.equal(mcp?.attachments?.length, 3);
+  assert.equal(mcp?.attachments?.[2]?.size, 4);
+  assert.equal(mcp?.attachments?.[2]?.mimeType, "application/octet-stream");
+  assert.equal(mcp?.status, "completed");
+  assert.match(mcp?.output ?? "", /file contents/);
+  assert.match(mcp?.output ?? "", /example:preview/);
+  assert.match(mcp?.output ?? "", /ordinary JSON/);
+  assert.match(mcp?.output ?? "", /could not be saved/);
+  assert.equal(dynamic?.attachments?.length, 1);
+  assert.doesNotMatch(JSON.stringify(tools), /iVBOR|base64|AQIDBA==/);
+  for (const image of [mcp!.attachments![0]!, mcp!.attachments![1]!, dynamic!.attachments![0]!]) {
+    const file = await manager.openAttachment(await manager.authorizeAttachment(image, id));
+    try { assert.deepEqual(await file.readFile(), png); }
+    finally { await file.close(); }
+  }
+});
+
 test("native image generation retains its activity category through media settlement", async t => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-image-activity-"));
   const store = new SessionStore(join(dataDir, "sessions.sqlite"));

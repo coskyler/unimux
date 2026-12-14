@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { mcpInteraction, mcpResponse } from "../elicitation.js";
-import { claudeTool, claudeToolOutput } from "./activity.js";
+import { claudeTool, claudeToolResult } from "./activity.js";
 import { readFile } from "node:fs/promises";
 import { contextWindow, type ContextWindow, IMAGE_ATTACHMENT_MIME_TYPES } from "@unimux/daemon-protocol";
 import { attachmentPrompt } from "../attachment-prompt.js";
@@ -662,17 +662,13 @@ class ClaudeSession implements ProviderSession {
         native.stopReason = message.message.stop_reason;
         this.finishMessage(active);
       }
-    } else if (message.type === "user" && Array.isArray(message.message.content)) {
+    } else if (message.type === "user" && message.parent_tool_use_id == null && Array.isArray(message.message.content)) {
       for (const block of message.message.content) {
         if (block.type !== "tool_result") continue;
         const tool = active.tools.get(block.tool_use_id);
         if (!tool) continue;
         active.tools.delete(block.tool_use_id);
-        active.context.update({ ...tool, status: block.is_error ? "failed" : "completed", output: claudeToolOutput(block.content) });
-        if (Array.isArray(block.content)) for (const [index,content] of block.content.entries()) {
-          if (content.type === "image" && content.source.type === "base64")
-            active.context.update({type:"media.output",itemId:block.tool_use_id+":image:"+index,source:{data:content.source.data,mimeType:content.source.media_type}});
-        }
+        active.context.update(claudeToolResult(tool, block.content, !!block.is_error));
       }
     } else if (message.type === "system" && message.subtype === "status" && message.status === "compacting") {
       if (!active.compactionId) {
