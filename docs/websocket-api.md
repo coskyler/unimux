@@ -7,7 +7,7 @@ Read `discovery.json` from the daemon’s data directory as the current user. Th
 Connect to the loopback URL in the file. Send a JSON-RPC 2.0 `hello` as the first request, using the client’s supported protocol version and the per-process token from discovery.
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"version":14,"token":"<token from discovery.json>"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"version":15,"token":"<token from discovery.json>"}}
 ```
 
 Small requests fit in one text frame. For larger messages, use the shared [frame encoder and reassembler](../packages/daemon-protocol/src/frames.ts). The [protocol package](../packages/daemon-protocol/src/index.ts) defines the wire types.

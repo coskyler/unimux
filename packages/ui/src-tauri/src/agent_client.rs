@@ -97,7 +97,7 @@ fn read_discovery(path: &std::path::Path, version: Option<u32>) -> Result<Discov
     let discovery: Discovery =
         serde_json::from_slice(&bytes).map_err(|_| "Invalid daemon discovery file")?;
     if version.is_some_and(|v| v != discovery.version) {
-        return Err("The app and daemon use different protocol versions".into());
+        return Err("The app and daemon use different protocol versions. Finish active work, then restart the daemon or your computer.".into());
     }
     let port = discovery
         .url
@@ -456,7 +456,8 @@ mod tests {
         };
         write("ws://127.0.0.1:12345/rpc");
         assert!(read_discovery(&path, Some(1)).is_ok());
-        assert!(read_discovery(&path, Some(2)).is_err());
+        assert!(read_discovery(&path, Some(2))
+            .is_err_and(|message| message.contains("restart the daemon")));
         for url in [
             "ws://127.0.0.1:0/rpc",
             "ws://localhost:12345/rpc",
