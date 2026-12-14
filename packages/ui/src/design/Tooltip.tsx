@@ -65,9 +65,15 @@ export function Tooltip({ children, content, delayMs = 400, placement = "top", i
       {content}
     </div>
   );
+  const triggerProps = {
+    ...getReferenceProps(children.props),
+    ref,
+    "aria-describedby": describedBy,
+    "aria-controls": interactive && open ? id : children.props["aria-controls"],
+    "data-tooltip-open": (interactive && open && !middlewareData.hide?.referenceHidden) || undefined,
+  };
   return <>
-    {cloneElement(children, { ...getReferenceProps(children.props), ref, "aria-describedby": describedBy,
-      "aria-controls": interactive && open ? id : children.props["aria-controls"] })}
+    {cloneElement(children, triggerProps)}
     {panel && (interactive ? (
       <FloatingPortal>
         <FloatingFocusManager context={context} modal={false} initialFocus={-1}>

@@ -14,13 +14,13 @@
 }
 
 .button--primary { color: var(--canvas); background: var(--accent); }
-.button--primary:not(:disabled):hover { filter: brightness(1.1); }
+.button--primary:not(:disabled):is(:hover, [data-tooltip-open]) { filter: brightness(1.1); }
 .button--primary:focus-visible { outline-color: var(--canvas); }
 .button--primary:disabled { color: var(--text-muted); background: var(--surface-hover); opacity: 1; }
 .button--ghost { color: var(--text-muted); background: var(--transparent); font-weight: inherit; }
-.button--ghost:not(:disabled):hover { color: var(--text); }
+.button--ghost:not(:disabled):is(:hover, [data-tooltip-open]) { color: var(--text); }
 .button--text { all: unset; cursor: pointer; text-decoration: underline; }
-.button--text:enabled:hover { color: var(--text); }
+.button--text:enabled:is(:hover, [data-tooltip-open]) { color: var(--text); }
 .button--pill {
   min-height: var(--button-pill-height);
   padding: 5px 14px;

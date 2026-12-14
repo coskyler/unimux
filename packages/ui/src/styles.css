@@ -378,6 +378,7 @@ button, h1, h2, p { margin: 0; }
   color: inherit; font: inherit; min-width: 0;
 }
 .provider-limit .usage-progress { grid-column: 1 / -1; width: 100%; margin-block: 3px; }
+.provider-trigger .provider-icon { color: inherit; }
 .usage-panel { width: 38ch; max-width: 100%; padding-block: var(--surface-padding); }
 .usage-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
 .usage-offer { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }

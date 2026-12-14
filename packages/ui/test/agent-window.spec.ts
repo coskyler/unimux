@@ -4920,6 +4920,8 @@ test("usage stays open across the hover gap and the model picker still owns clic
   const resetsAt = new Date(Date.now() + 167 * 60 * 60 * 1000).toISOString();
   await daemon.usage("claude", [{ label: "Weekly", used: 66, resetsAt }]);
   for (const target of [model, trigger]) {
+    const colors = () => target.evaluate(el => [el, ...el.querySelectorAll(".provider-icon, .provider-quota span")].map(node => getComputedStyle(node).color));
+    const resting = await colors();
     await target.hover();
     const panel = page.locator(".tooltip");
     await expect(panel).toContainText("Resets in", { timeout: 350 });
@@ -4929,12 +4931,17 @@ test("usage stays open across the hover gap and the model picker still owns clic
       range.selectNodeContents(el);
       return range.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth;
     })).toBe(true);
+    const hovered = await colors();
+    expect(new Set(hovered).size).toBe(1);
+    expect(hovered[0]).not.toBe(resting[0]);
     const refresh = panel.getByRole("button", { name: "Refresh usage" });
     const box = (await refresh.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 16 });
     await expect.poll(() => refresh.evaluate(el => el.matches(":hover"))).toBe(true);
+    expect(await colors()).toEqual(hovered);
     await page.mouse.move(10, 180);
     await expect(panel).toHaveCount(0);
+    expect(await colors()).toEqual(resting);
   }
   await trigger.click();
   await expect(page.getByRole("dialog", { name: "Claude Code usage" })).toHaveCount(0);
