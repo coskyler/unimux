@@ -13,10 +13,19 @@
   font-weight: 600;
 }
 
-.button--primary { color: var(--canvas); background: var(--accent); }
+.button--primary {
+  color: var(--canvas);
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+}
 .button--primary:not(:disabled):is(:hover, [data-tooltip-open]) { filter: brightness(1.1); }
 .button--primary:focus-visible { outline-color: var(--canvas); }
-.button--primary:disabled { color: var(--text-muted); background: var(--surface-hover); opacity: 1; }
+.button--primary:disabled {
+  color: var(--text-muted);
+  background: var(--surface-hover);
+  box-shadow: inset 0 0 0 1px var(--border);
+  opacity: 1;
+}
 .button--ghost { color: var(--text-muted); background: var(--transparent); font-weight: inherit; }
 .button--ghost:not(:disabled):is(:hover, [data-tooltip-open]) { color: var(--text); }
 .button--text { all: unset; cursor: pointer; text-decoration: underline; }

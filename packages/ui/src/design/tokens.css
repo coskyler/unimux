@@ -34,6 +34,7 @@
   --transparent: transparent;
   --scrim: rgb(0 0 0 / 50%);
   --accent: #579fff;
+  --accent-border: color-mix(in srgb, var(--accent) 60%, var(--text));
   --app-icon-rim-light: #f5f9ff;
   --app-icon-rim-tint: var(--markdown-link);
   --app-icon-rim-shade: #070c15;

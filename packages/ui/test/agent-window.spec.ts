@@ -1873,6 +1873,7 @@ test("inline approvals preserve native actions, structured details and request n
   await expect(card.getByText("Environment", { exact: true })).toHaveCount(0);
   await expect(card.getByText("Additional permissions", { exact: true })).toBeVisible();
   await expect(card.getByRole("button", { name: "Approve once" })).toHaveClass(/button--primary.*button--pill/);
+  await expect(card.getByRole("button", { name: "Approve once" })).toHaveCSS("box-shadow", /inset/);
   await expect(card.getByRole("button", { name: "Deny" })).toHaveClass(/button--secondary.*button--pill/);
   await expect(card.getByRole("button", { name: "Stop working" })).toHaveClass(/button--secondary.*button--pill/);
   await expect(card.getByRole("button", { name: "Cancel request" })).toHaveCount(0);
