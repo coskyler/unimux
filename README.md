@@ -46,6 +46,8 @@ In a second terminal, run `pnpm ui:desktop` for the desktop app or `pnpm ui` for
 | Daemon and providers | `pnpm test` |
 | UI build and types | `pnpm --filter @unimux/ui build` |
 | UI tests | `pnpm --filter @unimux/ui test` |
+| Seeded transcript drift and frame timing | `pnpm --filter @unimux/ui exec playwright test agent-window -g "cold transcript"` |
+| Large transcript benchmark (after building daemon and UI) | `node packages/ui/scripts/bench-transcript.mjs` |
 | Desktop shell | `cargo test --locked --manifest-path packages/ui/src-tauri/Cargo.toml` |
 
 Before the first UI test run, install the browsers with `pnpm --filter @unimux/ui exec playwright install chromium webkit`.

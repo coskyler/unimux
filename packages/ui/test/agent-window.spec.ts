@@ -4600,7 +4600,7 @@ test("title model load failures use the picker label and failed saves preserve t
 for (const size of [10, 100, 1_000, 10_000, 100_000]) {
   test(`cold transcript ${size} keeps rich rows visible and follows a growing draft`, async ({page}, info) => {
     const daemon = await agentDaemon(page, {history:{pageSize:40, ready:Promise.resolve()}});
-    await page.setViewportSize({width:650,height:500});
+    await page.setViewportSize({width:size===1000 ? 430 : size===10000 ? 1100 : 650,height:500});
     await page.goto("/");
     await composer(page).fill("first");
     await sendButton(page).click();
@@ -4619,33 +4619,37 @@ for (const size of [10, 100, 1_000, 10_000, 100_000]) {
     await expect(composer(page)).toHaveValue("");
     await page.waitForTimeout(120);
     const sent = await distance();
-    await list.focus();
-    for (let i=0;i<6;i++) await page.keyboard.press("ArrowUp",{delay:32});
+    await composer(page).focus();
+    for (let i=0;i<6;i++) await page.keyboard.down("ArrowUp");
+    await page.keyboard.up("ArrowUp");
     await expect.poll(distance).toBe(sent + 240);
+    await list.focus();
     for (let i=0;i<3;i++) await page.keyboard.press("ArrowDown");
     await expect.poll(distance).toBe(sent + 120);
-    await page.waitForTimeout(250);
+
     const stats = await list.evaluate(async (el, seed) => {
       const times:number[] = [], errors:number[] = [];
       let last = performance.now(), blank = 0, lost = 0, peak = 0;
-      const top = () => el.getBoundingClientRect().top;
-      for (let i=0;i<80;i++) {
+      const {top,bottom} = el.getBoundingClientRect();
+      const visible = (row:HTMLElement) => {
+        const r = row.getBoundingClientRect();
+        return r.bottom > top && r.top < bottom;
+      };
+      // Measure content motion from immediately after each input, excluding the input itself.
+      for (let i=0;i<140;i++) {
         seed = (Math.imul(seed,1664525)+1013904223)>>>0;
         const before = el.scrollTop;
-        el.scrollTop += (i%13<10 ? -1 : 1) * (20+seed%185);
+        el.scrollTop += (i%13<10 ? -1 : 1) * (20+seed%310);
         const delta = el.scrollTop-before;
         const rows = [...el.querySelectorAll<HTMLElement>("[data-chat-row]")];
         peak = Math.max(peak,rows.length);
-        const anchor = rows.find(row => {
-          const r = row.getBoundingClientRect();
-          return r.bottom>top() && r.top<top()+el.clientHeight;
-        });
+        const anchor = rows.find(visible);
         const y = anchor?.getBoundingClientRect().top;
         const now = await new Promise<number>(resolve=>requestAnimationFrame(resolve));
         times.push(now-last);
         last = now;
-        if (!anchor || y===undefined) blank++;
-        else if (!anchor.isConnected) lost++;
+        if (![...el.querySelectorAll<HTMLElement>("[data-chat-row]")].some(visible)) blank++;
+        if (!anchor || y===undefined || !anchor.isConnected) lost++;
         else errors.push(Math.abs(anchor.getBoundingClientRect().top-y));
         if (!delta && !el.scrollTop && seed%3===0) el.scrollTop=el.clientHeight;
       }
@@ -4714,4 +4718,35 @@ test("usage opens immediately and confirms a specific reset before refreshing th
   await page.keyboard.press("Escape");
   await expect(popup).toHaveCount(0);
   await expect(trigger).toBeFocused();
+});
+
+test("background controls and queued work resize the transcript without changing reading intent",async({page})=>{
+  const daemon = await agentDaemon(page,{parity:true});
+  await page.goto("/");
+  await composer(page).fill("Tall opening\n".repeat(180));
+  await sendButton(page).click();
+  const list=page.locator(".agent-transcript");
+  const gap=()=>list.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop);
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  await expect.poll(gap).toBe(0);
+  const update=(kind:"command"|"subagent", status:"running"|"completed")=>
+    daemon.emit({type:"background.updated",turnId:"turn-1",work:{id:kind,kind,title:kind,status,startedAt:startAt,originTurnId:"turn-1"}});
+  await update("command","running");
+  await expect(page.getByRole("button",{name:"1 Terminal"})).toBeVisible();
+  await expect.poll(gap).toBe(0);
+  await update("subagent","running");
+  await expect(page.getByRole("button",{name:"1 Agent"})).toBeVisible();
+  await expect.poll(gap).toBe(0);
+  await list.evaluate(el=>{el.scrollTop=312;});
+  await expect(page.getByRole("button",{name:"Jump to latest"})).toBeVisible();
+  await update("command","completed");
+  await update("subagent","completed");
+  await expect(page.locator(".agent-background-track")).toHaveCount(0);
+  await composer(page).pressSequentially("wrapped text ".repeat(24));
+  await expect.poll(()=>list.evaluate(el=>el.scrollTop)).toBe(312);
+  await page.getByRole("button",{name:"Jump to latest"}).click();
+  await expect.poll(gap).toBe(0);
+  await composer(page).press("ControlOrMeta+Enter");
+  await expect(composer(page)).toHaveValue("");
+  await expect.poll(gap).toBe(0);
 });

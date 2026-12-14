@@ -69,8 +69,8 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
       const target = paneTarget(event);
       if (!target) return;
       const list = messages.current?.parentElement;
-      if (list && (target === document.body || target === list || target === messages.current ||
-          target.matches(".agent-table, .agent-code")) &&
+      if (list && !event.isComposing && (target === document.body || target === list || target === messages.current ||
+          (target === field && !field.value) || (list.contains(target) && target.matches(".scroll-x"))) &&
           !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey &&
           (event.key === "ArrowUp" || event.key === "ArrowDown")) {
         event.preventDefault();
