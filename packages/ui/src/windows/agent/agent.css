@@ -13,6 +13,7 @@
 .agent-muted { color: var(--text-muted); }
 .agent-transcript-region { position: relative; flex: 1; min-height: 0; }
 .agent-transcript { height: 100%; overflow-anchor: none; padding-inline: 14px; }
+.agent-history-loading { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
 /* The virtualizer owns the scroll extent while a resized row is being measured. */
 .agent-transcript-messages { position: relative; min-width: 0; overflow-y: clip; }
 .agent-transcript-row { position: absolute; inset: 0 0 auto; display: grid; min-width: 0; }

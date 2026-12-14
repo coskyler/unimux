@@ -94,7 +94,7 @@ async function seed() {
 function installBridge({ discovery, dir }) {
   let ws;
   window.benchHistory = [];
-  localStorage.setItem("unimux.lastModel", JSON.stringify({ provider: "codex", model: "bench" }));
+  localStorage.setItem("unimux.workspaces.v3", JSON.stringify({shell:{activeId:"bench",sidebarVisible:true,workspaces:[{id:"bench",name:"Benchmark"}]},boards:{}}));
   window.__TAURI__ = {
     window: { getCurrentWindow: () => undefined },
     core: {

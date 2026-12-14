@@ -21,8 +21,15 @@ import { directoryName, providerName, type useAgentChat } from "./useAgentChat";
 type Chat = ReturnType<typeof useAgentChat>;
 
 function fitInput(field: HTMLTextAreaElement) {
-  field.style.height = "0px";
-  field.style.height = `${field.scrollHeight}px`;
+  // Measuring the live field at zero height clamps the transcript on every keystroke.
+  const mirror = field.cloneNode(false) as HTMLTextAreaElement;
+  mirror.value = field.value;
+  mirror.removeAttribute("id");
+  mirror.setAttribute("aria-hidden", "true");
+  Object.assign(mirror.style, {position:"absolute", visibility:"hidden", height:"0px", width:field.offsetWidth+"px"});
+  field.after(mirror);
+  field.style.height = `${mirror.scrollHeight}px`;
+  mirror.remove();
 }
 
 export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSignIn, children }: {

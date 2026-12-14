@@ -68,6 +68,15 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
     const onKeyDown = (event: KeyboardEvent) => {
       const target = paneTarget(event);
       if (!target) return;
+      const list = messages.current?.parentElement;
+      if (list && (target === document.body || target === list || target === messages.current ||
+          target.matches(".agent-table, .agent-code")) &&
+          !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey &&
+          (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+        event.preventDefault();
+        list.scrollBy({top:event.key === "ArrowUp" ? -40 : 40, behavior:"instant"});
+        return;
+      }
       if (isSelectAll(event)) {
         if (isTextField(target) && (target !== field || field.value.length > 0)) return;
         event.preventDefault();

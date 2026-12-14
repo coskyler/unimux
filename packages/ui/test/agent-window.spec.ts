@@ -426,6 +426,18 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
   }, { desktop: !!options.desktop, label: options.windowWorkspace ?? "test-window" });
 
   return {
+    seedHistory(size:number) {
+      const target = latest!;
+      const table = ["|A|B|C|D|","|---|---|---|---|", ...Array.from({length:11}, () =>
+        "| short | " + "long cell ".repeat(16) + "| value | " + "details ".repeat(10) + "|")].join("\n");
+      for (let i=1;i<=size;i++) {
+        const sequence = ++target.sequence;
+        const base = {sessionId:target.summary.id, turnId:"seed"+i, sequence, at:fixtureAt};
+        target.timeline.push(i%2 && i!==size ? {...base,type:"message.user",text:("prompt "+i+" ").repeat(i%7===0?500:2)} :
+          {...base,type:"message.assistant",itemId:"result",startedAt:fixtureAt,startSequence:sequence,
+            text:i===size || i%18===0 ? table : i%4===0 ? "~~~diff\n+ change\n- old\n~~~" : "**Result**\n\n- first\n- second\n\n$y=x$"});
+      }
+    },
     calls, emit, usage, boards, openedSignInPages, openedLinks, folderPicks: () => folderPicks,
     async telemetry(patch: Partial<SessionTelemetry>) {
       telemetry = { ...telemetry, ...patch, revision: telemetry.revision + 1 };
@@ -2368,7 +2380,7 @@ test("a folded latest page waits for an upward scroll before fetching older work
   await expect(list.getByText("Earlier prompt")).toBeInViewport();
 });
 
-test("rich output mounts two pane heights ahead while scrolling inside a tall message", async ({page}) => {
+test("rich output mounts three pane heights ahead while scrolling inside a tall message", async ({page}) => {
   const daemon = await agentDaemon(page);
   await page.route("**/html-preview", route => route.fulfill({
     contentType: "text/html", headers: {"Content-Security-Policy": htmlPreviewPolicy}, body: htmlPreviewPage,
@@ -2390,7 +2402,7 @@ test("rich output mounts two pane heights ahead while scrolling inside a tall me
   // Both viewport edges stay inside the same message as the preload boundary moves.
   await tall.evaluate(row => {
     const pane = row.closest(".agent-transcript")!;
-    pane.scrollTop += row.getBoundingClientRect().bottom - pane.getBoundingClientRect().top - 2.5 * pane.clientHeight;
+    pane.scrollTop += row.getBoundingClientRect().bottom - pane.getBoundingClientRect().top - 3.5 * pane.clientHeight;
   });
   await expect(rich).toBeAttached();
   await expect(rich).not.toBeInViewport();
@@ -4573,3 +4585,67 @@ test("title model load failures use the picker label and failed saves preserve t
   await expect(codex).toHaveText("codex-test");
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
+
+for (const size of [10, 100, 1_000, 10_000, 100_000]) {
+  test(`cold transcript ${size} keeps rich rows visible and follows a growing draft`, async ({page}, info) => {
+    const daemon = await agentDaemon(page, {history:{pageSize:40, ready:Promise.resolve()}});
+    await page.setViewportSize({width:650,height:500});
+    await page.goto("/");
+    await composer(page).fill("first");
+    await sendButton(page).click();
+    await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+    daemon.seedHistory(size);
+    await page.reload();
+    const list = page.locator(".agent-transcript");
+    await expect(list.locator("table").last()).toBeVisible();
+    const distance = () => list.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+    await expect.poll(distance).toBeLessThanOrEqual(1);
+    await composer(page).pressSequentially("abc def ".repeat(42));
+    await composer(page).fill("wrapped\n".repeat(32));
+    await page.waitForTimeout(120);
+    const draft = await distance();
+    await composer(page).press("Enter");
+    await expect(composer(page)).toHaveValue("");
+    await page.waitForTimeout(120);
+    const sent = await distance();
+    await list.focus();
+    for (let i=0;i<6;i++) await page.keyboard.press("ArrowUp",{delay:32});
+    await expect.poll(distance).toBe(sent + 240);
+    for (let i=0;i<3;i++) await page.keyboard.press("ArrowDown");
+    await expect.poll(distance).toBe(sent + 120);
+    await page.waitForTimeout(250);
+    const stats = await list.evaluate(async (el, seed) => {
+      const times:number[] = [], errors:number[] = [];
+      let last = performance.now(), blank = 0, lost = 0, peak = 0;
+      const top = () => el.getBoundingClientRect().top;
+      for (let i=0;i<80;i++) {
+        seed = (Math.imul(seed,1664525)+1013904223)>>>0;
+        const before = el.scrollTop;
+        el.scrollTop += (i%13<10 ? -1 : 1) * (20+seed%185);
+        const delta = el.scrollTop-before;
+        const rows = [...el.querySelectorAll<HTMLElement>("[data-chat-row]")];
+        peak = Math.max(peak,rows.length);
+        const anchor = rows.find(row => {
+          const r = row.getBoundingClientRect();
+          return r.bottom>top() && r.top<top()+el.clientHeight;
+        });
+        const y = anchor?.getBoundingClientRect().top;
+        const now = await new Promise<number>(resolve=>requestAnimationFrame(resolve));
+        times.push(now-last);
+        last = now;
+        if (!anchor || y===undefined) blank++;
+        else if (!anchor.isConnected) lost++;
+        else errors.push(Math.abs(anchor.getBoundingClientRect().top-y));
+        if (!delta && !el.scrollTop && seed%3===0) el.scrollTop=el.clientHeight;
+      }
+      function summarize(values:number[]) {
+        values.sort((a,b)=>a-b);
+        return [0.5,0.95,0.99,1].map(p=>values[Math.ceil(p*values.length)-1]);
+      }
+      return {blank,lost,peak,drift:summarize(errors),ms:summarize(times)};
+    }, size);
+    console.log(info.project.name, size, JSON.stringify({draft,sent,...stats}));
+    expect({draft,sent,blank:stats.blank,lost:stats.lost}).toEqual({draft:0,sent:0,blank:0,lost:0});
+    expect(stats.drift[3]).toBeLessThanOrEqual(1);
+  });
+}

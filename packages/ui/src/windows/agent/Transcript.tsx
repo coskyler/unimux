@@ -81,10 +81,7 @@ export function Transcript({
       const id = pendingIds[(pendingIds.indexOf(reviewed.current ?? "") + 1) % pendingIds.length];
       if (!id) return;
       reviewed.current = id;
-      scroll.virtual.scrollToIndex(
-        rows.findIndex((row) => row.id === id),
-        { align: "start" },
-      );
+      scroll.navigate(id);
       requestAnimationFrame(() =>
         scroll.viewport.current
           ?.querySelector<HTMLElement>(`[data-chat-row="${CSS.escape(id)}"]`)
@@ -92,24 +89,15 @@ export function Transcript({
       );
     },
   }));
-  const foldAnchor = useRef<{ id: string; y: number }>(undefined);
-  const toggle = useCallback((id: string, node: HTMLElement) => {
-    foldAnchor.current = { id, y: node.getBoundingClientRect().top };
+  function toggle(id: string, node: HTMLElement) {
+    scroll.navigate(id,node);
     setExpanded((current) => {
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  }, []);
-  useLayoutEffect(() => {
-    const anchor = foldAnchor.current,
-      list = scroll.viewport.current;
-    if (!anchor || !list) return;
-    foldAnchor.current = undefined;
-    const node = list.querySelector<HTMLElement>(`[data-chat-row="${CSS.escape(anchor.id)}"]`);
-    if (node) list.scrollTop += node.getBoundingClientRect().top - anchor.y;
-  }, [expanded]);
+  }
   function copyAll(event: React.ClipboardEvent<HTMLDivElement>) {
     const region = messages.current,
       selection = document.getSelection();
@@ -161,7 +149,7 @@ export function Transcript({
             tabIndex={-1}
             style={{
               visibility: revealed ? undefined : "hidden",
-              height: scroll.virtual.getTotalSize(),
+              height: scroll.total,
               // Even a fully folded page can scroll upward to reveal earlier history.
               minHeight: history?.before != null ? "calc(100% + 2px)" : undefined,
             }}
@@ -177,7 +165,7 @@ export function Transcript({
               return (
                 <div
                   key={row.id}
-                  ref={entry ? scroll.virtual.measureElement : undefined}
+                  ref={entry ? scroll.measure : undefined}
                   data-index={item.index}
                   data-transcript-key={row.id}
                   className="agent-transcript-row"
@@ -206,9 +194,12 @@ export function Transcript({
           </div>
         )}
       </div>
+      {scroll.loadingHistory && <div className="agent-history-loading agent-muted" role="status">
+        {live ? "Loading history…" : "Reconnecting…"}
+      </div>}
       {scroll.canJumpToLatest && (
         <div className="agent-jump">
-          <Button onClick={scroll.jumpToLatest}>
+          <Button onClick={() => scroll.navigate()}>
             <ArrowDown size={13} aria-hidden="true" />
             Jump to latest
           </Button>
