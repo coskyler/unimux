@@ -4793,6 +4793,12 @@ test("the media viewer keeps one message in order, restores focus and survives v
   const viewer = page.getByRole("dialog", {name:"Media viewer"});
   await expect(list.locator("video")).toHaveJSProperty("videoWidth", 320);
   await expect(list.getByRole("img", {name:"Mermaid diagram"})).toBeVisible();
+  await composer(page).focus();
+  await first.click();
+  await expect(viewer).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await expect(composer(page)).toBeFocused();
   await first.focus();
   const offset = await list.evaluate(el => el.scrollTop);
   await page.keyboard.press("Enter");

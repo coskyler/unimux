@@ -43,6 +43,10 @@ export function useMediaTrigger(label: string) {
   }
   return {
     "data-media": label, tabIndex: 0, onClick: activate,
+    onMouseDown(event: MouseEvent<HTMLElement>) {
+      // Keep the dialog's focus return target on the previously focused control.
+      if (event.button === 0) event.preventDefault();
+    },
     onKeyDown(event: KeyboardEvent<HTMLElement>) {
       if (event.key === "Enter" || event.key === " ") activate(event);
     },
