@@ -129,9 +129,12 @@
 /* The range is transparent to pointer input between the header and the last activity. */
 .agent-work-range { position: absolute; inset-inline: 0; pointer-events: none; }
 .agent-work-range[data-expanded] { z-index: 1; }
-.agent-work-range[data-expanded] > .agent-transcript-row { position: sticky; }
+.agent-work-range[data-expanded] > .agent-transcript-row {
+  position: sticky;
+  background: var(--canvas);
+  pointer-events: auto;
+}
 .agent-work-summary-control { pointer-events: auto; }
-.agent-work-range[data-expanded] .agent-work-summary-control { background: var(--canvas); }
 .agent-work-summary {
   min-width: 0;
   color: var(--text-muted);

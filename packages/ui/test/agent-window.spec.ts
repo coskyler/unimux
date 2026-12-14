@@ -2455,14 +2455,23 @@ test("the first wheel gesture travels its full distance across a folded tail", a
   await expect(jump).toBeVisible();
   const center = await jump.evaluate(el => el.getBoundingClientRect().top + el.clientHeight / 2);
   const header = list.locator('[data-chat-row="work:next"]');
-  await header.evaluate((el, center) => {
-    const box = el.getBoundingClientRect();
-    el.closest(".agent-transcript")!.scrollTop += box.top + box.height / 2 - center;
-  }, center);
-  await expect.poll(() => header.evaluate(el => {
-    const box = el.getBoundingClientRect();
-    return box.top + box.height / 2;
-  })).toBeCloseTo(center, -1);
+  async function overlapHeader() {
+    await header.evaluate((el, center) => {
+      const box = el.getBoundingClientRect();
+      el.closest(".agent-transcript")!.scrollTop += box.top + box.height / 2 - center;
+    }, center);
+    await expect.poll(() => header.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return box.top + box.height / 2;
+    })).toBeCloseTo(center, -1);
+  }
+  await overlapHeader();
+  await jump.click({ trial: true });
+  await header.getByRole("button").click({ position: { x: 8, y: 8 } });
+  const sticky = list.locator(".agent-work-range[data-expanded] > .agent-transcript-row");
+  await expect(sticky).toHaveCSS("background-color", await list.evaluate(el =>
+    getComputedStyle(el.closest(".agent-window")!).backgroundColor));
+  await overlapHeader();
   await jump.click();
   await expect.poll(() => list.evaluate(el => el.scrollTop)).toBe(0);
 });
