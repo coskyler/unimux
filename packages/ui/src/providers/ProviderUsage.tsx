@@ -68,7 +68,8 @@ const outcomes: Record<ResetOutcome, string> = {
 
 function UsageMeter({ provider, name }: { provider: string; name: string }) {
   const report = useUsage(provider);
-  const windows = report?.windows.filter((row) => !row.bucket);
+  // The title bar fits two meters. The panel shows every window in provider order.
+  const windows = report?.windows.filter((row) => !row.bucket).slice(0, 2);
   const details = <UsagePanel provider={provider} name={name} report={report} />;
   return (
     <section className="provider-summary" aria-label={name}>
@@ -78,7 +79,7 @@ function UsageMeter({ provider, name }: { provider: string; name: string }) {
           {windows?.length ? (
             <span className="provider-meters">
               {windows.map((row) => (
-                <span className="provider-quota" key={row.label}>
+                <span className="provider-quota" key={row.id}>
                   <progress
                     className="usage-progress"
                     data-warning={row.used >= 80 || undefined}
@@ -87,14 +88,14 @@ function UsageMeter({ provider, name }: { provider: string; name: string }) {
                     value={row.used}
                   />
                   <span>{Math.round(row.used)}%</span>
-                  <span>{row.label === "Weekly" ? "wk" : "sess"}</span>
+                  <span>{row.shortLabel}</span>
                 </span>
               ))}
             </span>
           ) : !report ? (
             "Loading…"
           ) : report.windows.length ? (
-            "Model limits"
+            "Usage limits"
           ) : (
             "Usage unavailable"
           )}
@@ -294,7 +295,7 @@ function QuotaDetails({ name, report, now }: { name: string; report?: UsageRepor
         <section key={id ?? ""}>
           {id && <strong>{rows[0]!.bucket?.name}</strong>}
           {rows.map((row) => (
-            <div className="provider-limit" key={row.label}>
+            <div className="provider-limit" key={row.id}>
               <span>{row.label}</span>
               <span>{Math.round(row.used)}%</span>
               {row.resetsAt && <small className="scroll-x">{resetTime(row.resetsAt, now)}</small>}

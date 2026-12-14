@@ -104,7 +104,7 @@ button, h1, h2, p { margin: 0; }
   font-variant-numeric: tabular-nums;
 }
 .provider-quota span:first-of-type { text-align: right; }
-.provider-quota span:last-child { font-size: 8px; }
+.provider-quota span:last-child { font-size: 8px; overflow: hidden; text-overflow: ellipsis; }
 .provider-limits { min-width: 14ch; font-variant-numeric: tabular-nums; }
 .provider-limits section + section { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
 .provider-limit { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; }

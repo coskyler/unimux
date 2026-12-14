@@ -18,7 +18,11 @@ export interface TurnResult {
 }
 
 export interface QuotaWindow {
-  label: "Session" | "Weekly";
+  /** Stable within a bucket across quota reads and live updates. */
+  id: string;
+  label: string;
+  shortLabel: string;
+  order: number;
   /** A provider-reported model family or named allowance (not a guessed model match). */
   bucket?: { id: string; name: string };
   used: number;

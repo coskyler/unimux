@@ -17,6 +17,9 @@ import { workspaceStorage } from "./fixtures/workspaceStorage";
 
 test.use({ storageState: workspaceStorage });
 
+const sessionQuota = { id: "primary", label: "Session", shortLabel: "sess", order: 0 };
+const weeklyQuota = { id: "secondary", label: "Weekly", shortLabel: "wk", order: 1 };
+
 const previewImage = readFileSync(new URL("./fixtures/preview.png",import.meta.url));
 const previewVideo = readFileSync(new URL("./fixtures/preview.webm",import.meta.url));
 const deferredOutput = "full command output ".repeat(15000);
@@ -96,7 +99,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; providerListReady?: Promise<void>; detailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; providerListReady?: Promise<void>; detailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -214,7 +217,8 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
       case "providers.list":
         await options.providerListReady;
         return respond([{ id: "claude", name: "Claude Code", available: true, canSignIn: true, commandActions: fixtureActions },
-          { id: "codex", name: "Codex", available: true, commandActions: fixtureActions }]);
+          { id: "codex", name: "Codex", available: true, commandActions: fixtureActions },
+          ...(options.customProvider ? [{ id: "studio", name: "Studio", available: true }] : [])]);
       case "provider.titleModel": {
         if (options.rejectTitleModel?.(String(params.provider), params.model as string | undefined)) {
           return send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "Unknown method" } }) });
@@ -244,19 +248,19 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
           id: params.provider === "claude" ? "sonnet" : "codex-test", name: params.provider === "claude" ? "Sonnet" : "Codex model",
           options: modelOptions(), isDefault: true }, ...(params.provider === "codex" ? [{ id: "codex-mini", name: "Codex mini", options: modelOptions(true) }] : [])] });
       case "provider.usage.refresh":
-        await usage(String(params.provider), [{label:"Weekly",used:80},{label:"Weekly",used:93,bucket:{id:"opus",name:"Opus"}}], {
+        await usage(String(params.provider), [{...weeklyQuota,used:80},{...weeklyQuota,used:93,bucket:{id:"opus",name:"Opus"}}], {
           resets:[{id:"all",scope:"full",count:2,expiresAt:new Date(Date.now() + 181_800_000).toISOString()},
             {id:"model",scope:{model:"Opus",session:false,restoresWeekly:false},count:1}],
         });
         return respond(null);
       case "provider.usage.reset":
-        await usage(String(params.provider), [{label:"Weekly",used:params.offer==="model"?80:0},{label:"Weekly",used:0,bucket:{id:"opus",name:"Opus"}}]);
+        await usage(String(params.provider), [{...weeklyQuota,used:params.offer==="model"?80:0},{...weeklyQuota,used:0,bucket:{id:"opus",name:"Opus"}}]);
         return respond("reset");
       case "provider.usage.watch":
         if (params.enabled) {
           await options.usageReady;
-          await usage(String(params.provider), options.singleQuota ? [{ label: "Weekly", used: 28 }] :
-            [{ label: "Session", used: 8 }, { label: "Weekly", used: 28 }]);
+          await usage(String(params.provider), options.singleQuota ? [{ ...weeklyQuota, used: 28 }] :
+            [{ ...sessionQuota, used: 8 }, { ...weeklyQuota, used: 28 }]);
         }
         return respond(null);
       case "session.configure": {
@@ -1133,7 +1137,7 @@ test("title-bar usage follows window visibility independently of the sidebar", a
   const weekly = page.getByRole("banner").getByRole("progressbar", { name: "Claude Code Weekly usage" });
   await expect(weekly).toHaveAttribute("value", "28");
   const session = page.getByRole("banner").getByRole("progressbar", { name: "Claude Code Session usage" });
-  await daemon.usage("claude", [{ label: "Session", used: 79 }, { label: "Weekly", used: 80 }]);
+  await daemon.usage("claude", [{ ...sessionQuota, used: 79 }, { ...weeklyQuota, used: 80 }]);
   await expect(session).toHaveAttribute("value", "79");
   await expect(session).not.toHaveAttribute("data-warning");
   await expect(weekly).toHaveAttribute("data-warning", "true");
@@ -1153,6 +1157,23 @@ test("title-bar usage follows window visibility independently of the sidebar", a
   await expect(weekly).toHaveAttribute("value", "28");
   await expect(weekly).not.toHaveAttribute("data-warning");
   expect(watches().at(-1)?.params.enabled).toBe(true);
+});
+
+test("a new provider supplies its own usage periods and compact meter labels", async ({ page }) => {
+  const daemon = await agentDaemon(page, { customProvider: true });
+  await page.goto("/");
+  const trigger = page.getByRole("button", { name: "Studio usage" });
+  await expect(trigger.getByRole("progressbar").first()).toBeVisible();
+  await daemon.usage("studio", [
+    { id: "day", label: "Daily renders", shortLabel: "day", order: 0, used: 30 },
+    { id: "cycle", label: "Billing cycle", shortLabel: "mo", order: 1, used: 11 },
+    { id: "burst", label: "Burst capacity", shortLabel: "5m", order: 2, used: 47 },
+  ]);
+  await expect(trigger.locator(".provider-quota span:last-child")).toHaveText(["day", "mo"]);
+  await trigger.hover();
+  const panel = page.getByRole("group", { name: "Studio usage" });
+  await expect(panel.getByRole("progressbar")).toHaveCount(3);
+  await expect(panel.getByRole("progressbar", { name: "Studio Burst capacity used" })).toHaveAttribute("value", "47");
 });
 
 test("title-bar provider keeps its height across loading, one quota and sign-in", async ({ page }) => {
@@ -3935,10 +3956,10 @@ test("provider options, context meter, model quotas, MCP and rate-limit recovery
   await sendButton(page).click();
   await expect(page.getByRole("progressbar",{name:"Context window utilization"})).toBeVisible();
   await expect(page.getByRole("progressbar",{name:"Context window utilization"})).toHaveAttribute("aria-valuenow","43");
-  await daemon.usage("claude",[{label:"Session",used:14},{label:"Weekly",used:29},
-    {label:"Weekly",used:58,resetsAt:"2026-12-14T00:00:00Z",bucket:{id:"model:opus",name:"Opus"}},
-    {label:"Session",used:17,bucket:{id:"model:opus",name:"Opus"}},
-    {label:"Weekly",used:15,bucket:{id:"model:sonnet",name:"Sonnet"}}]);
+  await daemon.usage("claude",[{...sessionQuota,used:14},{...weeklyQuota,used:29},
+    {...weeklyQuota,used:58,resetsAt:"2026-12-14T00:00:00Z",bucket:{id:"model:opus",name:"Opus"}},
+    {...sessionQuota,used:17,bucket:{id:"model:opus",name:"Opus"}},
+    {...weeklyQuota,used:15,bucket:{id:"model:sonnet",name:"Sonnet"}}]);
   const quota=page.getByRole("region",{name:"Claude Code",exact:true});
   await quota.locator(".provider-icon").hover();
   const limits=page.getByRole("group",{name:"Claude Code usage"});
@@ -4924,7 +4945,7 @@ test("usage stays open across the hover gap and the model picker still owns clic
   const trigger = page.getByRole("button", { name: "Claude Code usage" });
   await expect(trigger.getByRole("progressbar").first()).toBeVisible();
   const resetsAt = new Date(Date.now() + 167 * 60 * 60 * 1000).toISOString();
-  await daemon.usage("claude", [{ label: "Weekly", used: 66, resetsAt }]);
+  await daemon.usage("claude", [{ ...weeklyQuota, used: 66, resetsAt }]);
   for (const target of [model, trigger]) {
     const colors = () => target.evaluate(el => [el, ...el.querySelectorAll(".provider-icon, .provider-quota span")].map(node => getComputedStyle(node).color));
     const resting = await colors();
@@ -5005,7 +5026,7 @@ test("usage reset rows group effects and expiration with their own action", asyn
   const codex = page.getByRole("button", { name: "Codex usage" });
   await expect(claude.getByRole("progressbar").first()).toBeVisible();
   await expect(codex.getByRole("progressbar").first()).toBeVisible();
-  const windows: QuotaWindow[] = [{ label: "Session", used: 19 }, { label: "Weekly", used: 37 }];
+  const windows: QuotaWindow[] = [{ ...sessionQuota, used: 19 }, { ...weeklyQuota, used: 37 }];
   const expiresAt = new Date(Date.now() + 85 * 86400000).toISOString();
   const panel = page.locator(".tooltip");
   const screenshot = async (name: string) => {
@@ -5043,7 +5064,7 @@ test("usage reset rows group effects and expiration with their own action", asyn
   await daemon.usage("claude", windows, { resets: undefined });
   await claude.hover();
   await expect(panel).toContainText("Reset availability unknown.");
-  await daemon.usage("claude", [...windows, { label: "Weekly", bucket: { id: "fable", name: "Fable" }, used: 63 }], {
+  await daemon.usage("claude", [...windows, { ...weeklyQuota, bucket: { id: "fable", name: "Fable" }, used: 63 }], {
     resets: [
       { id: "fable", scope: { model: "Fable", session: true, restoresWeekly: true }, count: 1, expiresAt },
       { id: "paused", scope: "weekly", count: 2, blocked: "paused" },

@@ -69,9 +69,9 @@ export class ProviderUsage {
   }
 
   private publish(windows: QuotaWindow[]) {
-    const latest = new Map(windows.map((w) => [JSON.stringify([w.bucket?.id, w.label]), w]));
+    const latest = new Map(windows.map((w) => [JSON.stringify([w.bucket?.id, w.id]), w]));
     this.windows = [...latest.values()].sort(
-      (a, b) => (a.bucket?.name ?? "").localeCompare(b.bucket?.name ?? "") || a.label.localeCompare(b.label),
+      (a, b) => (a.bucket?.name ?? "").localeCompare(b.bucket?.name ?? "") || a.order - b.order,
     );
     const details = this.details();
     for (const listener of this.listeners) listener(this.windows, details);

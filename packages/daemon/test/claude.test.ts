@@ -347,7 +347,7 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
   }
   const first = await send("Hello");
   await settled(first.turnId);
-  assert.deepEqual(client.quotas.get("claude"), [{ label: "Session", used: 32 }]);
+  assert.deepEqual(client.quotas.get("claude"), [{ id: "five_hour", label: "Session", shortLabel: "sess", order: 0, used: 32 }]);
   const response = client.events.find((event) => event.type === "message.assistant" && event.turnId === first.turnId);
   assert.equal(response?.type === "message.assistant" && response.text, "Hello");
   assert.equal(options[0]?.cwd, cwd);

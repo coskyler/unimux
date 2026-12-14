@@ -21,8 +21,8 @@ export function codexQuotaWindows(usage: Record<string, unknown>) {
     const limits = fields(raw);
     const primary = fields(limits.primary_window);
     const secondary = fields(limits.secondary_window);
-    return [...codexWindow("Session", primary.used_percent, primary.limit_window_seconds, primary.reset_at, bucket),
-      ...codexWindow("Weekly", secondary.used_percent, secondary.limit_window_seconds, secondary.reset_at, bucket)];
+    return [...codexWindow("primary", primary.used_percent, primary.limit_window_seconds, primary.reset_at, bucket),
+      ...codexWindow("secondary", secondary.used_percent, secondary.limit_window_seconds, secondary.reset_at, bucket)];
   }
   return [...windows(usage.rate_limit), ...(Array.isArray(usage.additional_rate_limits) ? usage.additional_rate_limits.flatMap(raw => {
     const limit = fields(raw);
@@ -32,10 +32,20 @@ export function codexQuotaWindows(usage: Record<string, unknown>) {
   }) : [])];
 }
 
-function codexWindow(slot: "Session" | "Weekly", used: unknown, seconds: unknown, reset: unknown, bucket?: QuotaWindow["bucket"]) {
-  if (typeof seconds !== "number") return quotaWindow(slot, used, reset, bucket);
-  if (seconds <= 0 || (seconds > 86400 && seconds !== 604800)) return [];
-  return quotaWindow(seconds === 604800 ? "Weekly" : "Session", used, reset, bucket);
+function codexWindow(id: "primary" | "secondary", used: unknown, seconds: unknown, reset: unknown, bucket?: QuotaWindow["bucket"]) {
+  const duration = seconds ?? (id === "primary" ? 18000 : 604800);
+  if (typeof duration !== "number" || !Number.isFinite(duration) || duration <= 0) return [];
+  return quotaWindow({ id, order: id === "primary" ? 0 : 1, ...codexPeriod(duration) }, used, reset, bucket);
+}
+
+function codexPeriod(seconds: number) {
+  if (seconds === 18000) return { label: "Session", shortLabel: "sess" };
+  if (seconds === 86400) return { label: "Daily", shortLabel: "day" };
+  if (seconds === 604800) return { label: "Weekly", shortLabel: "wk" };
+  const [unit, size] = seconds % 86400 === 0 ? ["day", 86400] :
+    seconds % 3600 === 0 ? ["hour", 3600] : seconds % 60 === 0 ? ["minute", 60] : ["second", 1];
+  const count = seconds / size;
+  return { label: count + " " + unit + (count === 1 ? "" : "s"), shortLabel: count + unit[0]! };
 }
 
 export function codexUsageEvent(payload: unknown) {
@@ -53,7 +63,7 @@ function appServerWindows(limits: Record<string, unknown>, id: unknown) {
   const bucket = typeof id === "string" && id !== "codex" ? { id, name: typeof limits.limitName === "string" ? limits.limitName : id } : undefined;
   return (["primary", "secondary"] as const).flatMap(slot => {
     const window = fields(limits[slot]);
-    return codexWindow(slot === "primary" ? "Session" : "Weekly", window.usedPercent,
+    return codexWindow(slot, window.usedPercent,
       typeof window.windowDurationMins === "number" ? window.windowDurationMins * 60 : undefined, window.resetsAt, bucket);
   });
 }

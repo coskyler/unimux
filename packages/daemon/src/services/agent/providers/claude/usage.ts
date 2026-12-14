@@ -178,12 +178,19 @@ function claudeBucket(key: string) {
   };
 }
 
+const session = { id: "five_hour", label: "Session", shortLabel: "sess", order: 0 };
+const weekly = { id: "seven_day", label: "Weekly", shortLabel: "wk", order: 1 };
+
+function claudePeriod(key: string, bucket: ReturnType<typeof claudeBucket>) {
+  return key === "five_hour" ? session : key === "seven_day" || bucket ? weekly : undefined;
+}
+
 export function claudeQuotaWindows(usage: Record<string, unknown>) {
   const windows = Object.entries(usage).flatMap(([key, raw]) => {
     const bucket = claudeBucket(key);
-    const label = key === "five_hour" ? "Session" : key === "seven_day" || bucket ? "Weekly" : undefined;
+    const period = claudePeriod(key, bucket);
     const window = fields(raw);
-    return label ? quotaWindow(label, window.utilization, window.resets_at, bucket) : [];
+    return period ? quotaWindow(period, window.utilization, window.resets_at, bucket) : [];
   });
   const normalized = (name: string) =>
     name
@@ -203,7 +210,7 @@ export function claudeQuotaWindows(usage: Record<string, unknown>) {
     const previous = twin >= 0 ? windows[twin] : undefined;
     const bucket = { id: previous?.bucket?.id ?? (id ? "model:" + id : "seven_day_" + normalized(name)), name };
     const [window] = quotaWindow(
-      "Weekly",
+      weekly,
       limit.percent ?? previous?.used,
       limit.resets_at ?? previous?.resetsAt,
       bucket,
@@ -218,8 +225,8 @@ export function claudeQuotaWindows(usage: Record<string, unknown>) {
 export function claudeUsageEvent(info: SDKRateLimitInfo) {
   const key = info.rateLimitType ?? "";
   const bucket = claudeBucket(key);
-  const label = key === "five_hour" ? "Session" : key === "seven_day" || bucket ? "Weekly" : undefined;
-  return label && typeof info.utilization === "number"
-    ? quotaWindow(label, info.utilization * 100, info.resetsAt, bucket)
+  const period = claudePeriod(key, bucket);
+  return period && typeof info.utilization === "number"
+    ? quotaWindow(period, info.utilization * 100, info.resetsAt, bucket)
     : [];
 }

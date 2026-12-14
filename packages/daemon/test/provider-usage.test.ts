@@ -9,19 +9,22 @@ import { readClaudeUsage } from "../src/services/agent/providers/claude/usage.js
 import { codexResetCredits, codexUsageEvent, codexUsageSnapshot, readCodexUsage } from "../src/services/agent/providers/codex/usage.js";
 import { ProviderUsage, USAGE_POLL_MS } from "../src/services/agent/providers/usage.js";
 
+const sessionQuota = { id: "primary", label: "Session", shortLabel: "sess", order: 0 };
+const weeklyQuota = { id: "secondary", label: "Weekly", shortLabel: "wk", order: 1 };
+
 test("watchers share the five-minute poll, and a live window wins over a pending snapshot", async t => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000 });
   const first = Promise.withResolvers<QuotaWindow[]>();
   let calls = 0;
-  const usage = new ProviderUsage(async () => ++calls === 1 ? first.promise : [{ label: "Weekly", used: 23 }]);
+  const usage = new ProviderUsage(async () => ++calls === 1 ? first.promise : [{ ...weeklyQuota, used: 23 }]);
   const a: QuotaWindow[][] = [], b: QuotaWindow[][] = [];
   const stopA = usage.watch(windows => a.push(windows));
   const stopB = usage.watch(windows => b.push(windows));
   assert.equal(calls, 1);
-  usage.observer()([{ label: "Session", used: 34 }]);
-  first.resolve([{ label: "Session", used: 20 }, { label: "Weekly", used: 22 }]);
+  usage.observer()([{ ...sessionQuota, used: 34 }]);
+  first.resolve([{ ...sessionQuota, used: 20 }, { ...weeklyQuota, used: 22 }]);
   await flush();
-  assert.deepEqual(a.at(-1), [{ label: "Session", used: 34 }, { label: "Weekly", used: 22 }]);
+  assert.deepEqual(a.at(-1), [{ ...sessionQuota, used: 34 }, { ...weeklyQuota, used: 22 }]);
   assert.deepEqual(a, b);
   stopA();
   t.mock.timers.tick(USAGE_POLL_MS - 1);
@@ -29,7 +32,7 @@ test("watchers share the five-minute poll, and a live window wins over a pending
   t.mock.timers.tick(1);
   await flush();
   assert.equal(calls, 2);
-  assert.deepEqual(b.at(-1), [{ label: "Weekly", used: 23 }]);
+  assert.deepEqual(b.at(-1), [{ ...weeklyQuota, used: 23 }]);
   assert.equal(a.length, 2);
   stopB();
   t.mock.timers.tick(2 * USAGE_POLL_MS);
@@ -42,15 +45,15 @@ test("watchers share the five-minute poll, and a live window wins over a pending
 test("an old login's poll and session cannot repopulate a newly signed-in account", async () => {
   const old = Promise.withResolvers<QuotaWindow[]>();
   let calls = 0;
-  const usage = new ProviderUsage(async () => ++calls === 1 ? old.promise : [{ label: "Session", used: 2 }]);
+  const usage = new ProviderUsage(async () => ++calls === 1 ? old.promise : [{ ...sessionQuota, used: 2 }]);
   const stale = usage.observer();
   const seen: QuotaWindow[][] = [];
   const stop = usage.watch(w => seen.push(w));
   usage.invalidate();
-  old.resolve([{ label: "Weekly", used: 99 }]);
-  stale([{ label: "Session", used: 93 }]);
+  old.resolve([{ ...weeklyQuota, used: 99 }]);
+  stale([{ ...sessionQuota, used: 93 }]);
   await flush();
-  assert.deepEqual(seen, [[], [{ label: "Session", used: 2 }]]);
+  assert.deepEqual(seen, [[], [{ ...sessionQuota, used: 2 }]]);
   stop();
 });
 
@@ -76,9 +79,9 @@ test("native account quota readers use fixed HTTPS origins and normalize only su
     assert.equal(headers.get("chatgpt-account-id"), "fixture-account");
     return Response.json({ rate_limit: { primary_window: { used_percent: 42, limit_window_seconds: 604800 } } });
   });
-  assert.deepEqual(await readClaudeUsage(), [{ label: "Session", used: 12 }, { label: "Weekly", used: 31 }]);
-  assert.deepEqual(await readCodexUsage(), [{ label: "Weekly", used: 42 }]);
-  assert.deepEqual(codexUsageEvent({ rateLimits: { limitId: "other", primary: { usedPercent: 88 } } }), [{ label: "Session", bucket: { id: "other", name: "other" }, used: 88 }]);
+  assert.deepEqual(await readClaudeUsage(), [{ ...sessionQuota, id: "five_hour", used: 12 }, { ...weeklyQuota, id: "seven_day", used: 31 }]);
+  assert.deepEqual(await readCodexUsage(), [{ ...weeklyQuota, id: "primary", order: 0, used: 42 }]);
+  assert.deepEqual(codexUsageEvent({ rateLimits: { limitId: "other", primary: { usedPercent: 88 } } }), [{ ...sessionQuota, bucket: { id: "other", name: "other" }, used: 88 }]);
   await writeFile(join(dir, "auth.json"), "{}");
   assert.equal(await readCodexUsage(), undefined);
   assert.equal(requests.mock.callCount(), 2);
@@ -91,8 +94,8 @@ test("native model-specific quota buckets are independent and legacy model limit
     {kind:"weekly_scoped", percent:34, scope:{model:{display_name:"Opus"}}},
     {kind:"weekly_scoped", percent:4, scope:{model:{id:"sonnet",display_name:"Sonnet"}}},
   ]}), [
-    {label:"Weekly",used:20}, {label:"Weekly",used:34,bucket:{id:"seven_day_opus",name:"Opus"}},
-    {label:"Weekly",used:4,bucket:{id:"model:sonnet",name:"Sonnet"}},
+    {...weeklyQuota, id: "seven_day", used: 20}, {...weeklyQuota, id: "seven_day", used: 34,bucket:{id:"seven_day_opus",name:"Opus"}},
+    {...weeklyQuota, id: "seven_day", used: 4,bucket:{id:"model:sonnet",name:"Sonnet"}},
   ]);
   const windows = codexQuotaWindows({ rate_limit:{primary_window:{used_percent:12}}, additional_rate_limits:[
     {metered_feature:"model",limit_name:"Special model",rate_limit:{primary_window:{used_percent:25}}},
@@ -103,16 +106,16 @@ test("native model-specific quota buckets are independent and legacy model limit
   const snapshots: QuotaWindow[][] = [];
   const stop = usage.watch(value=>snapshots.push(value));
   await flush();
-  usage.observer()([{label:"Session",used:65,bucket:{id:"model",name:"Special model"}}]);
+  usage.observer()([{...sessionQuota,used:65,bucket:{id:"model",name:"Special model"}}]);
   assert.deepEqual(snapshots.at(-1)?.map(w=>w.used),[12,65]);
   stop();
 });
 
 test("Codex quota snapshots use the native bucket map and fall back to a single reported limit", () => {
   const rateLimits = { primary: { usedPercent: 7 } };
-  assert.deepEqual(codexUsageSnapshot({ rateLimits, rateLimitsByLimitId: null }), [{ label: "Session", used: 7 }]);
+  assert.deepEqual(codexUsageSnapshot({ rateLimits, rateLimitsByLimitId: null }), [{ ...sessionQuota, used: 7 }]);
   assert.deepEqual(codexUsageSnapshot({ rateLimits, rateLimitsByLimitId: { special: rateLimits } }), [
-    { label: "Session", bucket: { id: "special", name: "special" }, used: 7 },
+    { ...sessionQuota, bucket: { id: "special", name: "special" }, used: 7 },
   ]);
 });
 
@@ -124,7 +127,7 @@ test("manual quota refresh coalesces across windows, retains failed reads and re
   const usage = new ProviderUsage(async () => {
     if (++count === 2) {await gate.promise; throw new QuotaRetry(3000);}
     if (count === 3) throw new QuotaAuth();
-    return [{label:"Session",used:10}];
+    return [{...sessionQuota,used:10}];
   });
   const seen:import("@unimux/daemon-protocol").UsageReport[] = [];
   const stop = usage.watch((windows,details)=>seen.push({windows,...details}));
@@ -200,7 +203,7 @@ test("a credit expiry refreshes the balance before the regular poll", async t =>
   let reads = 0;
   const usage = new ProviderUsage(async () => {
     reads++;
-    return { windows: [{ label: "Session", used: 50 }], offers: [{
+    return { windows: [{ ...sessionQuota, used: 50 }], offers: [{
       scope: "session", count: 1,
       expiresAt: new Date(3_000).toISOString(), redeem: async () => "reset",
     }] };
@@ -279,5 +282,35 @@ test("equivalent resets group by terms, refresh after cooldown and only redeem t
   await assert.rejects(usage.reset(stale), /Usage changed/);
   await usage.reset(rows[0]!.id);
   assert.deepEqual(spent, ["first"]);
+  stop();
+});
+
+test("Codex keeps distinct periods in both quota sources, including non-weekly multi-day limits", async () => {
+  const { codexQuotaWindows } = await import("../src/services/agent/providers/codex/usage.js");
+  const periods = [
+    { id: "primary", label: "Daily", shortLabel: "day", order: 0, used: 8 },
+    { id: "secondary", label: "14 days", shortLabel: "14d", order: 1, used: 23 },
+  ];
+  assert.deepEqual(codexQuotaWindows({ rate_limit: {
+    primary_window: { used_percent: 8, limit_window_seconds: 86400 },
+    secondary_window: { used_percent: 23, limit_window_seconds: 14 * 86400 },
+  } }), periods);
+  assert.deepEqual(codexUsageEvent({ rateLimits: {
+    primary: { usedPercent: 8, windowDurationMins: 1440 },
+    secondary: { usedPercent: 23, windowDurationMins: 14 * 1440 },
+  } }), periods);
+});
+
+test("live usage patches address a window by bucket and ID even if display labels collide or change", async () => {
+  const quota = { label: "Daily", shortLabel: "day", order: 0 };
+  const usage = new ProviderUsage(async () => [
+    { ...quota, id: "a", used: 10 }, { ...quota, id: "b", used: 20 },
+  ]);
+  const snapshots: QuotaWindow[][] = [];
+  const stop = usage.watch(rows => snapshots.push(rows));
+  await usage.refresh();
+  assert.equal(snapshots.at(-1)?.length, 2);
+  usage.observer()([{ id: "a", label: "Per day", shortLabel: "1d", order: 0, used: 45 }]);
+  assert.deepEqual(snapshots.at(-1)?.map(row => [row.label, row.used]), [["Per day", 45], ["Daily", 20]]);
   stop();
 });

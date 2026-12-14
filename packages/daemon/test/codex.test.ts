@@ -29,7 +29,7 @@ function selectChoices(details: ProviderDetails, id: string) {
 test("Codex discovers models signed out and applies shared conversation settings to the next turn", async t => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-provider-options-"));
   const start = () => startDaemon({ dataDir, port: 0 }, [{ ...codexProvider(process.execPath, [fixture]),
-    readUsage: async () => [{ label: "Weekly", used: 23 }] }]);
+    readUsage: async () => [{ id: "secondary", label: "Weekly", shortLabel: "wk", order: 1, used: 23 }] }]);
   let daemon = await start();
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
@@ -61,7 +61,7 @@ test("Codex discovers models signed out and applies shared conversation settings
   await client.rpc("session.send", { sessionId, text: "inspect settings", clientMessageId: "one" });
   await client.rpc("session.configure", { sessionId, settings: { options: { agentMode: "agent" } } });
   const message = await peer.event(event => event.type === "message.assistant");
-  assert.deepEqual(peer.quotas.get("codex"), [{ label: "Session", used: 42 }, { label: "Weekly", used: 23 }]);
+  assert.deepEqual(peer.quotas.get("codex"), [{ id: "primary", label: "Session", shortLabel: "sess", order: 0, used: 42 }, { id: "secondary", label: "Weekly", shortLabel: "wk", order: 1, used: 23 }]);
   assert.equal(client.quotas.size, 0);
   const developerInstructions = (await readFile(new URL(import.meta.resolve("#agent-instructions")), "utf8")).trim();
   assert.deepEqual(JSON.parse(message.text), { developerInstructions, callerSessionId: sessionId, resumed: false, model: "fixture", effort: "high", speed: "flex", approval: "on-request", reviewer: "auto_review",
@@ -120,8 +120,8 @@ test("Codex lists enabled project skills and dispatches skills and compaction th
   await client.rpc("provider.usage.watch", { provider: "codex", enabled: true });
   const usage = await settled((await command("native:usage", "/usage")).turnId);
   assert.ok(usage.type === "session.status" && usage.outcome === "completed");
-  assert.deepEqual(client.quotas.get("codex"), [{ label: "Session", used: 42 },
-    { label: "Session", bucket: { id: "special", name: "Special model" }, used: 15 }]);
+  assert.deepEqual(client.quotas.get("codex"), [{ id: "primary", label: "Session", shortLabel: "sess", order: 0, used: 42 },
+    { id: "primary", label: "Session", shortLabel: "sess", order: 0, bucket: { id: "special", name: "Special model" }, used: 15 }]);
   const response = client.events.find(event => event.type === "message.assistant" && event.turnId === usage.turnId);
   assert.ok(response?.type === "message.assistant");
   const lines = response.text.split("\n");
