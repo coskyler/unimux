@@ -65,7 +65,7 @@ export function WorkspaceSidebar({
           const working = workingCounts.get(workspace.id) ?? 0;
           const count = noticeCounts.get(workspace.id) ?? 0;
           const notices = count > 0 ? `${count} unread ${count === 1 ? "notice" : "notices"}` : undefined;
-          const badge = <WorkspaceIndicators working={working} notices={count} />;
+          const badge = visible && <WorkspaceIndicators working={working} notices={count} />;
           return (
             <div className="workspace-row" key={workspace.id} data-selected={selected} data-open={open}>
               {editingId === workspace.id ? (

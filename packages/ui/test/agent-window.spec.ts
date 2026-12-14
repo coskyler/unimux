@@ -1687,6 +1687,43 @@ test("the first send uses the home folder without prompting and keeps the compos
   await expect(message).toHaveValue("");
 });
 
+test("working dots in different workspaces and the title bar pulse together", async ({ page }) => {
+  await agentDaemon(page);
+  await page.emulateMedia({ reducedMotion:"no-preference" });
+  await page.goto("/");
+  const start = async () => {
+    await composer(page).fill("Start work");
+    await sendButton(page).click();
+    await expect(page.locator("header .workspace-working")).toHaveText("1");
+  };
+  await start();
+  await page.getByRole("button", { name:"Experiments", exact:true }).click();
+  await start();
+  const dots = page.locator(".workspace-working");
+  await expect(dots).toHaveCount(3);
+  const sample = () => dots.evaluateAll(async elements => {
+    const colors: string[][] = [];
+    for (let i = 0; i < 16; i++) {
+      await new Promise(requestAnimationFrame);
+      colors.push(elements.map(dot => getComputedStyle(dot, "::before").backgroundColor));
+    }
+    return colors;
+  });
+  for (const toggle of [false, true]) {
+    if (toggle) {
+      await page.getByRole("button", {name:"Hide sidebar"}).click();
+      await expect(page.locator(".workspace-working:visible")).toHaveCount(1);
+      await page.getByRole("button", {name:"Show sidebar"}).click();
+    }
+    const samples = await sample();
+    expect(new Set(samples.flat()).size).toBeGreaterThan(1);
+    expect(samples.filter(frame => new Set(frame).size !== 1)).toEqual([]);
+  }
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await expect.poll(() => dots.evaluateAll(elements =>
+    elements.map(dot => getComputedStyle(dot,"::before").animationName))).toEqual(["none","none","none"]);
+});
+
 test("working counts follow a running session between workspaces as tabs are retargeted", async ({ page }) => {
   await agentDaemon(page);
   await page.goto("/");
