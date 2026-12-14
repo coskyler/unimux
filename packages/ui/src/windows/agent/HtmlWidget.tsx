@@ -1,4 +1,7 @@
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ExpandVideo } from "./ExpandVideo";
+import type { MediaItem } from "../../media/MediaViewer";
+import { embeddedMedia, useOpenMessageMedia } from "./messageMedia";
 import { EmbeddedContentPress } from "../api";
 import { webLinkUrl } from "@unimux/daemon-protocol";
 import { errorText } from "../../agentClient/client";
@@ -78,6 +81,24 @@ function widgetTheme(frame: HTMLIFrameElement) {
   return { color: style.color, font: style.font || style.fontSize + " " + style.fontFamily, scheme: style.colorScheme };
 }
 
+type VideoPosition = { index: number; top: number; right: number };
+function isVideoPosition(value: unknown): value is VideoPosition {
+  return !!value && typeof value === "object" && "index" in value && Number.isInteger(value.index) &&
+    "top" in value && Number.isFinite(value.top) && "right" in value && Number.isFinite(value.right);
+}
+
+function widgetMedia(value: unknown, authorized: Set<string>): MediaItem | undefined {
+  if (!value || typeof value !== "object" || !("kind" in value) || !("source" in value) || !("label" in value)) return;
+  const { kind, source, label } = value;
+  if ((kind !== "video" && kind !== "image") || typeof label !== "string") return;
+  if (typeof source === "string") {
+    if (!source.startsWith("data:" + kind + "/") && !authorized.has(source.split("#", 1)[0]!) &&
+        webLinkUrl(source)?.protocol !== "https:") return;
+  } else if (!(source instanceof Blob) || (source.type && !source.type.startsWith(kind + "/"))) return;
+  const time = "time" in value && typeof value.time === "number" && Number.isFinite(value.time) ? value.time : undefined;
+  return { kind, source, label, time };
+}
+
 function WidgetDocument({ url, widget, resolveFile, onHeight, onOpenLink, onError }: {
   url: string; widget: WidgetSegment; resolveFile: (source: string) => Promise<string>; onHeight(height: number): void; onError(failed: boolean): void;
   onOpenLink(href: string): void;
@@ -85,9 +106,35 @@ function WidgetDocument({ url, widget, resolveFile, onHeight, onOpenLink, onErro
   const frame = useRef<HTMLIFrameElement>(null);
   const [documentKey, setDocumentKey] = useState(0);
   const [port, setPort] = useState<MessagePort>();
+  const [unavailable, setUnavailable] = useState(false);
+  const [buttons, setButtons] = useState<VideoPosition[]>([]);
+  const authorized = useMemo(() => new Set<string>(), [resolveFile]);
+  const openMedia = useOpenMessageMedia();
   const press = useContext(EmbeddedContentPress);
   const insertText = useContext(WidgetTextInput);
   const receive = useEffectEvent((data: unknown) => {
+    if (data && typeof data === "object" && "type" in data && frame.current) {
+      if (data.type === "videoPositions" && "buttons" in data && Array.isArray(data.buttons)) {
+        setButtons(data.buttons.filter(isVideoPosition));
+        return;
+      }
+      if (data.type === "media" && "items" in data && Array.isArray(data.items) && "index" in data) {
+        const items: MediaItem[] = [];
+        let index = -1;
+        for (const [i, entry] of data.items.entries()) {
+          const item = widgetMedia(entry, authorized);
+          if (!item) continue;
+          if (i === data.index) index = items.length;
+          items.push(item);
+        }
+        embeddedMedia.set(frame.current, items);
+        if (typeof data.index === "number" && data.index >= 0) {
+          setUnavailable(index < 0);
+          if (index >= 0) openMedia(frame.current, index);
+        }
+        return;
+      }
+    }
     if (data === "primaryPress") {
       press?.();
       return;
@@ -116,6 +163,7 @@ function WidgetDocument({ url, widget, resolveFile, onHeight, onOpenLink, onErro
         // giving another document the widget's HTML and signed resource URLs.
         event.ports[0].close();
         current?.close();
+        setButtons([]);
         setPort(undefined);
         setDocumentKey(key => key + 1);
         return;
@@ -140,14 +188,23 @@ function WidgetDocument({ url, widget, resolveFile, onHeight, onOpenLink, onErro
   useEffect(() => {
     if (!port || !frame.current) return;
     let current = true;
-    void widgetMarkup({ source, start, complete, document }, resolveFile).then(html => {
+    void widgetMarkup({ source, start, complete, document }, async path => {
+      const signed = await resolveFile(path);
+      authorized.add(signed);
+      return signed;
+    }).then(html => {
       if (!current || !frame.current) return;
       // Standards mode allows the measured body to shrink below the frame's previous height.
       if (complete && !/^\s*<!doctype\s/i.test(html)) html = "<!doctype html>" + html;
       port.postMessage({ html, complete, theme: widgetTheme(frame.current) });
     }, () => { if (current) onError(true); });
     return () => { current = false; };
-  }, [port, source, start, complete, document, resolveFile, onError]);
-  return <iframe key={documentKey} ref={frame} aria-label="HTML output"
-    sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" src={url}/>;
+  }, [port, source, start, complete, document, resolveFile, authorized, onError]);
+  return <>
+    <iframe key={documentKey} ref={frame} data-media="" aria-label="HTML output"
+      sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" src={url}/>
+    {buttons.map(({ index, top, right }) => <ExpandVideo key={index} position={{ top, right }}
+      onExpand={() => port?.postMessage({ type: "expandVideo", index })}/>)}
+    {unavailable && <span className="agent-widget-media-error" role="alert">Media unavailable in viewer</span>}
+  </>;
 }

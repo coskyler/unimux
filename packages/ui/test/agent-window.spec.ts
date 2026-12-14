@@ -4638,6 +4638,112 @@ test("HTML videos show a paused preview and preserve authored posters and seeks"
   await expect(frame.locator("#poster")).toHaveJSProperty("currentTime", 0);
 });
 
+test("streaming widgets refresh their media without changing an open viewer", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.route("**/html-preview", route => route.fulfill({
+    contentType:"text/html", headers:{"Content-Security-Policy":htmlPreviewPolicy}, body:htmlPreviewPage,
+  }));
+  await page.route("**/fixture-media/*.png", route => route.fulfill({contentType:"image/png", body:previewImage}));
+  await page.goto("/");
+  await composer(page).fill("Show live output");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+  const delta = (delta:string) => daemon.emit({type:"message.delta",turnId:"turn-1",itemId:"widget",delta});
+  await delta('![Before](first.png)\n\n<div style="display:flex"><img width="100" alt="One" src="one.png">');
+  const frame = page.frameLocator('iframe[aria-label="HTML output"]');
+  await expect(frame.locator("html")).toHaveJSProperty("inert", true);
+  const one = frame.getByAltText("One");
+  await expect(one).toHaveJSProperty("naturalWidth", 320);
+  const viewer = page.getByRole("dialog", {name:"Media viewer"});
+  const box = (await one.boundingBox())!;
+  await page.mouse.click(box.x + 8, box.y + 8);
+  await expect(viewer).toContainText("2 / 2");
+  await delta('<img width="100" alt="Two" src="two.png"></div>\n\nComplete.');
+  await expect(frame.locator("html")).toHaveJSProperty("inert", false);
+  await expect(frame.getByAltText("Two")).toHaveJSProperty("naturalWidth", 320);
+  await expect(viewer).toContainText("2 / 2");
+  await page.keyboard.press("Escape");
+  await frame.getByAltText("Two").click();
+  await expect(viewer).toContainText("3 / 3");
+  await page.keyboard.press("Escape");
+  await one.evaluate(img => img.setAttribute("data-unimux-viewer", "off"));
+  await frame.getByAltText("Two").click();
+  await expect(viewer).toContainText("2 / 2");
+});
+
+test("HTML media joins Markdown and attachments in order with explicit opt-outs and live changes", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.route("**/html-preview", route => route.fulfill({
+    contentType:"text/html", headers:{"Content-Security-Policy":htmlPreviewPolicy}, body:htmlPreviewPage,
+  }));
+  await page.route("**/fixture-media/*.png", route => route.fulfill({contentType:"image/png", body:previewImage}));
+  await page.goto("/");
+  await composer(page).fill("Show a gallery");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+  const png = "data:image/png;base64," + previewImage.toString("base64");
+  const text = `![First](first.png)
+
+<div style="display:flex">
+  <a href="https://example.test"><img width="80" alt="Linked" src="local.png" onclick="event.preventDefault()"></a>
+  <div data-unimux-viewer="off"><img width="80" alt="Custom" src="local.png" onclick="this.alt='Clicked'"></div>
+  <img data-unimux-viewer="off" width="80" alt="Off" src="local.png">
+  <button onclick="const image = new Image(80); image.alt='Dynamic'; image.src='${png}'; this.after(image)">Add</button>
+</div>
+
+![Middle](middle.png)
+
+<div style="display:flex"><video controls width="200" src="data:video/webm;base64,${previewVideo.toString("base64")}"></video>
+<img alt="Generated" width="80" id="generated"><script>
+const bytes = Uint8Array.from(atob('${previewImage.toString("base64")}'), c => c.charCodeAt(0));
+document.querySelector("#generated").src = URL.createObjectURL(new Blob([bytes], {type:"image/png"}));
+</script></div>`;
+  await daemon.emit({type:"message.assistant", turnId:"turn-1", itemId:"widget", startSequence:5, startedAt:startAt,
+    text, attachments:[{ id:"a".repeat(64), name:"Attachment.png", size:previewImage.length, mimeType:"image/png" }]});
+  const widgets = page.locator(".agent-html-widget");
+  await expect(widgets).toHaveCount(2);
+  const first = widgets.first().locator("iframe").contentFrame();
+  const second = widgets.last().locator("iframe").contentFrame();
+  const viewer = page.getByRole("dialog", {name:"Media viewer"});
+  await expect(second.locator("#generated")).toHaveJSProperty("naturalWidth",320);
+  await expect(second.locator("video")).toHaveJSProperty("videoWidth",320);
+  await expect(page.getByRole("img", {name:"Attachment.png"})).toBeVisible();
+  await first.getByAltText("Custom").click();
+  await expect(first.getByAltText("Clicked")).toBeVisible();
+  await first.getByAltText("Off").click();
+  await expect(viewer).toHaveCount(0);
+  await first.getByRole("button", {name:"Add"}).click();
+  await first.getByAltText("Dynamic").click();
+  await expect(viewer).toContainText("3 / 7");
+  await expect(viewer.getByAltText("Dynamic")).toHaveJSProperty("naturalWidth",320);
+  await page.keyboard.press("ArrowRight");
+  await expect(viewer.getByAltText("Middle")).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(viewer.locator("video")).toHaveJSProperty("videoWidth",320);
+  await page.keyboard.press("ArrowRight");
+  await expect(viewer.getByAltText("Generated")).toHaveJSProperty("naturalWidth",320);
+  await page.keyboard.press("ArrowRight");
+  await expect(viewer.getByAltText("Attachment.png")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await first.getByAltText("Dynamic").evaluate(el => el.remove());
+  await first.getByAltText("Linked").click();
+  await expect(viewer).toContainText("2 / 6");
+  await expect(viewer.getByAltText("Linked")).toHaveJSProperty("naturalWidth",320);
+  expect(daemon.openedLinks).toEqual([]);
+  await page.keyboard.press("Escape");
+  await second.locator("video").evaluate((v: HTMLVideoElement) => { v.currentTime = 0.4; });
+  await widgets.last().getByRole("button", {name:"Expand video"}).click();
+  await expect(viewer).toContainText("4 / 6");
+  await expect(viewer.locator("video")).toHaveJSProperty("currentTime",0.4);
+  await page.keyboard.press("Escape");
+  await second.getByAltText("Generated").click();
+  await expect(viewer).toContainText("5 / 6");
+  await expect(viewer.getByAltText("Generated")).toHaveJSProperty("naturalWidth",320);
+  await page.keyboard.press("Escape");
+  await page.getByAltText("First").click();
+  await expect(viewer).toContainText("1 / 6");
+});
+
 test("the media viewer keeps one message in order, restores focus and survives virtual row removal", async ({page}) => {
   const daemon = await agentDaemon(page);
   await page.route("https://example.test/picture.png", route => route.fulfill({contentType:"image/png", body:previewImage}));

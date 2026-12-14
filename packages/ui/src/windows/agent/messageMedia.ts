@@ -7,7 +7,7 @@ export const embeddedMedia = new WeakMap<HTMLElement, readonly MediaItem[]>();
 const scope = "[data-chat-row], .agent-attachments";
 export function useOpenMessageMedia() {
   const open = useContext(OpenMedia);
-  return useCallback((target: HTMLElement) => {
+  return useCallback((target: HTMLElement, position = 0) => {
     const root = target.closest(scope);
     const items: MediaItem[] = [];
     let index = -1;
@@ -15,7 +15,7 @@ export function useOpenMessageMedia() {
       if (node.closest(scope) !== root) continue;
       const embedded = embeddedMedia.get(node);
       if (embedded) {
-        if (node === target) index = items.length;
+        if (node === target && embedded[position]) index = items.length + position;
         for (const item of embedded) items.push(item);
         continue;
       }

@@ -1,3 +1,4 @@
+import { installWidgetMedia } from "./widget-media.js";
 import { prepareVideoPreview } from "@unimux/daemon-protocol/browser/video-preview";
 
 // A separate HTTP document lets the widget run scripts under its own CSP. The
@@ -9,7 +10,7 @@ export const htmlPreviewPolicy = [
   "img-src https: http://127.0.0.1:* data: blob:",
   "media-src https: http://127.0.0.1:* data: blob:",
   "font-src https: http://127.0.0.1:* data:",
-  "connect-src 'self' https: wss:", "frame-src 'self' https: blob: data:",
+  "connect-src 'self' https: wss: blob:", "frame-src 'self' https: blob: data:",
 ].join("; ");
 
 const previewHead = `<!doctype html><meta http-equiv="Content-Security-Policy" content="script-src 'none'; frame-src 'none'; form-action 'none'">`;
@@ -18,7 +19,8 @@ export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><meta name=
 {
   const {port1: port, port2} = new MessageChannel();
   const previewVideo = ${prepareVideoPreview.toString()};
-  let observer, style;
+  const installMedia = ${installWidgetMedia.toString()};
+  let observer, style, media;
   function forwardText(event) {
     if (!event.isTrusted || event.defaultPrevented || document.designMode === 'on' ||
         event.composedPath().some(node => node instanceof Element && (node.isContentEditable ||
@@ -62,7 +64,7 @@ export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><meta name=
   function applyTheme() {
     if (!document.head) return;
     if (!style?.isConnected) { style = document.createElement('style'); document.head.prepend(style); }
-    style.textContent = ':where(html){color-scheme:' + theme.scheme + ';color:' + theme.color + ';font:' + theme.font + '} :where(body){margin:0;display:flow-root}';
+    style.textContent = ':where(html){color-scheme:' + theme.scheme + ';color:' + theme.color + ';font:' + theme.font + '} :where(body){margin:0;display:flow-root} :where(img:not([data-unimux-viewer=off], [data-unimux-viewer=off] *)){cursor:zoom-in}';
   }
   function layout() {
     if (!document.body) return;
@@ -81,13 +83,16 @@ export const htmlPreviewPage = `<!doctype html><meta charset="utf-8"><meta name=
   }
   let previewHtml;
   port.onmessage = ({data}) => {
+    if (data.type === 'expandVideo') { media?.expand(data.index); return; }
     theme = data.theme;
     if (data.type === 'theme') { applyTheme(); return; }
     const preview = !data.complete;
     if (preview && data.html === previewHtml) return;
     previewHtml = preview ? data.html : undefined;
     observer?.disconnect();
+    media?.dispose();
     document.open();
+    media = installMedia(message => port.postMessage(message), preview);
     window.addEventListener('pointerdown', event => {
       if (event.isTrusted && event.button === 0) port.postMessage('primaryPress');
     }, true);

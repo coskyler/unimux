@@ -1,6 +1,6 @@
 import { useMediaTrigger, useOpenMessageMedia } from "./messageMedia";
-import { Tooltip } from "../../design/Tooltip";
-import { Expand, File, FileArchive, FileCode, FileSpreadsheet, FileText, Image as ImageIcon, Music, Play, X } from "lucide-react";
+import { ExpandVideo } from "./ExpandVideo";
+import { File, FileArchive, FileCode, FileSpreadsheet, FileText, Image as ImageIcon, Music, Play, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { prepareVideoPreview } from "@unimux/daemon-protocol/browser/video-preview";
 import { attachmentKey, isPreviewMedia, type Attachment } from "@unimux/daemon-protocol";
@@ -61,13 +61,7 @@ export function MediaPreviewContent({name, imageKey, video, url, failed, loading
     <span className="agent-inline-video">
       <video ref={ref} data-media={name} src={url} aria-label={name} controls playsInline preload="metadata"
         onLoadedMetadata={event => prepareVideoPreview(event.currentTarget)} onError={onError}/>
-      <Tooltip content="Expand video">
-        <IconButton aria-label="Expand video" onClick={event => {
-          event.preventDefault();
-          event.stopPropagation();
-          if (ref.current) open(ref.current);
-        }}><Expand size={16}/></IconButton>
-      </Tooltip>
+      <ExpandVideo onExpand={() => { if (ref.current) open(ref.current); }}/>
     </span>
     {caption && <span className="agent-media-caption">{name}</span>}
   </>;
