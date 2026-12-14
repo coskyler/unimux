@@ -1,4 +1,4 @@
-import { useFloating } from "@floating-ui/react";
+import { getOverflowAncestors, useFloating } from "@floating-ui/react";
 import { useLayoutEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { PopupActions } from "./PopupActions";
@@ -23,10 +23,6 @@ export function PopupSurface({ anchor, children, onClose, className, label }: {
   const layout = useOverlayLayout(true, anchor.placement ? 4 : 0);
   const { refs, floatingStyles, isPositioned } = useFloating({
     ...layout, placement: anchor.placement === "above" ? "top-start" : "bottom-start",
-    whileElementsMounted: (reference, floating, update) => layout.whileElementsMounted(reference, floating, () => {
-      if (anchor.element.getClientRects().length) update();
-      else onClose();
-    }),
   });
 
   useLayoutEffect(() => {
@@ -54,16 +50,22 @@ export function PopupSurface({ anchor, children, onClose, className, label }: {
       if ((label || anchor.placement === "above") && anchor.element.contains(event.target)) return;
       onClose();
     }
-    function scroll(event: Event) {
-      if (!(event.target instanceof Node) || !menu?.contains(event.target)) onClose();
-    }
 
+    // Check clipping after layout. During a window resize Dockview can still have its old bounds.
+    const visibility = new IntersectionObserver(entries => {
+      if (!entries.at(-1)?.isIntersecting) onClose();
+    });
+    visibility.observe(anchor.element);
+
+    // Control pickers follow their trigger. A context menu belongs to the clicked point.
+    const dismissOnScroll = anchor.placement ? [] : getOverflowAncestors(anchor.element);
     document.addEventListener("pointerdown", outside, true);
-    window.addEventListener("scroll", scroll, true);
+    for (const ancestor of dismissOnScroll) ancestor.addEventListener("scroll", onClose);
     window.addEventListener("blur", onClose);
     return () => {
+      visibility.disconnect();
       document.removeEventListener("pointerdown", outside, true);
-      window.removeEventListener("scroll", scroll, true);
+      for (const ancestor of dismissOnScroll) ancestor.removeEventListener("scroll", onClose);
       window.removeEventListener("blur", onClose);
     };
   }, [anchor, label, onClose, refs.floating]);

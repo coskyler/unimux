@@ -1018,6 +1018,76 @@ test("the composer reserves its footer until the saved session controls are read
   } finally { list.resolve(); details.resolve(); }
 });
 
+test("the model picker keeps its search and focus when another pane scrolls to preserve its reading position", async ({ page }) => {
+  const daemon = await agentDaemon(page, { desktop: true });
+  await page.goto("/");
+  await composer(page).fill("Long conversation\n".repeat(120));
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  await page.getByRole("tab", { name: "Agent" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Split right" }).click();
+  const other = page.locator(".agent-window[data-active=false]");
+  const transcript = other.getByRole("region", { name: "Conversation" });
+  await transcript.evaluate(el => { el.scrollTop = -360; });
+  await expect(transcript).toHaveJSProperty("scrollTop", -360);
+  const trigger = page.locator(".agent-window[data-active=true]").getByRole("button", { name: /^Model:/ });
+  await trigger.click();
+  const search = page.getByRole("textbox", { name: "Search model" });
+  await search.fill("Son");
+  await daemon.emit({ type: "request.opened", request: {
+    kind: "approval", id: "first", turnId: "turn-1", title: "Approve change",
+    choices: [{ id: "allow", label: "Approve once", effect: "allow", scope: "once" }],
+  } });
+  await expect(page.locator('[data-attention="unread"]')).toBeVisible();
+  await expect.poll(() => transcript.evaluate(el => el.scrollTop)).toBeLessThan(-360);
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("Son");
+  await page.getByRole("menuitemradio", { name: "Sonnet", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Effort" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+});
+
+test("an anchored picker follows its trigger until the trigger scrolls out of view", async ({ page }) => {
+  await agentDaemon(page);
+  await page.goto("/settings.html#agents");
+  const region = page.locator(".settings-page");
+  await region.locator(".settings-section").evaluate(el => { el.style.minHeight = "150vh"; });
+  const trigger = page.getByRole("button", { name: "Claude Code title model" });
+  await trigger.click();
+  const picker = page.getByRole("dialog", { name: "Claude Code title model" });
+  await expect(picker).toHaveCSS("opacity", "1");
+  const start = (await picker.boundingBox())!;
+  await region.evaluate(el => { el.scrollTop = 30; });
+  await expect.poll(async () => (await picker.boundingBox())?.y).toBeCloseTo(start.y - 30, 0);
+  await expect(picker.getByRole("textbox")).toBeFocused();
+  await region.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(trigger).not.toBeInViewport();
+  await expect(picker).toHaveCount(0);
+});
+
+test("a link context menu dismisses on its own transcript scroll and ignores unrelated scrolling", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  await composer(page).fill("History\n".repeat(100));
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  await daemon.emit({ type: "message.delta", turnId: "turn-1", itemId: "response", delta: "[Docs](https://example.com)" });
+  await composer(page).fill("Draft\n".repeat(50));
+  const link = page.getByRole("link", { name: "Docs" });
+  await link.click({ button: "right" });
+  const action = page.getByRole("menuitem", { name: "Open in browser" });
+  await expect(action).toBeFocused();
+  await composer(page).evaluate(el => new Promise<void>(resolve => {
+    el.addEventListener("scroll", () => requestAnimationFrame(() => resolve()), { once: true });
+    el.scrollTop = el.scrollTop ? 0 : el.scrollHeight;
+  }));
+  await expect(action).toBeFocused();
+  await page.getByRole("region", { name: "Conversation" }).evaluate(el => { el.scrollTop = -10; });
+  await expect(action).toHaveCount(0);
+});
+
 test("the model picker shows only a message when no providers are selected", async ({ page }) => {
   await agentDaemon(page);
   await page.goto("/");
