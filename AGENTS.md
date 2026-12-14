@@ -174,9 +174,8 @@ sessions started through unimux and can resume saved conversations.
   through the host. Use `runTask` for async work that writes tab state during a workspace change.
   Its checkpoint flushes state before an external side effect. The desktop host applies each
   authorized change to the latest catalog and replaces the single state file atomically.
-- Each workspace can be displayed in at most one native window. Move an entire Dockview group
-  through the desktop host so both workspace updates commit together.
-- Closing or transferring the last tab deletes its workspace. Deletion and
+- Each workspace can be displayed in at most one native window.
+- Closing the last tab deletes its workspace. Deletion and
   New Window find the next available workspace in the desktop catalog.
   Search below the current row first, then above it starting with the closest
   row. Start at the top when the source window has no workspace. Skip open

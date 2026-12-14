@@ -63,7 +63,6 @@ fn main() {
             desktop::settings::desktop_open_settings,
             desktop::settings::desktop_settings_ready,
             desktop::settings::desktop_remember_settings_section,
-            commands::desktop_detach_pane,
             commands::desktop_close_window,
             commands::desktop_quit,
             commands::desktop_quit_ready,

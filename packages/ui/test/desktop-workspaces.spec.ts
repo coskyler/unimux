@@ -1,11 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { SerializedDockview, SerializedDockviewGroup } from "dockview-react";
 import type { WorkspaceBoardState } from "../src/workspaces";
 
 interface HostCall {
   command: string;
   arguments?: {
-    request?: { revision: number; group: SerializedDockviewGroup; remainingLayout?: SerializedDockview };
     patch?: { sidebarWidth?: number; workspace?: { board: WorkspaceBoardState } };
   };
 }
@@ -27,8 +25,9 @@ test("a failed bootstrap asks the desktop host to present the startup error", as
   expect(await page.evaluate(() => Reflect.get(window, "desktopCalls"))).toContain("desktop_startup_failed");
 });
 
-async function desktop(page: Page, failMove = false, workspaceId = "unimux") {
-  await page.addInitScript(({ fail, id }) => {
+async function desktop(page: Page) {
+  await page.addInitScript(() => {
+    const id = "unimux";
     const calls: { command: string; arguments?: Record<string, unknown> }[] = [];
     Object.assign(window, { desktopCalls: calls });
     let revision = 0;
@@ -52,8 +51,6 @@ async function desktop(page: Page, failMove = false, workspaceId = "unimux") {
               },
               revision,
               board: { windows: {} },
-              stagedGroup: null,
-              staged: false,
             };
             if (command === "desktop_save") return ++revision;
             if (command === "desktop_workspaces") return created
@@ -63,37 +60,21 @@ async function desktop(page: Page, failMove = false, workspaceId = "unimux") {
               created = true;
               return {
                 shell: {activeId:"workspace-new",sidebarVisible:true,workspaces:[{id,name:id},{id:"workspace-new",name:"Workspace 1"}]},
-                revision:0,board:{windows:{}},stagedGroup:null,staged:false,
+                revision:0,board:{windows:{}},
               };
             }
             if (command === "desktop_delete_workspace" || command === "desktop_reorder_workspace") {
               throw new Error("Unable to save catalog");
             }
-            if (command === "desktop_detach_pane") {
-              if (fail) throw new Error("Unable to create the new window");
-              if (id === "scratch") return {
-                shell: { activeId: "", sidebarVisible: true, workspaces: [] },
-                revision: 0,
-                board: { windows: {} },
-                stagedGroup: null,
-                staged: false,
-              };
-              return ++revision;
-            }
           },
         },
       },
     });
-  }, { fail: failMove, id: workspaceId });
+  });
   await page.goto("/test/fixtures/layout.html");
   await expect(page.locator(".app-chrome").getByRole("button", { name: "New workspace", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "New window", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: workspaceId === "unimux" ? "Layout" : "Tab 1", exact: true })).toBeVisible();
-}
-
-async function movePane(page: Page, tab = "Layout") {
-  await page.getByRole("tab", { name: tab, exact: true }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Move Pane to New Window" }).click();
+  await expect(page.getByRole("tab", { name: "Layout", exact: true })).toBeVisible();
 }
 
 test("native workspace and window shortcuts dispatch through the shared registry", async ({page}) => {
@@ -131,33 +112,13 @@ test("desktop sidebar resizing saves the window width through the existing catal
   })).toBe(initial+90);
 });
 
-test("desktop pane transfer keeps the tab IDs and saves the source before moving", async ({ page }) => {
+test("the desktop tab menu only offers pane splits", async ({ page }) => {
   await desktop(page);
-  await page.getByRole("tab", { name: "Notes", exact: true }).click();
-  await expect(page.getByRole("tab", { name: "Notes", exact: true })).toHaveAttribute("aria-selected", "true");
-  await movePane(page);
-  await expect(page.getByRole("tab", { name: "Layout", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "Scratchpad", exact: true })).toBeVisible();
-  const calls = await page.evaluate(() => (window as Window & { desktopCalls?: HostCall[] }).desktopCalls ?? []);
-  const moveIndex = calls.findIndex(({ command }) => command === "desktop_detach_pane");
-  const saved = calls.slice(0, moveIndex).findLast(({ command }) => command === "desktop_save");
-  const request = calls[moveIndex]?.arguments?.request;
-  expect(request?.revision).toBeGreaterThan(0);
-  expect(request?.group.group.views.map((id) => request.group.panels[id]?.title)).toEqual(["Layout", "Notes"]);
-  expect(Object.values(request?.remainingLayout?.panels ?? {}).map(({ title }) => title)).toEqual(["Scratchpad", "Preview"]);
-  const board = saved?.arguments?.patch?.workspace?.board;
-  expect(board?.focusHistory?.[0]).toEqual({ paneId: request?.group.group.id, tabs: ["Notes", "Layout"] });
-  const records = board?.windows;
-  expect(request?.group.group.views.every((id) => records && Object.hasOwn(records, id))).toBe(true);
-});
-
-test("a failed pane transfer restores the tabs and their selected pane", async ({ page }) => {
-  await desktop(page, true);
-  await movePane(page);
-  await expect(page.getByRole("alert").filter({ hasText: "Unable to create the new window" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Layout", exact: true })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("tab", { name: "Notes", exact: true })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Scratchpad", exact: true })).toBeVisible();
+  const tab = page.getByRole("tab", { name: "Layout", exact: true });
+  await tab.click({ button: "right" });
+  await expect(page.getByRole("menuitem")).toHaveText(["Split right", "Split down"]);
+  await page.keyboard.press("Escape");
+  await expect(tab).toBeFocused();
 });
 
 test("a failed workspace deletion restores its last tab", async ({ page }) => {
@@ -168,13 +129,6 @@ test("a failed workspace deletion restores its last tab", async ({ page }) => {
   await expect(page.getByRole("alert").filter({ hasText: "Unable to save catalog" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Preview", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("button", { name: "unimux", exact: true })).toHaveAttribute("aria-current", "page");
-});
-
-test("moving the only pane deletes the source and shows the create page", async ({ page }) => {
-  await desktop(page, false, "scratch");
-  await movePane(page, "Tab 1");
-  await expect(page.getByRole("heading", { name: "Create a workspace", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "scratch", exact: true })).toHaveCount(0);
 });
 
 test("a rejected reorder restores the saved order without switching workspaces", async ({ page }) => {
@@ -201,8 +155,6 @@ test("desktop windows share workspace order and highlight only their own workspa
     shell: { workspaces: workspaces(), activeId: active.get(window), sidebarVisible: true },
     board: { windows: {} },
     revision: 0,
-    stagedGroup: null,
-    staged: false,
   });
 
   for (const [index, target] of [page, second].entries()) {
@@ -280,7 +232,7 @@ test("desktop windows share workspace order and highlight only their own workspa
 
   await page.keyboard.press("ControlOrMeta+2");
   await expect.poll(() => focused).toBe(second);
-  await link(page, "Experiments").dragTo(link(page, "unimux"), { steps: 12 });
+  await link(second, "Experiments").dragTo(link(second, "unimux"), { steps: 12 });
   for (const window of [page, second]) {
     await expect(window.getByRole("navigation", { name: "Workspaces" }).getByRole("button"))
       .toHaveText(["Experiments", "unimux", "Scratch"]);
@@ -315,53 +267,45 @@ test("desktop windows share workspace order and highlight only their own workspa
   await expect(second.getByRole("heading", { name: "Create a workspace", exact: true })).toBeVisible();
 });
 
-for (const command of ["desktop_delete_workspace", "desktop_detach_pane"]) {
-  test(`${command} keeps the source pane visible until the desktop switches workspaces`, async ({ page }) => {
-    await page.addInitScript((operation) => {
-      const hostWindow = window as Window & {
-        releaseWorkspaceChange?: () => void;
-      };
-      const workspace = (id: string, name: string) => ({ id, name, open: true });
-      const view = (id: string, name: string) => ({
-        shell: { activeId: id, sidebarVisible: true, workspaces: [workspace(id, name)] },
-        board: { windows: {} },
-        revision: 0,
-        stagedGroup: null,
-        staged: false,
-      });
-      let current = view("scratch", "Scratch");
-      Object.assign(window, {
-        __TAURI__: {
-          window: { getCurrentWindow: () => ({ label: "desktop-test", setTitle: async () => {} }) },
-          event: { listen: async () => () => {} },
-          core: { async invoke(name: string) {
-            if (name === "desktop_bootstrap") return current;
-            if (name === "desktop_workspaces") return current.shell.workspaces;
-            if (name === "desktop_save") return 1;
-            if (name === operation) {
-              await new Promise<void>((release) => { hostWindow.releaseWorkspaceChange = release; });
-              current = view("experiments", "Experiments");
-              return current;
-            }
-          } },
-        },
-      });
-    }, command);
-
-    await page.goto("/test/fixtures/layout.html");
-    const pane = page.locator('.pane-content');
-    await expect(pane).toBeVisible();
-    if (command === "desktop_delete_workspace") {
-      await page.getByRole("button", { name: "Close Tab 1", exact: true }).click();
-    } else {
-      await movePane(page, "Tab 1");
-    }
-    await page.waitForFunction(() => !!(window as Window & { releaseWorkspaceChange?: () => void }).releaseWorkspaceChange);
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await expect(pane).toBeVisible();
-    await expect(page.locator("h1")).toHaveText("Scratch");
-    await page.evaluate(() => (window as Window & { releaseWorkspaceChange?: () => void }).releaseWorkspaceChange?.());
-    await expect(page.getByRole("heading", { name: "Experiments", exact: true })).toBeVisible();
-    await expect(pane).toBeVisible();
+test("deletion keeps the source pane visible until the desktop switches workspaces", async ({ page }) => {
+  await page.addInitScript(() => {
+    const hostWindow = window as Window & {
+      releaseWorkspaceChange?: () => void;
+    };
+    const workspace = (id: string, name: string) => ({ id, name, open: true });
+    const view = (id: string, name: string) => ({
+      shell: { activeId: id, sidebarVisible: true, workspaces: [workspace(id, name)] },
+      board: { windows: {} },
+      revision: 0,
+    });
+    let current = view("scratch", "Scratch");
+    Object.assign(window, {
+      __TAURI__: {
+        window: { getCurrentWindow: () => ({ label: "desktop-test", setTitle: async () => {} }) },
+        event: { listen: async () => () => {} },
+        core: { async invoke(name: string) {
+          if (name === "desktop_bootstrap") return current;
+          if (name === "desktop_workspaces") return current.shell.workspaces;
+          if (name === "desktop_save") return 1;
+          if (name === "desktop_delete_workspace") {
+            await new Promise<void>((release) => { hostWindow.releaseWorkspaceChange = release; });
+            current = view("experiments", "Experiments");
+            return current;
+          }
+        } },
+      },
+    });
   });
-}
+
+  await page.goto("/test/fixtures/layout.html");
+  const pane = page.locator('.pane-content');
+  await expect(pane).toBeVisible();
+  await page.getByRole("button", { name: "Close Tab 1", exact: true }).click();
+  await page.waitForFunction(() => !!(window as Window & { releaseWorkspaceChange?: () => void }).releaseWorkspaceChange);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(pane).toBeVisible();
+  await expect(page.locator("h1")).toHaveText("Scratch");
+  await page.evaluate(() => (window as Window & { releaseWorkspaceChange?: () => void }).releaseWorkspaceChange?.());
+  await expect(page.getByRole("heading", { name: "Experiments", exact: true })).toBeVisible();
+  await expect(pane).toBeVisible();
+});

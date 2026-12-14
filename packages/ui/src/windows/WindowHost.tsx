@@ -45,7 +45,6 @@ export function WindowHost({ api }: IDockviewPanelProps) {
   const { store, workspaceId, focus, attention } = useWorkspaceWindows();
   const host = useRef<HTMLDivElement>(null);
   const window = useWindow(api.id);
-  const staged = useSyncExternalStore(store.subscribe, store.isStaged);
   const [saveError, setSaveError] = useState<string>();
   const subscribeToVisibility = useCallback((change: () => void) => {
     const visibility = api.onDidVisibilityChange(change);
@@ -53,12 +52,12 @@ export function WindowHost({ api }: IDockviewPanelProps) {
   }, [api]);
   const isVisible = useSyncExternalStore(subscribeToVisibility, () => api.isVisible);
   const isActive = useSyncExternalStore(focus.subscribe, () => focus.getActiveTabId() === api.id);
-  const commands = useWindowCommandScope(host, !staged && isActive && isVisible);
+  const commands = useWindowCommandScope(host, isActive && isVisible);
   const attentionView = useSyncExternalStore(attention.subscribe, () => attention.get(api.id));
   useLayoutEffect(() => {
-    if (staged || !isVisible || !isActive) return;
+    if (!isVisible || !isActive) return;
     return () => attention.finishFlash(api.id);
-  }, [attention, api.id, staged, isVisible, isActive]);
+  }, [attention, api.id, isVisible, isActive]);
   const activatePane = useCallback(() => {
     if (!api.isVisible || api.isGroupActive) return;
     api.setActive();
@@ -71,15 +70,14 @@ export function WindowHost({ api }: IDockviewPanelProps) {
     attention.acknowledge(api.id);
   }, [api, activatePane, attention]);
   useLayoutEffect(() => {
-    if (!staged && isVisible) alignRetainedPanel(api.group);
-  }, [api, isVisible, staged]);
+    if (isVisible) alignRetainedPanel(api.group);
+  }, [api, isVisible]);
   const title = window?.title;
 
   useLayoutEffect(() => {
     if (title !== undefined && api.title !== title) api.setTitle(title);
   }, [api, title]);
 
-  if (staged) return null;
   if (!window) return <UnavailableWindow />;
   return (
     <div ref={host} className="window-host" data-panel-id={api.id} tabIndex={-1} onPointerDownCapture={event => {

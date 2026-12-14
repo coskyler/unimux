@@ -25,7 +25,6 @@ import type { WindowConfiguration, WindowPlacement } from "./windows/configurati
 import { WindowHost, WorkspaceWindowsContext, useWindow, useWorkspaceWindows } from "./windows/WindowHost";
 import { WINDOW_HOST_COMPONENT, createWorkspaceDock, type WorkspaceCommands } from "./workspaceDock";
 import type { WorkspaceStore } from "./workspaces";
-import type { MovePane } from "./workspaceHost";
 
 const panels = { [WINDOW_HOST_COMPONENT]: WindowHost };
 const workspaceTheme = {
@@ -43,7 +42,7 @@ const splitActions = [
   { label: "Split down", placement: "below" },
 ] as const;
 export function WorkspaceBoard({
-  workspaceId, focus, store, windows, attention, onReady, onCloseLastTab, detachPane, runAction,
+  workspaceId, focus, store, windows, attention, onReady, onCloseLastTab,
 }: {
   workspaceId: string;
   focus: WorkspaceFocus;
@@ -52,8 +51,6 @@ export function WorkspaceBoard({
   attention: WindowAttention;
   onReady(commands: WorkspaceCommands): void;
   onCloseLastTab(id: string): void;
-  detachPane?: MovePane;
-  runAction(action: () => Promise<unknown>): void;
 }) {
   const boardRef = useRef<HTMLElement>(null);
   const [dock, setDock] = useState<ReturnType<typeof createWorkspaceDock>>();
@@ -82,9 +79,6 @@ export function WorkspaceBoard({
   }, [onCloseLastTab, onReady, store, windows, workspaceId]);
 
   const openDefault = useCallback((placement?: WindowPlacement) => dock?.openDefault(placement), [dock]);
-  const movePane = useMemo(() => dock && detachPane
-    ? (groupId: string) => runAction(() => dock.detach(groupId, detachPane))
-    : undefined, [dock, detachPane, runAction]);
   const windowContext = useMemo(() => ({
     workspaceId,
     focus,
@@ -94,7 +88,7 @@ export function WorkspaceBoard({
     openDefault,
     close: (windowId: string) => dock?.close(windowId),
   }), [attention, dock, openDefault, store, windows.registry, workspaceId, focus]);
-  const getTabContextMenuItems = useCallback((params: GetTabContextMenuItemsParams) => tabMenu(params, openDefault, movePane), [openDefault, movePane]);
+  const getTabContextMenuItems = useCallback((params: GetTabContextMenuItemsParams) => tabMenu(params, openDefault), [openDefault]);
 
   useLayoutEffect(() => {
     const board = boardRef.current;
@@ -191,13 +185,11 @@ function openFocusedTabMenu(event: ReactKeyboardEvent<HTMLElement>) {
 function tabMenu(
   { group, event }: GetTabContextMenuItemsParams,
   openDefault: (placement: WindowPlacement) => void,
-  movePane?: (groupId: string) => void,
 ): ReactContextMenuItemConfig[] {
   const tab = event.target instanceof Element ? event.target.closest<HTMLElement>('[role="tab"]') : null;
-  const actions: { label: string; run: () => void }[] = splitActions.map(({ label, placement }) => ({
+  const actions = splitActions.map(({ label, placement }) => ({
     label, run: () => openDefault({ groupId: group.id, direction: placement }),
   }));
-  if (movePane) actions.push({ label: "Move Pane to New Window", run: () => movePane(group.id) });
   return [{
     component: ({ close }) => (
       <PopupActions

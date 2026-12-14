@@ -6,7 +6,6 @@ import type { WorkspaceWorkingAgents } from "./workingAgents";
 export function bindWorkspaceObservers(attention: WindowAttention, store: WorkspaceStore, registry: WindowRegistry, desktop: boolean, working?: WorkspaceWorkingAgents) {
   let previousList: ReturnType<WorkspaceStore["getShell"]>["workspaces"] | undefined;
   const sync = () => {
-    if (store.isStaged()) return;
     const { activeId, workspaces } = store.getShell();
     const boards = new Map<string, Record<string, WindowRecord>>();
     const membership = previousList !== workspaces ? new Map<string, string>() : undefined;

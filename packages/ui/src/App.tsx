@@ -18,7 +18,7 @@ import { WorkspaceIndicators } from "./workspace/WorkspaceIndicators";
 import { WindowAttention } from "./windows/attention";
 import { WindowApiContext } from "./windows/api";
 import type { WorkspaceCommands } from "./workspaceDock";
-import type { DesktopView, DesktopWorkspace, MovePane } from "./workspaceHost";
+import type { DesktopView, DesktopWorkspace } from "./workspaceHost";
 import { createLayoutId, createWorkspaceStore } from "./workspaces";
 import type { Workspace } from "./workspaces";
 import { isMac, limitSelectAll } from "./keyboard";
@@ -46,7 +46,7 @@ export function App({ windows, headerActions, desktop, agentClient }: {
   const activeBoard = useRef<WorkspaceCommands | undefined>(undefined);
   const [focus] = useState(() => new WorkspaceFocus(() => {
     const board = activeBoard.current;
-    if (board && board.workspaceId === store.getShell().activeId && !store.isStaged()) return board.api;
+    if (board && board.workspaceId === store.getShell().activeId) return board.api;
   }));
   useLayoutEffect(() => focus.observeWindow(nativeWindow), [focus]);
   const focused = useSyncExternalStore(focus.subscribe, focus.isWindowFocused);
@@ -168,7 +168,7 @@ export function App({ windows, headerActions, desktop, agentClient }: {
   }, []);
 
   const refreshWorkspaces = useCallback(async () => {
-    if (!host || store.isStaged()) return;
+    if (!host) return;
     const sequence = ++workspaceRefresh.current;
     // A catalog event can arrive while a newer local reorder is still queued.
     await pendingCatalogEdit.current;
@@ -207,16 +207,6 @@ export function App({ windows, headerActions, desktop, agentClient }: {
     });
   }, [host, refreshWorkspaces, runAction, setBoard, store]);
 
-  const movePane = useCallback<MovePane>(async (request) => {
-    if (!host) throw new Error("Moving panes to new windows requires the desktop app.");
-    if (!await attention.settle()) throw new Error("Unable to save unread notices.");
-    const result = await host.detachPane(request);
-    if (typeof result === "number") return result;
-    setBoard();
-    store.applyDesktopView(result);
-    return result.revision;
-  }, [attention, host, setBoard, store]);
-
   const selectWorkspace = useCallback((id: string) => {
     if (id === store.getShell().activeId) return;
     if (host) {
@@ -250,10 +240,6 @@ export function App({ windows, headerActions, desktop, agentClient }: {
 
     const subscriptions = [
       host.listen("desktop-catalog-changed", () => void refreshWorkspaces().catch(report)),
-      host.listen("desktop-activated", () => {
-        store.activateDesktop();
-        void refreshWorkspaces().catch(report);
-      }),
       host.listen("desktop-close-requested", () => {
         if (closing) return;
         closing = true;
@@ -271,9 +257,7 @@ export function App({ windows, headerActions, desktop, agentClient }: {
       else cleanups.push(unlisten);
     }))).then(() => {
       if (disposed) return;
-      const id = store.getShell().activeId;
-      activeBoard.current?.capture();
-      return host.ready(store.getBoard(id)).then(() => refreshWorkspaces().catch(report));
+      return host.ready().then(() => refreshWorkspaces().catch(report));
     }).catch(error => {
       if (disposed) return;
       report(error);
@@ -346,7 +330,7 @@ export function App({ windows, headerActions, desktop, agentClient }: {
         const workspace = store.getShell().workspaces[Number(key) - 1];
         if (workspace) selectWorkspace(workspace.id);
       },
-    }, { capture: true, enabled: () => shortcutsEnabled() && !store.isStaged() && !document.querySelector(".popup-surface") });
+    }, { capture: true, enabled: () => shortcutsEnabled() && !document.querySelector(".popup-surface") });
   }, [selectWorkspace, shortcutsEnabled, store]);
 
   function editCatalog(edit: () => Promise<void>) {
@@ -436,8 +420,6 @@ export function App({ windows, headerActions, desktop, agentClient }: {
             attention={attention}
             onReady={setBoard}
             onCloseLastTab={closeLastTab}
-            detachPane={host ? movePane : undefined}
-            runAction={runAction}
           />
         ) : (
           <main className="workspace-board" aria-label="Workspace layout">

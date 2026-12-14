@@ -59,14 +59,6 @@ impl Workspace {
         });
         removed
     }
-
-    pub fn move_notices_to(&mut self, destination: &mut Workspace) {
-        for id in destination.board.windows.keys() {
-            if let Some(notice) = self.notices.remove(id) {
-                destination.notices.insert(id.clone(), notice);
-            }
-        }
-    }
 }
 
 impl Catalog {

@@ -109,9 +109,7 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let writer = !locks;
   let dirty = false;
-  let staged = desktop?.view.staged ?? false;
   let switching = false;
-  let stagedGroup = desktop?.view.stagedGroup;
   const tasks = new Set<Promise<unknown>>();
   let departing = false;
   let inFlight: Promise<boolean> | undefined;
@@ -152,7 +150,7 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
   }
 
   function flushDesktop(connection: DesktopWorkspace): Promise<boolean> {
-    if (staged || switching) return Promise.resolve(false);
+    if (switching) return Promise.resolve(false);
     if (inFlight) return inFlight.then((saved) => saved ? flushDesktop(connection) : false);
     if (!dirty) return Promise.resolve(true);
     const { activeId, sidebarVisible, sidebarWidth } = catalog.shell;
@@ -276,22 +274,12 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
       delete catalog.boards[id];
       changed();
     },
-    getStagedGroup: () => stagedGroup,
-    isStaged: () => staged,
     getRevision: (id: string) => id === catalog.shell.activeId ? revision : undefined,
-    activateDesktop() {
-      if (!staged) return;
-      staged = false;
-      stagedGroup = undefined;
-      notify();
-      void flush();
-    },
     syncWorkspaceList(workspaces: Workspace[]) {
       if (catalog.shell.activeId && !workspaces.some(({ id }) => id === catalog.shell.activeId)) return;
       catalog.shell = { ...catalog.shell, workspaces };
       notify();
     },
-    applyDesktopView,
     async runTask<T>(workspaceId: string, work: (checkpoint: () => Promise<void>) => Promise<T>) {
       if (departing || switching || workspaceId !== catalog.shell.activeId) throw new Error("Workspace is changing");
       const task = work(async () => {
@@ -320,9 +308,6 @@ export function createWorkspaceStore(desktop?: DesktopWorkspace) {
         departing = false;
         if (dirty) scheduleSave();
       }
-    },
-    adoptRevision(id: string, nextRevision: number) {
-      if (id === catalog.shell.activeId) revision = nextRevision;
     },
     getBoard,
     getWindow,

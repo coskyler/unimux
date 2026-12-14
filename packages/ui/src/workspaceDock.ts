@@ -2,7 +2,6 @@ import type { DockviewApi, IDockviewPanel, SerializedDockview } from "dockview-r
 import type { WindowConfiguration, WindowPlacement } from "./windows/configuration";
 import type { WindowRecord } from "./windows/registry";
 import { closeSuccessor, liveHistory, withVisit } from "./workspace/focusHistory";
-import type { MovePane } from "./workspaceHost";
 import { createLayoutId, type WorkspaceStore } from "./workspaces";
 
 export const WINDOW_HOST_COMPONENT = "window";
@@ -14,7 +13,6 @@ function focusPanelTab(panel: IDockviewPanel) {
 export function createWorkspaceDock(
   api: DockviewApi, workspaceId: string, store: WorkspaceStore, windows: WindowConfiguration, onCloseLastTab: (id: string) => void,
 ) {
-  let transferring = false;
   let closing = false;
   function mount(id: string, view: ReturnType<typeof windows.registry.resolve>, { groupId, inactive, direction = "within" }: WindowPlacement) {
     return api.addPanel({
@@ -44,16 +42,15 @@ export function createWorkspaceDock(
   }
 
   const { layout, windows: records } = store.getBoard(workspaceId);
-  const stagedGroup = store.getStagedGroup();
-  function withWindowRenderers<T extends Pick<SerializedDockview, "panels">>(layout: T): T {
-    const panels = Object.fromEntries(Object.entries(layout.panels).map(([id, panel]) => [id, {
-      ...panel, renderer: windows.registry.resolve(records[id])?.keepMounted ? "always" : "onlyWhenVisible",
-    }]));
+  function withWindowRenderers(layout: SerializedDockview): SerializedDockview {
+    const panels = { ...layout.panels };
+    for (const [id, panel] of Object.entries(panels)) {
+      const renderer = windows.registry.resolve(records[id])?.keepMounted ? "always" : "onlyWhenVisible";
+      panels[id] = { ...panel, renderer };
+    }
     return { ...layout, panels };
   }
-  if (stagedGroup) {
-    api.addGroupFromJSON(withWindowRenderers(stagedGroup));
-  } else if (layout && Object.keys(layout.panels ?? {}).length) {
+  if (layout && Object.keys(layout.panels ?? {}).length) {
     try {
       if (Object.values(layout.panels).some((panel) => panel.contentComponent !== WINDOW_HOST_COMPONENT)) {
         throw new Error("Invalid window host in workspace layout");
@@ -79,13 +76,13 @@ export function createWorkspaceDock(
   }
 
   function recordVisit() {
-    if (!closing && !transferring && api.activePanel) {
+    if (!closing && api.activePanel) {
       store.setFocusHistory(workspaceId, withVisit(history(), api.activePanel));
     }
   }
 
   function capture() {
-    if (closing || transferring || store.getShell().activeId !== workspaceId) return;
+    if (closing || store.getShell().activeId !== workspaceId) return;
     store.setLayout(workspaceId, api.toJSON(), liveHistory(history(), api));
   }
 
@@ -131,7 +128,7 @@ export function createWorkspaceDock(
 
   function requestLastTabClose() {
     if (api.panels.length !== 1) return false;
-    if (!transferring && !store.isStaged() && store.getShell().activeId === workspaceId) {
+    if (store.getShell().activeId === workspaceId) {
       onCloseLastTab(workspaceId);
     }
     return true;
@@ -165,33 +162,6 @@ export function createWorkspaceDock(
     focusPane,
     cycleTab,
     openDefault,
-    async detach(groupId: string, move: MovePane) {
-      const group = api.getGroup(groupId);
-      if (!group || transferring) throw new Error("The pane is unavailable.");
-      const pane = api.serializeGroup(group);
-      const before = api.toJSON();
-      capture();
-      transferring = true;
-      let removed = false;
-      try {
-        if (!await store.settle()) throw new Error("Save the workspace before moving the pane.");
-        const revision = store.getRevision(workspaceId);
-        if (revision === undefined) throw new Error("The workspace has no saved desktop state.");
-        if (pane.group.views.length < api.panels.length) {
-          removed = true;
-          api.removeGroup(group);
-        }
-        const nextRevision = await move({ workspaceId, revision, group: pane, remainingLayout: removed ? api.toJSON() : undefined });
-        store.adoptRevision(workspaceId, nextRevision);
-      } catch (error) {
-        if (removed) api.fromJSON(before);
-        throw error;
-      } finally {
-        transferring = false;
-        recordVisit();
-        capture();
-      }
-    },
     close,
     closeFocusedTab() {
       if (api.activePanel) close(api.activePanel.id);

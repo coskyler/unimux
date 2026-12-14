@@ -196,7 +196,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
       if (command === "desktop_open_workspace") activeId = args!.id!;
       if (command === "desktop_bootstrap" || command === "desktop_open_workspace") return {
         shell: { activeId, workspaces: workspaceList(), sidebarVisible: true }, board: boards.get(activeId) ?? { windows: {} },
-        revision, stagedGroup: null, staged: false,
+        revision,
       };
       return;
     }

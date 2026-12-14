@@ -9,7 +9,6 @@ interface DesktopEvents {
   "desktop-close-requested": null;
   "desktop-quit-requested": number;
   "desktop-quit-cancelled": string;
-  "desktop-activated": null;
 }
 
 interface TauriBridge {

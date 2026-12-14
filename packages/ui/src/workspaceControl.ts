@@ -23,7 +23,7 @@ export function bindWorkspaceControl(client: AgentClient, host: DesktopHost, sto
   return client.serveDesktop(async (command: DesktopCommand): Promise<DesktopReply> => {
     const dock = current();
     const { activeId, workspaces } = store.getShell();
-    if (activeId && (dock?.workspaceId !== activeId || store.isStaged())) throw new Error("Workspace is changing.");
+    if (activeId && dock?.workspaceId !== activeId) throw new Error("Workspace is changing.");
     const resolveTab = (id: string) => windows.registry.resolve(store.getBoard(activeId).windows[id]);
     if (command.kind === "inspect") {
       const entries: WorkspaceLayout[] = [];
