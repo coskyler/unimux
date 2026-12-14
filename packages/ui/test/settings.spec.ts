@@ -63,11 +63,15 @@ test("Settings opens once, keeps its section, and lists the registered shortcuts
 
 test("updates use the section layout and an explicit restart", async ({page}) => {
   await page.addInitScript(() => {
+    let checks = 0;
     Object.assign(window, {__TAURI__: {
       window: {getCurrentWindow: () => ({label:"settings"})},
       event: {listen: async () => () => {}},
       core: {invoke: async (method:string, params?:{checkNow:boolean}) => {
-        if (method === "desktop_update_status") return {version:params?.checkNow ? "1.2.3" : null};
+        if (method === "desktop_update_status") {
+          if (!params?.checkNow) throw new Error("Status unavailable");
+          return {version:++checks === 1 ? null : "1.2.3"};
+        }
         if (method === "desktop_restart_to_update") document.body.dataset.restarted = "yes";
       }},
     }});
@@ -75,7 +79,11 @@ test("updates use the section layout and an explicit restart", async ({page}) =>
   await page.setViewportSize({width:420,height:320});
   await page.goto("/settings.html");
   const updates = page.getByRole("region",{name:"App updates"});
+  await expect(updates.getByRole("alert")).toContainText("Status unavailable");
   await updates.getByRole("button",{name:"Check for updates"}).click();
+  await expect(updates.getByRole("status")).toContainText("up to date");
+  await updates.getByRole("button",{name:"Check for updates"}).click();
+  await expect(updates.getByRole("status")).toHaveCount(0);
   await expect(updates).toContainText("Restarting ends active agent work");
   await expect(page.locator("body")).not.toHaveAttribute("data-restarted");
   expect(await updates.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
