@@ -9,6 +9,8 @@ import type { ConversationItem } from "./conversation.js";
 import type { AppCommand } from "./commands.js";
 
 export type SessionStatus = "idle" | "running" | "waiting" | "closed";
+/** Session-wide activity across foreground turns, continuations and outstanding requests. */
+export type SessionWorkState = "working" | "waiting" | "idle";
 export type TurnOutcome = "completed" | "interrupted" | "failed";
 export type TurnErrorCode = "authentication_required" | "rate_limit";
 export interface TurnResult {
@@ -144,7 +146,7 @@ export type SessionEventBody =
   | { type: "request.opened"; request: PendingRequest }
   | { type: "request.closed"; requestId: string; resolution?: InteractionResolution };
 
-export type SessionEvent = SessionEventBody & { sessionId: string; sequence: number; at: string };
+export type SessionEvent = SessionEventBody & { sessionId: string; sequence: number; at: string; workState?: SessionWorkState };
 
 export interface AssistantMessage extends MessageClassification {
   turnId: string;
@@ -164,6 +166,7 @@ export interface FinishedTurn {
 }
 
 export interface SessionSnapshot {
+  workState: SessionWorkState;
   latestFinishedTurn?: FinishedTurn;
   session: SessionSummary;
   sequence: number;

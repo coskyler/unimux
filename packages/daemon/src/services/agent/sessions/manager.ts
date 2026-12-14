@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   holdsCompletion, isBackgroundActive, acceptsAttachmentType, attachmentKey, parseSlash, type BackgroundWork, mergeSettings, selectModel, validOption, conversationActivity, mergeConversationItems, normalizeWebCitations, rpcError, mergeActivity, type Attachment, type Delivery, type QueuedMessage, validForm, type ChatSettings, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
-  type ProviderCommand, type ProviderDetails, type ProviderUpdate, type SessionEvent, type SessionEventBody, type SessionListCursor,
+  type ProviderCommand, type ProviderDetails, type ProviderUpdate, type SessionEvent, type SessionEventBody, type SessionListCursor, type SessionWorkState,
   type SessionTelemetry, type SessionSnapshot, type SessionSummary, type SteeringDelivery, type ActivityUpdate, type ActiveTurnView, type TurnOutcome, type TurnResult, type InteractionResolution,
 } from "@unimux/daemon-protocol";
 import { errorMessage, RpcError } from "../../../errors.js";
@@ -76,6 +76,8 @@ interface ManagedSession extends StoredSession {
   pending?: Map<string, { request: PendingRequest; resolve(response: InteractionResponse): void }>;
   runtimeLifetime?: AbortController;
   drainWhenIdle?: boolean;
+  deferredTurnId?: string;
+  hasRequests?: boolean;
   telemetry?: Telemetry;
   inspectors?: number;
   backgroundStops?: Set<string>;
@@ -325,6 +327,7 @@ export class SessionManager {
     const page = this.store.history(id);
     const activeItems = this.store.activeItems(id,true);
     return {
+      workState: this.workState(session),
       session: session.summary,
       sequence: session.sequence,
       latestFinishedTurn: this.store.latestFinishedTurn(id),
@@ -610,7 +613,7 @@ export class SessionManager {
     if (!item) return;
     const attachments = await this.resolveAttachments(before.summary.provider, item.attachments);
     const session = this.get(id);
-    if (!this.canStartQueue(session) || this.store.queued(id)[0]?.clientMessageId !== item.clientMessageId) return;
+    if (!this.canStartQueue(session) || this.store.queueHeadId(id) !== item.clientMessageId) return;
     this.startTurn(session, item, attachments);
   }
 
@@ -779,6 +782,7 @@ export class SessionManager {
 
   private async closeRuntime(session: ManagedSession): Promise<void> {
     session.drainWhenIdle = false;
+    session.deferredTurnId = undefined;
     const overlapping = [...(session.overlapping ?? [])];
     for (const turn of overlapping) {
       turn.cancelled = true;
@@ -1012,9 +1016,11 @@ export class SessionManager {
     });
     const deliveryEvents = deliveries.map(({ clientMessageId, steering }) => this.event(session, { type: "message.delivery", turnId: turn.id, clientMessageId, steering }, ++sequence));
     const overlapping = session.overlapping?.has(turn);
+    const after = this.workState(session, terminal);
     const status = this.event(session, {
       type: "session.status", status: "idle", turnId: turn.id, startedAt: turn.startedAt, ...terminal, ...(overlapping && {overlapping: true}),
-      ...(terminal.outcome === "completed" && this.store.holdsCompletion(session.summary.id) && { completionDeferred: true }),
+      ...(terminal.outcome !== "interrupted" && (after === "working" || after === "waiting" && terminal.outcome === "completed") &&
+        { completionDeferred: true }),
     }, sequence + 1);
     const summary = overlapping ? session.summary : { ...session.summary, status: "idle" as const, turnId: null, updatedAt: status.at };
     // Commit final text, tool states and the terminal result before releasing turn ownership.
@@ -1026,6 +1032,8 @@ export class SessionManager {
     }
     session.summary = summary;
     session.active = undefined;
+    session.drainWhenIdle = terminal.outcome === "completed";
+    session.deferredTurnId = after === "working" && terminal.outcome !== "interrupted" ? turn.id : undefined;
     this.syncTelemetry(session);
     session.idleSince = performance.now();
     this.publish(session, ...messages, ...tools, ...deliveryEvents, status);
@@ -1037,7 +1045,6 @@ export class SessionManager {
       this.status(session, "running", continuing.id);
       this.turnPhase(session, continuing, "running");
     }
-    session.drainWhenIdle = terminal.outcome === "completed";
     if (session.pending?.size) this.refreshRequestStatus(session);
     this.drainQueue(session);
   }
@@ -1191,7 +1198,43 @@ export class SessionManager {
 
   private drainQueue(session: ManagedSession) {
     if (!session.drainWhenIdle || session.active || session.pending?.size || this.stopping || session.closing || session.releasing) return;
-    void this.startQueued(session.summary.id).catch(error => console.error("Unable to start queued message:", errorMessage(error)));
+    const id = session.summary.id;
+    const head = this.store.queueHeadId(id);
+    if (!head) return;
+    void this.startQueued(id).catch(error => {
+      console.error("Unable to start queued message:", errorMessage(error));
+      if (session.active || this.store.queueHeadId(id) !== head) return;
+      session.drainWhenIdle = false;
+      this.releaseCompletion(session);
+    });
+  }
+
+  // Evaluate settlement before committing it, without giving up ownership on a failed write.
+  private workState(session: ManagedSession, settling?: TurnResult): SessionWorkState {
+    const { id, status } = session.summary;
+    if (status === "closed") return "idle";
+    if (session.hasRequests ??= this.store.pendingRequests(id).length > 0) return "waiting";
+    if ((!settling && session.active) || session.overlapping?.size) return "working";
+    const draining = settling ? settling.outcome === "completed" : session.drainWhenIdle;
+    if (draining && this.store.queueHeadId(id)) return "working";
+    return this.store.holdsCompletion(id) ? "working" : "idle";
+  }
+
+  // A wait can be withdrawn or reported without a continuation. Revise the original
+  // outcome at its existing anchor, with the release sequence as its notice identity.
+  private releaseCompletion(session: ManagedSession) {
+    const turnId = session.deferredTurnId;
+    if (!turnId) return;
+    void this.retryStorage(() => {
+      if (session.deferredTurnId !== turnId || this.workState(session) !== "idle") return;
+      const outcome = this.store.item(session.summary.id, `outcome:${turnId}`);
+      if (outcome?.type !== "session.status" || !outcome.completionDeferred) return;
+      const { completionDeferred, ...item } = outcome;
+      const event = this.event(session, { type: "conversation.item", item: { ...item, revision: session.sequence + 1 } });
+      this.store.record(session.summary, [event], event.sequence, { failIfBusy: true });
+      session.deferredTurnId = undefined;
+      this.publish(session, event);
+    }).catch(error => console.error("Unable to release completion:", errorMessage(error)));
   }
 
   private refreshRequestStatus(session: ManagedSession) {
@@ -1225,7 +1268,18 @@ export class SessionManager {
     session.sequence = events.at(-1)?.sequence ?? session.sequence;
     for (const event of events) {
       const wire = this.store.wireEvent(event);
+      if (event.type === "request.opened") session.hasRequests = true;
+      if (event.type === "request.closed") session.hasRequests = undefined;
+      if (event.type === "session.status" || event.type === "request.opened" || event.type === "request.closed" ||
+          event.type === "queue.changed" || event.type === "background.updated" ||
+          (event.type === "conversation.item" && event.item.type === "session.status")) {
+        wire.workState = this.workState(session);
+        if (session.active || wire.workState === "waiting") session.deferredTurnId = undefined;
+      }
       for (const listener of this.listeners) listener(wire);
+    }
+    if (session.deferredTurnId && events.some(e => e.type === "background.updated" || e.type === "queue.changed")) {
+      this.releaseCompletion(session);
     }
     for (const event of events) {
       if (event.type !== "message.user" || this.stopping) continue;

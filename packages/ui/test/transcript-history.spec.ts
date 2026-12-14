@@ -8,6 +8,7 @@ import { projectTranscriptWindow } from "../src/windows/agent/transcriptWindow";
 test("a hidden transcript releases rolled pages while live requests remain actionable", () => {
   const at = "2026-01-01T00:00:00Z";
   const snapshot: SessionSnapshot = {
+    workState: "idle",
     session: { id: "s", cwd: "/", provider: "codex", status: "idle", turnId: null, createdAt: at, updatedAt: at },
     sequence: 0,
     historyBefore: null,

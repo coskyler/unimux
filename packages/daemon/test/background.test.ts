@@ -260,6 +260,7 @@ test("only awaited work holds a successful completion through parent delivery", 
   done.resolve();
   await client.event(e => e.type === "session.status" && !!e.outcome);
   assert.equal((await snapshot()).latestFinishedTurn,undefined);
+  assert.equal((await snapshot()).workState,"working");
   config.onBackgroundWork?.({...reviewer,status:"completed"});
   const wake = async (id:string) => {
     const finished = Promise.withResolvers<void>();
@@ -276,8 +277,76 @@ test("only awaited work holds a successful completion through parent delivery", 
   assert.equal((await snapshot()).latestFinishedTurn,undefined);
   config.onBackgroundWork?.({...terminal,status:"completed"});
   assert.equal((await snapshot()).latestFinishedTurn,undefined);
+  assert.equal((await snapshot()).workState,"working");
   await wake(terminal.id);
   assert.ok((await snapshot()).latestFinishedTurn);
+  assert.equal((await snapshot()).workState,"idle");
   const remaining = await client.rpc<BackgroundWork[]>("session.background.list",{sessionId});
   assert.deepEqual(remaining.map(w=>w.id),[server.id]);
+});
+
+for (const first of ["prompt", "wake"] as const) test(`overlapping turns stay working when the ${first} finishes first`, async t => {
+  const store = new SessionStore(":memory:");
+  const prompt = Promise.withResolvers<void>();
+  const wake = Promise.withResolvers<void>();
+  const opened = Promise.withResolvers<ProviderConfig>();
+  const provider: Provider = {id:"fixture", name:"Fixture", async probe() { return {available:true}; },
+    async open(config) {
+      return {closed:false, async interrupt(){}, async close(){}, async run() {
+        opened.resolve(config);
+        await prompt.promise;
+        return {outcome:"completed"};
+      }};
+    }};
+  const manager = new SessionManager(new ProviderRegistry([provider]), store);
+  t.after(async () => { prompt.resolve(); wake.resolve(); await manager.shutdown(); store.close(); });
+  const {id} = await manager.create({provider:"fixture", cwd:process.cwd()});
+  const outcomes: SessionEvent[] = [];
+  manager.listen(event => { if (event.type === "session.status" && event.outcome) outcomes.push(event); });
+  await manager.send(id,"prompt","go");
+  const runtime = await opened.promise;
+  runtime.openTurn!(async () => { await wake.promise; return {outcome:"completed"}; });
+  (first === "prompt" ? prompt : wake).resolve();
+  await until(() => outcomes.length === 1);
+  assert.equal(outcomes[0]!.workState, "working");
+  assert.equal(manager.snapshot(id).latestFinishedTurn, undefined);
+  (first === "prompt" ? wake : prompt).resolve();
+  await until(() => outcomes.length === 2);
+  assert.equal(outcomes[1]!.workState, "idle");
+  assert.equal(manager.snapshot(id).latestFinishedTurn?.sequence, outcomes[1]!.sequence);
+});
+
+test("a deferred turn settles once when its last wait clears without a new turn", async t => {
+  const store = new SessionStore(":memory:");
+  const events: SessionEvent[] = [];
+  let runtime!: ProviderConfig;
+  const work: BackgroundWork = { id:"review", title:"Review", kind:"subagent", status:"running", startedAt:new Date().toISOString() };
+  const provider: Provider = { id:"fixture", name:"Fixture", async probe() { return { available:true }; },
+    async open(config) {
+      runtime = config;
+      return { closed:false, async interrupt(){}, async close(){}, async run() {
+        config.onBackgroundWork!(work);
+        return { outcome:"completed" };
+      } };
+    } };
+  const manager = new SessionManager(new ProviderRegistry([provider]), store);
+  t.after(async () => { await manager.shutdown(); store.close(); });
+  manager.listen(e => events.push(e));
+  const {id} = await manager.create({provider:"fixture", cwd:process.cwd()});
+  const {turnId} = await manager.send(id,"prompt","go");
+  await until(() => events.some(e => e.type === "session.status" && !!e.outcome));
+  const held = manager.snapshot(id);
+  assert.equal(held.workState, "working");
+  assert.equal(held.latestFinishedTurn, undefined);
+  runtime.onBackgroundWork!({...work, status:"completed"});
+  assert.equal(manager.snapshot(id).workState, "working");
+  runtime.backgroundReported!(work.id);
+  const released = manager.snapshot(id);
+  assert.equal(released.workState, "idle");
+  assert.deepEqual(released.latestFinishedTurn, {turnId, outcome:"completed", sequence:released.sequence});
+  assert.equal(released.timeline.filter(item => item.type === "session.status").length, 1);
+  assert.equal(released.timeline.find(item => item.type === "session.status")?.sequence, held.sequence);
+  runtime.backgroundReported!(work.id);
+  assert.equal(manager.snapshot(id).sequence, released.sequence);
+  assert.equal(events.at(-1)?.workState, "idle");
 });

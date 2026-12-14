@@ -451,6 +451,8 @@ test("native asynchronous questions reclassify provisional text, survive restart
   assert.ok(client.events.some(e=>e.type === "message.delta" && e.itemId === "comment" && e.phase === "commentary"));
   const before = await client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
   assert.equal(before.session.status,"idle");
+  assert.equal(before.workState,"waiting");
+  assert.equal(before.latestFinishedTurn,undefined);
   assert.equal(before.pendingRequests.length,1);
   assert.ok(!before.timeline.some(e=>e.type === "message.assistant" && e.text === "Which color?"));
   await daemon.close();
@@ -458,6 +460,7 @@ test("native asynchronous questions reclassify provisional text, survive restart
   client = await connect(daemon.discovery);
   const restored = await client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
   assert.deepEqual(restored.pendingRequests,before.pendingRequests);
+  assert.equal(restored.workState,"waiting");
   await client.rpc("session.respond",{sessionId,requestId:opened.request.id,response:{answers:{"0":["0"]}}});
   await client.event(e=>e.type === "session.status" && e.outcome === "completed");
   const after = await client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
@@ -689,6 +692,8 @@ test("withdrawing a queue head during preflight starts the next follow-up exactl
   manager.listen(event => { if (event.type === "session.status" && event.turnId === turnId && event.outcome) completed.resolve(); });
   finish.resolve();
   await preflight.promise;
+  assert.equal(manager.snapshot(id).workState, "working");
+  assert.equal(manager.snapshot(id).latestFinishedTurn, undefined);
   manager.withdrawQueued(id, "head", "withdrawal");
   resume.resolve();
   await completed.promise;

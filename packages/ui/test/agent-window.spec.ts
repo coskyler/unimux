@@ -31,9 +31,26 @@ const fixtureActions: AppCommand[] = [
   { kind: "action", id: "app:login", name: "login", action: "login", description: "Sign in to the selected provider." },
 ];
 
+test("releasing a deferred result uses its new notice sequence and keeps its timeline position", () => {
+  const base = {sessionId:"session", turnId:"turn", at:startAt};
+  const [outcome] = projectConversation([{...base, type:"session.status", status:"idle", outcome:"completed", sequence:3, completionDeferred:true}]);
+  if (outcome?.type !== "session.status") throw new Error("Missing outcome");
+  const state = fromSnapshot({
+    session:{id:"session", provider:"claude", cwd:directory, status:"idle", turnId:null, createdAt:startAt, updatedAt:startAt},
+    workState:"working", timeline:[outcome], sequence:6, pendingRequests:[], historyBefore:null,
+  });
+  const {completionDeferred, ...released} = outcome;
+  const next = withEvent(state, {sessionId:"session", at:startAt, type:"conversation.item", sequence:7,
+    workState:"idle", item:{...released,revision:7}});
+  expect(next.latestFinishedTurn).toEqual({turnId:"turn",sequence:7,outcome:"completed"});
+  expect(next.items).toMatchObject([{sequence:3,revision:7}]);
+  expect(next.workState).toBe("idle");
+});
+
 test("streaming deltas preserve history until the assistant message settles", () => {
   const base = { at: startAt, sessionId: "session", turnId: "turn" };
   let state = fromSnapshot({
+    workState: "working",
     session: { id: "session", provider: "codex", cwd: directory, status: "running", turnId: "turn", createdAt: startAt, updatedAt: startAt },
     timeline: [], sequence: 0, pendingRequests: [], historyBefore: null,
   });
@@ -56,7 +73,7 @@ test("activity snapshots merge with paginated history and preserve authoritative
   const base = { sessionId: "session", turnId: "turn", at: startAt };
   const activity = { ...base, type: "tool.updated" as const, itemId: "read", name: "Read", category: "read" as const,
     paths: ["app.ts"], status: "running" as const, startSequence: 2, sequence: 2 };
-  let state = fromSnapshot({ session, sequence: 5, timeline: projectConversation([{ ...activity, sequence: 5, output: "latest output" }]), historyBefore: 2, pendingRequests: [],
+  let state = fromSnapshot({ session, workState: "working", sequence: 5, timeline: projectConversation([{ ...activity, sequence: 5, output: "latest output" }]), historyBefore: 2, pendingRequests: [],
     activeTurn: { id: "turn", startedAt: startAt, phase: "running" } });
   const history = [{first:2,before:3,height:60,items:projectConversation([activity])}];
   const projected = projectTranscriptWindow(state,history,new Set(["work:turn"]),{live:true,stopping:false,sending:false});
@@ -77,7 +94,7 @@ test("activity snapshots merge with paginated history and preserve authoritative
 test("media progress shares turn disclosure while media results remain inline", () => {
   const session: SessionSummary = { id: "session", provider: "codex", cwd: directory, status: "running", turnId: "turn",
     createdAt: startAt, updatedAt: startAt };
-  let state = fromSnapshot({session, timeline: [], sequence: 0, pendingRequests: [], historyBefore: null});
+  let state = fromSnapshot({session, workState: "working", timeline: [], sequence: 0, pendingRequests: [], historyBefore: null});
   const base = {sessionId: session.id, turnId: "turn", at: startAt};
   const flags = {live:true, stopping:false, sending:false};
   const fold = new Set(["work:turn"]);
@@ -133,11 +150,12 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
       params: { provider, windows, resets: [], ...details } }) });
   }
 
-  async function emit(body: SessionEventBody, at = fixtureAt, target = latest) {
+  async function emit(body: SessionEventBody & Pick<SessionEvent, "workState">, at = fixtureAt, target = latest) {
     if (!target) throw new Error("Missing fixture session");
     const event: SessionEvent = { ...body, sessionId: target.summary.id, sequence: ++target.sequence, at };
-    if (body.type === "session.status") {
+    if (body.type === "session.status" && !body.overlapping) {
       target.summary = { ...target.summary, status: body.status, turnId: body.status === "idle" || body.status === "closed" ? null : body.turnId };
+      event.workState ??= body.status === "running" ? "working" : body.status === "waiting" ? "waiting" : "idle";
     }
     if (body.type === "queue.changed") target.queued = body.queued;
     if (body.type === "request.opened") target.pendingRequests = [...target.pendingRequests, body.request];
@@ -322,10 +340,12 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
           if (options.history?.delayMs) await new Promise(resolve => setTimeout(resolve, options.history?.delayMs));
           return respond({timeline, historyBefore});
         }
-        const finished = items.findLast(item => item.type === "session.status" && (item.outcome === "completed" || item.outcome === "failed"));
+        const finished = items.findLast(item => item.type === "session.status" && !item.completionDeferred && !item.overlapping &&
+          (item.outcome === "completed" || item.outcome === "failed"));
         const latestFinishedTurn = finished?.type === "session.status" && finished.turnId
-          ? { turnId: finished.turnId, sequence: finished.sequence, outcome: finished.outcome } : undefined;
-        return respond({ session, sequence: target!.sequence, timeline, historyBefore, pendingRequests, queued, latestFinishedTurn,
+          ? { turnId: finished.turnId, sequence: finished.revision, outcome: finished.outcome } : undefined;
+        const workState = events.findLast(event => event.workState)?.workState ?? "idle";
+        return respond({ session, workState, sequence: target!.sequence, timeline, historyBefore, pendingRequests, queued, latestFinishedTurn,
           activeTurn: session?.turnId ? {id:session.turnId,startedAt: fixtureAt,phase:"running"} : undefined });
       }
       case "attachment.stage": return respond(attachment);
@@ -1689,6 +1709,43 @@ test("working counts follow a running session between workspaces as tabs are ret
   await expect(page.locator("header .workspace-working")).toBeHidden();
   await destination.click();
   await expect(page.locator("header .workspace-working")).toBeVisible();
+});
+
+test("working indicators survive compaction, deferred work and a reconnect until the final report", async ({ page }) => {
+  const options: { sessionSnapshotReady?: Promise<void> } = {};
+  const daemon = await agentDaemon(page, options);
+  await page.goto("/");
+  await composer(page).fill("Review");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  await page.getByRole("button", {name:"New tab in Agent pane"}).click();
+  const dots = page.locator(".workspace-working");
+  const notices = page.locator(".workspace-notices");
+  const turnId = "turn-1";
+  for (const status of ["running","completed"] as const) {
+    await daemon.emit({type:"activity.updated", turnId, itemId:"compact", name:"Context", category:"compaction", status});
+    await expect(dots).toHaveCount(2);
+    await expect(notices).toHaveCount(0);
+  }
+  const work = { id:"review", title:"Review", kind:"subagent" as const, startedAt:startAt };
+  await daemon.emit({type:"background.updated", turnId, work:{...work,status:"running"}, workState:"working"});
+  await daemon.emit({type:"session.status", turnId, status:"idle", outcome:"completed", completionDeferred:true, workState:"working"});
+  await daemon.emit({type:"background.updated", turnId, work:{...work,status:"completed",reportPending:true}, workState:"working"});
+  await expect(dots).toHaveText(["1","1"]);
+  const reconnect = Promise.withResolvers<void>();
+  options.sessionSnapshotReady = reconnect.promise;
+  try {
+    await daemon.disconnect();
+    await expect.poll(() => daemon.calls.filter(c => c.method === "session.subscribe").length).toBe(2);
+    await expect(dots).toHaveText(["1","1"]);
+  } finally { reconnect.resolve(); }
+  await expect(page.getByRole("button", {name:/^Model:/}).last()).toBeEnabled();
+  await daemon.emit({type:"session.status",turnId:"continuation",status:"running"});
+  await expect(dots).toHaveText(["1","1"]);
+  await expect(notices).toHaveCount(0);
+  await daemon.emit({type:"session.status",turnId:"continuation",status:"idle",outcome:"completed"});
+  await expect(dots).toHaveCount(0);
+  await expect(notices).toHaveText(["1","1"]);
 });
 
 test("a newly opened desktop window receives live working counts from the workspace owner", async ({ page, context }) => {

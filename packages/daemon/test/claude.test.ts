@@ -501,6 +501,46 @@ test("Claude command discovery starts no conversation and sign-in failures prese
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.turnId === retried && event.text === "\\/plain"));
 });
 
+for (const continuation of [true, false]) test(`Claude releases an awaited task once with continuation=${continuation}`, async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-notice-"));
+  const report = Promise.withResolvers<void>();
+  const system = (subtype: string, fields: Record<string, unknown> = {}) =>
+    ({type:"system", subtype, session_id:"native", ...fields}) as SDKMessage;
+  const daemon = await startDaemon({dataDir,port:0}, [claudeProvider({executable:process.execPath,
+    loadQuery: async () => ({ prompt }) => ({
+      async *[Symbol.asyncIterator]() {
+        for await (const input of prompt) {
+          yield started(input);
+          yield system("task_started", { task_type:"local_agent", task_id:"review", is_backgrounded:true });
+          yield { type:"result", subtype:"success", session_id:"native", result:"Waiting" } as SDKMessage;
+          await report.promise;
+          yield system("task_notification", {task_id:"review", status:"completed"});
+          if (continuation) yield system("init");
+          yield system("session_state_changed", {state:"idle"});
+        }
+      },
+      async interrupt(){}, close(){},
+    }),
+  })]);
+  t.after(async () => { report.resolve(); await daemon.close(); await rm(dataDir, {recursive:true,force:true}); });
+  const client = await connect(daemon.discovery);
+  const {id:sessionId} = await client.rpc<SessionSummary>("session.create", {provider:"claude",cwd:dataDir});
+  const snapshot = () => client.rpc<SessionSnapshot>("session.subscribe", {sessionId});
+  await snapshot();
+  const {turnId} = await client.rpc<{turnId:string}>("session.send",{sessionId,clientMessageId:"prompt",text:"Review"});
+  const settled = await client.event(e => e.type === "session.status" && !!e.outcome);
+  assert.equal(settled.workState,"working");
+  report.resolve();
+  await client.event(e => e.type === "conversation.item" && e.item.type === "session.status" ||
+    e.type === "session.status" && e.turnId !== turnId && !!e.outcome);
+  const final = await snapshot();
+  assert.equal(final.workState,"idle");
+  assert.ok(final.latestFinishedTurn);
+  assert.equal(final.latestFinishedTurn.turnId !== turnId, continuation);
+  assert.equal(final.timeline.filter(e => e.type === "session.status" && !e.completionDeferred).length, 1);
+  assert.ok(!client.events.some(e => e.sequence < final.latestFinishedTurn!.sequence && e.workState === "idle" && continuation));
+});
+
 test("Claude keeps runtimes with active background tasks, pending delivery, or schedules", () => {
   const runtime = new ClaudeRuntimeSafety();
   const system = (subtype: string, data: Record<string, unknown> = {}) =>

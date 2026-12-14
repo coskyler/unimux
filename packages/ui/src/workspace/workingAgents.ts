@@ -60,27 +60,27 @@ export class WorkspaceWorkingAgents {
     }
     for (const id of wanted) {
       if (this.sessions.has(id)) continue;
-      let running = this.isRunning(id);
+      let working = this.isWorking(id);
       this.sessions.set(id, this.client.follow(id, () => {
-        const next = this.isRunning(id);
-        if (running === next) return;
-        running = next;
+        const next = this.isWorking(id);
+        if (working === next) return;
+        working = next;
         this.updateLocal();
       }));
     }
     this.updateLocal();
   }
 
-  private isRunning(id: string) {
+  private isWorking(id: string) {
     const view = this.client.getSession(id);
-    return view.phase === "ready" && view.data?.session.status === "running";
+    return (view.phase === "ready" || view.phase === "syncing") && view.data?.workState === "working";
   }
 
   private updateLocal() {
     const counts = new Map<string, number>();
     for (const [workspace, ids] of this.boards) {
       let count = 0;
-      for (const id of ids) if (this.isRunning(id)) count++;
+      for (const id of ids) if (this.isWorking(id)) count++;
       if (count) counts.set(workspace, count);
     }
     if (!this.local || !equal(counts, this.local)) {

@@ -7,12 +7,15 @@ export type HistoryPage = Pick<SessionSnapshot, "timeline" | "historyBefore">;
 const LIVE_PAGE = 100;
 
 function finishedTurn(event: SessionEvent): FinishedTurn | undefined {
-  if (event.type === "session.status" && !event.completionDeferred && event.turnId && (event.outcome === "completed" || event.outcome === "failed")) {
-    return { turnId: event.turnId, sequence: event.sequence, outcome: event.outcome };
+  const status = event.type === "conversation.item" ? event.item : event;
+  if (status.type === "session.status" && !status.completionDeferred && !status.overlapping && status.turnId &&
+      (status.outcome === "completed" || status.outcome === "failed")) {
+    return { turnId: status.turnId, sequence: event.sequence, outcome: status.outcome };
   }
 }
 
 export interface SessionState {
+  workState: SessionSnapshot["workState"];
   session: SessionSummary;
   sequence: number;
   items: readonly ConversationItem[];
@@ -34,6 +37,7 @@ function projection(items: readonly ConversationItem[]) {
 export function fromSnapshot(snapshot: SessionSnapshot): SessionState {
   const lastPrompt = snapshot.timeline.findLast(item=>item.type==="message.user");
   return {
+    workState: snapshot.workState,
     latestFinishedTurn: snapshot.latestFinishedTurn,
     session:snapshot.session, sequence:snapshot.sequence, ...projection(snapshot.timeline),
     snapshotSequence:snapshot.sequence, lastPrompt,
@@ -43,7 +47,7 @@ export function fromSnapshot(snapshot: SessionSnapshot): SessionState {
   };
 }
 export function withEvent(state: SessionState,event: SessionEvent): SessionState {
-  const next = {...state,sequence:event.sequence};
+  const next = {...state,sequence:event.sequence,workState:event.workState ?? state.workState};
   const id = conversationItemId(event);
   if (id) {
     const previous = state.items.find(item=>item.id === id);
@@ -62,9 +66,9 @@ export function withEvent(state: SessionState,event: SessionEvent): SessionState
       if (item.type === "tool.updated" && item.turnId === next.lastPrompt?.turnId) next.lastPromptUsedTool = true;
     }
   }
+  const finished = finishedTurn(event);
+  if (finished) next.latestFinishedTurn = finished;
   if (event.type === "session.status" && !event.overlapping) {
-    const finished = finishedTurn(event);
-    if (finished) next.latestFinishedTurn = finished;
     const turnId = event.status === "running" || event.status === "waiting" ? event.turnId : null;
     next.session = { ...state.session, status: event.status, turnId, updatedAt: event.at };
     if (turnId !== state.session.turnId) {

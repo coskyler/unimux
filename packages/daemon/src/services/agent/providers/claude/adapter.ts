@@ -423,11 +423,13 @@ class ClaudeSession implements ProviderSession {
           return tool ? { turnId: active?.context.turnId, command: tool.category === "command" ? tool.target : undefined } : undefined;
         });
         if (report) this.notifications.add(report);
-        if (message.type === "system" && message.subtype === "init") {
+        // Establish the continuation before releasing the last background wait.
+        this.route(message);
+        if (message.type === "system" && (message.subtype === "init" ||
+            message.subtype === "session_state_changed" && message.state === "idle")) {
           for (const id of this.notifications) this.config.backgroundReported?.(id);
           this.notifications.clear();
         }
-        this.route(message);
       }
     } catch (error) {
       failure = errorMessage(error);

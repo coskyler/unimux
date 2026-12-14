@@ -360,9 +360,9 @@ export class SessionStore {
   holdsCompletion(id: string) { return this.backgroundWork(id).some(holdsCompletion); }
 
   latestFinishedTurn(id: string): FinishedTurn | undefined {
-    const row = this.db.prepare(`SELECT sequence, json_extract(item,'$.turnId') AS turnId,
+    const row = this.db.prepare(`SELECT revision AS sequence, json_extract(item,'$.turnId') AS turnId,
       json_extract(item,'$.outcome') AS outcome FROM conversation_items
-      WHERE session_id=? AND ${FINISHED_TURN} ORDER BY sequence DESC LIMIT 1`).get(id) as unknown as FinishedTurn | undefined;
+      WHERE session_id=? AND ${FINISHED_TURN} ORDER BY conversation_items.sequence DESC LIMIT 1`).get(id) as unknown as FinishedTurn | undefined;
     return row && { ...row };
   }
 
@@ -406,6 +406,11 @@ export class SessionStore {
 
   withdrawal(id: string, clientMessageId: string) {
     return this.db.prepare("SELECT withdrawal_id FROM queue_withdrawals WHERE session_id = ? AND client_message_id = ?").get(id, clientMessageId)?.withdrawal_id;
+  }
+
+  queueHeadId(id: string) {
+    return this.db.prepare("SELECT client_message_id FROM queued_messages WHERE session_id = ? ORDER BY rowid LIMIT 1")
+      .get(id)?.client_message_id as string | undefined;
   }
 
   queued(id: string): QueuedMessage[] {
