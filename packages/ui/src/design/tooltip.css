@@ -13,3 +13,9 @@
   font: var(--font-size-compact)/1.4 var(--font-ui);
   overflow-wrap: anywhere;
 }
+
+.tooltip-interactive {
+  pointer-events: auto;
+  max-width: min(52ch, var(--overlay-width));
+  overflow-y: auto;
+}

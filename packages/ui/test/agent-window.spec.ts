@@ -3941,12 +3941,14 @@ test("provider options, context meter, model quotas, MCP and rate-limit recovery
     {label:"Weekly",used:15,bucket:{id:"model:sonnet",name:"Sonnet"}}]);
   const quota=page.getByRole("region",{name:"Claude Code",exact:true});
   await quota.locator(".provider-icon").hover();
-  const limits=page.getByRole("tooltip");
+  const limits=page.getByRole("group",{name:"Claude Code usage"});
   await expect(limits.locator("section").filter({hasText:"Opus"})).toContainText(/Weekly58%Resets/);
   await expect(limits).toContainText("Sonnet");
   expect((await limits.boundingBox())!.y).toBeGreaterThanOrEqual((await page.getByRole("banner").boundingBox())!.height);
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/quotas.png`});
   await page.keyboard.press("Escape");
+  await expect(limits).toHaveCount(0);
+  expect(daemon.calls.some(call => call.method === "session.interrupt")).toBe(false);
   const mcp=page.getByRole("button",{name:/Connections/});
   await mcp.click();
   const popup=page.getByRole("dialog",{name:"Connections"});
@@ -4909,24 +4911,96 @@ test("switching providers and restricted models preserves explicit choices", asy
   await expect(page.getByRole("button",{name:"Permissions: Auto-review"})).toBeVisible();
 });
 
-test("usage opens immediately and confirms a specific reset before refreshing the bars", async ({page})=>{
+test("usage stays open across the hover gap and the model picker still owns clicks", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  const model = page.getByRole("button", { name: /^Model:/ });
+  const trigger = page.getByRole("button", { name: "Claude Code usage" });
+  await expect(trigger.getByRole("progressbar").first()).toBeVisible();
+  const resetsAt = new Date(Date.now() + 167 * 60 * 60 * 1000).toISOString();
+  await daemon.usage("claude", [{ label: "Weekly", used: 66, resetsAt }]);
+  for (const target of [model, trigger]) {
+    await target.hover();
+    const panel = page.locator(".tooltip");
+    await expect(panel).toContainText("Resets in", { timeout: 350 });
+    const reset = panel.locator(".provider-limit small");
+    expect(await reset.evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth;
+    })).toBe(true);
+    const refresh = panel.getByRole("button", { name: "Refresh usage" });
+    const box = (await refresh.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 16 });
+    await expect.poll(() => refresh.evaluate(el => el.matches(":hover"))).toBe(true);
+    await page.mouse.move(10, 180);
+    await expect(panel).toHaveCount(0);
+  }
+  await trigger.click();
+  await expect(page.getByRole("dialog", { name: "Claude Code usage" })).toHaveCount(0);
+  await expect(page.locator(".tooltip")).toHaveCount(1);
+  await model.click();
+  await expect(page.getByRole("textbox", { name: "Search model" })).toBeVisible();
+  await expect(page.locator(".tooltip")).toHaveCount(0);
+});
+
+test("usage actions support keyboard focus and moving away cancels unconfirmed resets", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  const trigger = page.getByRole("button", {name:"Claude Code usage"});
+  await expect(trigger.getByRole("progressbar").first()).toBeVisible();
+  const panel = page.getByRole("group", {name:"Claude Code usage"});
+  await page.keyboard.press("Tab");
+  await trigger.focus();
+  await expect(panel).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(panel.getByRole("button", {name:"Refresh usage"})).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(panel).toContainText("Opus reset");
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  const model = page.getByRole("button", {name:/^Model:/});
+  await model.hover();
+  await page.getByRole("button", {name:"Use Opus reset"}).click();
+  await expect(page.getByRole("button", {name:"Confirm reset"})).toBeVisible();
+  await page.mouse.move(10, 180);
+  await expect(page.locator(".tooltip")).toHaveCount(0);
+  await trigger.hover();
+  await expect(panel.getByRole("button", {name:"Use Opus reset"})).toBeVisible();
+  expect(daemon.calls.filter(call => call.method === "provider.usage.reset")).toHaveLength(0);
+});
+
+test("usage hands off to sign-in when authorization expires", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  const trigger = page.getByRole("button", { name: "Claude Code usage" });
+  await expect(trigger.getByRole("progressbar").first()).toBeVisible();
+  await daemon.usage("claude", [], { issue: "auth" });
+  await trigger.hover();
+  const panel = page.getByRole("group", { name: "Claude Code usage" });
+  await panel.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("dialog", { name: "Sign in to Claude Code" })).toBeVisible();
+  await expect(panel).toHaveCount(0);
+});
+
+test("hovered usage confirms a specific reset before refreshing the bars", async ({page})=>{
   const daemon=await agentDaemon(page);
   await page.goto("/");
   const meter=page.getByRole("region",{name:"Claude Code",exact:true});
   const trigger=meter.getByRole("button",{name:"Claude Code usage"});
   await expect(meter.getByRole("progressbar").first()).toBeVisible();
-  await page.getByRole("button",{name:/^Model:/}).hover();
-  await expect(page.getByRole("tooltip")).toContainText("Weekly",{timeout:350});
   await daemon.usage("claude",[],{issue:"unavailable"});
   await expect(trigger).toContainText("Usage unavailable");
-  await trigger.click();
-  const popup=page.getByRole("dialog",{name:"Claude Code usage"});
+  await trigger.hover();
+  const popup=page.getByRole("group",{name:"Claude Code usage"});
   await popup.getByRole("button",{name:"Refresh usage"}).click();
   await expect(popup).toContainText("Full reset · 2 available");
   await popup.locator(".usage-offer").filter({hasText:"Full reset"}).getByRole("button").click();
   await popup.getByRole("button",{name:"Cancel"}).click();
   await popup.locator(".usage-offer").filter({hasText:"Opus reset"}).getByRole("button").click();
   await expect(popup).toContainText("Refill only Opus");
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await popup.screenshot({path: process.env.UNIMUX_VISUAL_AUDIT_DIR+"/usage-reset.png"});
   const claims=()=>daemon.calls.filter(call=>call.method==="provider.usage.reset");
   expect(claims()).toHaveLength(0);
   await popup.getByRole("button",{name:"Confirm reset"}).click();

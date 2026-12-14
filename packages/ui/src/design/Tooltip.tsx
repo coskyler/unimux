@@ -1,4 +1,7 @@
-import { hide, useDismiss, useFloating, useFocus, useHover, useInteractions, useMergeRefs } from "@floating-ui/react";
+import {
+  FloatingFocusManager, FloatingPortal, type HandleClose, hide, safePolygon, useDismiss, useFloating,
+  useFocus, useHover, useInteractions, useMergeRefs,
+} from "@floating-ui/react";
 import { cloneElement, createContext, useContext, useId, useState, type HTMLProps, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useOverlayLayout } from "./overlay";
@@ -16,9 +19,21 @@ type TooltipProps = {
   content?: ReactNode;
   delayMs?: number;
   placement?: "top" | "bottom";
+  interactive?: boolean;
 };
 
-export function Tooltip({ children, content, delayMs = 400, placement = "top" }: TooltipProps) {
+const interactiveClose: HandleClose = context => {
+  const check = safePolygon({ requireIntent: false })(context);
+  return event => {
+    // Replacing controls can shrink the panel under a stationary pointer.
+    // Let the next mousemove decide whether the pointer has left.
+    const panel = context.elements.floating;
+    if (event.type === "mouseleave" && event.target === panel && panel?.contains(document.activeElement)) return;
+    check(event);
+  };
+};
+
+export function Tooltip({ children, content, delayMs = 400, placement = "top", interactive = false }: TooltipProps) {
   const [active, setActive] = useContext(ActiveTooltip)!;
   const id = useId();
   const enabled = content != null && content !== "";
@@ -29,19 +44,36 @@ export function Tooltip({ children, content, delayMs = 400, placement = "top" }:
     onOpenChange: show => setActive(current => show ? id : current === id ? undefined : current),
     placement, ...layout, middleware: [...layout.middleware, hide()],
   });
-  const hover = useHover(context, { enabled, delay: { open: delayMs }, move: false });
+  const hover = useHover(context, {
+    enabled, delay: { open: delayMs }, move: false,
+    handleClose: interactive ? interactiveClose : undefined,
+  });
   const focus = useFocus(context, { enabled });
-  const dismiss = useDismiss(context, { enabled, referencePress: true, ancestorScroll: true, bubbles: true });
-  const { getReferenceProps } = useInteractions([hover, focus, dismiss]);
+  const dismiss = useDismiss(context, {
+    enabled, referencePress: !interactive || !!children.props.onClick, ancestorScroll: true,
+    // Escape dismisses interactive controls before the active pane handles shortcuts.
+    capture: { escapeKey: interactive }, bubbles: { escapeKey: !interactive, outsidePress: true },
+  });
+  const { getReferenceProps, getFloatingProps } = useInteractions([hover, focus, dismiss]);
   const ref = useMergeRefs([children.props.ref, refs.setReference]);
-  const describedBy = [children.props["aria-describedby"], open && id].filter(Boolean).join(" ") || undefined;
+  const describedBy = [children.props["aria-describedby"], open && !interactive && id].filter(Boolean).join(" ") || undefined;
+  const panel = open && (
+    <div {...(interactive && getFloatingProps())} ref={refs.setFloating} id={id}
+      role={interactive ? "group" : "tooltip"} aria-label={interactive ? children.props["aria-label"] : undefined}
+      className={interactive ? "tooltip tooltip-interactive scroll-y scroll-isolated" : "tooltip"}
+      style={{ ...floatingStyles, visibility: isPositioned ? undefined : "hidden" }} hidden={middlewareData.hide?.referenceHidden}>
+      {content}
+    </div>
+  );
   return <>
-    {cloneElement(children, { ...getReferenceProps(children.props), ref, "aria-describedby": describedBy })}
-    {open && createPortal(
-      <div ref={refs.setFloating} role="tooltip" id={id} className="tooltip"
-        style={{ ...floatingStyles, visibility: isPositioned ? undefined : "hidden" }} hidden={middlewareData.hide?.referenceHidden}>
-        {content}
-      </div>, document.body,
-    )}
+    {cloneElement(children, { ...getReferenceProps(children.props), ref, "aria-describedby": describedBy,
+      "aria-controls": interactive && open ? id : children.props["aria-controls"] })}
+    {panel && (interactive ? (
+      <FloatingPortal>
+        <FloatingFocusManager context={context} modal={false} initialFocus={-1}>
+          {panel}
+        </FloatingFocusManager>
+      </FloatingPortal>
+    ) : createPortal(panel, document.body))}
   </>;
 }

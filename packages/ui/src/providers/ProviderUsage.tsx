@@ -1,5 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from "react";
-import { PopupSurface, type PopupAnchor } from "../design/PopupMenu";
+import { useContext, useEffect, useRef, useState } from "react";
 import type { ResetOutcome, UsageReport, UsageReset, QuotaWindow } from "@unimux/daemon-protocol";
 import { useAgentClient } from "../agentClient/context";
 import { Button } from "../design/Button";
@@ -56,7 +55,7 @@ function useUsage(provider: string) {
 }
 
 export function ModelUsage({ provider, name }: { provider: string; name: string }) {
-  return <QuotaDetails name={name} report={useUsage(provider)} />;
+  return <UsagePanel provider={provider} name={name} report={useUsage(provider)} />;
 }
 
 const outcomes: Record<ResetOutcome, string> = {
@@ -67,32 +66,63 @@ const outcomes: Record<ResetOutcome, string> = {
 };
 
 function UsageMeter({ provider, name }: { provider: string; name: string }) {
+  const report = useUsage(provider);
+  const windows = report?.windows.filter((row) => !row.bucket);
+  const details = <UsagePanel provider={provider} name={name} report={report} />;
+  return (
+    <section className="provider-summary" aria-label={name}>
+      <Tooltip interactive content={details} delayMs={0} placement="bottom">
+        <Button variant="ghost" className="provider-trigger" aria-label={name + " usage"}>
+          <ProviderIcon provider={provider} size={14} />
+          {windows?.length ? (
+            <span className="provider-meters">
+              {windows.map((row) => (
+                <span className="provider-quota" key={row.label}>
+                  <progress
+                    className="usage-progress"
+                    data-warning={row.used >= 80 || undefined}
+                    aria-label={name + " " + row.label + " usage"}
+                    max={100}
+                    value={row.used}
+                  />
+                  <span>{Math.round(row.used)}%</span>
+                  <span>{row.label === "Weekly" ? "wk" : "sess"}</span>
+                </span>
+              ))}
+            </span>
+          ) : !report ? (
+            "Loading…"
+          ) : report.windows.length ? (
+            "Model limits"
+          ) : (
+            "Usage unavailable"
+          )}
+        </Button>
+      </Tooltip>
+    </section>
+  );
+}
+
+function UsagePanel({ provider, name, report }: { provider: string; name: string; report?: UsageReport }) {
   const client = useAgentClient();
   const accounts = useContext(AccountsContext);
-  const report = useUsage(provider);
-  const [anchor, setAnchor] = useState<PopupAnchor>();
+  const panel = useRef<HTMLDivElement>(null);
   const [confirm, setConfirm] = useState<UsageReset>();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
-  const close = useCallback(() => {
-    setAnchor(undefined);
-    setConfirm(undefined);
-  }, []);
-  const windows = report?.windows.filter((row) => !row.bucket);
   const [, tick] = useState(0);
   useEffect(() => {
-    if (!anchor || !report?.retryAt || report.retryAt <= Date.now()) return;
+    if (!report?.retryAt || report.retryAt <= Date.now()) return;
     const timer = setTimeout(() => tick((n) => n + 1), report.retryAt - Date.now() + 1);
     return () => clearTimeout(timer);
-  }, [anchor, report?.retryAt]);
+  }, [report?.retryAt]);
   const pending = busy || report?.refreshing;
   const coolingDown = !!report?.retryAt && report.retryAt > Date.now();
-  function focusPopup() {
-    if (document.activeElement instanceof HTMLElement)
-      document.activeElement.closest<HTMLElement>(".usage-popup")?.focus({ preventScroll: true });
+  function focusPanel() {
+    panel.current?.focus({ preventScroll: true });
   }
   async function update(offer?: UsageReset) {
-    focusPopup();
+    focusPanel();
     setBusy(true);
     setStatus("");
     setConfirm(undefined);
@@ -105,108 +135,66 @@ function UsageMeter({ provider, name }: { provider: string; name: string }) {
       setBusy(false);
     }
   }
-  const details = <QuotaDetails name={name} report={report} />;
   return (
-    <>
-      <section className="provider-summary" aria-label={name}>
-        <Tooltip content={anchor ? undefined : details} delayMs={0} placement="bottom">
+    <div ref={panel} className="usage-panel" tabIndex={-1}>
+      <QuotaDetails name={name} report={report} />
+      <div className="usage-actions">
+        <Button size="compact" disabled={pending || coolingDown} onClick={() => void update()}>
+          {pending ? "Refreshing…" : "Refresh usage"}
+        </Button>
+        {report?.issue === "auth" && accounts?.entries.find((p) => p.id === provider)?.canSignIn && (
           <Button
-            variant="ghost"
-            className="provider-trigger"
-            aria-label={name + " usage"}
-            aria-haspopup="dialog"
-            aria-expanded={!!anchor}
-            onClick={(event) => (anchor ? close() : setAnchor({ element: event.currentTarget, placement: "below" }))}
+            size="compact"
+            onClick={() => {
+              focusPanel();
+              accounts.signIn(provider);
+            }}
           >
-            <ProviderIcon provider={provider} size={14} />
-            {windows?.length ? (
-              <span className="provider-meters">
-                {windows.map((row) => (
-                  <span className="provider-quota" key={row.label}>
-                    <progress
-                      className="usage-progress"
-                      data-warning={row.used >= 80 || undefined}
-                      aria-label={name + " " + row.label + " usage"}
-                      max={100}
-                      value={row.used}
-                    />
-                    <span>{Math.round(row.used)}%</span>
-                    <span>{row.label === "Weekly" ? "wk" : "sess"}</span>
-                  </span>
-                ))}
-              </span>
-            ) : !report ? (
-              "Loading…"
-            ) : report.windows.length ? (
-              "Model limits"
-            ) : (
-              "Usage unavailable"
-            )}
+            Sign in
           </Button>
-        </Tooltip>
-      </section>
-      {anchor && (
-        <PopupSurface label={name + " usage"} anchor={anchor} onClose={close} className="usage-popup">
-          {details}
-          <div className="usage-actions">
-            <Button size="compact" disabled={pending || coolingDown} onClick={() => void update()}>
-              {pending ? "Refreshing…" : "Refresh usage"}
-            </Button>
-            {report?.issue === "auth" && accounts?.entries.find((p) => p.id === provider)?.canSignIn && (
-              <Button
-                size="compact"
-                onClick={() => {
-                  close();
-                  accounts.signIn(provider);
-                }}
-              >
-                Sign in
-              </Button>
-            )}
-          </div>
-          {report?.resets?.map((offer) => (
-            <div key={offer.id} className="usage-offer">
-              <strong>
-                {offer.label} · {offer.count} available
-              </strong>
-              {offer.expiresAt && <small>Expires {new Date(offer.expiresAt).toLocaleString()}</small>}
-              {confirm?.id === offer.id ? (
-                <>
-                  <p>{offer.description} This spends one credit.</p>
-                  <div className="usage-actions">
-                    <Button
-                      size="compact"
-                      onClick={() => {
-                        focusPopup();
-                        setConfirm(undefined);
-                      }}
-                    >
-                      Cancel
-                    </Button>
-                    <Button size="compact" variant="primary" disabled={pending} onClick={() => void update(offer)}>
-                      Confirm reset
-                    </Button>
-                  </div>
-                </>
-              ) : (
+        )}
+      </div>
+      {report?.resets?.map((offer) => (
+        <div key={offer.id} className="usage-offer">
+          <strong>
+            {offer.label} · {offer.count} available
+          </strong>
+          {offer.expiresAt && <small>Expires {new Date(offer.expiresAt).toLocaleString()}</small>}
+          {confirm?.id === offer.id ? (
+            <>
+              <p>{offer.description} This spends one credit.</p>
+              <div className="usage-actions">
                 <Button
                   size="compact"
-                  disabled={pending}
-                  aria-label={"Use " + offer.label}
                   onClick={() => {
-                    focusPopup();
-                    setConfirm(offer);
+                    focusPanel();
+                    setConfirm(undefined);
                   }}
                 >
-                  Use credit
+                  Cancel
                 </Button>
-              )}
-            </div>
-          ))}
-          {status && <p role="status">{status}</p>}
-        </PopupSurface>
-      )}
-    </>
+                <Button size="compact" variant="primary" disabled={pending} onClick={() => void update(offer)}>
+                  Confirm reset
+                </Button>
+              </div>
+            </>
+          ) : (
+            <Button
+              size="compact"
+              disabled={pending}
+              aria-label={"Use " + offer.label}
+              onClick={() => {
+                focusPanel();
+                setConfirm(offer);
+              }}
+            >
+              Use credit
+            </Button>
+          )}
+        </div>
+      ))}
+      {status && <p role="status">{status}</p>}
+    </div>
   );
 }
 
@@ -242,7 +230,7 @@ function QuotaDetails({ name, report }: { name: string; report?: UsageReport }) 
             <div className="provider-limit" key={row.label}>
               <span>{row.label}</span>
               <span>{Math.round(row.used)}%</span>
-              {row.resetsAt && <small>{resetTime(row.resetsAt, now)}</small>}
+              {row.resetsAt && <small className="scroll-x">{resetTime(row.resetsAt, now)}</small>}
               <progress
                 className="usage-progress"
                 max={100}

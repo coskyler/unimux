@@ -65,7 +65,7 @@ export function ComposerOptions({ chat, visible, focus, children }: { chat: Retu
     else apply({ model: next.id, options: optionsForModel(next, chat.model, options) }, next.provider);
   }
   return <div className="agent-context">
-    <Tooltip delayMs={0} content={!open && chat.provider ? <ModelUsage key={chat.provider} provider={chat.provider} name={chat.selectedProvider?.name ?? chat.provider}/> : undefined}>
+    <Tooltip interactive delayMs={0} content={!open && chat.provider ? <ModelUsage key={chat.provider} provider={chat.provider} name={chat.selectedProvider?.name ?? chat.provider}/> : undefined}>
     <Button variant="ghost" size="compact" className="agent-control" aria-label={`Model: ${modelLabel}`}
       aria-haspopup="dialog" aria-expanded={open?.field === "model"} disabled={disabled}
       onClick={e => setOpen(open?.field === "model" ? undefined : {field:"model",anchor:above(e.currentTarget)})}>
