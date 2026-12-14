@@ -1,4 +1,5 @@
 import { htmlPreviewPage, htmlPreviewPolicy } from "../../daemon/src/services/agent/media/html-preview";
+import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { AppCommand, ProviderCommand, SessionTelemetry } from "@unimux/daemon-protocol";
@@ -116,7 +117,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; providerListReady?: Promise<void>; detailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -360,7 +361,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
         await options.fileReady;
         const name = String(params.source).split("/").at(-1)!;
         const mimeType = name === "clip" ? "video/webm" : name === "sound.wav" ? "audio/wav" : name === "report.bin" ? "application/octet-stream" : "image/png";
-        return respond({url:"http://127.0.0.1:1420/fixture-media/" + name, mimeType});
+        return respond({url:(options.fileBase ?? "http://127.0.0.1:1420/fixture-media/") + name, mimeType});
       }
       case "attachment.url": {
         const file = params.file as Attachment;
@@ -4744,6 +4745,36 @@ document.querySelector("#generated").src = URL.createObjectURL(new Blob([bytes],
   await expect(viewer).toContainText("1 / 6");
 });
 
+test("media downloads use the file service name and keep the viewer open", async ({page}) => {
+  // Browser downloads can bypass Playwright routing. Use a second origin like the daemon.
+  const files = createServer((request, response) => {
+    response.setHeader("Content-Type", "image/png");
+    if (request.url === "/local.png?download")
+      response.setHeader("Content-Disposition", "attachment; filename=original.png");
+    response.end(previewImage);
+  });
+  await new Promise<void>(resolve => files.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = files.address();
+    if (!address || typeof address === "string") throw new Error("Expected a TCP address");
+    const daemon = await agentDaemon(page, { fileBase: `http://127.0.0.1:${address.port}/` });
+    await page.goto("/");
+    await composer(page).fill("Download a file");
+    await sendButton(page).click();
+    await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+    await daemon.emit({type:"message.assistant", turnId:"turn-1", itemId:"local", startSequence:5, startedAt:startAt,
+      text:"![Local](local.png)"});
+    await page.getByAltText("Local").click();
+    const viewer = page.getByRole("dialog", {name:"Media viewer"});
+    const saved = page.waitForEvent("download");
+    await viewer.getByRole("button", {name:"Download"}).click();
+    const download = await saved;
+    expect(download.suggestedFilename()).toBe("original.png");
+    expect(readFileSync(await download.path())).toEqual(previewImage);
+    await expect(viewer).toBeVisible();
+  } finally { files.close(); }
+});
+
 test("the media viewer keeps one message in order, restores focus and survives virtual row removal", async ({page}) => {
   const daemon = await agentDaemon(page);
   await page.route("https://example.test/picture.png", route => route.fulfill({contentType:"image/png", body:previewImage}));
@@ -4772,6 +4803,8 @@ test("the media viewer keeps one message in order, restores focus and survives v
   await expect.poll(() => daemon.openedLinks).toEqual([picture]);
   const enlarged = viewer.getByRole("img");
   await expect(enlarged).toHaveJSProperty("naturalWidth", 320);
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR)
+    await page.screenshot({scale:"css", path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/viewer.png`});
   const original = (await enlarged.boundingBox())!;
   await viewer.getByRole("button", {name:"Zoom in"}).click();
   expect((await enlarged.boundingBox())!.width).toBeGreaterThan(original.width);

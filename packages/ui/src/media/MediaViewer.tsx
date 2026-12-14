@@ -145,6 +145,11 @@ function MediaViewer({ gallery, close }: { gallery: Gallery; close(): void }) {
         const anchor = document.createElement("a");
         anchor.href = download;
         anchor.download = "";
+        // Keep a missing file or a retired daemon from navigating the app away.
+        if (external) {
+          anchor.target = "_blank";
+          anchor.rel = "noopener noreferrer";
+        }
         anchor.click();
       }}/>}
       {external && <Action label="Open in browser" icon={ExternalLink} run={() => {
