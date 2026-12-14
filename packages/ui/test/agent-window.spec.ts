@@ -5136,31 +5136,33 @@ test("usage stays open across the hover gap and the model picker still owns clic
   await expect(trigger.getByRole("progressbar").first()).toBeVisible();
   const resetsAt = new Date(Date.now() + 167 * 60 * 60 * 1000).toISOString();
   await daemon.usage("claude", [{ ...weeklyQuota, used: 66, resetsAt }]);
-  for (const target of [model, trigger]) {
-    const colors = () => target.evaluate(el => [el, ...el.querySelectorAll(".provider-icon, .provider-quota span")].map(node => getComputedStyle(node).color));
-    const resting = await colors();
-    await target.hover();
-    const panel = page.locator(".tooltip");
-    await expect(panel).toContainText("Resets in", { timeout: 350 });
-    await expect(panel.getByRole("region", { name: "Usage Resets" })).toContainText("No usage resets available.");
-    const reset = panel.locator(".provider-limit small");
-    expect(await reset.evaluate(el => {
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      return range.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth;
-    })).toBe(true);
-    const hovered = await colors();
-    expect(new Set(hovered).size).toBe(1);
-    expect(hovered[0]).not.toBe(resting[0]);
-    const refresh = panel.getByRole("button", { name: "Refresh usage" });
-    const box = (await refresh.boundingBox())!;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 16 });
-    await expect.poll(() => refresh.evaluate(el => el.matches(":hover"))).toBe(true);
-    expect(await colors()).toEqual(hovered);
-    await page.mouse.move(10, 180);
-    await expect(panel).toHaveCount(0);
-    expect(await colors()).toEqual(resting);
-  }
+  await model.hover();
+  await expect(page.locator(".tooltip")).toHaveCount(0);
+  await model.focus();
+  await expect(model).not.toHaveAttribute("aria-controls");
+  const colors = () => trigger.evaluate(el => [el, ...el.querySelectorAll(".provider-icon, .provider-quota span")].map(node => getComputedStyle(node).color));
+  const resting = await colors();
+  await trigger.hover();
+  const panel = page.locator(".tooltip");
+  await expect(panel).toContainText("Resets in", { timeout: 350 });
+  await expect(panel.getByRole("region", { name: "Usage Resets" })).toContainText("No usage resets available.");
+  const reset = panel.locator(".provider-limit small");
+  expect(await reset.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return range.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth;
+  })).toBe(true);
+  const hovered = await colors();
+  expect(new Set(hovered).size).toBe(1);
+  expect(hovered[0]).not.toBe(resting[0]);
+  const refresh = panel.getByRole("button", { name: "Refresh usage" });
+  const box = (await refresh.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 16 });
+  await expect.poll(() => refresh.evaluate(el => el.matches(":hover"))).toBe(true);
+  expect(await colors()).toEqual(hovered);
+  await page.mouse.move(10, 180);
+  await expect(panel).toHaveCount(0);
+  expect(await colors()).toEqual(resting);
   await trigger.click();
   await expect(page.getByRole("dialog", { name: "Claude Code usage" })).toHaveCount(0);
   await expect(page.locator(".tooltip")).toHaveCount(1);
@@ -5185,8 +5187,7 @@ test("usage actions support keyboard focus and moving away cancels unconfirmed r
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
   await expect(trigger).toBeFocused();
-  const model = page.getByRole("button", {name:/^Model:/});
-  await model.hover();
+  await trigger.hover();
   await page.getByRole("group", {name:"Opus reset"}).getByRole("button", {name:"Use reset"}).click();
   await expect(page.getByRole("button", {name:"Confirm"})).toBeVisible();
   await page.mouse.move(10, 180);
@@ -5272,7 +5273,7 @@ test("usage reset rows group effects and expiration with their own action", asyn
   await page.mouse.move(10, 180);
   await page.getByRole("button", { name: "Hide sidebar" }).click();
   await page.setViewportSize({ width: 305, height: 700 });
-  await page.getByRole("button", { name: /^Model:/ }).hover();
+  await claude.hover();
   await expect(fable).toBeVisible();
   await expect.poll(() => fable.evaluate(el => {
     const details = el.firstElementChild!.getBoundingClientRect();

@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { RpcError } from "../../../errors.js";
 import { rpcError, type QuotaWindow, type UsageReport, type UsageReset } from "@unimux/daemon-protocol";
-import type { ResetOffer, UsageRead } from "./types.js";
+import type { ResetOffer, UsageObservation, UsageRead } from "./types.js";
 import { QuotaAuth, QuotaRetry } from "./quota-http.js";
 
 export const USAGE_POLL_MS = 5 * 60_000;
+const USAGE_RETRY_MS = 60_000;
+const SIGNAL_COOLDOWN_MS = 15_000;
 type Listener = (windows: QuotaWindow[], details: Omit<UsageReport, "windows">) => void;
 
 /** One quota snapshot and polling clock per provider across all watching windows. */
@@ -14,7 +16,9 @@ export class ProviderUsage {
   private offers?: Map<string, ResetOffer>;
   private issue?: UsageReport["issue"];
   private retryAt = 0;
+  private lastRead = 0;
   private nextRead = 0;
+  private nextSignalAt = 0;
   private timer?: NodeJS.Timeout;
   private pending?: Promise<void>;
   private resetting = false;
@@ -37,16 +41,26 @@ export class ProviderUsage {
 
   observer() {
     const generation = this.generation;
-    return (updates: QuotaWindow[]) => {
-      if (!updates.length || generation !== this.generation) return;
-      this.publish([...(this.windows ?? []), ...updates]);
+    return (observation: UsageObservation) => {
+      if (generation !== this.generation) return;
+      if (observation.type === "refresh") {
+        // A burst of rejections across sessions needs only one account read.
+        const now = Date.now();
+        if (!this.read || this.pending || this.resetting || now < this.nextSignalAt) return;
+        this.nextSignalAt = now + SIGNAL_COOLDOWN_MS;
+        this.nextRead = now;
+      } else {
+        if (!observation.windows.length) return;
+        this.publish([...(this.windows ?? []), ...observation.windows]);
+      }
+      this.schedule();
     };
   }
 
   invalidate() {
     this.generation++;
     this.pending = undefined;
-    this.nextRead = this.retryAt = 0;
+    this.lastRead = this.nextRead = this.nextSignalAt = this.retryAt = 0;
     this.issue = undefined;
     this.offers = undefined;
     clearTimeout(this.timer);
@@ -78,8 +92,15 @@ export class ProviderUsage {
   }
 
   private schedule() {
-    if (!this.listeners.size || this.pending || this.timer || this.resetting) return;
-    const delay = Math.max(this.nextRead, this.retryAt) - Date.now();
+    if (!this.listeners.size || this.pending || this.resetting) return;
+    clearTimeout(this.timer);
+    let due = this.nextRead;
+    // A provider may keep reporting the same reset after it has passed.
+    for (const window of this.windows ?? []) {
+      const reset = window.resetsAt && Date.parse(window.resetsAt);
+      if (reset && reset > this.lastRead) due = Math.min(due, reset);
+    }
+    const delay = Math.max(due, this.retryAt) - Date.now();
     if (delay > 0) {
       this.timer = setTimeout(
         () => {
@@ -138,7 +159,7 @@ export class ProviderUsage {
     if (this.resetting || this.retryAt > Date.now()) return Promise.resolve();
     clearTimeout(this.timer);
     this.timer = undefined;
-    this.nextRead = Date.now() + USAGE_POLL_MS;
+    this.lastRead = Date.now();
     const generation = this.generation;
     const before = this.windows;
     const run = async () => {
@@ -159,9 +180,13 @@ export class ProviderUsage {
       if (generation !== this.generation) return;
       this.pending = undefined;
       const windows = Array.isArray(result) ? result : result?.windows;
-      this.offers = result && !Array.isArray(result) ? this.collectOffers(result.offers) : undefined;
       this.issue = issue ?? (!windows?.length ? "unavailable" : undefined);
       if (issue !== "rateLimited") this.retryAt = 0;
+      const now = Date.now();
+      if (this.retryAt > now) this.nextRead = this.retryAt;
+      else if (this.issue === "unavailable" || this.issue === "rateLimited") this.nextRead = now + USAGE_RETRY_MS;
+      else this.nextRead = this.lastRead + USAGE_POLL_MS;
+      this.offers = result && !Array.isArray(result) ? this.collectOffers(result.offers) : undefined;
       // Only a live patch received during this read outranks its matching window.
       const newer = (this.windows ?? []).filter((w) => !before?.includes(w));
       this.publish(windows?.length ? [...windows, ...newer] : (this.windows ?? []));

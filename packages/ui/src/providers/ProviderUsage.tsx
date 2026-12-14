@@ -55,10 +55,6 @@ function useUsage(provider: string) {
   return report;
 }
 
-export function ModelUsage({ provider, name }: { provider: string; name: string }) {
-  return <UsagePanel provider={provider} name={name} report={useUsage(provider)} />;
-}
-
 const outcomes: Record<ResetOutcome, string> = {
   reset: "Reset applied.",
   nothingToReset: "No eligible limits need a reset.",

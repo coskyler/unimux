@@ -10,6 +10,10 @@ export type ResetOffer = Omit<UsageReset, "id" | "blockedReason" | "availableAt"
   | { blockedReason?: never; availableAt?: never; redeem(requestId: string): Promise<ResetOutcome> }
   | { blockedReason: string; availableAt?: string; redeem?: never }
 );
+export type UsageObservation =
+  | { type: "update"; windows: QuotaWindow[] }
+  | { type: "refresh" };
+
 export type UsageRead = QuotaWindow[] | {windows: QuotaWindow[]; offers: ResetOffer[]} | undefined;
 
 export interface ResolvedAttachment extends Attachment { path: string }
@@ -33,7 +37,7 @@ export interface ProviderConfig {
   openTurn?(run: (context: ProviderTurn) => Promise<TurnResult>): boolean;
   backgroundReported?(id: string): void;
   onBackgroundWork?(work: BackgroundWork): void;
-  onUsage?(windows: QuotaWindow[]): void;
+  onUsage?(observation: UsageObservation): void;
   onContext?(context: ContextWindow): void;
   onTelemetryChanged?(field: "context" | "metadata"): void;
   request?(interaction: Interaction, signal?: AbortSignal): Promise<InteractionResponse>;

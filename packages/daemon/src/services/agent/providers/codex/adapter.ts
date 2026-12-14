@@ -325,7 +325,7 @@ class CodexSession implements ProviderSession {
       if (args || context.attachments?.length) return { outcome: "failed", error: "Codex /usage takes no arguments or attachments." };
       const result = await this.rpc.request("account/rateLimits/read", {});
       const windows = codexUsageSnapshot(result);
-      this.onUsage?.(windows);
+      this.onUsage?.({ type: "update", windows });
       const itemId = "usage";
       context.update({ type: "message.delta", itemId, delta: windows.length
         ? windows.map(window => `${window.bucket ? window.bucket.name + " " : ""}${window.label}: ${window.used}% used${window.resetsAt ? `, resets ${window.resetsAt}` : ""}`).join("\n")
@@ -444,7 +444,7 @@ class CodexSession implements ProviderSession {
       return result;
     } catch (error) {
       const data = error instanceof JSONRPCErrorException ? record(error.data) : undefined;
-      const code = codexErrorCode(data?.codexErrorInfo ?? data?.error);
+      const code = codexErrorCode(data?.codexErrorInfo ?? data?.error, this.onUsage);
       if (code) return { outcome: "failed", error: errorMessage(error), errorCode: code };
       throw error;
     } finally {
@@ -514,7 +514,7 @@ class CodexSession implements ProviderSession {
 
   private notify(method: string, payload: unknown, _frameChars: number): void {
     if (method === "account/rateLimits/updated") {
-      this.onUsage?.(codexUsageEvent(payload));
+      this.onUsage?.({ type: "update", windows: codexUsageEvent(payload) });
       return;
     }
     if (method === "thread/status/changed" || method === "thread/started" || method === "thread/closed" ||
@@ -674,7 +674,7 @@ class CodexSession implements ProviderSession {
       const status = turn.status;
       const errorDetail = record(turn.error);
       const error = errorDetail?.message;
-      const errorCode = codexErrorCode(errorDetail?.codexErrorInfo);
+      const errorCode = codexErrorCode(errorDetail?.codexErrorInfo, this.onUsage);
       if (status === "completed" && active.compaction) {
         const itemId = `compaction:${active.remoteId}`;
         active.context.update({ type: "message.delta", itemId, delta: "Conversation context compacted." });
@@ -964,9 +964,13 @@ function asyncQuestions(item: Record<string,unknown>) {
   });
 }
 
-function codexErrorCode(info: unknown): TurnResult["errorCode"] {
+function codexErrorCode(info: unknown, onUsage: ProviderConfig["onUsage"]): TurnResult["errorCode"] {
   const status = Object.values(record(info) ?? {}).map(value => record(value)?.httpStatusCode);
-  if (info === "usageLimitExceeded" || info === "rateLimitExceeded" || status.includes(429)) return "rate_limit";
+  if (info === "usageLimitExceeded") {
+    onUsage?.({ type: "refresh" });
+    return "rate_limit";
+  }
+  if (info === "rateLimitExceeded" || status.includes(429)) return "rate_limit";
   if (info === "unauthorized" || status.includes(401)) return "authentication_required";
 }
 
