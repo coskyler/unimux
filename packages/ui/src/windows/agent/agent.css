@@ -125,6 +125,13 @@
 .agent-code pre { padding: 8px 9px; white-space: pre; }
 
 /* The timeline owns spacing; work rows share one icon, heading and detail grid. */
+/* The range is transparent to pointer input between the header and the last activity. */
+.agent-work-range { position: absolute; inset-inline: 0; z-index: 1; pointer-events: none; }
+.agent-work-range > .agent-transcript-row {
+  position: sticky;
+  pointer-events: auto;
+  background: var(--canvas);
+}
 .agent-work-summary {
   min-width: 0;
   color: var(--text-muted);

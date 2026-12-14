@@ -162,16 +162,17 @@ export function Transcript({
                 entry.item.type === "request.opened" &&
                 entry.item.request.turnId !== null &&
                 entry.item.request.turnId === data?.session.turnId;
-              return (
+              const disclosure = entry?.kind === "work";
+              const content = (
                 <div
                   key={row.id}
                   ref={entry ? scroll.measure : undefined}
                   data-index={item.index}
                   data-transcript-key={row.id}
                   className="agent-transcript-row"
-                  style={{ transform: `translateY(${item.start}px)`, height: row.spacerHeight }}
+                  style={disclosure ? undefined : { transform: `translateY(${item.start}px)`, height: row.spacerHeight }}
                 >
-                  {entry?.kind === "work" ? (
+                  {disclosure ? (
                     <WorkDisclosure header={entry} visible={visible && live} onToggle={toggle} />
                   ) : (
                     entry && (
@@ -190,6 +191,11 @@ export function Transcript({
                   )}
                 </div>
               );
+              return disclosure ? (
+                <div key={row.id} className="agent-work-range" style={{top: item.start, height: item.rangeEnd - item.start}}>
+                  {content}
+                </div>
+              ) : content;
             })}
           </div>
         )}

@@ -1,7 +1,7 @@
 import { flushSync } from "react-dom";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { errorText } from "../../agentClient/client";
-import type { TranscriptRow } from "./transcriptWindow";
+import { contributesToPageHeight, type TranscriptRow } from "./transcriptWindow";
 import type { HistoryRange, TranscriptHistory } from "./transcriptHistory";
 
 const GAP = 13;
@@ -16,8 +16,12 @@ function layoutRows(rows: readonly TranscriptRow[], sizes: Map<string, number>) 
     const start = total;
     const size = row.spacerHeight ?? sizes.get(row.id) ?? 53;
     total += size + GAP;
-    return { row, index, start, size, end: start + size };
+    return { row, index, start, size, end: start + size, rangeEnd: start + size };
   });
+  // Sticky controls stay mounted across their range without changing row offsets.
+  for (const item of items) {
+    if (item.row.stickyThrough !== undefined) item.rangeEnd = items[item.row.stickyThrough]!.end;
+  }
   return { items, total };
 }
 
@@ -99,7 +103,7 @@ export function useTimelineScroll(
   const start = top - BUFFER_PANES * height;
   const end = top + (1 + BUFFER_PANES) * height;
   const mounted = layout.items.filter(
-    (item) => (item.end >= start && item.start <= end) || pinnedIndices.has(item.index),
+    (item) => (item.rangeEnd >= start && item.start <= end) || pinnedIndices.has(item.index),
   );
   const loadingHistory = mounted.some(({ row, start, end }) => !row.entry && start <= top && end >= top + height);
   const canJumpToLatest = !!position.current.anchor && layout.total - height - top > 1;
@@ -224,7 +228,7 @@ export function useTimelineScroll(
   for (const item of layout.items) {
     const page = item.row.page;
     if (!page) continue;
-    if (item.end >= start - prefetch && item.start <= end + prefetch) near.add(page);
+    if (item.rangeEnd >= start - prefetch && item.start <= end + prefetch) near.add(page);
     if (pinnedIndices.has(item.index)) pinned.add(page);
   }
   const loadKey = [...near]
@@ -248,7 +252,8 @@ export function useTimelineScroll(
   useLayoutEffect(() => {
     const totals = new Map<HistoryRange, number>();
     for (const { row, size } of layout.items) {
-      if (row.entry && row.page) totals.set(row.page, (totals.get(row.page) ?? -GAP) + size + GAP);
+      if (!row.page || !contributesToPageHeight(row)) continue;
+      totals.set(row.page, (totals.get(row.page) ?? -GAP) + size + GAP);
     }
     for (const [page, height] of totals) page.height = height;
     const keys = new Set(rows.map((row) => row.id));

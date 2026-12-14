@@ -2430,6 +2430,51 @@ test("one flick traverses folded pages without phantom space or retaining the wh
   expect(daemon.calls.filter(c => c.method === "session.history")).toHaveLength(12);
 });
 
+test("expanded activity stays collapsible across virtual pages and releases before the answer", async ({ page }) => {
+  const daemon = await agentDaemon(page, {history: {pageSize: 40, ready: Promise.resolve()}});
+  await page.setViewportSize({width: 710, height: 550});
+  await page.goto("/");
+  await composer(page).fill("Long investigation");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name: "You"})).toBeVisible();
+  daemon.seedEvents([
+    ...longTurn(800, "turn-1"),
+    {type: "message.assistant", phase: "final", turnId: "turn-1", itemId: "answer", text: "Final result\n\n" + "More results.\n\n".repeat(30)},
+  ]);
+  await daemon.emit({type: "session.status", status: "idle", outcome: "completed", turnId: "turn-1"});
+  await page.reload();
+  const list = page.locator(".agent-transcript");
+  const fold = list.locator('[data-chat-row="work:turn-1"] button');
+  const offset = () => fold.evaluate(el =>
+    el.getBoundingClientRect().top - el.closest(".agent-transcript")!.getBoundingClientRect().top);
+  await expect(list.getByText("More results.", {exact: true}).last()).toBeInViewport();
+  await list.evaluate(el => {el.scrollTop = 0;});
+  await expect(list.getByText("Long investigation")).toBeAttached();
+  await fold.click();
+  await expect(list.getByText("Checking file 0", {exact: true})).toBeVisible();
+  const midTurn = () => list.evaluate(el => {el.scrollTop = el.scrollHeight / 2;});
+  await midTurn();
+  await expect(list.locator("[data-nested]").first()).toBeAttached();
+  await expect(list.getByText("Checking file 0", {exact: true})).toHaveCount(0);
+  await expect(fold).toBeInViewport();
+  await expect.poll(offset).toBeCloseTo(0, 0);
+  await page.setViewportSize({width: 600, height: 480});
+  await expect.poll(offset).toBeCloseTo(0, 0);
+  await expect(list.locator('[data-chat-row^="activity:turn-1:"]').first()).toBeAttached();
+  const resident = await page.locator(".agent-transcript-region").getAttribute("data-retained-items");
+  expect(Number(resident)).toBeLessThan(600);
+  await list.evaluate(el => {el.scrollTop = el.scrollHeight;});
+  await expect(fold).not.toBeInViewport();
+  await midTurn();
+  await expect(fold).toBeInViewport();
+  await fold.press("Enter");
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(fold).toBeFocused();
+  await expect(list.locator("[data-nested]")).toHaveCount(0);
+  await expect(list.getByText("Final result")).toBeInViewport();
+  await expect.poll(offset).toBeCloseTo(0, 0);
+});
+
 test("rich output mounts three pane heights ahead while scrolling inside a tall message", async ({page}) => {
   const daemon = await agentDaemon(page);
   await page.route("**/html-preview", route => route.fulfill({
@@ -2704,8 +2749,7 @@ test("Markdown and grouped tools fit a narrow split and streaming respects the r
   await page.getByRole("menuitem", { name: "Split right" }).click();
   const original = page.getByRole("region", { name: "Agent", exact: true }).filter({ has: page.getByRole("article", { name: "You" }) });
   const transcript = original.getByRole("region", { name: "Conversation" });
-  const composerBox = await original.locator(".agent-composer").boundingBox();
-  expect(composerBox?.width).toBeLessThan(290);
+  await expect.poll(async () => (await original.locator(".agent-composer").boundingBox())?.width).toBeLessThan(290);
   await expect(original.getByRole("button", { name: "Stop" })).toBeInViewport();
 
   await daemon.emit({ type: "tool.updated", turnId: "turn-1", itemId: "read", name: "Read", status: "completed", detail: "Read app.ts" });

@@ -1,6 +1,6 @@
 import { mergeConversationItems } from "@unimux/daemon-protocol";
 import type { SessionState } from "../../agentClient/session";
-import { projectTimeline, type TimelineEntry } from "./timelineModel";
+import { foldedWorkId, itemTurn, projectTimeline, type TimelineEntry } from "./timelineModel";
 import type { HistoryRange } from "./transcriptHistory";
 
 const ESTIMATED_DISCLOSURE_HEIGHT = 22;
@@ -10,6 +10,13 @@ export interface TranscriptRow {
   entry?: TimelineEntry;
   page?: HistoryRange;
   spacerHeight?: number;
+  stickyThrough?: number;
+}
+
+// Preserve the expanded estimate when a whole page reduces to its disclosure.
+export function contributesToPageHeight({ entry, page }: TranscriptRow) {
+  if (!entry || !page?.items) return false;
+  return entry.kind !== "work" || entry.expanded || !foldedWorkId(page.items, null);
 }
 
 export function projectTranscriptWindow(
@@ -58,5 +65,16 @@ export function projectTranscriptWindow(
     rows.push({ id: entry.id, entry, page: page && page.first <= sequence && page.items ? page : undefined });
   }
   appendGaps(Infinity);
+
+  let disclosure: TranscriptRow | undefined;
+  for (const [index, row] of rows.entries()) {
+    const { entry, page } = row;
+    if (entry?.kind === "work") {
+      disclosure = entry.expanded ? row : undefined;
+    } else if (disclosure) {
+      const owner = entry ? entry.nested && `work:${itemTurn(entry.item)}` : page?.foldedInto;
+      if (owner === disclosure.id) disclosure.stickyThrough = index;
+    }
+  }
   return { rows, pendingIds: timeline.pendingIds, retainedItems: items.length };
 }
