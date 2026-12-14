@@ -51,12 +51,16 @@ async function organization() {
   return typeof id === "string" && /^[a-z0-9-]+$/i.test(id) ? id : undefined;
 }
 
-export async function readClaudeUsage() {
+export async function readClaudeUsage(version?: string) {
   const token = await claudeToken();
   if (!token) return undefined;
-  const usage = await quotaJson("https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1", {
-    Authorization: "Bearer " + token,
+  // Claude selects reset availability by client surface. Identify the configured CLI and host on both requests.
+  const headers = {
     "anthropic-beta": "oauth-2025-04-20",
+    "User-Agent": version ? `claude-cli/${version} (external, cli) Unimux` : "Unimux",
+  };
+  const usage = await quotaJson("https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1", {
+    ...headers, Authorization: "Bearer " + token,
   });
   const windows = claudeQuotaWindows(usage);
   const program = fields(usage.cedar_ember);
@@ -102,7 +106,7 @@ export async function readClaudeUsage() {
           signal: AbortSignal.timeout(12000),
           headers: {
             Authorization: "Bearer " + current,
-            "anthropic-beta": "oauth-2025-04-20",
+            ...headers,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ program: "cedar_ember", grant_id: id, request_id: requestId }),

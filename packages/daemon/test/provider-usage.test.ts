@@ -153,6 +153,7 @@ test("Claude reset offers are scoped and consumed once, followed by an authorita
   await writeFile(join(dir,".claude.json"),JSON.stringify({oauthAccount:{organizationUuid:"org-1"}}));
   let spent = 0;
   t.mock.method(globalThis,"fetch",async (url:string,init:RequestInit)=>{
+    assert.equal(new Headers(init.headers).get("user-agent"), "claude-cli/2.1.332 (external, cli) Unimux");
     if (init.method==="POST") {
       assert.equal(url,"https://api.anthropic.com/api/organizations/org-1/reset_rate_limits");
       const payload=JSON.parse(String(init.body));
@@ -164,13 +165,13 @@ test("Claude reset offers are scoped and consumed once, followed by an authorita
     }
     const grants = [
       {id:"all",type:"full",ends_at:"2099-01-01T00:00:00Z"}, {id:"opus",clears:["seven_day_opus"]},
-      {id:"fable",clears:["seven_day_overage_included"],gives_back_weekly:true}, {id:"unused",type:"unknown"},
+      {id:"fable",type:"full",clears:["five_hour","seven_day_overage_included"],gives_back_weekly:true}, {id:"unused",type:"unknown"},
       {id:"expired",type:"session",ends_at:"2001-01-01T00:00:00Z"}, {id:"blocked",type:"full",paused:true},
     ].map(g=>({...g,resets_left:1,usable_now:true}));
     return Response.json({seven_day:{utilization:82},seven_day_opus:{utilization:spent?0:90},
       cedar_ember:{eligible:true,grants:spent?grants.slice(0,1):grants}});
   });
-  const usage = new ProviderUsage(readClaudeUsage);
+  const usage = new ProviderUsage(() => readClaudeUsage("2.1.332"));
   const reports:import("@unimux/daemon-protocol").UsageReport[] = [];
   const stop=usage.watch((windows,details)=>reports.push({windows,...details}));
   await usage.refresh();

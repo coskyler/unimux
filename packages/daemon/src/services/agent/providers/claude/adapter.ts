@@ -94,6 +94,16 @@ export function claudeProvider(options: {
 } = {}): Provider {
   const load = options.loadQuery ?? (async () => (await import("@anthropic-ai/claude-agent-sdk")).query);
   const executable = () => claudeExecutable(options.executable);
+  let version: string | undefined;
+  async function readVersion() {
+    const { stdout } = await execFileAsync(executable(), ["--version"], { timeout: 5000, windowsHide: true });
+    version = stdout.match(/\d+\.\d+\.\d+/)?.[0];
+    return stdout.trim();
+  }
+  async function cliVersion() {
+    if (!version) await readVersion().catch(() => undefined);
+    return version;
+  }
   const readSettings = options.resolveSettings ?? (async (cwd: string) => options.loadQuery ? undefined :
     import("@anthropic-ai/claude-agent-sdk").then(sdk => sdk.resolveSettings({ cwd })).catch(() => undefined));
   return {
@@ -104,7 +114,7 @@ export function claudeProvider(options: {
     commandActions: [commandAction("freshChat", "native:clear"), commandAction("login", "native:login")],
     capabilities: { steer: true, attachments: ATTACHMENT_INPUTS },
     ...claudeAuth(executable),
-    readUsage: readClaudeUsage,
+    async readUsage() { return readClaudeUsage(await cliVersion()); },
     async details(cwd = homedir()): Promise<ProviderDetails> {
       const launch = await load();
       const controller = new AbortController();
@@ -112,12 +122,12 @@ export function claudeProvider(options: {
       const query = launch({ prompt: emptyInput(), options: { cwd, persistSession: false,
         pathToClaudeCodeExecutable: executable(), abortController: controller, tools: [] } });
       try {
-        const [models, version, resolved] = await Promise.all([
+        const [models, cli, resolved] = await Promise.all([
           query.supportedModels!(),
-          execFileAsync(executable(), ["--version"], { timeout: 3000, windowsHide: true }).then(({ stdout }) => stdout.match(/(\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number), () => undefined),
+          cliVersion(),
           readSettings(cwd),
         ]);
-        return claudeCatalog(models, resolved, version);
+        return claudeCatalog(models, resolved, cli?.split(".").map(Number));
       } finally {
         clearTimeout(timer);
         controller.abort();
@@ -129,8 +139,7 @@ export function claudeProvider(options: {
     },
     async probe() {
       try {
-        const { stdout } = await execFileAsync(executable(), ["--version"], { timeout: 5000, windowsHide: true });
-        return { available: true, detail: stdout.trim() };
+        return { available: true, detail: await readVersion() };
       } catch (error) {
         return { available: false, detail: errorMessage(error) };
       }
