@@ -381,16 +381,16 @@ button, h1, h2, p { margin: 0; }
 .provider-trigger .provider-icon { color: inherit; }
 .usage-panel { width: 48ch; max-width: 100%; padding-block: var(--surface-padding); display: grid; gap: 8px; }
 .usage-panel > button { justify-self: start; }
-.usage-heading, .usage-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.usage-heading { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .usage-heading .button { margin-inline-start: auto; }
 .usage-heading span, .usage-expiry { font-size: var(--font-size-small); color: var(--text-muted); }
 .usage-resets { container-type: inline-size; }
 .provider-limits section, .usage-resets { display: grid; gap: 8px; }
 .provider-limits section + section, .usage-resets { padding-top: 10px; border-top: 1px solid var(--border); }
 .usage-section-title { color: var(--text-muted); font-size: var(--font-size-small); }
-.usage-offer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; }
+.usage-offer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: start; }
 .usage-offer-details { display: grid; gap: 2px; line-height: 1.35; }
-.usage-offer-details:only-child, .usage-confirm { grid-column: 1 / -1; }
+.usage-offer-details:only-child { grid-column: 1 / -1; }
 .usage-offer p { text-wrap: pretty; }
 .usage-expiry { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
 @container (width < 300px) {
@@ -398,4 +398,20 @@ button, h1, h2, p { margin: 0; }
   .usage-offer > .button { justify-self: start; }
 }
 .usage-offer + .usage-offer { padding-top: 8px; border-top: 1px solid var(--border); }
-.usage-actions { justify-content: flex-end; margin-top: 4px; }
+.usage-reset-button { display: inline-grid; position: relative; isolation: isolate; overflow: hidden; }
+.usage-reset-button > span[aria-hidden] { grid-area: 1 / 1; }
+.usage-reset-button > span[aria-hidden="true"] { visibility: hidden; }
+.usage-reset-wait {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--canvas);
+  opacity: 0.3;
+  transform-origin: right;
+  animation: usage-reset-fill linear forwards;
+  pointer-events: none;
+}
+@keyframes usage-reset-fill { to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .usage-reset-wait { animation-name: none; }
+}

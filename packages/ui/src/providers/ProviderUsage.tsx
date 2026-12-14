@@ -105,11 +105,14 @@ function UsageMeter({ provider, name }: { provider: string; name: string }) {
   );
 }
 
+const RESET_CONFIRM_DELAY_MS = 1000;
+type ResetConfirmation = { id: string; ready: boolean };
+
 function UsagePanel({ provider, name, report }: { provider: string; name: string; report?: UsageReport }) {
   const client = useAgentClient();
   const accounts = useContext(AccountsContext);
   const panel = useRef<HTMLDivElement>(null);
-  const [confirm, setConfirm] = useState<string>();
+  const [confirm, setConfirm] = useState<ResetConfirmation>();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [now, setNow] = useState(Date.now);
@@ -122,6 +125,13 @@ function UsagePanel({ provider, name, report }: { provider: string; name: string
     const timer = setTimeout(() => setNow(Date.now()), report.retryAt - Date.now() + 1);
     return () => clearTimeout(timer);
   }, [report?.retryAt]);
+  useEffect(() => {
+    if (!confirm || confirm.ready) return;
+    const timer = setTimeout(() => {
+      setConfirm(current => current === confirm ? { ...confirm, ready: true } : current);
+    }, RESET_CONFIRM_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [confirm]);
   const pending = busy || report?.refreshing;
   const coolingDown = !!report?.retryAt && report.retryAt > Date.now();
   function focusPanel() {
@@ -168,10 +178,10 @@ function UsagePanel({ provider, name, report }: { provider: string; name: string
         )}
         {report?.resets?.map(offer => (
           <ResetRow key={offer.id} offer={offer} now={now} pending={!!pending}
-            confirming={confirm === offer.id}
-            onConfirm={show => {
-              focusPanel();
-              setConfirm(show ? offer.id : undefined);
+            confirmation={confirm?.id === offer.id ? confirm : undefined}
+            onSelect={pointer => {
+              if (pointer) focusPanel();
+              setConfirm({ id: offer.id, ready: false });
             }}
             onUse={() => void update(offer)} />
         ))}
@@ -206,14 +216,15 @@ function resetExpiry(offer: UsageReset, now: number) {
   return "Expires in " + remaining(minutes) + " · " + timeLabel(date, now);
 }
 
-function ResetRow({ offer, now, pending, confirming, onConfirm, onUse }: {
+function ResetRow({ offer, now, pending, confirmation, onSelect, onUse }: {
   offer: UsageReset;
   now: number;
   pending: boolean;
-  confirming: boolean;
-  onConfirm(show: boolean): void;
+  confirmation?: ResetConfirmation;
+  onSelect(pointer: boolean): void;
   onUse(): void;
 }) {
+  const waiting = confirmation && !confirmation.ready;
   const { label, description, blockedReason, availableAt } = offer;
   const expired = !!offer.expiresAt && Date.parse(offer.expiresAt) <= now;
   const expiry = resetExpiry(offer, now);
@@ -233,17 +244,22 @@ function ResetRow({ offer, now, pending, confirming, onConfirm, onUse }: {
           <p>{blockedReason}{availableAt && <> · <time dateTime={availableAt}>{timeLabel(new Date(availableAt), now)}</time></>}</p>
         )}
       </div>
-      {blockedReason === undefined && !expired && (confirming ? (
-        <div className="usage-confirm">
-          <p>This uses one reset and can’t be undone.</p>
-          <div className="usage-actions">
-            <Button size="compact" onClick={() => onConfirm(false)}>Cancel</Button>
-            <Button size="compact" variant="primary" disabled={pending} onClick={onUse}>Confirm reset</Button>
-          </div>
-        </div>
-      ) : (
-        <Button size="compact" disabled={pending} onClick={() => onConfirm(true)}>Use reset</Button>
-      ))}
+      {blockedReason === undefined && !expired && (
+        <Button size="compact" className="usage-reset-button" variant={confirmation ? "primary" : "secondary"}
+          disabled={pending} aria-disabled={waiting || undefined}
+          onKeyDown={event => {
+            if (event.repeat && event.key === "Enter") event.preventDefault();
+          }}
+          onClick={event => {
+            if (!confirmation) onSelect(event.detail > 0);
+            else if (confirmation.ready) onUse();
+          }}>
+          <span aria-hidden={!!confirmation}>Use reset</span>
+          <span aria-hidden={!confirmation}>Confirm</span>
+          {waiting && <span className="usage-reset-wait"
+            style={{ animationDuration: RESET_CONFIRM_DELAY_MS + "ms" }} />}
+        </Button>
+      )}
     </div>
   );
 }

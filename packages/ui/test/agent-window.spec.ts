@@ -1184,7 +1184,7 @@ test("a new provider supplies its own usage periods and compact meter labels", a
   const pass = panel.getByRole("group", { name: "Render pass" });
   await expect(pass).toContainText("Restores 20 renders for this project.");
   await pass.getByRole("button", { name: "Use reset" }).click();
-  await pass.getByRole("button", { name: "Confirm reset" }).click();
+  await pass.getByRole("button", { name: "Confirm" }).click();
   await expect(panel).toContainText("Reset applied.");
   expect(daemon.calls.find(c => c.method === "provider.usage.reset")?.params).toEqual({ provider: "studio", offer: "render" });
 });
@@ -5011,7 +5011,7 @@ test("usage actions support keyboard focus and moving away cancels unconfirmed r
   const model = page.getByRole("button", {name:/^Model:/});
   await model.hover();
   await page.getByRole("group", {name:"Opus reset"}).getByRole("button", {name:"Use reset"}).click();
-  await expect(page.getByRole("button", {name:"Confirm reset"})).toBeVisible();
+  await expect(page.getByRole("button", {name:"Confirm"})).toBeVisible();
   await page.mouse.move(10, 180);
   await expect(page.locator(".tooltip")).toHaveCount(0);
   await trigger.hover();
@@ -5064,16 +5064,16 @@ test("usage reset rows group effects and expiration with their own action", asyn
     const details = row.firstElementChild!.getBoundingClientRect();
     const button = row.querySelector("button")!.getBoundingClientRect();
     return { gap: description.top - title.bottom, beside: button.left >= details.right,
-      offset: Math.abs((button.top + button.bottom - details.top - details.bottom) / 2) };
+      offset: Math.abs(button.top - details.top) };
   });
   expect(geometry.gap).toBeLessThanOrEqual(4);
   expect(geometry.beside).toBe(true);
   expect(geometry.offset).toBeLessThan(1);
   await accounts.last().getByRole("button").click();
-  await expect(accounts.last()).toContainText("Confirm reset");
+  await expect(accounts.last().getByRole("button", { name: "Confirm" })).toBeDisabled();
   await daemon.usage("codex", windows, { resets: [{ id: "fresh", ...account, count: 3, expiresAt, earliestOnly: true }] });
   await expect(panel).toContainText("Earliest known expiry");
-  await expect(panel.getByRole("button", { name: "Confirm reset" })).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "Confirm" })).toHaveCount(0);
   await page.mouse.move(10, 180);
   await daemon.usage("claude", windows, { resets: undefined });
   await claude.hover();
@@ -5103,13 +5103,18 @@ test("usage reset rows group effects and expiration with their own action", asyn
     return button.top >= details.bottom && el.scrollWidth <= el.clientWidth;
   })).toBe(true);
   await screenshot("narrow");
+  const before = await fable.getByRole("button").boundingBox();
   await fable.getByRole("button", { name: "Use reset" }).click();
-  await expect(fable.getByRole("button", { name: "Confirm reset" })).toBeVisible();
-  await fable.getByRole("button", { name: "Cancel" }).click();
+  const confirm = fable.getByRole("button", { name: "Confirm" });
+  await expect(confirm).toBeDisabled();
+  expect(await confirm.boundingBox()).toEqual(before);
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
   expect(daemon.calls.some(c => c.method === "provider.usage.reset")).toBe(false);
 });
 
 test("hovered usage confirms a specific reset before refreshing the bars", async ({page})=>{
+  await page.clock.install();
   const daemon=await agentDaemon(page);
   await page.goto("/");
   const meter=page.getByRole("region",{name:"Claude Code",exact:true});
@@ -5129,15 +5134,46 @@ test("hovered usage confirms a specific reset before refreshing the bars", async
   await expect(opus).toContainText("Refills only your Opus weekly limit.");
   await expect(opus).toContainText("Expiration not provided");
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await popup.screenshot({scale:"css", path: process.env.UNIMUX_VISUAL_AUDIT_DIR+"/usage-resets.png"});
+  const bounds = () => Promise.all([popup.boundingBox(), opus.boundingBox(), opus.getByRole("button").boundingBox()]);
+  const before = await bounds();
+  await page.clock.pauseAt(new Date(Date.now() + 5000));
   await full.getByRole("button", { name: "Use reset" }).click();
-  await popup.getByRole("button",{name:"Cancel"}).click();
-  await opus.getByRole("button", { name: "Use reset" }).click();
-  await expect(resets).not.toContainText(/credit/i);
+  await page.clock.runFor(600);
+  await opus.getByRole("button", { name: "Use reset" }).focus();
+  await page.keyboard.down("Enter");
+  await expect(full.getByRole("button", { name: "Use reset" })).toBeVisible();
+  const confirm = opus.getByRole("button", { name: "Confirm" });
+  await expect(confirm).toBeDisabled();
+  await expect(confirm).toHaveClass(/button--primary/);
+  const fill = confirm.locator(".usage-reset-wait");
+  expect(await fill.evaluate(el => el.clientWidth === el.parentElement!.clientWidth &&
+    el.clientHeight === el.parentElement!.clientHeight)).toBe(true);
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) {
+    await fill.evaluate(el => {
+      const animation = el.getAnimations()[0]!;
+      animation.pause();
+      animation.currentTime = 500;
+    });
+    await popup.screenshot({path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/usage-wait.png"});
+  }
+  expect(await bounds()).toEqual(before);
+  await expect(resets).not.toContainText(/credit|can’t be undone|cancel/i);
   await expect(opus).toContainText("Refills only your Opus weekly limit.");
-  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await popup.screenshot({path: process.env.UNIMUX_VISUAL_AUDIT_DIR+"/usage-reset.png"});
   const claims=()=>daemon.calls.filter(call=>call.method==="provider.usage.reset");
+  await page.clock.runFor(999);
+  await expect(confirm).toBeDisabled();
+  await confirm.evaluate(button => (button as HTMLButtonElement).click());
+  await page.clock.runFor(1);
+  await expect(confirm).toBeEnabled();
+  await expect(fill).toHaveCount(0);
+  await expect(confirm).toBeFocused();
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  expect(await bounds()).toEqual(before);
   expect(claims()).toHaveLength(0);
-  await popup.getByRole("button",{name:"Confirm reset"}).click();
+  await page.clock.resume();
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await popup.screenshot({path: process.env.UNIMUX_VISUAL_AUDIT_DIR+"/usage-reset.png"});
+  await confirm.click();
   await expect(popup).toContainText("Reset applied.");
   await expect(resets).toContainText("No usage resets available.");
   expect(claims().map(c=>c.params)).toEqual([{provider:"claude",offer:"model"}]);
