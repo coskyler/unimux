@@ -3380,8 +3380,10 @@ test("async question cards survive reload, commentary is muted live, and final a
   await composer(page).fill("Inspect");
   await sendButton(page).click();
   await expect(page.getByRole("article",{name:"You"})).toBeVisible();
-  await daemon.emit({type:"message.delta",turnId:"turn-1",itemId:"comment",phase:"commentary",delta:"Checking options."});
+  await daemon.emit({type:"message.delta",turnId:"turn-1",itemId:"comment",delta:"Checking "});
   const commentary=page.locator(".agent-message--commentary");
+  await expect(commentary).toContainText("Checking");
+  await daemon.emit({type:"message.delta",turnId:"turn-1",itemId:"comment",phase:"commentary",delta:"options."});
   await expect(commentary).toContainText("Checking options.");
   await expect(commentary).not.toHaveAttribute("data-nested");
   await expect(commentary.locator(".agent-work-icon")).toHaveCount(0);
