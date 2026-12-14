@@ -200,7 +200,10 @@ sessions started through unimux and can resume saved conversations.
   and SVG fills and strokes. This includes named colors, transparency,
   shadows, and colors inside gradients.
 - Reference a token or inherit a token-backed color with `currentColor` or
-  `inherit`. Choose by visual role across components. Add a color token only
+  `inherit`.
+- Choose tokens by their intended visual role. Share a token only when its
+  uses should change together across themes. Keep unrelated roles independent
+  even when their colors match today. Add a color token only
   for a distinct role or a contrast requirement the existing palette cannot meet.
 - Use `--canvas` for panes, tab bars, and recessed fields. Use `--surface` for
   the title bar, sidebar, menus, dialogs, and controls. Use `--surface-hover`

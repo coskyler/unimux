@@ -33,6 +33,7 @@
   --seti-yellow: #cbcb41;
   --transparent: transparent;
   --media-backdrop: rgb(0 0 0 / 91%);
+  --media-control-surface: color-mix(in srgb, var(--surface), var(--text) 11%);
   --scrim: rgb(0 0 0 / 50%);
   --accent: #579fff;
   --accent-border: color-mix(in srgb, var(--accent) 60%, var(--text));
