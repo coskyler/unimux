@@ -12,6 +12,7 @@ import { projectTranscriptWindow } from "../src/windows/agent/transcriptWindow";
 import { projectTimeline, isActivity } from "../src/windows/agent/timelineModel";
 import { lookupCommand, resolveCommands, searchCommands } from "../src/windows/agent/commandCatalog";
 import { expectThemeRepaint } from "./theme";
+import { longTurn, wideTable, type SeedEvent } from "./fixtures/transcript";
 import { workspaceStorage } from "./fixtures/workspaceStorage";
 
 test.use({ storageState: workspaceStorage });
@@ -435,6 +436,15 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
   }, { desktop: !!options.desktop, label: options.windowWorkspace ?? "test-window" });
 
   return {
+    seedEvents(events: SeedEvent[]) {
+      const target = latest!;
+      for (const event of events) {
+        const base = {sessionId: target.summary.id, sequence: ++target.sequence, at: fixtureAt};
+        target.timeline.push(event.type === "message.assistant"
+          ? {...base, ...event, startSequence: base.sequence, startedAt: fixtureAt}
+          : {...base, ...event});
+      }
+    },
     seedHistory(size:number) {
       const target = latest!;
       const table = ["|A|B|C|D|","|---|---|---|---|", ...Array.from({length:11}, () =>
@@ -2251,19 +2261,19 @@ test("switching agent tabs restores the reading row or follows new messages at t
 
 test("scrolling near the top loads earlier messages and preserves the reading position", async ({page}) => {
   const pending = Promise.withResolvers<void>();
-  const daemon = await agentDaemon(page, {history: {pageSize: 16, ready: pending.promise}});
+  const daemon = await agentDaemon(page, {history: {pageSize: 24, ready: pending.promise}});
   await page.setViewportSize({width: 650, height: 440});
   await page.goto("/");
   await composer(page).fill("Oldest message");
   await sendButton(page).click();
   await expect(page.locator('[data-chat-row="user:turn-1"]')).toHaveText("Oldest message");
-  for (let i = 1; i <= 36; i++) {
+  for (let i = 1; i <= 52; i++) {
     await daemon.emit({type: "message.user", turnId: `history-turn-${i}`, text: `Message ${i}`});
   }
   await page.reload();
   const list = page.getByRole("region", {name: "Conversation"});
   const requests = () => daemon.calls.filter(call => call.method === "session.history").length;
-  await expect(list.getByText("Message 36", {exact: true})).toBeInViewport();
+  await expect(list.getByText("Message 52", {exact: true})).toBeInViewport();
   await expect(list.getByText("Message 20", {exact: true})).toHaveCount(0);
   expect(requests()).toBe(0);
   const approach = await list.evaluate(el => (el.scrollTop = Math.min(el.scrollTop - 20, 1.75 * el.clientHeight)));
@@ -2375,7 +2385,7 @@ test("a folded latest page waits for an upward scroll before fetching older work
   await composer(page).fill("Earlier prompt");
   await sendButton(page).click();
   await expect(page.getByRole("article", {name:"You"})).toBeVisible();
-  for (let i=0; i<5; i++) {
+  for (let i=0; i<41; i++) {
     await daemon.emit({type:"tool.updated", itemId:"read-"+i, name:"Read", category:"read", status:"completed", turnId:"turn-1"});
   }
   await page.reload();
@@ -2387,6 +2397,37 @@ test("a folded latest page waits for an upward scroll before fetching older work
   await list.hover();
   await page.mouse.wheel(0, -240);
   await expect(list.getByText("Earlier prompt")).toBeInViewport();
+});
+
+test("one flick traverses folded pages without phantom space or retaining the whole turn", async ({ page }) => {
+  const pending = Promise.withResolvers<void>();
+  const daemon = await agentDaemon(page, { history: { pageSize: 100, ready: pending.promise } });
+  await page.setViewportSize({width: 690, height: 550});
+  await page.goto("/");
+  await composer(page).fill("Start of long turn");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name: "You"})).toBeVisible();
+  daemon.seedEvents([
+    ...longTurn(1200, "turn-1"),
+    {type: "message.assistant", phase: "final", turnId: "turn-1", itemId: "answer", text: wideTable(32, 30)},
+  ]);
+  await daemon.emit({type: "session.status", status: "idle", outcome: "completed", turnId: "turn-1"});
+  await page.reload();
+  const list = page.locator(".agent-transcript");
+  const header = list.locator('[data-chat-row="work:turn-1"]');
+  await expect(list.locator("table")).toBeVisible();
+  const height = await list.evaluate(el => el.scrollHeight);
+  await list.hover();
+  await page.mouse.wheel(0, -3000);
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBe(0);
+  const y = await header.evaluate(el => el.getBoundingClientRect().top);
+  pending.resolve();
+  await expect(list.getByText("Start of long turn")).toBeAttached();
+  await expect.poll(() => header.evaluate(el => el.getBoundingClientRect().top)).toBeCloseTo(y, 0);
+  expect(await list.evaluate(el => el.scrollHeight)).toBeLessThan(height + 100);
+  const retained = await page.locator(".agent-transcript-region").getAttribute("data-retained-items");
+  expect(Number(retained)).toBeLessThan(600);
+  expect(daemon.calls.filter(c => c.method === "session.history")).toHaveLength(12);
 });
 
 test("rich output mounts three pane heights ahead while scrolling inside a tall message", async ({page}) => {

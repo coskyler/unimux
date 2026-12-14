@@ -59,6 +59,18 @@ function isWork(item: ConversationItem): boolean {
     item.type === "message.assistant" && item.phase === "commentary" && !item.attachments?.length;
 }
 
+function staysVisible(item: ConversationItem, liveWork: boolean) {
+  return !!mediaOutput(item) || item.type === "request.opened" && !item.resolution ||
+    liveWork && (item.type === "message.assistant" || isActivity(item) && item.category === "plan");
+}
+
+// A range wholly inside one disclosure has no independent height while folded.
+export function foldedWorkId(items: readonly ConversationItem[], activeTurn: string | null) {
+  const turnId = items[0] && itemTurn(items[0]);
+  if (turnId && items.every(item => itemTurn(item) === turnId && isWork(item) && !staysVisible(item, turnId === activeTurn)))
+    return `work:${turnId}`;
+}
+
 function isAnswer(item: Extract<MessageItem, {type:"message.assistant"}>) {
   return item.phase !== "commentary" && item.phase !== "partial" && !item.interrupted;
 }
@@ -216,10 +228,8 @@ export function projectTimeline(data: SessionState | undefined, expanded: Readon
       const id = `work:${turnId}`;
       const turn = facts.get(turnId);
       const liveWork = turnId === data?.session.turnId && !turn?.outcome && !turn?.answer;
-      const essential = !!mediaOutput(item) || item.type === "request.opened" && !item.resolution ||
-        liveWork && (item.type === "message.assistant" || isActivity(item) && item.category === "plan");
       nested = expanded.has(id);
-      if (!nested && !essential) {
+      if (!nested && !staysVisible(item, liveWork)) {
         hiddenHosts.set(item.id, id);
         continue;
       }

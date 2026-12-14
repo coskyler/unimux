@@ -1,16 +1,17 @@
 import { mergeConversationItems, type ConversationItem } from "@unimux/daemon-protocol";
 import type { AgentClient } from "../../agentClient/client";
 import type { SessionState } from "../../agentClient/session";
+import { foldedWorkId } from "./timelineModel";
 
 export interface HistoryRange {
   first: number;
   before: number;
   height: number;
+  foldedInto?: string;
   items?: readonly ConversationItem[];
 }
 
-// A tab owns the ranges it has revealed. Eviction keeps only their cursors and
-// height; two views of one session can therefore read independently.
+// Each tab keeps its own cursors and layout metadata when it evicts a page.
 export class TranscriptHistory {
   private ranges: HistoryRange[] = [];
   private cursor: number | null;
@@ -171,9 +172,11 @@ export class TranscriptHistory {
   retain(near: ReadonlySet<HistoryRange>, pinned: ReadonlySet<HistoryRange>) {
     // Retain the adjacent page on each side for ordinary wheel scrolling.
     const keep = new Set(pinned);
-    for (const page of near) {
-      const index = this.ranges.indexOf(page);
-      for (const neighbor of this.ranges.slice(Math.max(0, index - 1), index + 2)) keep.add(neighbor);
+    for (const [index, page] of this.ranges.entries()) {
+      if (!near.has(page)) continue;
+      keep.add(page);
+      if (index > 0) keep.add(this.ranges[index - 1]!);
+      if (index + 1 < this.ranges.length) keep.add(this.ranges[index + 1]!);
     }
     this.protectedPages = keep;
     if (this.trim()) this.changed();
@@ -187,6 +190,7 @@ export class TranscriptHistory {
     for (const page of this.ranges) {
       const holdsReader = sequence !== undefined && page.first <= sequence && sequence < page.before;
       if (page.items && page !== newest && !this.protectedPages.has(page) && !holdsReader) {
+        page.foldedInto = foldedWorkId(page.items, this.tail.session.turnId);
         page.items = undefined;
         changed = true;
       }

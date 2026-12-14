@@ -8,7 +8,7 @@ const GAP = 13;
 const BUFFER_PANES = 3;
 
 type Anchor = { id: string; inset: number; page?: HistoryRange };
-type Position = { anchor: Anchor | null; top: number; height: number };
+type Position = { upward: boolean; anchor: Anchor | null; top: number; height: number };
 
 function layoutRows(rows: readonly TranscriptRow[], sizes: Map<string, number>) {
   let total = 17;
@@ -78,7 +78,7 @@ export function useTimelineScroll(
 ) {
   const viewport = useRef<HTMLDivElement>(null);
   const [sizes] = useState(() => new Map<string, number>());
-  const position = useRef<Position>({ anchor: null, top: 0, height: 0 });
+  const position = useRef<Position>({ upward: false, anchor: null, top: 0, height: 0 });
   const [motion, refresh] = useReducer((n) => n + 1, 0);
   const [revision, remeasure] = useReducer((n) => n + 1, 0);
   const layout = useMemo(() => layoutRows(rows, sizes), [rows, sizes, revision]);
@@ -86,12 +86,12 @@ export function useTimelineScroll(
   const pins = useInteractionPins(viewport);
   const pinnedIndices = useMemo(
     () =>
-      rows.flatMap((row, index) => {
+      new Set(rows.flatMap((row, index) => {
         const item = row.entry?.kind === "item" ? row.entry.item : undefined;
         // A pending form owns unsent field values until the provider resolves it.
         const form = item?.type === "request.opened" && !item.resolution && item.request.kind === "form";
         return form || pins.includes(row.id) ? [index] : [];
-      }),
+      })),
     [pins, rows],
   );
   const height = position.current.height || 600;
@@ -99,7 +99,7 @@ export function useTimelineScroll(
   const start = top - BUFFER_PANES * height;
   const end = top + (1 + BUFFER_PANES) * height;
   const mounted = layout.items.filter(
-    (item) => (item.end >= start && item.start <= end) || pinnedIndices.includes(item.index),
+    (item) => (item.end >= start && item.start <= end) || pinnedIndices.has(item.index),
   );
   const loadingHistory = mounted.some(({ row, start, end }) => !row.entry && start <= top && end >= top + height);
   const canJumpToLatest = !!position.current.anchor && layout.total - height - top > 1;
@@ -117,19 +117,17 @@ export function useTimelineScroll(
 
   // Consume actual browser movement before applying any new layout. A clamp
   // caused by a larger viewport must not change the reader's intended row.
-  const capture = useEffectEvent((source = layout, load = true) => {
+  const capture = useEffectEvent((source = layout) => {
     const list = viewport.current;
     const state = position.current;
     if (!visible || !list?.clientHeight || !state.height) return false;
     const max = Math.max(0, list.scrollHeight - list.clientHeight);
     const offset = Math.min(max, Math.max(0, list.scrollTop));
     if (offset === Math.min(state.top, max)) return false;
-    const upward = offset < state.top;
+    state.upward = offset < state.top;
     state.top = offset;
-    if (max - offset <= 1 && !upward) hold(null);
+    if (max - offset <= 1 && !state.upward) hold(null);
     else readOffset(offset, source);
-    if (load && upward && canLoad && history?.before != null && offset <= 4 * list.clientHeight)
-      void history.load().catch((error) => onError(errorText(error)));
     return true;
   });
 
@@ -181,7 +179,7 @@ export function useTimelineScroll(
     };
     list.addEventListener("scroll", scroll);
     syncScroll.current = () => {
-      capture(layoutRef.current, false);
+      capture(layoutRef.current);
     };
     return () => {
       restoring.current = true;
@@ -209,13 +207,25 @@ export function useTimelineScroll(
     else if (moved || resized) refresh();
   }, [layout, visible, motion]);
 
+  // Fill the buffer by visible distance. A page of folded work can advance
+  // the cursor without moving the scrollbar or producing another scroll event.
+  const before = history?.before;
+  const needsEarlier = canLoad && position.current.upward && start <= 0;
+  useEffect(() => {
+    if (needsEarlier && history && before != null && viewport.current?.clientHeight)
+      void history.load().catch((error) => onError(errorText(error)));
+  }, [history, before, needsEarlier]);
+
   const near = new Set<HistoryRange>();
   const pinned = new Set<HistoryRange>();
-  for (const item of mounted) {
-    const page = rows[item.index]?.page;
+  // Fetch evicted data ahead of the DOM window, giving the transport time
+  // to return a page before fast scrolling can expose its placeholder.
+  const prefetch = BUFFER_PANES * height;
+  for (const item of layout.items) {
+    const page = item.row.page;
     if (!page) continue;
-    if (item.end >= start && item.start <= end) near.add(page);
-    if (pinnedIndices.includes(item.index)) pinned.add(page);
+    if (item.end >= start - prefetch && item.start <= end + prefetch) near.add(page);
+    if (pinnedIndices.has(item.index)) pinned.add(page);
   }
   const loadKey = [...near]
     .filter((page) => !page.items)
@@ -249,6 +259,7 @@ export function useTimelineScroll(
     const inset =
       node && viewport.current ? viewport.current.getBoundingClientRect().top - node.getBoundingClientRect().top : 0;
     restoring.current = true;
+    position.current.upward = false;
     hold(id ? { id, inset } : null);
     refresh();
   }

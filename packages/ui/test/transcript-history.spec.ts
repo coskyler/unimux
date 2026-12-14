@@ -111,3 +111,15 @@ test("very deep revealed histories keep spacer geometry within browser scroll li
   expect(rows).toHaveLength(10_000);
   expect(rows.reduce((sum, row) => sum + row.spacerHeight!, 0)).toBeCloseTo(4_000_000);
 });
+
+test("evicted activity reserves one disclosure until expanded and leaves other turns alone", () => {
+  const pages = ["a", "a", "b", "b"].map((turn, i) => ({
+    first: i * 100 + 1, before: (i + 1) * 100 + 1, height: 5000, foldedInto: "work:" + turn,
+  }));
+  const project = (...expanded: string[]) => projectTranscriptWindow(undefined, pages, new Set(expanded), {
+    live: false, stopping: false, sending: false,
+  }).rows;
+  expect(project().map(row => row.page)).toEqual([pages[0], pages[2]]);
+  expect(project("work:a").map(row => row.page)).toEqual([pages[0], pages[1], pages[2]]);
+  expect(project("work:a", "work:b").map(row => row.spacerHeight)).toEqual(pages.map(page => page.height));
+});
