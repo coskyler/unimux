@@ -2519,7 +2519,7 @@ for (const mode of ["settled", "streaming", "settles during copy", "settles defe
   await list.press(await page.evaluate(()=>/Mac/.test(navigator.platform)?"Meta+a":"Control+a"));
   const copied = list.evaluate(el => {
     let result: Promise<string> | undefined;
-    Object.defineProperty(navigator.clipboard, "write", {configurable:true, value: (items:ClipboardItem[]) => {
+    Object.defineProperty(navigator.clipboard, "write", {configurable:true, value: async (items:ClipboardItem[]) => {
       result = items[0]!.getType("text/plain").then(blob => blob.text());
     }});
     el.querySelector("[data-selectable]")!.dispatchEvent(new Event("copy", {bubbles:true, cancelable:true}));
