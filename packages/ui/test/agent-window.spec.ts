@@ -4845,6 +4845,52 @@ test("media downloads use the file service name and keep the viewer open", async
   } finally { files.close(); }
 });
 
+test("viewer arrows navigate videos during playback and pointer expansion preserves composer focus", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  await composer(page).fill("Show clips");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+  await daemon.emit({type:"message.assistant", turnId:"turn-1", itemId:"clips", startSequence:5, startedAt:startAt,
+    text:"Clips", attachments:["a", "b", "c"].map(name => ({
+      id:name.repeat(64), name:name + ".webm", mimeType:"video/webm", size:previewVideo.length,
+    }))});
+  const expand = page.getByRole("button", {name:"Expand video"}).nth(1);
+  const viewer = page.getByRole("dialog", {name:"Media viewer"});
+  const video = viewer.locator("video");
+  await composer(page).focus();
+  await expand.click();
+  await expect(video).toHaveAccessibleName("b.webm");
+  await expect(video).toHaveJSProperty("videoWidth", 320);
+  await video.evaluate((el: HTMLVideoElement) => { el.loop = true; });
+  await video.click();
+  await expect(video).toHaveJSProperty("paused", false);
+  await expect(viewer.locator(".media-stage")).toBeFocused();
+  const playing = await video.elementHandle();
+  await page.keyboard.press("ArrowRight");
+  await expect(video).toHaveAccessibleName("c.webm");
+  expect(await playing!.evaluate((el: HTMLVideoElement) => el.paused)).toBe(true);
+  await page.keyboard.press("Tab");
+  await expect(viewer.getByRole("button", {name:"Download"})).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(video).toHaveAccessibleName("b.webm");
+  await page.keyboard.press("Space");
+  await expect(video).toHaveJSProperty("paused", false);
+  await page.keyboard.press("Space");
+  await expect(video).toHaveJSProperty("paused", true);
+  // WebKit can blur the stage without focusing another element during a native seek.
+  await viewer.locator(".media-stage").blur();
+  await page.keyboard.press("ArrowLeft");
+  await expect(video).toHaveAccessibleName("a.webm");
+  await page.keyboard.press("Escape");
+  await expect(composer(page)).toBeFocused();
+  await expand.focus();
+  await page.keyboard.press("Enter");
+  await expect(viewer).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(expand).toBeFocused();
+});
+
 test("the media viewer keeps one message in order, restores focus and survives virtual row removal", async ({page}) => {
   const daemon = await agentDaemon(page);
   await page.route("https://example.test/picture.png", route => route.fulfill({contentType:"image/png", body:previewImage}));

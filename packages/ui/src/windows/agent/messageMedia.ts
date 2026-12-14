@@ -34,6 +34,11 @@ export function useOpenMessageMedia() {
   }, [open]);
 }
 
+// Keep the dialog's focus return target on the previously focused control.
+export function preserveMediaTriggerFocus(event: MouseEvent<HTMLElement>) {
+  if (event.button === 0) event.preventDefault();
+}
+
 export function useMediaTrigger(label: string) {
   const open = useOpenMessageMedia();
   function activate(event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>) {
@@ -43,10 +48,7 @@ export function useMediaTrigger(label: string) {
   }
   return {
     "data-media": label, tabIndex: 0, onClick: activate,
-    onMouseDown(event: MouseEvent<HTMLElement>) {
-      // Keep the dialog's focus return target on the previously focused control.
-      if (event.button === 0) event.preventDefault();
-    },
+    onMouseDown: preserveMediaTriggerFocus,
     onKeyDown(event: KeyboardEvent<HTMLElement>) {
       if (event.key === "Enter" || event.key === " ") activate(event);
     },

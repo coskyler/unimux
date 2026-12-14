@@ -63,6 +63,9 @@ function MediaViewer({ gallery, close }: { gallery: Gallery; close(): void }) {
   const download = external ? external.startsWith("http://127.0.0.1:") ? external.split("#")[0] + "?download" : undefined : src;
   const zoomable = item.kind === "image" && !failed;
 
+  function focusStage() {
+    stage.current?.focus({ preventScroll: true });
+  }
   function move(delta: number) {
     if (!gallery.items[index + delta]) return;
     drag.current = undefined;
@@ -70,7 +73,7 @@ function MediaViewer({ gallery, close }: { gallery: Gallery; close(): void }) {
     setFailed(false);
     setLinkError(false);
     select(index + delta);
-    stage.current?.focus({ preventScroll: true });
+    focusStage();
   }
   function constrain(scale: number, x: number, y: number) {
     if (scale <= fit.scale) return { scale, x: 0, y: 0 };
@@ -87,6 +90,14 @@ function MediaViewer({ gallery, close }: { gallery: Gallery; close(): void }) {
       return constrain(scale, x + (current.x - x) * scale / current.scale, y + (current.y - y) * scale / current.scale);
     });
   }
+  function togglePlayback() {
+    const video = stage.current?.querySelector("video");
+    if (!video) return;
+    if (!video.paused) return video.pause();
+    void video.play().catch(error => {
+      if (video.isConnected && error.name !== "AbortError") setFailed(true);
+    });
+  }
   const videoRef = useCallback((video: HTMLVideoElement | null) => {
     if (!video) return;
     return () => {
@@ -97,16 +108,25 @@ function MediaViewer({ gallery, close }: { gallery: Gallery; close(): void }) {
   }, []);
   return <ModalDialog className="media-viewer" aria-label="Media viewer" onDismiss={close}
     initialFocus={stage} data-idle={idle || undefined} onPointerMove={wake} onPointerDown={wake}
-    onKeyDown={event => {
+    onBlur={event => {
+      // A native seek can leave keyboard events targeting the page outside the dialog.
+      if (!event.relatedTarget) queueMicrotask(() => {
+        if (document.activeElement === document.body) focusStage();
+      });
+    }}
+    onKeyDownCapture={event => {
       wake();
       if (event.altKey || event.metaKey || event.ctrlKey) return;
       if (event.key === "ArrowRight") move(1);
       else if (event.key === "ArrowLeft") move(-1);
-      else if (event.key === "+" || event.key === "=") zoom(1.5);
+      else if (event.key === " " && event.target === stage.current && item.kind === "video") {
+        if (!event.repeat) togglePlayback();
+      } else if (event.key === "+" || event.key === "=") zoom(1.5);
       else if (event.key === "-") zoom(1/1.5);
       else if (event.key === "0") setView(fit);
       else return;
       event.preventDefault();
+      event.stopPropagation();
     }}>
     <div ref={stage} tabIndex={-1} className="media-stage"
       onClick={event => { if (event.target === event.currentTarget) close(); }}
@@ -130,7 +150,8 @@ function MediaViewer({ gallery, close }: { gallery: Gallery; close(): void }) {
               setView(constrain(view.scale, event.clientX - drag.current.x, event.clientY - drag.current.y));
           }}
           onLostPointerCapture={() => { drag.current = undefined; }}/> :
-        <video key={index} ref={videoRef} src={src} aria-label={item.label} controls playsInline
+        <video key={index} ref={videoRef} src={src} aria-label={item.label} controls playsInline tabIndex={-1}
+          onFocus={focusStage}
           onLoadedMetadata={({ currentTarget: video }) => {
             video.style.setProperty("--ratio", String(video.videoWidth / video.videoHeight));
             if (item.time) video.currentTime = item.time;
