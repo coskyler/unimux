@@ -168,6 +168,7 @@ test("workspace shortcuts toggle the sidebar and close only the active tab", asy
   const mod = await page.evaluate(() => /Mac/.test(navigator.platform) ? "Meta" : "Control");
   const sidebar = page.locator(".sidebar-toggle");
   await tab(page, "Notes").click();
+  await expect(tab(page, "Notes")).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press(mod + "+b");
   await expect(sidebar).toHaveAttribute("aria-expanded", "false");
 
