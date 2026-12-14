@@ -131,6 +131,18 @@ button, h1, h2, p { margin: 0; }
 .workspace-row:hover { background: var(--surface-hover); }
 .workspace-row[data-selected="true"] { background: var(--surface-selected); }
 
+.workspace-row[data-dragging] {
+  z-index: 1;
+  background: var(--surface-selected);
+  box-shadow: 0 2px 6px var(--scrim);
+}
+
+.workspace-row[data-dragging] .workspace-link { cursor: grabbing; color: var(--text); }
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-row { transition: none !important; }
+}
+
 .workspace-row[data-open="true"]::before {
   content: "";
   position: absolute;

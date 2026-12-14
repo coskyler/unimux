@@ -163,6 +163,18 @@ impl Catalog {
             .ok_or_else(|| "Workspace no longer exists".into())
     }
 
+    pub fn reorder_workspace(&mut self, id: &str, before_id: Option<&str>) -> Result<()> {
+        let from = self.workspace_index(id)?;
+        let before = match before_id {
+            Some(anchor) => self.workspace_index(anchor)?,
+            None => self.workspaces.len(),
+        };
+        let workspace = self.workspaces.remove(from);
+        let to = before - usize::from(from < before);
+        self.workspaces.insert(to, workspace);
+        Ok(())
+    }
+
     fn next_available_workspace(&self, anchor: Option<usize>) -> Option<String> {
         let (above, below) = self.workspaces.split_at(anchor.unwrap_or(0));
         below
@@ -295,6 +307,31 @@ pub(super) fn populated_catalog() -> Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reordering_persists_without_changing_window_ownership_or_revisions() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("catalog.json");
+        let mut store = Store::open(path.clone()).unwrap();
+        store.catalog = populated_catalog();
+        store.catalog.select(FIRST_WINDOW, "experiments").unwrap();
+        let revision = store.catalog.workspace("experiments").unwrap().revision;
+        store
+            .commit(|catalog| catalog.reorder_workspace("scratch", Some("unimux")))
+            .unwrap();
+        store
+            .commit(|catalog| catalog.reorder_workspace("unimux", None))
+            .unwrap();
+        let mut catalog = Store::open(path).unwrap().catalog;
+        assert_eq!(catalog.open_window("experiments"), Some(FIRST_WINDOW));
+        assert_eq!(catalog.workspace("experiments").unwrap().revision, revision);
+        assert_eq!(catalog.workspace_index("scratch").unwrap(), 0);
+        assert_eq!(catalog.workspace_index("experiments").unwrap(), 1);
+        assert!(catalog.reorder_workspace("unimux", Some("gone")).is_err());
+        assert!(catalog.reorder_workspace("gone", None).is_err());
+        catalog.delete_active(FIRST_WINDOW, "experiments").unwrap();
+        assert_eq!(catalog.open_window("unimux"), Some(FIRST_WINDOW));
+    }
 
     #[test]
     fn deletes_active_workspace_and_selects_an_available_neighbor() {

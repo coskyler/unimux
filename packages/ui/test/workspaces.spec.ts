@@ -80,7 +80,37 @@ test("the workspace and tab menu repaint when every color token changes", async 
   await expectThemeRepaint(page);
 });
 
-test("workspace navigation scrolls independently of the fixed dashboard", async ({ page }) => {
+test("dragging workspaces previews the new order, cancels on Escape and persists on drop", async ({ page }) => {
+  const list = page.getByRole("navigation", { name: "Workspaces" });
+  const rows = list.getByRole("button");
+  const first = list.getByRole("button", { name: "unimux", exact: true });
+  const last = list.getByRole("button", { name: "Scratch", exact: true });
+  const from = await last.boundingBox();
+  const to = await first.boundingBox();
+  if (!from || !to) throw new Error("Missing workspace rows");
+  await last.hover();
+  await page.mouse.down();
+  try {
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 10 });
+    await expect.poll(async () => (await first.boundingBox())!.y).toBeGreaterThan(to.y + to.height / 2);
+    await expect.poll(async () => (await last.boundingBox())!.y).toBe(to.y);
+    await page.keyboard.press("Escape");
+  } finally {
+    await page.mouse.up();
+  }
+  await expect(rows).toHaveText(["unimux", "Experiments", "Scratch"]);
+  await expect.poll(async () => (await last.boundingBox())!.y).toBe(from.y);
+  await last.dragTo(first, { steps: 12 });
+  await expect(rows).toHaveText(["Scratch", "unimux", "Experiments"]);
+  await expect(first).toHaveAttribute("aria-current", "page");
+  await page.reload();
+  await expect(rows).toHaveText(["Scratch", "unimux", "Experiments"]);
+  await expect(first).toHaveAttribute("aria-current", "page");
+  await page.keyboard.press("ControlOrMeta+1");
+  await expect(last).toHaveAttribute("aria-current", "page");
+});
+
+async function loadLongWorkspaceList(page: Page) {
   await page.setViewportSize({ width: 650, height: 440 });
   await page.evaluate(() => {
     const key = "unimux.workspaces.v3";
@@ -92,8 +122,30 @@ test("workspace navigation scrolls independently of the fixed dashboard", async 
   });
   await page.reload();
   const list = page.getByRole("navigation", { name: "Workspaces" });
-  const sidebar = page.getByRole("complementary", { name: "Workspace sidebar" });
   await expect(list.getByRole("button", { name: "Workspace 34", exact: true })).toBeAttached();
+  return list;
+}
+
+test("dragging to the bottom edge scrolls the list and allows dropping after the last workspace", async ({ page }) => {
+  const list = await loadLongWorkspaceList(page);
+  const bounds = await list.boundingBox();
+  if (!bounds) throw new Error("Missing workspace list");
+  await list.getByRole("button", { name: "Experiments" }).hover();
+  await page.mouse.down();
+  try {
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height - 5, { steps: 12 });
+    await expect(list.getByRole("button", { name: "Workspace 34" })).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => list.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(1);
+  } finally {
+    await page.mouse.up();
+  }
+  await expect(list.getByRole("button").last()).toHaveText("Experiments");
+  await expect(list.getByRole("button").first()).toHaveAttribute("aria-current", "page");
+});
+
+test("workspace navigation scrolls independently of the fixed dashboard", async ({ page }) => {
+  const list = await loadLongWorkspaceList(page);
+  const sidebar = page.getByRole("complementary", { name: "Workspace sidebar" });
   await expect(sidebar).toHaveCSS("overflow", "clip");
   await expect(list).toHaveCSS("overflow-y", "auto");
   await expect(list).toHaveCSS("overscroll-behavior", "none");

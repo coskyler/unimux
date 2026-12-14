@@ -55,6 +55,7 @@ fn main() {
             commands::desktop_open_workspace,
             commands::desktop_create_workspace,
             commands::desktop_rename_workspace,
+            commands::desktop_reorder_workspace,
             commands::desktop_delete_workspace,
             commands::desktop_ready,
             commands::desktop_startup_failed,

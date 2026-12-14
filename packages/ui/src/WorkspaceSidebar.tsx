@@ -1,4 +1,7 @@
-import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
+import { closestCenter, DndContext, MouseSensor, TouchSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { Button } from "./design/Button";
 import { Input } from "./design/Input";
 import { PopupMenu, type PopupAnchor } from "./design/PopupMenu";
@@ -6,7 +9,7 @@ import { WorkspaceIndicators } from "./workspace/WorkspaceIndicators";
 import type { Workspace, WorkspaceShell } from "./workspaces";
 
 export function WorkspaceSidebar({
-  workingCounts, noticeCounts, workspaces, activeId, visible, moving, editingId, onEdit, onRename, onSelect, ref,
+  workingCounts, noticeCounts, workspaces, activeId, visible, moving, editingId, onEdit, onRename, onReorder, onSelect, ref,
 }: {
   workingCounts: ReadonlyMap<string, number>;
   noticeCounts: ReadonlyMap<string, number>;
@@ -18,6 +21,7 @@ export function WorkspaceSidebar({
   editingId: string | undefined;
   onEdit(id: string | undefined): void;
   onRename(id: string, name: string): void;
+  onReorder(id: string, targetId: string): void;
   onSelect(id: string): void;
 }) {
   const [menu, setMenu] = useState<{ id: string; anchor: PopupAnchor }>();
@@ -58,7 +62,7 @@ export function WorkspaceSidebar({
 
   return (
     <aside ref={ref} id="workspace-sidebar" className="sidebar" aria-label="Workspace sidebar" hidden={!visible}>
-      <nav aria-label="Workspaces" className="workspace-list scroll-y scroll-isolated">
+      <WorkspaceList workspaces={workspaces} disabled={!visible || moving || workspaces.length < 2} onReorder={onReorder}>
         {workspaces.map((workspace) => {
           const selected = workspace.id === activeId;
           const open = selected || workspace.open === true;
@@ -67,7 +71,7 @@ export function WorkspaceSidebar({
           const notices = count > 0 ? `${count} unread ${count === 1 ? "notice" : "notices"}` : undefined;
           const badge = visible && <WorkspaceIndicators working={working} notices={count} />;
           return (
-            <div className="workspace-row" key={workspace.id} data-selected={selected} data-open={open}>
+            <WorkspaceRow key={workspace.id} id={workspace.id} selected={selected} open={open} editing={editingId === workspace.id}>
               {editingId === workspace.id ? (
                 <div className="workspace-editor">
                   <WorkspaceNameInput
@@ -101,10 +105,10 @@ export function WorkspaceSidebar({
                   {badge}
                 </Button>
               )}
-            </div>
+            </WorkspaceRow>
           );
         })}
-      </nav>
+      </WorkspaceList>
       {menuOpen && menu && (
         <PopupMenu
           anchor={menu.anchor}
@@ -113,6 +117,61 @@ export function WorkspaceSidebar({
         />
       )}
     </aside>
+  );
+}
+
+function WorkspaceList({ workspaces, disabled, onReorder, children }: {
+  workspaces: Workspace[];
+  disabled: boolean;
+  onReorder(id: string, targetId: string): void;
+  children: ReactNode;
+}) {
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 5 } }),
+  );
+  function position(id: string | number) {
+    const index = workspaces.findIndex(workspace => workspace.id === id);
+    return index < 0 ? undefined : `Position ${index + 1} of ${workspaces.length}`;
+  }
+  return (
+    <DndContext
+      sensors={sensors}
+      modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
+      collisionDetection={closestCenter}
+      accessibility={{ announcements: {
+        onDragStart: ({ active }) => `Moving ${workspaces.find(workspace => workspace.id === active.id)?.name ?? "workspace"}`,
+        onDragOver: ({ over }) => over ? position(over.id) : undefined,
+        onDragEnd: ({ active, over }) => over && active.id !== over.id ? "Workspace moved" : "Workspace order unchanged",
+        onDragCancel: () => "Workspace move cancelled",
+      } }}
+      onDragEnd={({ active, over }) => {
+        if (!disabled && over && active.id !== over.id) onReorder(String(active.id), String(over.id));
+      }}
+    >
+      <SortableContext items={workspaces} disabled={disabled} strategy={verticalListSortingStrategy}>
+        <nav aria-label="Workspaces" className="workspace-list scroll-y scroll-isolated">{children}</nav>
+      </SortableContext>
+    </DndContext>
+  );
+}
+
+function WorkspaceRow({ id, selected, open, editing, children }: {
+  id: string;
+  selected: boolean;
+  open: boolean;
+  editing: boolean;
+  children: ReactNode;
+}) {
+  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  return (
+    <div ref={setNodeRef} className="workspace-row" data-selected={selected} data-open={open}
+      data-dragging={isDragging || undefined}
+      style={{ transform: transform ? `translateY(${transform.y}px)` : undefined, transition }}
+      {...(editing ? undefined : listeners)}
+    >
+      {children}
+    </div>
   );
 }
 

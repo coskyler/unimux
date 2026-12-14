@@ -456,6 +456,21 @@ pub async fn desktop_rename_workspace(
 }
 
 #[tauri::command]
+pub async fn desktop_reorder_workspace(
+    window: WebviewWindow,
+    desktop: State<'_, Desktop>,
+    id: String,
+    before_id: Option<String>,
+) -> Result<()> {
+    desktop.state()?.store.commit(|catalog| {
+        catalog.window(window.label())?;
+        catalog.reorder_workspace(&id, before_id.as_deref())
+    })?;
+    let _ = window.app_handle().emit(CATALOG_CHANGED, ());
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn desktop_delete_workspace(
     window: WebviewWindow,
     desktop: State<'_, Desktop>,

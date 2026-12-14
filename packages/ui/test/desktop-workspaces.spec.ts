@@ -66,7 +66,9 @@ async function desktop(page: Page, failMove = false, workspaceId = "unimux") {
                 revision:0,board:{windows:{}},stagedGroup:null,staged:false,
               };
             }
-            if (command === "desktop_delete_workspace") throw new Error("Unable to save catalog");
+            if (command === "desktop_delete_workspace" || command === "desktop_reorder_workspace") {
+              throw new Error("Unable to save catalog");
+            }
             if (command === "desktop_detach_pane") {
               if (fail) throw new Error("Unable to create the new window");
               if (id === "scratch") return {
@@ -175,7 +177,18 @@ test("moving the only pane deletes the source and shows the create page", async 
   await expect(page.getByRole("button", { name: "scratch", exact: true })).toHaveCount(0);
 });
 
-test("desktop windows mark all open workspaces and highlight only their own", async ({ page, context }) => {
+test("a rejected reorder restores the saved order without switching workspaces", async ({ page }) => {
+  await desktop(page);
+  await page.getByRole("button", { name: "New workspace", exact: true }).click();
+  await page.getByRole("textbox", { name: "Workspace name" }).press("Escape");
+  const rows = page.getByRole("navigation", { name: "Workspaces" }).getByRole("button");
+  await rows.first().dragTo(rows.last(), { steps: 12 });
+  await expect(page.getByRole("alert").filter({ hasText: "Unable to save catalog" })).toBeVisible();
+  await expect(rows).toHaveText(["unimux", "Workspace 1"]);
+  await expect(rows.last()).toHaveAttribute("aria-current", "page");
+});
+
+test("desktop windows share workspace order and highlight only their own workspace", async ({ page, context }) => {
   const second = await context.newPage();
   const active = new Map([[page, "unimux"], [second, "experiments"]]);
   const names = new Map([["unimux", "unimux"], ["experiments", "Experiments"], ["scratch", "Scratch"]]);
@@ -193,7 +206,7 @@ test("desktop windows mark all open workspaces and highlight only their own", as
   });
 
   for (const [index, target] of [page, second].entries()) {
-    await target.exposeBinding("invokeDesktopTest", async (_, command: string, args?: { id: string; name?: string }) => {
+    await target.exposeBinding("invokeDesktopTest", async (_, command: string, args?: { id: string; name?: string; beforeId?: string }) => {
       switch (command) {
         case "desktop_bootstrap": return view(target);
         case "desktop_workspaces": return workspaces();
@@ -212,6 +225,15 @@ test("desktop windows mark all open workspaces and highlight only their own", as
           names.set(args!.id, args!.name!);
           await emitChange();
           return;
+        case "desktop_reorder_workspace": {
+          const entries = [...names].filter(([id]) => id !== args!.id);
+          const index = args!.beforeId ? entries.findIndex(([id]) => id === args!.beforeId) : entries.length;
+          entries.splice(index, 0, [args!.id, names.get(args!.id)!]);
+          names.clear();
+          for (const [id, name] of entries) names.set(id, name);
+          await emitChange();
+          return;
+        }
         case "desktop_delete_workspace": {
           const order = [...names.keys()];
           const index = order.indexOf(args!.id);
@@ -258,7 +280,13 @@ test("desktop windows mark all open workspaces and highlight only their own", as
 
   await page.keyboard.press("ControlOrMeta+2");
   await expect.poll(() => focused).toBe(second);
+  await link(page, "Experiments").dragTo(link(page, "unimux"), { steps: 12 });
+  for (const window of [page, second]) {
+    await expect(window.getByRole("navigation", { name: "Workspaces" }).getByRole("button"))
+      .toHaveText(["Experiments", "unimux", "Scratch"]);
+  }
   await expect(link(page, "unimux")).toHaveAttribute("aria-current", "page");
+  await expect(link(second, "Experiments")).toHaveAttribute("aria-current", "page");
   await link(page, "Scratch").click();
   await expect(link(page, "Scratch")).toHaveAttribute("aria-current", "page");
   await expectMarker(second, "Scratch", true);

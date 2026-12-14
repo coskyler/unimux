@@ -1,3 +1,4 @@
+import { arrayMove } from "@dnd-kit/sortable";
 import { TooltipProvider } from "./design/Tooltip";
 import { bindShortcuts } from "./shortcuts/commands";
 import { ProviderUsage } from "./providers/ProviderUsage";
@@ -66,7 +67,7 @@ export function App({ windows, headerActions, desktop, agentClient }: {
   const [exiting, setExiting] = useState(false);
   const [actionError, setActionError] = useState<string>();
   const activeAction = useRef<Promise<void> | undefined>(undefined);
-  const pendingRename = useRef(Promise.resolve());
+  const pendingCatalogEdit = useRef(Promise.resolve());
   const workspaceRefresh = useRef(0);
   useEffect(() => {
     if (host && agentClient) return bindWorkspaceControl(agentClient, host, store, windows, () => activeBoard.current);
@@ -169,6 +170,9 @@ export function App({ windows, headerActions, desktop, agentClient }: {
   const refreshWorkspaces = useCallback(async () => {
     if (!host || store.isStaged()) return;
     const sequence = ++workspaceRefresh.current;
+    // A catalog event can arrive while a newer local reorder is still queued.
+    await pendingCatalogEdit.current;
+    if (sequence !== workspaceRefresh.current) return;
     const workspaces = await host.workspaces();
     if (sequence === workspaceRefresh.current) store.syncWorkspaceList(workspaces);
   }, [host, store]);
@@ -236,7 +240,7 @@ export function App({ windows, headerActions, desktop, agentClient }: {
     async function saveForExit() {
       setExiting(true);
       await activeAction.current;
-      await pendingRename.current;
+      await pendingCatalogEdit.current;
       activeBoard.current?.capture();
       if (!await store.settle()) return false;
       const saved = await attention.settle();
@@ -345,12 +349,30 @@ export function App({ windows, headerActions, desktop, agentClient }: {
     }, { capture: true, enabled: () => shortcutsEnabled() && !store.isStaged() && !document.querySelector(".popup-surface") });
   }, [selectWorkspace, shortcutsEnabled, store]);
 
+  function editCatalog(edit: () => Promise<void>) {
+    const report = (error: unknown) => setActionError(error instanceof Error ? error.message : String(error));
+    setActionError(undefined);
+    pendingCatalogEdit.current = pendingCatalogEdit.current.then(edit).catch(report);
+    void refreshWorkspaces().catch(report);
+  }
+
+  function reorderWorkspace(id: string, targetId: string) {
+    const current = store.getShell().workspaces;
+    const from = current.findIndex(workspace => workspace.id === id);
+    const to = current.findIndex(workspace => workspace.id === targetId);
+    if (from < 0 || to < 0 || from === to) return;
+    const ordered = arrayMove(current, from, to);
+    if (host) {
+      store.syncWorkspaceList(ordered);
+      editCatalog(() => host.reorderWorkspace(id, ordered[to + 1]?.id ?? null));
+    } else {
+      store.updateShell(shell => ({ ...shell, workspaces: ordered }));
+    }
+  }
+
   function renameWorkspace(id: string, name: string) {
     if (host) {
-      setActionError(undefined);
-      pendingRename.current = pendingRename.current.then(() => host.renameWorkspace(id, name)).then(refreshWorkspaces).catch((error: unknown) => {
-        setActionError(error instanceof Error ? error.message : String(error));
-      });
+      editCatalog(() => host.renameWorkspace(id, name));
       return;
     }
     store.updateShell((shell) => ({
@@ -397,6 +419,7 @@ export function App({ windows, headerActions, desktop, agentClient }: {
           editingId={editingId}
           onEdit={setEditingId}
           onRename={renameWorkspace}
+          onReorder={reorderWorkspace}
           onSelect={selectWorkspace}
         />
         {sidebarVisible && <ResizeDivider className="workspace-divider" target={sidebar} label="Resize workspace sidebar"

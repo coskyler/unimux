@@ -50,6 +50,7 @@ export function getDesktopHost() {
     openWorkspace: (id: string) => invoke<DesktopView | null>("desktop_open_workspace", { id }),
     createWorkspace: () => invoke<DesktopView>("desktop_create_workspace"),
     renameWorkspace: (id: string, name: string) => invoke<void>("desktop_rename_workspace", { id, name }),
+    reorderWorkspace: (id: string, beforeId: string | null) => invoke<void>("desktop_reorder_workspace", { id, beforeId }),
     deleteWorkspace: (id: string, revision: number) => invoke<DesktopView>("desktop_delete_workspace", { id, revision }),
     ready: (board: WorkspaceBoardState) => invoke<void>("desktop_ready", { board }),
     newWindow: () => invoke<void>("desktop_new_window"),
