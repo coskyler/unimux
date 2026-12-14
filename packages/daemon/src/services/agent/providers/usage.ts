@@ -57,7 +57,7 @@ export class ProviderUsage {
 
   private details() {
     const resets: UsageReset[] = [];
-    for (const [id, { redeem: _, ...offer }] of this.offers ?? []) {
+    for (const [id, { redeem: _, groupKey: _key, ...offer }] of this.offers ?? []) {
       if (!offer.expiresAt || Date.parse(offer.expiresAt) > Date.now()) resets.push({ ...offer, id });
     }
     return {
@@ -102,11 +102,11 @@ export class ProviderUsage {
       }
       const available = offer.availableAt && Date.parse(offer.availableAt);
       if (available && available > now) this.nextRead = Math.min(this.nextRead, available);
-      // Equivalent grants share a row. Only the first provider-selected target is consumed.
-      const { count, redeem: _, ...terms } = offer;
-      const key = JSON.stringify(terms);
+      // A row must have one expiry and availability state, even for interchangeable grants.
+      const { groupKey, expiresAt, earliestOnly, blockedReason, availableAt } = offer;
+      const key = JSON.stringify({ groupKey, expiresAt, earliestOnly, blockedReason, availableAt });
       const group = groups.get(key);
-      if (group) group.count += count;
+      if (group) group.count += offer.count;
       else groups.set(key, { ...offer });
     }
     return new Map(Array.from(groups.values(), offer => [randomUUID(), offer] as const));

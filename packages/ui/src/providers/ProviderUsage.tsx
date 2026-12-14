@@ -196,22 +196,6 @@ function remaining(minutes: number) {
   return hours % 24 ? `${days}d ${hours % 24}h` : `${days}d`;
 }
 
-function resetDetails(scope: UsageReset["scope"]): [string, string] {
-  switch (scope) {
-    case "account": return ["Account reset", "Refills your account limits."];
-    case "full": return ["Full reset", "Refills your session and weekly limits."];
-    case "session": return ["Session reset", "Refills only your session limit."];
-    case "weekly": return ["Weekly reset", "Refills only your weekly limit."];
-    default: {
-      const { model, session, restoresWeekly } = scope;
-      const refill = session ? `Refills your session and ${model} limits.` : `Refills your ${model} limit.`;
-      const effect = restoresWeekly ? `${refill} Restores ${model}’s share of your weekly limit.`
-        : session ? refill : `Refills only your ${model} weekly limit.`;
-      return [model + " reset", effect];
-    }
-  }
-}
-
 function resetExpiry(offer: UsageReset, now: number) {
   if (offer.expiresAt === null) return "No expiration";
   if (!offer.expiresAt) return "Expiration not provided";
@@ -222,16 +206,6 @@ function resetExpiry(offer: UsageReset, now: number) {
   return "Expires in " + remaining(minutes) + " · " + timeLabel(date, now);
 }
 
-function blockedReason(offer: UsageReset, now: number) {
-  switch (offer.blocked) {
-    case "paused": return "Paused by provider";
-    case "limit": return "Available when you reach the limit";
-    case "account": return "Couldn’t verify this account";
-    case "waiting": return offer.availableAt ? "Available " + timeLabel(new Date(offer.availableAt), now) : "Temporarily unavailable";
-    case "unavailable": return "Currently unavailable";
-  }
-}
-
 function ResetRow({ offer, now, pending, confirming, onConfirm, onUse }: {
   offer: UsageReset;
   now: number;
@@ -240,7 +214,7 @@ function ResetRow({ offer, now, pending, confirming, onConfirm, onUse }: {
   onConfirm(show: boolean): void;
   onUse(): void;
 }) {
-  const [label, description] = resetDetails(offer.scope);
+  const { label, description, blockedReason, availableAt } = offer;
   const expired = !!offer.expiresAt && Date.parse(offer.expiresAt) <= now;
   const expiry = resetExpiry(offer, now);
   return (
@@ -255,9 +229,11 @@ function ResetRow({ offer, now, pending, confirming, onConfirm, onUse }: {
           <Clock3 size={12} aria-hidden="true" />
           {offer.expiresAt ? <time dateTime={offer.expiresAt}>{expiry}</time> : expiry}
         </div>
-        {offer.blocked && <p>{blockedReason(offer, now)}</p>}
+        {blockedReason !== undefined && (
+          <p>{blockedReason}{availableAt && <> · <time dateTime={availableAt}>{timeLabel(new Date(availableAt), now)}</time></>}</p>
+        )}
       </div>
-      {!offer.blocked && !expired && (confirming ? (
+      {blockedReason === undefined && !expired && (confirming ? (
         <div className="usage-confirm">
           <p>This uses one reset and can’t be undone.</p>
           <div className="usage-actions">

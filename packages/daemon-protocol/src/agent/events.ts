@@ -32,13 +32,14 @@ export interface QuotaWindow {
 export type ResetOutcome = "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed";
 export interface UsageReset {
   id: string;
-  scope: "account" | "full" | "session" | "weekly" | { model: string; session: boolean; restoresWeekly: boolean };
+  label: string;
+  description: string;
   count: number;
   /** null means no expiration. Omitted when the provider gives no date. */
   expiresAt?: string | null;
   /** A provider-managed balance may only report the earliest known expiry. */
   earliestOnly?: true;
-  blocked?: "account" | "paused" | "limit" | "waiting" | "unavailable";
+  blockedReason?: string;
   availableAt?: string;
 }
 export interface UsageReport {

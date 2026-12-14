@@ -112,7 +112,8 @@ lines.on("line", (line) => {
     const account = { limitId: "codex", primary: { usedPercent: 42, windowDurationMins: 300 } };
     const credits = process.argv.includes("--complete") ? [
       { id: "first", resetType: "codexRateLimits", status: "available", expiresAt: null },
-      { id: "dated", resetType: "codexRateLimits", status: "available", expiresAt: 4070908800 },
+      { id: "dated", resetType: "codexRateLimits", status: "available", expiresAt: 4070908800,
+        title: "Bonus reset", description: "Restores your current Codex allowance." },
       { id: "last", resetType: "codexRateLimits", status: "available", expiresAt: null },
     ] : process.argv.includes("--expiry") ? [
       { status: "available", expiresAt: 4102444800 },

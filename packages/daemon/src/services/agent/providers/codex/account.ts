@@ -139,9 +139,12 @@ export function codexAccount(command: string, args: readonly string[], initializ
         if (!credits) return windows;
         const account = credits.length ? await accountIdentity(rpc).catch(() => undefined) : undefined;
         const offers = credits.map(({ creditId, supported, ...terms }): ResetOffer => {
-          const details = { ...terms, scope: "account" as const };
-          if (!supported) return { ...details, blocked: "unavailable" };
-          if (!account) return { ...details, blocked: "account" };
+          if (!supported) return {
+            ...terms, groupKey: "unknown:" + (creditId ?? "balance"),
+            blockedReason: "This Codex reset type isn’t supported",
+          };
+          const details = { ...terms, groupKey: "codexRateLimits" };
+          if (!account) return { ...details, blockedReason: "Couldn’t verify your Codex account" };
           return {
             ...details,
             redeem: idempotencyKey => read(async client => {

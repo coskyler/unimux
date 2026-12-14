@@ -76,26 +76,32 @@ export async function readClaudeUsage(version?: string) {
     const grant = fields(raw);
     const { id, resets_left: count } = grant;
     if (count === 0) continue;
-    const scope = resetScope(grant);
+    const reset = claudeReset(grant);
     const expiresAt = typeof grant.ends_at === "string" ? grant.ends_at : undefined;
     if (
-      !scope || typeof count !== "number" || !Number.isSafeInteger(count) || count < 0 ||
+      !reset || typeof count !== "number" || !Number.isSafeInteger(count) || count < 0 ||
       (grant.ends_at != null && (!expiresAt || !Number.isFinite(Date.parse(expiresAt))))
     ) {
       complete = false;
       continue;
     }
     if (expiresAt && Date.parse(expiresAt) <= now) continue;
-    const details = { scope, count, expiresAt };
+    const details = { ...reset, count, expiresAt };
     const start = futureTime(grant.starts_at, now);
     const availableAt = Math.max(start, cooldown);
-    if (grant.paused) offers.push({ ...details, blocked: "paused" });
-    else if (availableAt) offers.push({ ...details, blocked: "waiting", availableAt: new Date(availableAt).toISOString() });
+    if (grant.paused) offers.push({ ...details, blockedReason: "Paused by Claude" });
+    else if (availableAt) offers.push({
+      ...details, blockedReason: start > cooldown ? "Available from" : "Cooldown ends",
+      availableAt: new Date(availableAt).toISOString(),
+    });
     else if (program.eligible !== true || typeof id !== "string" || !/^[a-z0-9_-]{1,40}$/.test(id))
-      offers.push({ ...details, blocked: "unavailable" });
+      offers.push({ ...details, blockedReason: "Currently unavailable in Claude" });
     else if (grant.usable_now !== true)
-      offers.push({ ...details, blocked: grant.use_requires_limit && !program.at_limit ? "limit" : "unavailable" });
-    else if (!org) offers.push({ ...details, blocked: "account" });
+      offers.push({
+        ...details, blockedReason: grant.use_requires_limit && !program.at_limit
+          ? "Available when you reach the limit" : "Currently unavailable in Claude",
+      });
+    else if (!org) offers.push({ ...details, blockedReason: "Couldn’t verify your Claude account" });
     else {
       const offer: ResetOffer = { ...details, redeem };
       if (id === program.next_grant_id) offers.unshift(offer);
@@ -144,7 +150,15 @@ function futureTime(value: unknown, now: number) {
   return time > now ? time : 0;
 }
 
-function resetScope(grant: Record<string, unknown>): ResetOffer["scope"] | undefined {
+function claudeReset(grant: Record<string, unknown>) {
+  const nativeLabel = typeof grant.label === "string" ? grant.label.trim() : "";
+  function reset(groupKey: string, name: string, description: string) {
+    // A campaign label can omit the affected model. Keep the target explicit.
+    const label = nativeLabel.toLowerCase().includes(name.toLowerCase()) && /\bresets?\b/i.test(nativeLabel)
+      ? nativeLabel : name + " reset";
+    return { groupKey, label, description };
+  }
+
   const clears = Array.isArray(grant.clears) ? grant.clears : [];
   const session = clears.includes("five_hour");
   const weekly = clears.includes("seven_day");
@@ -156,14 +170,18 @@ function resetScope(grant: Record<string, unknown>): ResetOffer["scope"] | undef
     if (models.length > 1 || weekly) return;
     const key = models[0];
     const model = !key || key === "seven_day_overage_included" ? (restoresWeekly ? "Fable" : undefined) : claudeBucket(key)?.name;
-    if (model) return { model, session, restoresWeekly };
-    return;
+    if (!model) return;
+    let description = session ? `Refills your session and ${model} limits.` : `Refills your ${model} limit.`;
+    if (restoresWeekly) description += ` Restores ${model}’s share of your weekly limit.`;
+    else if (!session) description = `Refills only your ${model} weekly limit.`;
+    return reset(JSON.stringify([key ?? "seven_day_overage_included", session, restoresWeekly]), model, description);
   }
-  if (session && weekly) return "full";
-  if (session) return "session";
-  if (weekly) return "weekly";
-  if (!clears.length && (grant.type === "full" || grant.type === "session" || grant.type === "weekly"))
-    return grant.type;
+  const kind = clears.length ? (session && weekly ? "full" : session ? "session" : "weekly") : grant.type;
+  switch (kind) {
+    case "full": return reset("full", "Full", "Refills your session and weekly limits.");
+    case "session": return reset("session", "Session", "Refills only your session limit.");
+    case "weekly": return reset("weekly", "Weekly", "Refills only your weekly limit.");
+  }
 }
 
 function claudeBucket(key: string) {

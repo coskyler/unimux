@@ -3,9 +3,12 @@ import type {
   AppCommand, Attachment, BackgroundWork, ChatSettings, ContextWindow, ConnectionGroup, ConnectionAction, QuotaWindow, UsageReset, ResetOutcome, ProviderDetails, Interaction, InteractionResponse, ProviderAuthAction, ProviderAuthState, ProviderCommand, ProviderStatus, ProviderUpdate, ToolUpdate, TurnResult, ProviderCapabilities, SteeringDelivery,
 } from "@unimux/daemon-protocol";
 
-export type ResetOffer = Omit<UsageReset, "id" | "blocked"> & (
-  | { blocked?: never; redeem(requestId: string): Promise<ResetOutcome> }
-  | { blocked: NonNullable<UsageReset["blocked"]>; redeem?: never }
+export type ResetOffer = Omit<UsageReset, "id" | "blockedReason" | "availableAt"> & {
+  /** Interchangeable grants within this provider. The first eligible target wins. */
+  groupKey: string;
+} & (
+  | { blockedReason?: never; availableAt?: never; redeem(requestId: string): Promise<ResetOutcome> }
+  | { blockedReason: string; availableAt?: string; redeem?: never }
 );
 export type UsageRead = QuotaWindow[] | {windows: QuotaWindow[]; offers: ResetOffer[]} | undefined;
 

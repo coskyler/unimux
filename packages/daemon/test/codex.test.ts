@@ -463,6 +463,8 @@ test("Codex offers reset credits through App Server without creating a conversat
   const result=await provider.readUsage!();
   assert.ok(result && !Array.isArray(result));
   assert.equal(result.offers[0]?.count,3);
+  assert.equal(result.offers[0]?.label, "Account reset");
+  assert.equal(result.offers[0]?.description, "Refills your Codex account limits.");
   assert.equal(result.offers[0]?.expiresAt, undefined);
   assert.equal(await result.offers[0]?.redeem?.(crypto.randomUUID()),"reset");
 });
@@ -482,5 +484,7 @@ test("Codex can select the confirmed expiry even if App Server omits usage windo
   assert.ok(result && !Array.isArray(result));
   assert.deepEqual(result.windows, []);
   assert.deepEqual(result.offers.map(row => row.expiresAt), [null, "2099-01-01T00:00:00.000Z", null]);
+  assert.equal(result.offers[1]?.label, "Bonus reset");
+  assert.equal(result.offers[1]?.description, "Restores your current Codex allowance.");
   assert.equal(await result.offers[1]?.redeem?.(crypto.randomUUID()), "reset");
 });

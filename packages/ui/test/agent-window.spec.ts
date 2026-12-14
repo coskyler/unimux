@@ -249,8 +249,8 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
           options: modelOptions(), isDefault: true }, ...(params.provider === "codex" ? [{ id: "codex-mini", name: "Codex mini", options: modelOptions(true) }] : [])] });
       case "provider.usage.refresh":
         await usage(String(params.provider), [{...weeklyQuota,used:80},{...weeklyQuota,used:93,bucket:{id:"opus",name:"Opus"}}], {
-          resets:[{id:"all",scope:"full",count:2,expiresAt:new Date(Date.now() + 181_800_000).toISOString()},
-            {id:"model",scope:{model:"Opus",session:false,restoresWeekly:false},count:1}],
+          resets:[{id:"all",label:"Full reset",description:"Refills your session and weekly limits.",count:2,expiresAt:new Date(Date.now() + 181_800_000).toISOString()},
+            {id:"model",label:"Opus reset",description:"Refills only your Opus weekly limit.",count:1}],
         });
         return respond(null);
       case "provider.usage.reset":
@@ -1168,12 +1168,25 @@ test("a new provider supplies its own usage periods and compact meter labels", a
     { id: "day", label: "Daily renders", shortLabel: "day", order: 0, used: 30 },
     { id: "cycle", label: "Billing cycle", shortLabel: "mo", order: 1, used: 11 },
     { id: "burst", label: "Burst capacity", shortLabel: "5m", order: 2, used: 47 },
-  ]);
+  ], { resets: [
+    { id: "render", label: "Render pass", description: "Restores 20 renders for this project.", count: 1 },
+    { id: "queue", label: "Queue boost", description: "Opens another render queue.", count: 3,
+      blockedReason: "Wait for your current render to finish" },
+  ] });
   await expect(trigger.locator(".provider-quota span:last-child")).toHaveText(["day", "mo"]);
   await trigger.hover();
   const panel = page.getByRole("group", { name: "Studio usage" });
   await expect(panel.getByRole("progressbar")).toHaveCount(3);
   await expect(panel.getByRole("progressbar", { name: "Studio Burst capacity used" })).toHaveAttribute("value", "47");
+  const boost = panel.getByRole("group", { name: "Queue boost" });
+  await expect(boost).toContainText("Wait for your current render to finish");
+  await expect(boost.getByRole("button")).toHaveCount(0);
+  const pass = panel.getByRole("group", { name: "Render pass" });
+  await expect(pass).toContainText("Restores 20 renders for this project.");
+  await pass.getByRole("button", { name: "Use reset" }).click();
+  await pass.getByRole("button", { name: "Confirm reset" }).click();
+  await expect(panel).toContainText("Reset applied.");
+  expect(daemon.calls.find(c => c.method === "provider.usage.reset")?.params).toEqual({ provider: "studio", offer: "render" });
 });
 
 test("title-bar provider keeps its height across loading, one quota and sign-in", async ({ page }) => {
@@ -5034,9 +5047,10 @@ test("usage reset rows group effects and expiration with their own action", asyn
       scale: "css", path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/" + name + "-" + testInfo.project.name + ".png",
     });
   };
+  const account = { label: "Account reset", description: "Refills your Codex account limits." };
   await daemon.usage("codex", windows, { resets: [
-    { id: "account", scope: "account", count: 2, expiresAt: null },
-    { id: "dated", scope: "account", count: 1, expiresAt },
+    { id: "account", ...account, count: 2, expiresAt: null },
+    { id: "dated", ...account, count: 1, expiresAt },
   ] });
   await codex.hover();
   const accounts = panel.getByRole("group", { name: "Account reset" });
@@ -5057,7 +5071,7 @@ test("usage reset rows group effects and expiration with their own action", asyn
   expect(geometry.offset).toBeLessThan(1);
   await accounts.last().getByRole("button").click();
   await expect(accounts.last()).toContainText("Confirm reset");
-  await daemon.usage("codex", windows, { resets: [{ id: "fresh", scope: "account", count: 3, expiresAt, earliestOnly: true }] });
+  await daemon.usage("codex", windows, { resets: [{ id: "fresh", ...account, count: 3, expiresAt, earliestOnly: true }] });
   await expect(panel).toContainText("Earliest known expiry");
   await expect(panel.getByRole("button", { name: "Confirm reset" })).toHaveCount(0);
   await page.mouse.move(10, 180);
@@ -5066,8 +5080,8 @@ test("usage reset rows group effects and expiration with their own action", asyn
   await expect(panel).toContainText("Reset availability unknown.");
   await daemon.usage("claude", [...windows, { ...weeklyQuota, bucket: { id: "fable", name: "Fable" }, used: 63 }], {
     resets: [
-      { id: "fable", scope: { model: "Fable", session: true, restoresWeekly: true }, count: 1, expiresAt },
-      { id: "paused", scope: "weekly", count: 2, blocked: "paused" },
+      { id: "fable", label: "Fable reset", description: "Refills your session and Fable limits. Restores Fable’s share of your weekly limit.", count: 1, expiresAt },
+      { id: "paused", label: "Weekly reset", description: "Refills only your weekly limit.", count: 2, blockedReason: "Paused by Claude" },
     ],
   });
   const fable = panel.getByRole("group", { name: "Fable reset" });
@@ -5075,7 +5089,7 @@ test("usage reset rows group effects and expiration with their own action", asyn
   await expect(fable).toContainText("1 left");
   await expect(fable.getByRole("button", { name: "Use reset" })).toBeEnabled();
   const paused = panel.getByRole("group", { name: "Weekly reset" });
-  await expect(paused).toContainText("Paused by provider");
+  await expect(paused).toContainText("Paused by Claude");
   await expect(paused.getByRole("button")).toHaveCount(0);
   await screenshot("fable");
   await page.mouse.move(10, 180);

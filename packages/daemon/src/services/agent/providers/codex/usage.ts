@@ -75,22 +75,32 @@ export function codexResetCredits(value: unknown) {
   if (!count) return [];
   const rows = Array.isArray(credits) ? credits.map(fields).filter(row => row.status === "available") : [];
   const now = Date.now();
+  const account = { label: "Account reset", description: "Refills your Codex account limits." };
+  const unknown = { label: "Usage reset", description: "Codex didn’t specify which limits this resets." };
   const available = rows.map(row => {
     const date = typeof row.expiresAt === "number" ? new Date(row.expiresAt * 1000) : undefined;
+    const supported = row.resetType == null || row.resetType === "codexRateLimits";
+    const fallback = supported ? account : unknown;
+    const title = typeof row.title === "string" ? row.title.trim() : "";
+    const description = typeof row.description === "string" ? row.description.trim() : "";
     return {
+      label: title || fallback.label,
+      description: description || fallback.description,
       creditId: typeof row.id === "string" && row.id ? row.id : undefined,
       expiresAt: row.expiresAt === null ? null : date && Number.isFinite(date.getTime()) ? date.toISOString() : undefined,
-      supported: row.resetType == null || row.resetType === "codexRateLimits",
+      supported,
     };
   });
-  if (available.length === count && available.every(row => row.creditId)) {
+  if (available.length === count && (count === 1 || available.every(row => row.creditId))) {
     return available.map(row => ({ ...row, count: 1 }));
   }
   const dates = available.flatMap(row => row.expiresAt && Date.parse(row.expiresAt) > now ? [row.expiresAt] : []);
   const noExpiry = available.length === count && available.every(row => row.expiresAt === null);
   const expiresAt = noExpiry ? null : dates.sort()[0];
+  const supported = available.every(row => row.supported);
   return [{
-    count, creditId: undefined, expiresAt, supported: available.every(row => row.supported),
+    ...(supported ? account : unknown),
+    count, creditId: undefined, expiresAt, supported,
     ...(expiresAt && count > 1 && { earliestOnly: true as const }),
   }];
 }

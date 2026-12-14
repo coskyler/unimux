@@ -168,8 +168,8 @@ test("Claude reset offers are scoped and consumed once, followed by an authorita
     }
     const grants = [
       {id:"all",type:"full",ends_at:"2099-01-01T00:00:00Z"}, {id:"opus",clears:["seven_day_opus"]},
-      {id:"preferred",clears:["seven_day_opus"]},
-      {id:"fable",type:"full",clears:["five_hour","seven_day_overage_included"],gives_back_weekly:true}, {id:"unused",type:"unknown"},
+      {id:"preferred",label:"Bonus Opus reset",clears:["seven_day_opus"]},
+      {id:"fable",label:"Full reset",type:"full",clears:["five_hour","seven_day_overage_included"],gives_back_weekly:true}, {id:"unused",type:"unknown"},
       {id:"expired",type:"session",ends_at:"2001-01-01T00:00:00Z"}, {id:"blocked",type:"full",paused:true},
     ].map(g=>({...g,resets_left:1,usable_now:true}));
     return Response.json({seven_day:{utilization:82},seven_day_opus:{utilization:spent?0:90},
@@ -180,13 +180,14 @@ test("Claude reset offers are scoped and consumed once, followed by an authorita
   const stop=usage.watch((windows,details)=>reports.push({windows,...details}));
   await usage.refresh();
   const offers=reports.at(-1)!.resets!;
-  assert.deepEqual(offers.map(o => o.scope), [
-    { model: "Opus", session: false, restoresWeekly: false }, "full",
-    { model: "Fable", session: true, restoresWeekly: true }, "full",
-  ]);
+  assert.deepEqual(offers.map(o => o.label), ["Bonus Opus reset", "Full reset", "Fable reset", "Full reset"]);
+  assert.equal(offers[0]!.description, "Refills only your Opus weekly limit.");
+  assert.equal(offers[1]!.description, "Refills your session and weekly limits.");
+  assert.equal(offers[2]!.description, "Refills your session and Fable limits. Restores Fable’s share of your weekly limit.");
+  assert.ok(offers.every(row => !("groupKey" in row) && !("redeem" in row)));
   assert.equal(offers[0]!.count, 2);
   assert.equal(Date.parse(offers[1]!.expiresAt!), Date.UTC(2099, 0, 1));
-  assert.equal(offers[3]!.blocked, "paused");
+  assert.equal(offers[3]!.blockedReason, "Paused by Claude");
   await assert.rejects(usage.reset(offers[3]!.id), /Usage changed/);
   const reset=usage.reset(offers[0]!.id);
   await assert.rejects(usage.reset(offers[1]!.id),/Usage changed/);
@@ -204,7 +205,7 @@ test("a credit expiry refreshes the balance before the regular poll", async t =>
   const usage = new ProviderUsage(async () => {
     reads++;
     return { windows: [{ ...sessionQuota, used: 50 }], offers: [{
-      scope: "session", count: 1,
+      groupKey: "burst", label: "Burst reset", description: "Refills burst capacity.", count: 1,
       expiresAt: new Date(3_000).toISOString(), redeem: async () => "reset",
     }] };
   });
@@ -226,6 +227,16 @@ test("Codex distinguishes non-expiring credits from incomplete expiry informatio
   assert.equal(codexResetCredits({ availableCount: 1 })![0]!.expiresAt, undefined);
   assert.deepEqual(codexResetCredits({ availableCount: 0 }), []);
   assert.equal(codexResetCredits(undefined), undefined);
+});
+
+test("Codex only describes the selected reset when the balance identifies its effect", () => {
+  const credits = [{ status: "available", title: " One-time reset ", description: "Refills your allowance." }];
+  const [single] = codexResetCredits({ availableCount: 1, credits })!;
+  assert.equal(single?.label, "One-time reset");
+  assert.equal(single?.description, "Refills your allowance.");
+  const [partial] = codexResetCredits({ availableCount: 3, credits })!;
+  assert.equal(partial?.label, "Account reset");
+  assert.equal(partial?.count, 3);
 });
 
 test("Claude distinguishes surface rejection, exhausted grants and limits that cannot be reset yet", async t => {
@@ -254,31 +265,32 @@ test("Claude distinguishes surface rejection, exhausted grants and limits that c
   ] };
   await usage.refresh();
   const blocked = (report as UsageReport).resets!;
-  assert.deepEqual(blocked.map(o => o.blocked), ["limit", "account"]);
+  assert.deepEqual(blocked.map(o => o.blockedReason), ["Available when you reach the limit", "Couldn’t verify your Claude account"]);
   for (const row of blocked) await assert.rejects(usage.reset(row.id), /Usage changed/);
   stop();
 });
 
-test("equivalent resets group by terms, refresh after cooldown and only redeem the confirmed target", async t => {
+test("group by adapter key and availability, refresh after cooldown and only redeem the confirmed target", async t => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
   const spent: string[] = [];
   const offer = (id: string, time: number) => ({
-    scope: "session" as const, count: 1, expiresAt: new Date(time).toISOString(),
+    groupKey: "burst", label: "Burst reset", description: "Refills burst capacity.", count: 1, expiresAt: new Date(time).toISOString(),
     async redeem() { spent.push(id); return "reset" as const; },
   });
   const usage = new ProviderUsage(async () => ({ windows: [], offers: [
-    offer("first", 6000), offer("second", 6000), offer("third", 8000),
-    Date.now() < 3000 ? { scope: "session", count: 1, expiresAt: new Date(6000).toISOString(),
-      blocked: "waiting", availableAt: new Date(3000).toISOString() } : offer("later", 6000),
+    offer("first", 6000), { ...offer("second", 6000), label: "Equivalent bonus" }, offer("third", 8000),
+    { ...offer("different", 6000), groupKey: "other" },
+    Date.now() < 3000 ? { groupKey: "burst", label: "Burst reset", description: "Refills burst capacity.", count: 1, expiresAt: new Date(6000).toISOString(),
+      blockedReason: "Burst refill ready", availableAt: new Date(3000).toISOString() } : offer("later", 6000),
   ] }));
   let rows: NonNullable<UsageReport["resets"]> = [];
   const stop = usage.watch((_, { resets }) => { rows = resets ?? []; });
   await flush();
-  assert.deepEqual(rows.map(r => r.count), [2, 1, 1]);
+  assert.deepEqual(rows.map(r => r.count), [2, 1, 1, 1]);
   const stale = rows[0]!.id;
   t.mock.timers.tick(2000);
   await flush();
-  assert.deepEqual(rows.map(r => r.count), [3, 1]);
+  assert.deepEqual(rows.map(r => r.count), [3, 1, 1]);
   await assert.rejects(usage.reset(stale), /Usage changed/);
   await usage.reset(rows[0]!.id);
   assert.deepEqual(spent, ["first"]);
