@@ -12,7 +12,7 @@ import { projectTranscriptWindow } from "../src/windows/agent/transcriptWindow";
 import { projectTimeline, isActivity } from "../src/windows/agent/timelineModel";
 import { lookupCommand, resolveCommands, searchCommands } from "../src/windows/agent/commandCatalog";
 import { expectThemeRepaint } from "./theme";
-import { longTurn, wideTable, type SeedEvent } from "./fixtures/transcript";
+import { conversation, histories, longTurn, wideTable, type SeedEvent } from "./fixtures/transcript";
 import { workspaceStorage } from "./fixtures/workspaceStorage";
 
 test.use({ storageState: workspaceStorage });
@@ -96,7 +96,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; providerListReady?: Promise<void>; detailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number;ready:Promise<void>}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; providerListReady?: Promise<void>; detailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -107,6 +107,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
   let telemetry: SessionTelemetry = options.telemetry ?? { revision: 0, context: { status: "unknown" } };
   type FixtureSession = { summary: SessionSummary; sequence: number; timeline: SessionEvent[]; pendingRequests: PendingRequest[]; queued: QueuedMessage[] };
   const sessions = new Map<string, FixtureSession>();
+  const projected = new WeakMap<SessionEvent[], ReturnType<typeof projectConversation>>();
   let latest: FixtureSession | undefined;
   const attachment: Attachment = { id: "a".repeat(64), name: "diagram.png", mimeType: "image/png", size: 80 };
   let loseNextReceipt = false;
@@ -305,11 +306,16 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
       case "session.history":
       case "session.subscribe": {
         if (method === "session.subscribe") await options.sessionSnapshotReady;
-        const items = projectConversation(target!.timeline).filter(item => (params.before == null || item.sequence < Number(params.before)) && (params.after == null || item.sequence > Number(params.after)));
-        const timeline = !options.history ? items : params.after == null ? items.slice(-options.history.pageSize) : items.slice(0, options.history.pageSize);
-        const historyBefore = timeline.length < items.length ? timeline[0]!.sequence : null;
+        const events = target!.timeline;
+        const snapshot = projected.get(events) ?? projectConversation(events);
+        projected.set(events, snapshot);
+        const items = snapshot.filter(item => (params.before == null || item.sequence < Number(params.before)) && (params.after == null || item.sequence > Number(params.after)));
+        const limit = Number(params.limit ?? options.history?.pageSize ?? items.length);
+        const timeline = params.after == null ? items.slice(-limit) : items.slice(0, limit);
+        const historyBefore = params.after == null && timeline.length < items.length ? timeline[0]!.sequence : null;
         if (method === "session.history") {
           await options.history?.ready;
+          if (options.history?.delayMs) await new Promise(resolve => setTimeout(resolve, options.history?.delayMs));
           return respond({timeline, historyBefore});
         }
         const finished = items.findLast(item => item.type === "session.status" && (item.outcome === "completed" || item.outcome === "failed"));
@@ -436,25 +442,14 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
   }, { desktop: !!options.desktop, label: options.windowWorkspace ?? "test-window" });
 
   return {
-    seedEvents(events: SeedEvent[]) {
+    seedEvents(events: Iterable<SeedEvent>) {
       const target = latest!;
+      target.timeline = [...target.timeline];
       for (const event of events) {
         const base = {sessionId: target.summary.id, sequence: ++target.sequence, at: fixtureAt};
         target.timeline.push(event.type === "message.assistant"
           ? {...base, ...event, startSequence: base.sequence, startedAt: fixtureAt}
           : {...base, ...event});
-      }
-    },
-    seedHistory(size:number) {
-      const target = latest!;
-      const table = ["|A|B|C|D|","|---|---|---|---|", ...Array.from({length:11}, () =>
-        "| short | " + "long cell ".repeat(16) + "| value | " + "details ".repeat(10) + "|")].join("\n");
-      for (let i=1;i<=size;i++) {
-        const sequence = ++target.sequence;
-        const base = {sessionId:target.summary.id, turnId:"seed"+i, sequence, at:fixtureAt};
-        target.timeline.push(i%2 && i!==size ? {...base,type:"message.user",text:("prompt "+i+" ").repeat(i%7===0?500:2)} :
-          {...base,type:"message.assistant",itemId:"result",startedAt:fixtureAt,startSequence:sequence,
-            text:i===size || i%18===0 ? table : i%4===0 ? "~~~diff\n+ change\n- old\n~~~" : "**Result**\n\n- first\n- second\n\n$y=x$"});
       }
     },
     calls, emit, usage, boards, openedSignInPages, openedLinks, folderPicks: () => folderPicks,
@@ -2379,8 +2374,9 @@ test("a pane resize can temporarily clamp the transcript without losing its read
   await expect(jump).toBeVisible();
 });
 
-test("a folded latest page waits for an upward scroll before fetching older work", async ({page}) => {
+test("a folded latest page waits for upward input and stays collapsible while streaming", async ({page}) => {
   const daemon = await agentDaemon(page, {history:{pageSize:4, ready:Promise.resolve()}});
+  await page.setViewportSize({width: 650, height: 440});
   await page.goto("/");
   await composer(page).fill("Earlier prompt");
   await sendButton(page).click();
@@ -2397,6 +2393,23 @@ test("a folded latest page waits for an upward scroll before fetching older work
   await list.hover();
   await page.mouse.wheel(0, -240);
   await expect(list.getByText("Earlier prompt")).toBeInViewport();
+
+  const fold = list.locator('[data-chat-row="work:turn-1"] button');
+  await fold.click();
+  const middle = list.locator('[data-chat-row="activity:turn-1:read-20"]');
+  await expect(middle).toBeAttached();
+  const y = await middle.evaluate(row => {
+    const el = row.closest(".agent-transcript")!;
+    el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - 60;
+    return row.getBoundingClientRect().top;
+  });
+  await daemon.emit({type: "message.delta", turnId: "turn-1", itemId: "reply", delta: "Here is the result."});
+  await expect(list.getByText("Here is the result.")).toBeAttached();
+  await expect.poll(() => middle.evaluate(row => row.getBoundingClientRect().top)).toBeCloseTo(y, 0);
+  await expect(fold).toBeInViewport();
+  await fold.click();
+  await expect(list.getByText("Here is the result.")).toBeInViewport();
+  await expect(middle).toHaveCount(0);
 });
 
 test("one flick traverses folded pages without phantom space or retaining the whole turn", async ({ page }) => {
@@ -2420,10 +2433,24 @@ test("one flick traverses folded pages without phantom space or retaining the wh
   await list.hover();
   await page.mouse.wheel(0, -3000);
   await expect.poll(() => list.evaluate(el => el.scrollTop)).toBe(0);
-  const y = await header.evaluate(el => el.getBoundingClientRect().top);
+  const motion = await header.evaluateHandle(el => {
+    const y = el.getBoundingClientRect().top;
+    const stats = { frame: 0, drift: 0 };
+    const sample = () => {
+      const delta = el.isConnected && getComputedStyle(el).visibility === "visible"
+        ? Math.abs(el.getBoundingClientRect().top - y) : Infinity;
+      stats.drift = Math.max(stats.drift, delta);
+      stats.frame = requestAnimationFrame(sample);
+    };
+    sample();
+    return stats;
+  });
   pending.resolve();
   await expect(list.getByText("Start of long turn")).toBeAttached();
-  await expect.poll(() => header.evaluate(el => el.getBoundingClientRect().top)).toBeCloseTo(y, 0);
+  expect(await motion.evaluate(stats => {
+    cancelAnimationFrame(stats.frame);
+    return stats.drift;
+  })).toBeLessThanOrEqual(1);
   expect(await list.evaluate(el => el.scrollHeight)).toBeLessThan(height + 100);
   const retained = await page.locator(".agent-transcript-region").getAttribute("data-retained-items");
   expect(Number(retained)).toBeLessThan(600);
@@ -4682,15 +4709,17 @@ test("title model load failures use the picker label and failed saves preserve t
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
-for (const size of [10, 100, 1_000, 10_000, 100_000]) {
-  test(`cold transcript ${size} keeps rich rows visible and follows a growing draft`, async ({page}, info) => {
-    const daemon = await agentDaemon(page, {history:{pageSize:40, ready:Promise.resolve()}});
-    await page.setViewportSize({width:size===1000 ? 430 : size===10000 ? 1100 : 650,height:500});
+for (const scenario of histories) {
+  const {name, size, width, pageSize, delayMs} = scenario;
+  test(`cold transcript ${size} — ${name} keeps its reading position`, async ({page}, info) => {
+    const daemon = await agentDaemon(page, {history:{pageSize, delayMs}});
+    await page.setViewportSize({width, height:500});
     await page.goto("/");
     await composer(page).fill("first");
     await sendButton(page).click();
     await expect(page.getByRole("article",{name:"You"})).toBeVisible();
-    daemon.seedHistory(size);
+    await daemon.emit({type:"session.status", status:"idle", turnId:"turn-1", outcome:"completed"});
+    daemon.seedEvents(conversation(scenario));
     await page.reload();
     const list = page.locator(".agent-transcript");
     await expect(list.locator("table").last()).toBeVisible();
@@ -4714,7 +4743,7 @@ for (const size of [10, 100, 1_000, 10_000, 100_000]) {
 
     const stats = await list.evaluate(async (el, seed) => {
       const times:number[] = [], errors:number[] = [];
-      let last = performance.now(), blank = 0, lost = 0, peak = 0;
+      let last = performance.now(), blank = 0, lost = 0, peak = 0, reachedFirst = false;
       const {top,bottom} = el.getBoundingClientRect();
       const visible = (row:HTMLElement) => {
         const r = row.getBoundingClientRect();
@@ -4723,9 +4752,8 @@ for (const size of [10, 100, 1_000, 10_000, 100_000]) {
       // Measure content motion from immediately after each input, excluding the input itself.
       for (let i=0;i<140;i++) {
         seed = (Math.imul(seed,1664525)+1013904223)>>>0;
-        const before = el.scrollTop;
-        el.scrollTop += (i%13<10 ? -1 : 1) * (20+seed%310);
-        const delta = el.scrollTop-before;
+        const direction = i < 65 || i >= 105 ? -1 : 1;
+        el.scrollTop += direction * (20 + seed % 450);
         const rows = [...el.querySelectorAll<HTMLElement>("[data-chat-row]")];
         peak = Math.max(peak,rows.length);
         const anchor = rows.find(visible);
@@ -4733,18 +4761,22 @@ for (const size of [10, 100, 1_000, 10_000, 100_000]) {
         const now = await new Promise<number>(resolve=>requestAnimationFrame(resolve));
         times.push(now-last);
         last = now;
-        if (![...el.querySelectorAll<HTMLElement>("[data-chat-row]")].some(visible)) blank++;
+        const inView = [...el.querySelectorAll<HTMLElement>("[data-chat-row]")].filter(visible);
+        if (!inView.length) blank++;
+        if (i < 65 && inView.some(row => row.dataset.chatRow === "user:turn-1")) reachedFirst = true;
         if (!anchor || y===undefined || !anchor.isConnected) lost++;
         else errors.push(Math.abs(anchor.getBoundingClientRect().top-y));
-        if (!delta && !el.scrollTop && seed%3===0) el.scrollTop=el.clientHeight;
       }
       function summarize(values:number[]) {
         values.sort((a,b)=>a-b);
         return [0.5,0.95,0.99,1].map(p=>values[Math.ceil(p*values.length)-1]);
       }
-      return {blank,lost,peak,drift:summarize(errors),ms:summarize(times)};
+      return {blank,lost,peak,reachedFirst,drift:summarize(errors),ms:summarize(times)};
     }, size);
-    console.log(info.project.name, size, JSON.stringify({draft,sent,...stats}));
+    const pages = daemon.calls.filter(call => call.method === "session.history").length;
+    console.log(info.project.name, size, JSON.stringify({draft,sent,pages,...stats}));
+    if (size <= 1000) expect(stats.reachedFirst).toBe(true);
+    else expect(pages).toBeGreaterThan(1);
     expect({draft,sent,blank:stats.blank,lost:stats.lost}).toEqual({draft:0,sent:0,blank:0,lost:0});
     expect(stats.drift[3]).toBeLessThanOrEqual(1);
   });

@@ -6,6 +6,8 @@ import type { HistoryRange, TranscriptHistory } from "./transcriptHistory";
 
 const GAP = 13;
 const BUFFER_PANES = 3;
+// A flick can travel several thousand pixels even in a short split pane.
+const MIN_PREFETCH_PX = 10_000;
 
 type Anchor = { id: string; inset: number; page?: HistoryRange };
 type Position = { upward: boolean; anchor: Anchor | null; top: number; height: number };
@@ -14,7 +16,9 @@ function layoutRows(rows: readonly TranscriptRow[], sizes: Map<string, number>) 
   let total = 17;
   const items = rows.map((row, index) => {
     const start = total;
-    const size = row.spacerHeight ?? sizes.get(row.id) ?? 53;
+    // WebKit rounds scrollTop to CSS pixels. Keep row origins on the same
+    // grid so repeated measurements above the reader cannot accumulate drift.
+    const size = Math.ceil(row.spacerHeight ?? sizes.get(row.id) ?? 53);
     total += size + GAP;
     return { row, index, start, size, end: start + size, rangeEnd: start + size };
   });
@@ -224,18 +228,19 @@ export function useTimelineScroll(
   const pinned = new Set<HistoryRange>();
   // Fetch evicted data ahead of the DOM window, giving the transport time
   // to return a page before fast scrolling can expose its placeholder.
-  const prefetch = BUFFER_PANES * height;
+  const prefetch = Math.max(MIN_PREFETCH_PX, BUFFER_PANES * height);
   for (const item of layout.items) {
     const page = item.row.page;
     if (!page) continue;
-    if (item.rangeEnd >= start - prefetch && item.start <= end + prefetch) near.add(page);
-    if (pinnedIndices.has(item.index)) pinned.add(page);
+    if (item.end >= start - prefetch && item.start <= end + prefetch) near.add(page);
+    // Keep the sticky control's page without pulling its distant neighbors back in.
+    else if (pinnedIndices.has(item.index) || (item.rangeEnd >= start && item.start <= end)) pinned.add(page);
   }
   const loadKey = [...near]
     .filter((page) => !page.items)
     .map((page) => page.before)
     .join(",");
-  const keepKey = [...near, ...pinned].map((page) => page.before).join(",");
+  const keepKey = [near, pinned].map(pages => [...pages].map(page => page.before).join(",")).join("|");
   useEffect(() => {
     if (!history || !canLoad || !viewport.current?.clientHeight) return;
     let active = true;
