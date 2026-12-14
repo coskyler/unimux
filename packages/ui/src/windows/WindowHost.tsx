@@ -4,6 +4,7 @@ import { Component, createContext, useCallback, useContext, useLayoutEffect, use
 import { EmbeddedContentPress } from "./api";
 import { useWindowCommandScope, WindowCommandsContext } from "./commands";
 import { WindowFileIntake } from "./fileIntake";
+import { isWindowInputTarget } from "./inputTarget";
 import { OverlayBoundary } from "../design/overlay";
 import { IconButton } from "../design/Button";
 import type { WorkspaceStore } from "../workspaces";
@@ -32,6 +33,7 @@ export function useWorkspaceWindows() {
 }
 
 const passiveTitle = () => () => {};
+const modifierKeys = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "NumLock", "ScrollLock", "Fn", "FnLock"]);
 
 export function useWindow(windowId: string | undefined) {
   const { store, workspaceId, registry } = useWorkspaceWindows();
@@ -54,6 +56,21 @@ export function WindowHost({ api }: IDockviewPanelProps) {
   const isActive = useSyncExternalStore(focus.subscribe, () => focus.getActiveTabId() === api.id);
   const commands = useWindowCommandScope(host, isActive && isVisible);
   const attentionView = useSyncExternalStore(attention.subscribe, () => attention.get(api.id));
+  useLayoutEffect(() => {
+    if (!isActive || !isVisible || !attentionView.count) return;
+    function acknowledgeInput(event: Event) {
+      if (event instanceof KeyboardEvent && modifierKeys.has(event.key)) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || target.closest('dialog, [role="dialog"], [role="menu"], [inert]')) return;
+      if (isWindowInputTarget(host.current, target)) attention.acknowledge(api.id);
+    }
+    // Pane input can start on the selected tab or document before the editor takes focus.
+    const controller = new AbortController();
+    for (const type of ["keydown", "input", "paste"]) {
+      document.addEventListener(type, acknowledgeInput, { capture: true, signal: controller.signal });
+    }
+    return () => controller.abort();
+  }, [api.id, attention, attentionView.count, isActive, isVisible]);
   useLayoutEffect(() => {
     if (!isVisible || !isActive) return;
     return () => attention.finishFlash(api.id);

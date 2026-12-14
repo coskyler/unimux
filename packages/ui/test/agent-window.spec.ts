@@ -2061,6 +2061,7 @@ test("successful completion marks only an unfocused pane unread and clicking it 
   await expect(ring).toHaveCSS("border-top-color", attentionColor);
   await expect(ring).toHaveCSS("opacity", "1");
   await expect(ring).toHaveCSS("pointer-events", "none");
+  await composer(page).last().press("x");
   await expect(page.locator('[data-attention="unread"]')).toHaveCount(1);
   await expect(flash).toHaveCount(0);
   // Clicking through the ring focuses the actual pane and dismisses unread state.
@@ -2326,24 +2327,44 @@ test("a hidden tab receives completion through reconnect and flashes on tab pres
   await expect(page.locator('[data-attention="flash"]')).toHaveCount(0);
 });
 
-test("completion in an inactive OS window stays unread until the refocused pane is clicked", async ({ page }) => {
-  const daemon = await agentDaemon(page);
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.goto("/");
-  await composer(page).fill("Work while away");
-  await sendButton(page).click();
-  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
-  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-  await expect(page.locator(".agent-window")).toHaveAttribute("data-active", "false");
-  await daemon.emit({ type: "session.status", status: "idle", outcome: "completed", turnId: "turn-1" });
-  await expect(page.locator('[data-attention="unread"]')).toBeVisible();
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(page.locator('[data-attention="unread"]')).toBeVisible();
-  await composer(page).click();
-  await expect(page.locator('[data-attention="unread"]')).toHaveCount(0);
-  await expect(page.locator('[data-attention="flash"]')).toBeVisible();
-  await expect(page.locator('[data-attention="flash"]')).toHaveCount(0);
-});
+for (const input of ["click", "typing", "Enter", "ArrowDown", "paste", "text insertion"]) {
+  test(`completion in an inactive OS window stays unread until pane input via ${input}`, async ({ page }) => {
+    const daemon = await agentDaemon(page);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto("/");
+    await composer(page).fill("Work while away");
+    await sendButton(page).click();
+    await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+    if (input === "Enter") await composer(page).fill("Next prompt");
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await expect(page.locator(".agent-window")).toHaveAttribute("data-active", "false");
+    await daemon.emit({ type: "session.status", status: "idle", outcome: "completed", turnId: "turn-1" });
+    await expect(page.locator('[data-attention="unread"]')).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.locator(".agent-window")).toHaveAttribute("data-active", "true");
+    if (input === "click") {
+      await page.getByRole("tab", { name: "Agent" }).click({ button: "right" });
+      await expect(page.getByRole("menuitem", { name: "Split right" })).toBeVisible();
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Escape");
+    }
+    await composer(page).focus();
+    await page.keyboard.press("Shift");
+    await expect(page.locator('[data-attention="unread"]')).toBeVisible();
+    if (input === "click") await composer(page).click();
+    else if (input === "typing") {
+      await composer(page).blur();
+      await page.keyboard.type("a");
+      await expect(composer(page)).toHaveValue("a");
+    } else if (input === "paste") await composer(page).dispatchEvent("paste");
+    else if (input === "text insertion") await page.keyboard.insertText("字");
+    else await page.keyboard.press(input);
+    await expect(page.locator('[data-attention="unread"]')).toHaveCount(0);
+    await expect(page.locator('[data-attention="flash"]')).toBeVisible();
+    await expect(page.locator('[data-attention="flash"]')).toHaveCount(0);
+    if (input === "Enter") expect(daemon.calls.filter(call => call.method === "session.send")).toHaveLength(2);
+  });
+}
 
 test("live activity shows deterministic summaries, reasoning, plans, waiting and completed timing", async ({ page }) => {
   const daemon = await agentDaemon(page, { parity: true });
