@@ -41,7 +41,7 @@ test("Settings opens once, keeps its section, and lists the registered shortcuts
   await expect(popup.getByRole("heading", { name: "Appearance" })).toBeVisible();
   await popup.getByRole("button", { name: "Shortcuts" }).click();
   for (const group of shortcutGroups) {
-    const section = popup.locator("section.settings-shortcuts").filter({ has: popup.getByRole("heading", { name: group.label }) });
+    const section = popup.locator("section.settings-section").filter({ has: popup.getByRole("heading", { name: group.label }) });
     for (const command of Object.values(group.commands)) {
       await expect(section.locator(".settings-row").filter({ has: popup.getByText(command.label, { exact: true }) }))
         .toContainText(bindingLabel(command.binding));
@@ -59,4 +59,26 @@ test("Settings opens once, keeps its section, and lists the registered shortcuts
   const [reopened] = await Promise.all([page.waitForEvent("popup"), page.keyboard.press("ControlOrMeta+,")]);
   await expect(reopened.getByRole("heading", { name: "Shortcuts", exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Agent" })).toHaveCount(1);
+});
+
+test("updates use the section layout and an explicit restart", async ({page}) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {__TAURI__: {
+      window: {getCurrentWindow: () => ({label:"settings"})},
+      event: {listen: async () => () => {}},
+      core: {invoke: async (method:string, params?:{checkNow:boolean}) => {
+        if (method === "desktop_update_status") return {version:params?.checkNow ? "1.2.3" : null};
+        if (method === "desktop_restart_to_update") document.body.dataset.restarted = "yes";
+      }},
+    }});
+  });
+  await page.setViewportSize({width:420,height:320});
+  await page.goto("/settings.html");
+  const updates = page.getByRole("region",{name:"App updates"});
+  await updates.getByRole("button",{name:"Check for updates"}).click();
+  await expect(updates).toContainText("Restarting ends active agent work");
+  await expect(page.locator("body")).not.toHaveAttribute("data-restarted");
+  expect(await updates.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
+  await updates.getByRole("button",{name:"Restart to update"}).click();
+  await expect(page.locator("body")).toHaveAttribute("data-restarted","yes");
 });

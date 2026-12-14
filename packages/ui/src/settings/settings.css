@@ -16,29 +16,29 @@
   gap: 9px;
   padding: 8px 10px;
 }
-.settings-nav-item:enabled:hover, .settings-provider:hover { background: var(--surface-hover); }
+.settings-nav-item:enabled:hover, label.settings-row:hover { background: var(--surface-hover); }
 .settings-nav-item[aria-current="page"], .settings-nav-item[aria-current="page"]:hover {
   color: var(--text);
   background: var(--surface-selected);
 }
 .settings-page { min-width: 0; padding: 24px clamp(16px, 4vw, 32px); }
 .settings-page h1 { font-size: 20px; font-weight: 600; margin-block-end: 20px; }
-.settings-shortcuts + .settings-shortcuts { margin-block-start: 22px; }
-.settings-shortcuts h2 { margin-block-end: 6px; color: var(--text-muted); font-size: var(--font-size-compact); }
-.settings-list { margin: 0; }
-.settings-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 36px;
-  border-block-end: 1px solid var(--border);
-}
-.settings-row dd, .settings-provider input { margin: 0; margin-inline-start: auto; }
+.settings-section + .settings-section { margin-block-start: 24px; }
+.settings-section h2 { margin-block-end: 8px; color: var(--text-muted); font-size: var(--font-size-compact); }
+.settings-section p { margin-block: 8px 0; overflow-wrap: anywhere; color: var(--text-muted); }
+.settings-list { border: 1px solid var(--border); border-radius: var(--radius-surface); overflow: clip; }
+.settings-list:empty { display: none; }
+.settings-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 42px; padding: 7px 12px; }
+.settings-row + .settings-row { border-top: 1px solid var(--border); }
+.settings-key { flex: 1 1 110px; min-width: 0; overflow-wrap: anywhere; }
+.settings-description { display: block; margin-top: 4px; color: var(--text-muted); line-height: 1.45; }
 .settings-row kbd { font: inherit; color: var(--text-muted); }
-.settings-provider { min-height: 46px; padding-inline: 8px; cursor: pointer; }
+.settings-row .button { max-width: 100%; white-space: normal; }
+label.settings-row { cursor: pointer; }
+.settings-provider { display: flex; gap: 10px; align-items: center; }
 
 .theme-picker { min-width: 0; margin: 0; padding: 0; border: 0; }
-.theme-picker legend { margin-bottom: 10px; padding: 0; font-weight: 600; }
+
 .theme-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .theme-choice {
   position: relative;

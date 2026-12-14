@@ -1,3 +1,4 @@
+import { SettingsPage, SettingsGroup, SettingsSection, SettingsRow } from "./Layout";
 import { Bot, Keyboard, Palette, Plug } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "../design/Button";
@@ -28,13 +29,11 @@ function currentSection() {
 
 function Shortcuts() {
   return shortcutGroups.map(group =>
-    <section className="settings-shortcuts" key={group.label}>
-      <h2>{group.label}</h2>
-      <dl className="settings-list">{Object.entries(group.commands).map(([id, command]) =>
-        <div className="settings-row" key={id}>
-          <dt>{command.label}</dt><dd><kbd>{bindingLabel(command.binding)}</kbd></dd>
-        </div>)}</dl>
-    </section>);
+    <SettingsSection title={group.label} key={group.label}>
+      <SettingsGroup>{Object.entries(group.commands).map(([id, command]) =>
+        <SettingsRow key={id} label={command.label}><kbd>{bindingLabel(command.binding)}</kbd></SettingsRow>
+      )}</SettingsGroup>
+    </SettingsSection>);
 }
 
 export function Settings() {
@@ -57,13 +56,12 @@ export function Settings() {
         <item.icon size={16} aria-hidden="true" />{item.label}
       </Button>)}
     </nav>
-    <section className="settings-page scroll-y" aria-labelledby="section-heading">
-      <h1 id="section-heading">{section.label}</h1>
-      {section.id === "appearance" && <><ThemePicker /><Updates /></>}
-      {section.id === "providers" && <ProviderChecklist />}
+    <SettingsPage key={section.id} title={section.label}>
+      {section.id === "appearance" && <><SettingsSection title="Themes"><ThemePicker /></SettingsSection><Updates /></>}
+      {section.id === "providers" && <SettingsSection title="Enabled providers"><ProviderChecklist /></SettingsSection>}
       {section.id === "agents" && <AgentSettings />}
       {section.id === "shortcuts" && <Shortcuts />}
       {error && <p role="alert">{error}</p>}
-    </section>
+    </SettingsPage>
   </main>;
 }

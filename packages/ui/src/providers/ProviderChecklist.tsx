@@ -1,15 +1,16 @@
+import { SettingsGroup, SettingsRow } from "../settings/Layout";
 import { ProviderIcon } from "./icons";
 import { toggleProvider } from "./preferences";
 import { useProviderList } from "./useProviderList";
 
 export function ProviderChecklist() {
   const { entries, selected } = useProviderList();
-  return <div className="settings-list">
-    {entries.map(({ id, name }) => <label key={id} className="settings-row settings-provider">
+  return <SettingsGroup>
+    {entries.map(({ id, name }) => <SettingsRow field key={id} label={<span className="settings-provider">
       <ProviderIcon provider={id} size={18} />
-      <span>{name}</span>
+      {name}</span>}>
       <input type="checkbox" checked={selected.includes(id)}
         onChange={() => toggleProvider(id, entries.map(entry => entry.id))} />
-    </label>)}
-  </div>;
+    </SettingsRow>)}
+  </SettingsGroup>;
 }

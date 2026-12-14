@@ -26,6 +26,7 @@ pub async fn desktop_open_settings<R: tauri::Runtime>(
     let url = WebviewUrl::App(format!("settings.html#{section}").into());
     let builder = WebviewWindowBuilder::new(app, LABEL, url)
         .title("Settings")
+        .always_on_top(true)
         .inner_size(680.0, 480.0)
         .min_inner_size(420.0, 320.0)
         .theme(window.theme().ok())

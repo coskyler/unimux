@@ -4,8 +4,7 @@ import { currentTheme, selectTheme, subscribeTheme, themes } from "../design/the
 
 export function ThemePicker() {
   const selected = useSyncExternalStore(subscribeTheme, currentTheme);
-  return <fieldset className="theme-picker">
-    <legend>Themes</legend>
+  return <fieldset className="theme-picker" aria-label="Themes">
     <div className="theme-grid">{themes.map(theme =>
       <label key={theme} className="theme-choice">
         <input type="radio" name="theme" value={theme} checked={selected === theme} onChange={() => selectTheme(theme)} />

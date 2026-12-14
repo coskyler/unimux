@@ -1,3 +1,4 @@
+import { SettingsSection, SettingsGroup, SettingsRow } from "./Layout";
 import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { ProviderStatus, TitleModelSettings } from "@unimux/daemon-protocol";
@@ -42,9 +43,8 @@ function TitleModelRow({ provider, online }: { provider: ProviderStatus; online:
   }
 
   return <>
-    <div className="settings-row">
-      <dt>{provider.name}</dt>
-      <dd><Button variant="ghost" size="compact" disabled={!available || !settings?.models.length || saving}
+    <SettingsRow label={provider.name}>
+      <Button variant="ghost" size="compact" disabled={!available || !settings?.models.length || saving}
         aria-label={`${provider.name} title model`} aria-haspopup="dialog" aria-expanded={!!anchor}
         onClick={event => {
           const element = event.currentTarget;
@@ -52,20 +52,19 @@ function TitleModelRow({ provider, online }: { provider: ProviderStatus; online:
         }}>
         {settings?.models.find(m => m.id === settings.model)?.name ?? settings?.model ?? (available && error !== "load" ? "Loading…" : "Unavailable")}
         <ChevronDown size={12} aria-hidden="true"/>
-      </Button></dd>
+      </Button>
       {anchor && settings && <ChoicePicker title={`${provider.name} title model`} anchor={anchor}
         choices={settings.models} selected={[settings.model]} searchable onPick={select} onClose={close}/>}
-    </div>
+    </SettingsRow>
     {available && error === "save" && <div role="alert">Couldn’t save the title model.</div>}
   </>;
 }
 
 export function AgentSettings() {
   const { entries, selected, ready } = useProviderList();
-  return <section className="settings-shortcuts">
-    <h2>Session title model</h2>
-    <dl className="settings-list">{entries.filter(provider => selected.includes(provider.id)).map(provider =>
-      <TitleModelRow key={provider.id} provider={provider} online={ready}/>)}</dl>
+  return <SettingsSection title="Session title model">
+    <SettingsGroup>{entries.filter(provider => selected.includes(provider.id)).map(provider =>
+      <TitleModelRow key={provider.id} provider={provider} online={ready}/>)}</SettingsGroup>
     {selected.length === 0 && <p>No providers selected.</p>}
-  </section>;
+  </SettingsSection>;
 }
