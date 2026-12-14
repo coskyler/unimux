@@ -25,16 +25,16 @@ export function claudeCatalog(models: ModelInfo[], settings: ResolvedSettings | 
     const efforts = (model.supportedEffortLevels ?? []).filter(id => effortLevels.indexOf(id) <= cap);
     const defaultEffort = configuredEffort && efforts.includes(configuredEffort) ? configuredEffort : "default";
     const options: ProviderOption[] = [
-      ...(efforts.length ? [{ id: "effort", name: "Effort", role: "reasoning", type: "select", live: true,
+      ...(efforts.length ? [{ id: "effort", command: "effort", name: "Effort", role: "reasoning", type: "select", live: true,
         choices: [{ id: "default", name: "Default" }, ...efforts.map(id => ({id, name: effortName(id)}))], defaultValue: defaultEffort } satisfies ProviderOption] : []),
-      { id: "permissions", role: "permissions", name: "Permissions", type: "select", choices: claudePermissionChoices(model, settings), defaultValue: "default", overriddenBy: { id: "agentMode", value: "plan", label: "Plan permissions" } },
-      { id: "speed", role: "speed", name: "Speed", type: "select",
+      { id: "permissions", command: "permissions", role: "permissions", name: "Permissions", type: "select", choices: claudePermissionChoices(model, settings), defaultValue: "default", overriddenBy: { id: "agentMode", value: "plan", label: "Plan permissions" } },
+      { id: "speed", command: "speed", role: "speed", name: "Speed", type: "select",
         choices: [{ id: "normal", name: "Normal", icon: "gauge" }, ...(model.supportsFastMode ? [{ id: "fast", name: "Fast", icon: "zap" as const }] : [])],
         defaultValue: model.supportsFastMode && settings?.effective.fastMode ? "fast" : "normal", live: true },
-      { id: "agentMode", role: "mode", name: "Plan mode", type: "select", toggleChoice: "plan", choices: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan", icon: "list-checks" }], defaultValue: "agent" },
+      { id: "agentMode", command: "plan", role: "mode", name: "Plan mode", type: "select", toggleChoice: "plan", choices: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan", icon: "list-checks" }], defaultValue: "agent" },
     ];
     if (ultracodeSupported && model.supportedEffortLevels?.includes("xhigh")) options.push({
-      id: "ultracode", type: "toggle", name: "Ultracode", icon: "code-xml", description: "Native Claude workflow mode", defaultValue: settings?.effective.ultracode === true, live: true,
+      id: "ultracode", command: "ultracode", type: "toggle", name: "Ultracode", icon: "code-xml", description: "Native Claude workflow mode", defaultValue: settings?.effective.ultracode === true, live: true,
     });
     return { id: model.value, name: model.displayName, description: model.description, resolvedModel: model.resolvedModel, isDefault: model.value === preferred?.value, options };
   }) };

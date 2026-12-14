@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plug } from "lucide-react";
 import type { ConnectionAction, ConnectionGroup, ProviderConnection } from "@unimux/daemon-protocol";
 import { Button, IconButton } from "../../design/Button";
 import { Tooltip } from "../../design/Tooltip";
-import { above, PopupSurface, type PopupAnchor } from "../../design/PopupMenu";
+import { PopupSurface, type PopupAnchor } from "../../design/PopupMenu";
 import { useAgentClient } from "../../agentClient/context";
 import { errorText } from "../../agentClient/client";
 
@@ -14,18 +14,17 @@ const labels: Record<ProviderConnection["status"], string> = {
 
 interface Scope { sessionId?: string; provider?: string; cwd?: string }
 
-export function Connections({ visible, ready, ...scope }: Scope & { visible: boolean; ready: boolean }) {
-  const [anchor, setAnchor] = useState<PopupAnchor>();
-  const close = useCallback(() => setAnchor(undefined), []);
-  useEffect(() => { if (!visible) close(); }, [visible, close]);
+export function Connections({ anchor, onActivate, onClose, ready, ...scope }: Scope & {
+  anchor?: PopupAnchor; onActivate(element: HTMLElement): void; onClose(): void; ready: boolean;
+}) {
   return <>
     <Tooltip content="Connections">
       <IconButton size="compact" className="agent-control" aria-label="Connections"
-        aria-expanded={!!anchor} onClick={event => setAnchor(anchor ? undefined : above(event.currentTarget))}>
+        aria-expanded={!!anchor} onClick={event => onActivate(event.currentTarget)}>
         <Plug size={14} aria-hidden="true"/>
       </IconButton>
     </Tooltip>
-    {visible && anchor && <PopupSurface anchor={anchor} label="Connections" onClose={close} className="agent-mcp-popup">
+    {anchor && <PopupSurface anchor={anchor} label="Connections" onClose={onClose} className="agent-mcp-popup">
       {ready ? <Inventory {...scope}/> : <LoadingConnections/>}
     </PopupSurface>}
   </>;

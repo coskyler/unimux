@@ -69,7 +69,8 @@ export function codexProvider(
   return {
     id: "codex",
     name: "Codex",
-    commandActions: [commandAction("freshChat"), commandAction("login")],
+    commandActions: [commandAction("freshChat"), commandAction("login"),
+      commandAction("model"), commandAction("connections")],
     capabilities: { steer: true, attachments: ATTACHMENT_INPUTS },
     ...codexAccount(command, args, initialize),
     async probe() {

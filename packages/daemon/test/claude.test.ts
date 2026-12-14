@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Options, ResolvedSettings, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { Attachment, ProviderCommand, SessionSnapshot, SessionSummary } from "@unimux/daemon-protocol";
+import type { Attachment, ProviderDetails, ProviderCommand, SessionSnapshot, SessionSummary } from "@unimux/daemon-protocol";
 import { claudeTool } from "../src/services/agent/providers/claude/activity.js";
 import { startDaemon } from "../src/daemon.js";
 import { claudeProvider } from "../src/services/agent/providers/claude/adapter.js";
@@ -227,6 +227,8 @@ test("Claude validates per-model controls and restores the selected permissions 
   const daemon = await startDaemon({ dataDir, port: 0 }, [provider]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
+  const details = await client.rpc<ProviderDetails>("provider.details", { provider: "claude", cwd: dataDir });
+  assert.deepEqual(details.models[0]?.options.map(o => o.command), ["permissions", "speed", "plan"]);
   const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir,
     model: "large", options: { permissions: "auto", speed: "fast", agentMode: "plan" } });
   await client.rpc("session.subscribe", { sessionId });
@@ -489,7 +491,7 @@ test("Claude command discovery starts no conversation and sign-in failures prese
   assert.deepEqual((await client.rpc<ProviderCommand[]>("provider.commands", { provider: "claude", cwd: dataDir }))
     .map(({ id, requiresSession }) => [id, requiresSession]), [["native:compact", true], ["skill:project-check", undefined], ["native:logout", undefined]]);
   const [status] = await client.rpc<import("@unimux/daemon-protocol").ProviderStatus[]>("providers.list");
-  assert.deepEqual(status?.commandActions?.map(({ name, action }) => [name, action]), [["clear", "freshChat"], ["login", "login"]]);
+  assert.deepEqual(status?.commandActions?.map(({ name, action }) => [name, action]), [["clear", "freshChat"], ["login", "login"], ["model", "model"], ["connections", "connections"]]);
   assert.equal(options[0]?.persistSession, false);
   assert.deepEqual(await client.rpc("sessions.list"), []);
 

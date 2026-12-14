@@ -28,6 +28,8 @@ const startAt = "2026-01-01T00:00:00.000Z";
 const directory = "C:/checkout";
 const homeDirectory = "C:/Users/unimux";
 const fixtureActions: AppCommand[] = [
+  { kind: "action", id: "app:model", name: "model", action: "model", description: "Choose a model." },
+  { kind: "action", id: "app:connections", name: "connections", action: "connections", description: "Inspect connections." },
   { kind: "action", id: "app:freshChat", name: "clear", action: "freshChat", description: "Start a fresh conversation in this tab." },
   { kind: "action", id: "app:login", name: "login", action: "login", description: "Sign in to the selected provider." },
 ];
@@ -248,20 +250,20 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
       }
       case "provider.details":
         await options.detailsReady;
-        const mode = { id: "agentMode", name: "Plan mode", role: "mode", type: "select", toggleChoice: "plan", defaultValue: "agent",
+        const mode = { id: "agentMode", command: "plan", name: "Plan mode", role: "mode", type: "select", toggleChoice: "plan", defaultValue: "agent",
           choices: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan", icon: "list-checks" }] };
         const modelOptions = (small = false) => [
-          { id: "effort", name: "Effort", role: "reasoning", type: "select", defaultValue: "low",
+          { id: "effort", command: "effort", name: "Effort", role: "reasoning", type: "select", defaultValue: "low",
             choices: [{ id: "low", name: "Low" }, ...(!small ? [{ id: "high", name: "High" }] : [])] },
-          { id: "permissions", name: "Permissions", role: "permissions", type: "select", defaultValue: "default",
+          { id: "permissions", command: "permissions", name: "Permissions", role: "permissions", type: "select", defaultValue: "default",
             choices: [{ id: "default", name: "Default permissions", icon: "shield" }, ...(!small ? [{ id: "auto", name: "Auto-review", icon: "shield-check" }] : []),
               { id: params.provider === "claude" ? "bypassPermissions" : "fullAccess", name: "Full access", icon: "shield-alert", caution: true,
                 description: "Provider-managed restrictions still apply." }],
             ...(params.provider === "claude" && { overriddenBy: { id: "agentMode", value: "plan", label: "Plan permissions" } }) },
-          { id: "speed", name: "Speed", role: "speed", type: "select", defaultValue: "normal", choices: [
+          { id: "speed", command: "speed", name: "Speed", role: "speed", type: "select", defaultValue: "normal", choices: [
             { id: "normal", name: "Normal", icon: "gauge" }, ...(!small ? [params.provider === "codex" ? { id: "flex", name: "Flex", icon: "clock" } : { id: "fast", name: "Fast", icon: "zap" }] : [])] },
           mode,
-          ...(options.advanced && !small && params.provider === "claude" ? [{ id: "ultracode", type: "toggle", name: "Ultracode", icon: "code-xml", defaultValue: false }] : []),
+          ...(options.advanced && !small && params.provider === "claude" ? [{ id: "ultracode", command: "boost", type: "toggle", name: "Ultracode", icon: "code-xml", defaultValue: false }] : []),
         ];
         return respond({ ...(options.parity && { capabilities: { steer: true, attachments: {nativeMimeTypes:["image/png"],fileReferences:true} } }), models: [{
           id: params.provider === "claude" ? "sonnet" : "codex-test", name: params.provider === "claude" ? "Sonnet" : "Codex model",
@@ -716,6 +718,90 @@ test("slash autocomplete switches providers, inserts options and dispatches comm
   expect(daemon.calls.find(({ method }) => method === "session.command")?.params)
     .toMatchObject({ sessionId: daemon.calls.find(c => c.method === "session.create")?.params.sessionId, commandId: "skill:codex-skill", text: "/codex-skill triage tests" });
   expect(daemon.calls.some(({ method }) => method === "session.send")).toBe(false);
+});
+
+test("adapter commands use the same toggles, overrides and pickers without sending prompts", async ({page}) => {
+  const daemon = await agentDaemon(page, {advanced:true});
+  daemon.setCommands("claude", [
+    {kind:"native", id:"native:plan", name:"plan", description:"Native plan"},
+    {kind:"skill", id:"skill:plan", name:"plan", description:"Plan skill"},
+  ]);
+  await page.goto("/");
+  const message = composer(page);
+  const run = async (name: string) => {
+    await message.fill("/" + name);
+    await message.press("Enter");
+    await expect(message).toHaveValue("");
+  };
+  await expect(page.getByRole("button", {name:"Plan mode"})).toBeVisible();
+  await message.fill("/plan");
+  await expect(page.getByRole("option", {name:/\/provider:plan/})).toBeVisible();
+  await expect(page.getByRole("option", {name:/\/skill:plan/})).toBeVisible();
+  await message.press("Enter");
+  await expect(page.getByRole("button", {name:"Plan mode", pressed:true})).toBeVisible();
+  await expect(message).toBeFocused();
+  await message.fill("/permissions");
+  await expect(page.getByRole("option", {name:/permissions/})).toHaveCount(0);
+  await run("plan");
+  await run("permissions");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", {name:"Permissions: Auto-review"})).toBeVisible();
+  await run("speed");
+  await page.keyboard.type("fast");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", {name:"Speed: Fast"})).toBeVisible();
+  await message.fill("/boo");
+  await message.press("Tab");
+  await expect(message).toHaveValue("/boost");
+  await expect(page.getByRole("button", {name:"Ultracode", pressed:false})).toBeVisible();
+  await message.fill("/boo");
+  await message.press("ArrowDown");
+  await message.press("Enter");
+  await expect(page.getByRole("button", {name:"Ultracode", pressed:true})).toBeVisible();
+  await run("connections");
+  await expect(page.getByRole("dialog", {name:"Connections"})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(message).toBeFocused();
+  await run("model");
+  await page.keyboard.type("codex model");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", {name:"Effort"})).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", {name:"Model: Codex model Low"})).toBeVisible();
+  await message.fill("/boost");
+  await expect(page.getByRole("option", {name:/boost/})).toHaveCount(0);
+  await run("effort");
+  await page.keyboard.type("hi");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", {name:"Model: Codex model High"})).toBeVisible();
+  await expect(message).toBeFocused();
+  expect(daemon.calls.filter(c => c.method.startsWith("session."))).toEqual([]);
+});
+
+test("in-session option commands configure exactly once and reject arguments", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  const message = composer(page);
+  await message.fill("Work");
+  await message.press("Enter");
+  await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+  await message.fill("/plan later");
+  await message.press("Enter");
+  await expect(page.getByText("/plan takes no arguments.")).toBeVisible();
+  await message.fill("/plan");
+  await message.press("Enter");
+  await expect(page.getByRole("button", {name:"Plan mode", pressed:true})).toBeVisible();
+  await message.fill("/speed");
+  await message.press("Enter");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", {name:"Speed: Flex"})).toBeVisible();
+  expect(daemon.calls.filter(c => c.method === "session.configure").map(c => c.params.settings))
+    .toEqual([{options:{agentMode:"plan"}}, {options:{speed:"flex"}}]);
+  expect(daemon.calls.filter(c => c.method === "session.send")).toHaveLength(1);
+  expect(daemon.calls.some(c => c.method === "session.command" || c.method === "session.steer")).toBe(false);
 });
 
 test("command catalog reserves real names, resolves aliases deterministically and searches original names", () => {

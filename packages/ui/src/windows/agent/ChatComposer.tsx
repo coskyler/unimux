@@ -9,9 +9,8 @@ import { bindingLabel } from "../../shortcuts/commands";
 import { useWindowCommands } from "../commands";
 import { isMac } from "../../keyboard";
 import { Button, IconButton } from "../../design/Button";
-import { Connections } from "./Connections";
 import { ContextMeter, type useSessionTelemetry } from "./ContextMeter";
-import { ComposerOptions } from "./ComposerOptions";
+import { ComposerOptions, useComposerOptions } from "./ComposerOptions";
 import { above, type PopupAnchor } from "../../design/PopupMenu";
 import { RecentSessions } from "./RecentSessions";
 import { SlashAutocomplete, useSlashCommands } from "./SlashAutocomplete";
@@ -55,21 +54,42 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
   const folderName = chat.cwd === chat.homeDirectory ? "~" : chat.cwd ? directoryName(chat.cwd) : undefined;
   const provider = chat.provider ? providerName(chat.provider) : "Provider";
   const slash = chat.draftIntent && "literal" in chat.draftIntent ? undefined : parseSlash(chat.draft);
+  const focus = () => input.current?.focus({ preventScroll: true });
+  const controller = useComposerOptions(chat, visible, focus);
   const catalog = useSlashCommands({
     provider: chat.provider, sessionId: chat.id, cwd: chat.cwd, canSignIn: chat.canSignIn,
-    actions: chat.selectedProvider?.commandActions,
+    actions: controller.commands,
     enabled: visible && chat.ready && !!slash,
   });
-  const options = slash ? searchCommands(catalog.commands, slash.name) : [];
+  // Allocate spellings before hiding unavailable controls so a native command can't take their place.
+  const commands = slash ? catalog.commands.filter(entry => {
+    if (entry.kind !== "action") return true;
+    if (entry.action === "option") return controller.controls.some(c => c.option.id === entry.optionId && !c.unavailable);
+    return entry.action !== "connections" || hasModel;
+  }) : [];
+  const options = slash ? searchCommands(commands, slash.name) : [];
   const remembered = chat.draftIntent && "key" in chat.draftIntent ? chat.draftIntent.key : undefined;
-  const command = remembered ? catalog.commands.find(candidate => candidate.key === remembered) : lookupCommand(catalog.commands, slash?.name);
+  const command = remembered ? commands.find(candidate => candidate.key === remembered) : lookupCommand(commands, slash?.name);
   const showSlash = visible && focused && !popup && !!slash?.picking && dismissed !== chat.draft;
   const selectedIndex = options.findIndex(option => option.key === selected);
   const active = selectedIndex < 0 ? undefined : selectedIndex;
   const localReady = chat.ready && !chat.operation && !chat.attaching && !chat.withdrawal;
   const showRetry = !chat.operation && (chat.unconfirmed || chat.withdrawal);
-  const focus = () => input.current?.focus({ preventScroll: true });
-  const actions: Record<AppCommandAction, { enabled: boolean; run(): void }> = {
+  type Action = { enabled: boolean; run(): void; runOnPick?: boolean };
+  function controlAction(activate: (element: HTMLElement) => void): Action {
+    return {
+      enabled: !controller.disabled && !chat.withdrawal,
+      runOnPick: true,
+      run() {
+        if (!input.current) return;
+        edit("");
+        activate(input.current);
+      },
+    };
+  }
+  const actions: Record<AppCommandAction, Action> = {
+    model: controlAction(controller.model),
+    connections: controlAction(controller.connections),
     help: { enabled: !chat.operation, run: () => { edit("/"); focus(); } },
     resume: { enabled: localReady && !chat.unconfirmed, run: () => { edit(""); if (input.current) setPopup(above(input.current)); } },
     folder: { enabled: localReady && !chat.unconfirmed && !!chat.setup, run: () => { edit(""); void chat.chooseFolder(); } },
@@ -79,7 +99,12 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
       if (chat.freshChat()) { setDismissed(undefined); setSelected(undefined); setCommandError(undefined); closePopup(); focus(); }
     } },
   };
-  const canSubmit = command?.kind === "action" ? actions[command.action].enabled : !closed && chat.canSend && (!slash || !!command || !catalog.loading);
+  function actionFor(command: Extract<SlashCommand, { kind: "action" }>) {
+    if (command.action !== "option") return actions[command.action];
+    const control = controller.controls.find(({ option }) => option.id === command.optionId);
+    return control && controlAction(control.activate);
+  }
+  const canSubmit = command?.kind === "action" ? !!actionFor(command)?.enabled : !closed && chat.canSend && (!slash || !!command || !catalog.loading);
   const delivery = chat.draftDelivery(!!slash);
   const localCommand = command?.kind === "action";
   const SubmitIcon = chat.busy && !localCommand ? ArrowUpRight : ArrowUp;
@@ -122,7 +147,11 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
     chat.setDraft(text, intent);
   }
 
-  function pick(option: SlashCommand) {
+  function pick(option: SlashCommand, completeOnly = false) {
+    if (!completeOnly && option.kind === "action") {
+      const action = actionFor(option);
+      if (action?.runOnPick && action.enabled) return action.run();
+    }
     const text = `/${option.invocation}${option.argumentHint ? " " : ""}`;
     edit(text, chat.scope ? { scope: chat.scope, key: option.key, name: option.invocation.toLowerCase() } : undefined);
     setDismissed(text);
@@ -144,7 +173,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
     if (command.kind === "action") {
       if (slash.args) {
         setCommandError(`/${command.invocation} takes no arguments.`);
-      } else actions[command.action].run();
+      } else actionFor(command)?.run();
       return;
     }
     setDismissed(chat.draft);
@@ -218,7 +247,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
               } else if (showSlash && options.length && (event.key === "Tab" && !event.shiftKey ||
                   event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && (active !== undefined || !command))) {
                 event.preventDefault();
-                pick(options[active ?? 0]!);
+                if (!event.repeat) pick(options[active ?? 0]!, event.key === "Tab");
               }
             }} />
           <div className="agent-composer-tools" data-loading={chat.footerLoading || undefined}
@@ -226,10 +255,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
             {!!chat.attachmentTypes.length && <IconButton aria-label="Attach files"
               className="agent-control" disabled={!chat.canAttach}
               onClick={() => void chat.chooseAttachments()}><Paperclip size={16} /></IconButton>}
-            <ComposerOptions chat={chat} visible={visible} focus={() => input.current?.focus({ preventScroll: true })}>
-              {hasModel && <Connections key={JSON.stringify([chat.provider, chat.cwd, chat.id])} provider={chat.provider}
-                cwd={chat.cwd} sessionId={chat.id} ready={chat.ready} visible={visible}/>}
-            </ComposerOptions>
+            <ComposerOptions chat={chat} visible={visible} controller={controller}/>
             {folderName && <Button variant="ghost" size="compact" className="agent-control agent-folder"
               aria-label={`Folder: ${folderName}`}
               disabled={!chat.setup || !chat.ready || !!chat.operation || chat.attaching || !!chat.unconfirmed}

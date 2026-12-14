@@ -57,7 +57,10 @@ sessions started through unimux and can resume saved conversations.
   the exact native command IDs they replace. Keep native identities distinct
   from invocation spellings; a single UI catalog allocates collision-free
   spellings for app actions, provider commands, and skills. Do not infer an
-  override from a matching name. Local `/clear` retargets only the invoking tab
+  override from a matching name. Adapters advertise composer slash names on
+  model option descriptors. Route those commands through the same controls as
+  clicks so availability, toggles, and pickers stay in sync.
+  Local `/clear` retargets only the invoking tab
   to a fresh setup; old sessions and their pending work remain resumable.
   The manager owns queue admission and settlement; provider callbacks remain
   live independently of view subscriptions. Reacquire the authoritative managed

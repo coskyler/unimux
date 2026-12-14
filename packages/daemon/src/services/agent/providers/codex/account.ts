@@ -109,12 +109,12 @@ export function codexAccount(command: string, args: readonly string[], initializ
           const configuredTier = config.service_tier === "default" ? "normal" : config.service_tier;
           const defaultTier = model.defaultServiceTier === "default" ? "normal" : model.defaultServiceTier;
           const options: ProviderOption[] = [
-            ...(efforts.length ? [{ id: "effort", role: "reasoning", name: "Effort", type: "select", choices: efforts,
+            ...(efforts.length ? [{ id: "effort", command: "effort", role: "reasoning", name: "Effort", type: "select", choices: efforts,
               defaultValue: efforts.find(e => e.id === configuredEffort)?.id ?? model.defaultReasoningEffort } as const] : []),
-            { id: "permissions", role: "permissions", name: "Permissions", type: "select", choices: permissions, defaultValue: "default" },
-            { id: "speed", role: "speed", name: "Speed", type: "select", choices: speeds,
+            { id: "permissions", command: "permissions", role: "permissions", name: "Permissions", type: "select", choices: permissions, defaultValue: "default" },
+            { id: "speed", command: "speed", role: "speed", name: "Speed", type: "select", choices: speeds,
               defaultValue: speeds.find(t => t.id === configuredTier)?.id ?? speeds.find(t => t.id === defaultTier)?.id ?? "normal" },
-            ...(modes.length ? [{ id: "agentMode", role: "mode", name: "Plan mode", type: "select", toggleChoice: "plan", choices: modes, defaultValue: modes[0]?.id } as const] : []),
+            ...(modes.length ? [{ id: "agentMode", command: "plan", role: "mode", name: "Plan mode", type: "select", toggleChoice: "plan", choices: modes, defaultValue: modes[0]?.id } as const] : []),
           ];
           models.push({ id: model.model, name: model.displayName, description: model.description, isDefault: model.isDefault, options });
         }

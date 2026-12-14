@@ -38,6 +38,7 @@ test("Codex discovers models signed out and applies shared conversation settings
   assert.equal((await auth("status")).status, "signed_out");
   const details = await client.rpc<ProviderDetails>("provider.details", { provider: "codex" });
   assert.deepEqual(details.models.map(m => m.id), ["fixture"]);
+  assert.deepEqual(details.models[0]?.options.map(o => o.command), ["effort", "permissions", "speed", "plan"]);
   assert.deepEqual(selectChoices(details, "speed").map(t => t.id), ["normal", "priority", "flex"]);
   assert.deepEqual(selectChoices(details, "agentMode").map(m => m.id), ["agent", "plan"]);
   await assert.rejects(client.rpc("session.create", { provider: "codex", cwd: dataDir, model: "unknown" }), /Unsupported model/);

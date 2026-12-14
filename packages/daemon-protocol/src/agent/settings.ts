@@ -11,6 +11,8 @@ interface OptionBase {
   id: string;
   name: string;
   description?: string;
+  /** Preferred local slash command spelling, without the leading slash. */
+  command?: string;
   role?: "reasoning" | "speed" | "permissions" | "mode";
   /** An explicit native mode can temporarily own another setting. */
   overriddenBy?: { id: string; value: OptionValue; label: string };

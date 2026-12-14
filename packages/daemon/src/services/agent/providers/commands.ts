@@ -2,6 +2,8 @@ import type { AppCommand } from "@unimux/daemon-protocol";
 import type { Provider, ProviderCommandAction } from "./types.js";
 
 const actions = {
+  model: { name: "model", description: "Choose a model and reasoning effort." },
+  connections: { name: "connections", description: "Inspect apps and MCP servers." },
   freshChat: { name: "clear", description: "Start a fresh conversation in this tab." },
   login: { name: "login", description: "Sign in to the selected provider." },
 } as const;

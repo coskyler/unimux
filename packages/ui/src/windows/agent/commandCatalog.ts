@@ -1,6 +1,10 @@
-import type { AppCommand, ProviderCommand } from "@unimux/daemon-protocol";
+import type { AppCommand, CommandDescriptor, ProviderCommand } from "@unimux/daemon-protocol";
 
-export type SlashCommand = (AppCommand | ProviderCommand) & {
+export type LocalCommand = AppCommand | (CommandDescriptor & {
+  kind: "action"; action: "option"; optionId: string;
+});
+
+export type SlashCommand = (LocalCommand | ProviderCommand) & {
   key: string;
   invocation: string;
   /** Other valid spellings, distinct from names used only for search. */
@@ -12,7 +16,7 @@ export function commandScope(provider: string | undefined, cwd: string | undefin
   return provider && cwd ? JSON.stringify([provider, cwd]) : undefined;
 }
 export function providerCommandKey(id: string) { return `provider:${id}`; }
-export function commandKey(command: AppCommand | ProviderCommand) {
+export function commandKey(command: LocalCommand | ProviderCommand) {
   return command.kind === "action" ? `action:${command.id}` : providerCommandKey(command.id);
 }
 
@@ -27,7 +31,7 @@ const priority = { action: 0, native: 1, skill: 2 } as const;
 
 /** Reserve real names before generating aliases; a generated name must never
  * shadow an actual command (including one already containing a namespace). */
-export function resolveCommands(actions: readonly AppCommand[], native: readonly ProviderCommand[]): SlashCommand[] {
+export function resolveCommands(actions: readonly LocalCommand[], native: readonly ProviderCommand[]): SlashCommand[] {
   const entries = new Map<string, SlashCommand>();
   for (const command of [...APP_COMMANDS, ...actions, ...native]) {
     const key = commandKey(command);

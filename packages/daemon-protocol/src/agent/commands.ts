@@ -12,7 +12,7 @@ export interface ProviderCommand extends CommandDescriptor {
   kind: "native" | "skill";
 }
 
-export type AppCommandAction = "help" | "resume" | "folder" | "login" | "freshChat";
+export type AppCommandAction = "help" | "resume" | "folder" | "login" | "freshChat" | "model" | "connections";
 export interface AppCommand extends CommandDescriptor {
   kind: "action";
   action: AppCommandAction;

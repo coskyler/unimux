@@ -1,14 +1,14 @@
-import type { AppCommand, ProviderCommand } from "@unimux/daemon-protocol";
+import type { ProviderCommand } from "@unimux/daemon-protocol";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAgentClient } from "../../agentClient/context";
-import { commandAvailable, resolveCommands, type SlashCommand } from "./commandCatalog";
+import { commandAvailable, resolveCommands, type LocalCommand, type SlashCommand } from "./commandCatalog";
 
 export function useSlashCommands({ provider, sessionId, cwd, canSignIn, actions, enabled }: {
   provider?: string;
   sessionId?: string;
   cwd?: string;
   canSignIn: boolean;
-  actions?: readonly AppCommand[];
+  actions?: readonly LocalCommand[];
   enabled: boolean;
 }) {
   const client = useAgentClient();
