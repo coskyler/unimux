@@ -3944,8 +3944,8 @@ test("provider options, context meter, model quotas, MCP and rate-limit recovery
   const limits=page.getByRole("group",{name:"Claude Code usage"});
   await expect(limits.locator("section").filter({hasText:"Opus"})).toContainText(/Weekly58%Resets/);
   await expect(limits).toContainText("Sonnet");
-  const resets = limits.getByRole("region", { name: "Limit Resets" });
-  await expect(resets).toContainText("No limit resets available.");
+  const resets = limits.getByRole("region", { name: "Usage Resets" });
+  await expect(resets).toContainText("No usage resets available.");
   const gaps = await limits.locator(".provider-limit + .provider-limit").evaluateAll(rows =>
     rows.map(row => row.getBoundingClientRect().top - row.previousElementSibling!.getBoundingClientRect().bottom));
   expect(gaps).toHaveLength(2);
@@ -4931,7 +4931,7 @@ test("usage stays open across the hover gap and the model picker still owns clic
     await target.hover();
     const panel = page.locator(".tooltip");
     await expect(panel).toContainText("Resets in", { timeout: 350 });
-    await expect(panel.getByRole("region", { name: "Limit Resets" })).toContainText("No limit resets available.");
+    await expect(panel.getByRole("region", { name: "Usage Resets" })).toContainText("No usage resets available.");
     const reset = panel.locator(".provider-limit small");
     expect(await reset.evaluate(el => {
       const range = document.createRange();
@@ -5009,7 +5009,7 @@ test("hovered usage confirms a specific reset before refreshing the bars", async
   await trigger.hover();
   const popup=page.getByRole("group",{name:"Claude Code usage"});
   await popup.getByRole("button",{name:"Refresh usage"}).click();
-  const resets = popup.getByRole("region", { name: "Limit Resets" });
+  const resets = popup.getByRole("region", { name: "Usage Resets" });
   const full = resets.getByRole("group", { name: "Full reset" });
   const opus = resets.getByRole("group", { name: "Opus reset" });
   await expect(full).toContainText("2 left");
@@ -5028,7 +5028,7 @@ test("hovered usage confirms a specific reset before refreshing the bars", async
   expect(claims()).toHaveLength(0);
   await popup.getByRole("button",{name:"Confirm reset"}).click();
   await expect(popup).toContainText("Reset applied.");
-  await expect(resets).toContainText("No limit resets available.");
+  await expect(resets).toContainText("No usage resets available.");
   expect(claims().map(c=>c.params)).toEqual([{provider:"claude",offer:"model"}]);
   await expect(popup.getByRole("progressbar",{name:"Opus Weekly used"})).toHaveAttribute("value","0");
   await expect(meter.getByRole("progressbar")).toHaveAttribute("value","80");

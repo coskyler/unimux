@@ -160,10 +160,10 @@ function UsagePanel({ provider, name, report }: { provider: string; name: string
           Sign in
         </Button>
       )}
-      <section className="usage-resets" aria-label="Limit Resets">
-        <strong>Limit Resets</strong>
+      <section className="usage-resets" aria-label="Usage Resets">
+        <strong>Usage Resets</strong>
         {!report?.resets?.length && (
-          <p>{!report || pending ? "Checking availability…" : report.issue ? "Reset availability unknown." : "No limit resets available."}</p>
+          <p>{!report || pending ? "Checking availability…" : report.issue ? "Reset availability unknown." : "No usage resets available."}</p>
         )}
         {report?.resets?.map(offer => {
           const confirming = confirm?.id === offer.id;
