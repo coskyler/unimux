@@ -26,8 +26,9 @@ export function codexPlan(params: Record<string, unknown>, itemId: string): Acti
 export function codexActivity(item: Record<string, unknown>, complete: boolean): ActivityUpdate | undefined {
   if (typeof item.id !== "string") return;
   const itemId = item.id;
-  const status = !complete ? "running" : item.status === "failed" || item.status === "declined" || item.success === false ||
-    (typeof item.exitCode === "number" && item.exitCode !== 0) ? "failed" : item.status === "interrupted" ? "interrupted" : "completed";
+  const failed = item.status === "failed" || item.status === "declined" || item.success === false ||
+    (typeof item.exitCode === "number" && item.exitCode !== 0);
+  const status = !complete ? "running" : item.status === "interrupted" ? "interrupted" : failed ? "failed" : "completed";
   if (item.type === "reasoning") {
     const detail = strings(item.summary).join("\n\n");
     return { type: "activity.updated", category: "reasoning", itemId, name: "Reasoning", status, ...(detail && { detail }) };

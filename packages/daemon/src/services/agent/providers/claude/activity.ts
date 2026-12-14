@@ -7,7 +7,7 @@ const string = (value: unknown) => typeof value === "string" ? value : undefined
 
 const categories: Record<string, ToolCategory> = {
   Read: "read", Glob: "search", Grep: "search", Edit: "edit", Write: "edit", MultiEdit: "edit",
-  NotebookEdit: "edit", Bash: "command", WebSearch: "webSearch", WebFetch: "webSearch",
+  NotebookEdit: "edit", Bash: "command", WebSearch: "webSearch", WebFetch: "read",
   Agent: "subagent", Task: "subagent", TaskOutput: "subagent", TodoWrite: "plan",
 };
 

@@ -6,11 +6,20 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ProviderAuthState, ProviderDetails, ProviderCommand, SessionSnapshot, SessionSummary } from "@unimux/daemon-protocol";
 import { startDaemon } from "../src/daemon.js";
+import { codexActivity } from "../src/services/agent/providers/codex/activity.js";
 import { codexProvider } from "../src/services/agent/providers/codex/adapter.js";
 import { codexPermissionBaseline, CodexPermissions, codexPermissionChoices } from "../src/services/agent/providers/codex/permissions.js";
 import { connect } from "./client.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-codex.js", import.meta.url));
+
+test("Codex retains explicit interruption even when a terminal exits nonzero", () => {
+  const item = { id: "cmd", type: "commandExecution", exitCode: 130 };
+  const stopped = codexActivity({ ...item, status: "interrupted" }, true);
+  const failed = codexActivity(item, true);
+  assert.ok(stopped?.type === "tool.updated" && stopped.status === "interrupted");
+  assert.ok(failed?.type === "tool.updated" && failed.status === "failed");
+});
 
 function selectChoices(details: ProviderDetails, id: string) {
   const option = details.models[0]?.options.find(o => o.id === id);

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { Options, ResolvedSettings, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Attachment, ProviderCommand, SessionSnapshot, SessionSummary } from "@unimux/daemon-protocol";
+import { claudeTool } from "../src/services/agent/providers/claude/activity.js";
 import { startDaemon } from "../src/daemon.js";
 import { claudeProvider } from "../src/services/agent/providers/claude/adapter.js";
 import { claudeFullAccessAvailable } from "../src/services/agent/providers/claude/permissions.js";
@@ -518,6 +519,14 @@ test("Claude keeps runtimes with active background tasks, pending delivery, or s
   assert.equal(runtime.canRelease(), false);
   runtime.observeSchedules([]);
   assert.equal(runtime.canRelease(), true);
+});
+
+test("Claude classifies fetching a known URL separately from a web search", () => {
+  const url = "https://example.test/project";
+  const fetch = claudeTool("read", "WebFetch", { url });
+  assert.equal(fetch.category, "read");
+  assert.equal(fetch.target, url);
+  assert.equal(claudeTool("search", "WebSearch", { query: "project" }).category, "webSearch");
 });
 
 test("Claude streams reasoning and native tool lifecycle independently of assistant prose", async t => {
