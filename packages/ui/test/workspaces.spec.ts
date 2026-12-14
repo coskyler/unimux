@@ -521,6 +521,22 @@ test("both tab menus share the workspace theme and overflow close buttons align"
   await expect(view(page, nextTitle)).toBeVisible();
 });
 
+test("tab menu actions share type-to-search and keyboard dismissal", async ({page}) => {
+  const target = tab(page, "Scratchpad");
+  await target.press("Shift+F10");
+  await expect(page.getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.type("down");
+  await expect(page.getByRole("menuitem")).toHaveCount(1);
+  await expect(page.getByRole("textbox", {name:"Search actions"})).toHaveValue("down");
+  await page.keyboard.press("Escape");
+  await expect(target).toBeFocused();
+  await target.press("Shift+F10");
+  await expect(page.getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.type("right");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(panels)).toHaveCount(4);
+});
+
 test("the tab context menu supports keyboard selection and returns focus on Escape", async ({ page }) => {
   const target = tab(page, "Scratchpad");
   await target.focus();

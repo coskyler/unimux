@@ -1,0 +1,90 @@
+import { Check, TriangleAlert } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Button } from "./Button";
+import { Input } from "./Input";
+import { PopupRow } from "./PopupRow";
+import { Tooltip } from "./Tooltip";
+
+export type PopupItem = { id: string; name: string; leading?: ReactNode; group?: string; description?: string; caution?: true };
+
+export function PopupList({ title, items, selected, multiple, onPick, onDismiss, empty }: {
+  title?: string;
+  items: readonly PopupItem[];
+  selected?: readonly string[];
+  multiple?: boolean;
+  onPick(id: string): void;
+  onDismiss?(): void;
+  empty?: string;
+}) {
+  const id = useId();
+  const field = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState("");
+  const [index, setIndex] = useState(0);
+  const needle = query.trim().toLowerCase();
+  const shown = needle ? items.filter(item => (item.name + " " + (item.group ?? "")).toLowerCase().includes(needle)) : items;
+  const active = index < shown.length ? index : 0;
+
+  useLayoutEffect(() => {
+    const current = list.current?.querySelector<HTMLButtonElement>("[data-active]");
+    if (!query || document.activeElement !== field.current) current?.focus({ preventScroll: true });
+    if (active || query) current?.scrollIntoView({ block: "nearest" });
+    else list.current?.closest(".popup-menu")?.scrollTo(0, 0);
+  }, [active, query]);
+
+  function navigate(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.nativeEvent.isComposing) return;
+    const editing = event.target === field.current;
+    if (onDismiss && (event.key === "Escape" || event.key === "Tab")) {
+      if (event.key === "Escape") event.preventDefault();
+      event.stopPropagation();
+      onDismiss();
+      return;
+    }
+    if (event.key === "Enter") {
+      event.stopPropagation();
+      if (editing) {
+        event.preventDefault();
+        if (shown[active]) onPick(shown[active].id);
+      }
+      return;
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp" || (!editing && (event.key === "Home" || event.key === "End"))) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!shown.length) return;
+      const next = event.key === "Home" ? 0 : event.key === "End" ? shown.length - 1 :
+        (active + shown.length + (event.key === "ArrowDown" ? 1 : -1)) % shown.length;
+      setIndex(next);
+      return;
+    }
+    // Redirect the first character before native insertion so composition and undo still work.
+    if (!editing && !event.metaKey && (!event.ctrlKey || event.getModifierState("AltGraph")) &&
+        (Array.from(event.key).length === 1 || event.key === "Dead" || event.key === "Process")) {
+      field.current?.focus({ preventScroll: true });
+    }
+  }
+
+  return <div className="popup-list" onKeyDown={navigate}>
+    {items.length > 0 && <Input ref={field} tabIndex={-1} className="popup-search" aria-label={title ? `Search ${title.toLowerCase()}` : "Search actions"}
+      placeholder="Search…" value={query} aria-controls={id} aria-activedescendant={shown.length ? `${id}-${active}` : undefined}
+      onChange={event => { setQuery(event.currentTarget.value); setIndex(0); }} />}
+    <div id={id} ref={list} role={title ? "menu" : undefined} aria-label={title}>
+      {shown.map((item, i) => <div key={item.id}>
+        {item.group && item.group !== shown[i-1]?.group && <div className="choice-group">{item.group}</div>}
+        <Tooltip content={item.description}>
+          <Button variant="ghost" id={`${id}-${i}`} data-active={active === i || undefined}
+            role={!selected ? "menuitem" : multiple ? "menuitemcheckbox" : "menuitemradio"}
+            aria-checked={selected?.includes(item.id)} tabIndex={selected && active === i ? 0 : -1}
+            className="popup-action" onFocus={() => setIndex(i)} onClick={() => onPick(item.id)}>
+            <PopupRow leading={item.leading} label={item.name} trailing={<>
+              {item.caution && <TriangleAlert size={13} aria-hidden="true" />}
+              {selected?.includes(item.id) && <Check size={13} aria-hidden="true" />}
+            </>} />
+          </Button>
+        </Tooltip>
+      </div>)}
+    </div>
+    {!shown.length && <div className="choice-group" role="status">{empty ?? "No matching choices"}</div>}
+  </div>;
+}

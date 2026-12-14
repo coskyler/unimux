@@ -252,8 +252,8 @@ sessions started through unimux and can resume saved conversations.
   It and Tooltip share the [overlay boundary](packages/ui/src/design/overlay.ts)
   supplied by the pane host. Shell and Settings overlays use the viewport.
 - Share popup row content through [PopupRow](packages/ui/src/design/PopupRow.tsx).
-  [PopupActions](packages/ui/src/design/PopupActions.tsx) provides keyboard handling for
-  command rows in workspace and tab context menus. Dockview owns tab overflow
+  [PopupList](packages/ui/src/design/PopupList.tsx) owns type-to-search, keyboard navigation,
+  and active row focus for choice pickers and popup actions. Dockview owns tab overflow
   detection and its trigger. Overflow rows allow selecting the tab and
   closing it independently.
 - Pass the workspace theme through Dockview's `theme` option. Shared menu

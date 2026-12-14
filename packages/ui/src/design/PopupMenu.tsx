@@ -43,7 +43,7 @@ export function PopupSurface({ anchor, children, onClose, className, label }: {
   useLayoutEffect(() => {
     const menu = refs.floating.current;
     if (!menu) return;
-    if (label) menu.focus({ preventScroll: true });
+    if (label && !menu.contains(document.activeElement)) menu.focus({ preventScroll: true });
 
     function outside(event: PointerEvent) {
       if (!(event.target instanceof Node) || menu?.contains(event.target)) return;

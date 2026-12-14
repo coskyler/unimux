@@ -1018,6 +1018,45 @@ test("the composer reserves its footer until the saved session controls are read
   } finally { list.resolve(); details.resolve(); }
 });
 
+test("picker search starts on typing, resets the active row and commits only after effort", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  const model = page.getByRole("button", {name:/^Model:/});
+  await model.click();
+  const rows = page.getByRole("menuitemradio");
+  const search = page.getByRole("textbox", {name:"Search model"});
+  await expect(search).toBeHidden();
+  await expect(rows.first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(rows.nth(1)).toBeFocused();
+  await page.keyboard.type("codex");
+  await expect(search).toHaveValue("codex");
+  await expect(rows).toHaveCount(2);
+  await page.keyboard.press("ArrowDown");
+  await expect(rows.last()).toHaveAttribute("data-active", "true");
+  await page.keyboard.type(" ");
+  await expect(rows.first()).toHaveAttribute("data-active", "true");
+  await page.keyboard.type("z");
+  await expect(page.getByText("No matching choices")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("textbox", {name:"Search effort"})).toBeHidden();
+  await expect(rows.first()).toBeFocused();
+  await expect(model).toHaveAccessibleName(/Sonnet/);
+  await page.keyboard.type("high");
+  await expect(rows).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(model).toHaveAccessibleName("Model: Codex model High");
+  await expect(composer(page)).toBeFocused();
+  await model.click();
+  await expect(rows.first()).toBeFocused();
+  await expect(page.getByRole("menuitemradio", {name:"Codex model"})).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(model).toBeFocused();
+  expect(daemon.calls.some(call => call.method.startsWith("session."))).toBe(false);
+});
+
 test("the model picker keeps its search and focus when another pane scrolls to preserve its reading position", async ({ page }) => {
   const daemon = await agentDaemon(page, { desktop: true });
   await page.goto("/");
@@ -1033,7 +1072,7 @@ test("the model picker keeps its search and focus when another pane scrolls to p
   const trigger = page.locator(".agent-window[data-active=true]").getByRole("button", { name: /^Model:/ });
   await trigger.click();
   const search = page.getByRole("textbox", { name: "Search model" });
-  await search.fill("Son");
+  await page.keyboard.type("Son");
   await daemon.emit({ type: "request.opened", request: {
     kind: "approval", id: "first", turnId: "turn-1", title: "Approve change",
     choices: [{ id: "allow", label: "Approve once", effect: "allow", scope: "once" }],
@@ -1061,7 +1100,7 @@ test("an anchored picker follows its trigger until the trigger scrolls out of vi
   const start = (await picker.boundingBox())!;
   await region.evaluate(el => { el.scrollTop = 30; });
   await expect.poll(async () => (await picker.boundingBox())?.y).toBeCloseTo(start.y - 30, 0);
-  await expect(picker.getByRole("textbox")).toBeFocused();
+  await expect(picker.getByRole("menuitemradio").first()).toBeFocused();
   await region.evaluate(el => { el.scrollTop = el.scrollHeight; });
   await expect(trigger).not.toBeInViewport();
   await expect(picker).toHaveCount(0);
@@ -1398,7 +1437,7 @@ test("provider rows stack quota windows beside one icon and model browsing can b
   const trigger = page.getByRole("button", { name: "Model: Sonnet Low" });
   await expect(trigger.locator(".provider-icon")).toHaveCSS("mask-image", await icon.evaluate(e => getComputedStyle(e).maskImage));
   await trigger.click();
-  await page.getByRole("textbox", { name: "Search model" }).fill("Codex mini");
+  await page.keyboard.type("Codex mini");
   await page.getByRole("menuitemradio", { name: "Codex mini" }).click();
   await expect(page.getByRole("menuitemradio", { name: "Low" })).toBeFocused();
   await page.getByRole("button", { name: "Back to models" }).click();
@@ -5542,7 +5581,7 @@ test("usage stays open across the hover gap and the model picker still owns clic
   await expect(page.getByRole("dialog", { name: "Claude Code usage" })).toHaveCount(0);
   await expect(page.locator(".tooltip")).toHaveCount(1);
   await model.click();
-  await expect(page.getByRole("textbox", { name: "Search model" })).toBeVisible();
+  await expect(page.getByRole("menuitemradio").first()).toBeFocused();
   await expect(page.locator(".tooltip")).toHaveCount(0);
 });
 

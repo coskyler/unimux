@@ -54,7 +54,7 @@ function TitleModelRow({ provider, online }: { provider: ProviderStatus; online:
         <ChevronDown size={12} aria-hidden="true"/>
       </Button>
       {anchor && settings && <ChoicePicker title={`${provider.name} title model`} anchor={anchor}
-        choices={settings.models} selected={[settings.model]} searchable onPick={select} onClose={close}/>}
+        choices={settings.models} selected={[settings.model]} onPick={select} onClose={close}/>}
     </SettingsRow>
     {available && error === "save" && <div role="alert">Couldn’t save the title model.</div>}
   </>;
