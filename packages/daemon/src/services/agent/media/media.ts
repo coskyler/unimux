@@ -44,7 +44,9 @@ export class MediaAccess {
   }
 
   async serve(request: IncomingMessage, response: ServerResponse) {
-    const source = this.verify(request.url ?? "");
+    const url = request.url ?? "";
+    const download = url.endsWith("?download");
+    const source = this.verify(download ? url.slice(0, -"?download".length) : url);
     if (!source || (request.method !== "GET" && request.method !== "HEAD")) { response.writeHead(404).end(); return; }
     let handle: FileHandle | undefined;
     try {
@@ -63,10 +65,11 @@ export class MediaAccess {
           // Module scripts and canvas images in an opaque widget can read this signed resource.
           "Access-Control-Allow-Origin": "null",
           "Content-Disposition": disposition(basename(source.path), {
-            type: /^(image|video|audio)\//.test(mimeType) || mimeType === "application/pdf" || mimeType === "text/plain" ? "inline" : "attachment",
+            type: !download && (/^(image|video|audio)\//.test(mimeType) || mimeType === "application/pdf" || mimeType === "text/plain") ? "inline" : "attachment",
           }),
           "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'",
         }),
+        ...("attachment" in source && download && { "Content-Disposition": disposition(basename(source.attachment.name)) }),
         "Content-Length": range.end - range.start + 1,
         "Accept-Ranges": "bytes",
         ...(range.partial && { "Content-Range": `bytes ${range.start}-${range.end}/${size}` }),

@@ -83,6 +83,10 @@ test("uploads and native media are durable while local paths serve live file byt
   assert.equal(tail.status,206);
   assert.equal(tail.headers.get("content-range"),`bytes ${clipSize-7}-${clipSize-1}/${clipSize}`);
   assert.equal(await tail.text(),"payload");
+  const download = await fetch(draftUrl + "?download", {headers:{Range:"bytes=-7"}});
+  assert.match(download.headers.get("content-disposition")!, /^attachment;/);
+  assert.equal(await download.text(), "payload");
+  assert.equal((await fetch(draftUrl + "0?download")).status, 404);
   assert.equal((await fetch(draftUrl,{headers:{Range:`bytes=${clipSize}-`}})).status,416);
   assert.equal((await fetch(draftUrl.slice(0,-1)+(draftUrl.endsWith("a")?"b":"a"))).status,404);
   const {draftKey:_,...withoutProof}=staged;
@@ -124,6 +128,10 @@ test("uploads and native media are durable while local paths serve live file byt
   assert.equal(preview.mimeType, "image/png");
   const image = await fetch(preview.url);
   assert.equal(image.headers.get("content-type"), "image/png");
+  assert.match(image.headers.get("content-disposition")!, /^inline;/);
+  const savedImage = await fetch(preview.url + "?download");
+  assert.equal(savedImage.headers.get("content-disposition"), "attachment; filename=drawing.jpg");
+  assert.deepEqual(Buffer.from(await savedImage.arrayBuffer()), png);
   assert.deepEqual(Buffer.from(await image.arrayBuffer()), png);
   const unknown = await fetch(await reference("mystery"));
   assert.equal(unknown.headers.get("content-type"), "application/octet-stream");
