@@ -910,6 +910,56 @@ for (const [provider, nativeMode] of [["Claude", "bypassPermissions"], ["Codex",
   });
 }
 
+test("the first send keeps the composer steady through subscription and catalog refresh", async ({ page }) => {
+  const snapshot = Promise.withResolvers<void>();
+  const details = Promise.withResolvers<void>();
+  const receipt = Promise.withResolvers<void>();
+  const options = { parity: true, sessionSnapshotReady: snapshot.promise, sendReceipt: receipt.promise,
+    detailsReady: undefined as Promise<void> | undefined };
+  const daemon = await agentDaemon(page, options);
+  await page.goto("/");
+  await selectProvider(page, "Codex", "High");
+  const field = composer(page);
+  const model = page.getByRole("button", { name: "Model: Codex model High" });
+  await field.fill("Start a run");
+  await expect(model).toBeVisible();
+  await expect(sendButton(page)).toBeEnabled();
+  const before = daemon.calls.length;
+  options.detailsReady = details.promise;
+  const monitor = await page.locator(".agent-dock").evaluateHandle(dock => {
+    const height = dock.getBoundingClientRect().height;
+    const changes = new Set<string>();
+    const observer = new MutationObserver(() => changes.add("footer loading"));
+    observer.observe(dock.querySelector(".agent-composer-tools")!, { attributes: true, attributeFilter: ["data-loading"] });
+    let frame: number;
+    function sample() {
+      const model = dock.querySelector('[aria-label="Model: Codex model High"]');
+      if (!model || getComputedStyle(model).visibility !== "visible") changes.add("model hidden or changed");
+      else if (getComputedStyle(model).opacity !== "1") changes.add("model dimmed");
+      if (dock.getBoundingClientRect().height !== height) changes.add("dock resized");
+      if (!dock.querySelector("textarea:focus")) changes.add("focus lost");
+      frame = requestAnimationFrame(sample);
+    }
+    sample();
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); return [...changes]; };
+  });
+  try {
+    await field.press("Enter");
+    await expect.poll(() => daemon.calls.some(c => c.method === "session.subscribe")).toBe(true);
+    await expect(sendButton(page)).toBeDisabled();
+    await expect(field).toHaveValue("Start a run");
+    snapshot.resolve();
+    await expect.poll(() => daemon.calls.slice(before).some(c => c.method === "provider.details" || c.method === "session.send")).toBe(true);
+    await expect(model).toBeVisible();
+    details.resolve();
+    await expect(page.getByRole("article", { name: "You" })).toHaveText("Start a run");
+    receipt.resolve();
+    await expect(field).toHaveValue("");
+    await expect(model).toBeEnabled();
+    expect(await monitor.evaluate(stop => stop())).toEqual([]);
+  } finally { snapshot.resolve(); details.resolve(); receipt.resolve(); }
+});
+
 test("the composer reserves its footer until the saved session controls are ready", async ({page}) => {
   const options: { providerListReady?: Promise<void>; detailsReady?: Promise<void> } = {};
   const daemon = await agentDaemon(page, options);

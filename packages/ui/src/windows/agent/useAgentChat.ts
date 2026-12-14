@@ -98,9 +98,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     });
   }
   const accounts = useAccounts();
-  const setupProviders = savedState.mode === "setup" && savedState.provider ? [...new Set([...accounts.selected, savedState.provider])] : accounts.selected;
-  const providers = useProviderCatalogs(accounts.entries, savedState.mode === "setup" ? setupProviders :
-    session?.data ? [session.data.session.provider] : [], dataDirectory(savedState, session?.data?.session.cwd), connection.phase === "ready");
+  const [createdSession, setCreatedSession] = useState<SessionSummary>();
   const [error, setError] = useState<string>();
   const [detachedWork, setDetachedWork] = useState(false);
   const [operation, setOperation] = useState<"sending" | "choosing" | "resuming">();
@@ -112,15 +110,20 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const data = session?.phase === "missing" ? undefined : session?.data;
   const ready = connection.phase === "ready";
   const setup = savedState.mode === "setup" ? savedState : undefined;
-  const fixedProvider = data?.session.provider;
+  // Creation supplies the controls before the subscription supplies the transcript.
+  const summary = data?.session ?? (session?.phase === "syncing" && createdSession?.id === id ? createdSession : undefined);
+  const fixedProvider = summary?.provider;
+  const cwd = setup?.cwd ?? summary?.cwd;
+  const setupProviders = setup?.provider ? [...new Set([...accounts.selected, setup.provider])] : accounts.selected;
+  const providers = useProviderCatalogs(accounts.entries, setup ? setupProviders : fixedProvider ? [fixedProvider] : [], cwd, ready);
   useEffect(() => fixedProvider ? accounts.watch(fixedProvider) : undefined, [accounts.watch, fixedProvider]);
   const eligible = providers.filter(p => setup ? setupProviders.includes(p.id) : p.id === fixedProvider);
   const models = eligible.flatMap(p => (p.details?.models ?? []).map(model => ({ ...model, provider: p.id, group: p.name })));
-  const wanted = setup ?? data?.session;
+  const wanted = setup ?? summary;
   const wantedProvider = fixedProvider ?? (eligible.some(p => p.id === setup?.provider && p.available && (!p.details || p.details.models.length) && !p.error) ? setup?.provider : undefined);
   const pendingCatalog = eligible.some(p => (!wantedProvider || p.id === wantedProvider) && p.available && !p.details && p.error === undefined);
   const footerLoading = !connection.error && session?.phase !== "missing" && session?.phase !== "error" &&
-    (!accounts.listSettled || (session?.phase === "syncing" && !data) || pendingCatalog);
+    (!accounts.listSettled || (session?.phase === "syncing" && !summary) || pendingCatalog);
   const candidates = models.filter(m => !wantedProvider || m.provider === wantedProvider);
   const wantedModel = !setup?.provider || wantedProvider ? wanted?.model : undefined;
   const preferred = wantedModel ? candidates.find(m => m.id === wantedModel) ?? candidates.find(m => m.resolvedModel === wantedModel) : undefined;
@@ -130,7 +133,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     (savedModel ? candidates.find(m => m.provider === fallback?.provider && m.id === savedModel) : undefined) ?? fallback;
   const provider = fixedProvider ?? model?.provider ?? wantedProvider;
   const selectedProvider = providers.find((entry) => entry.id === provider);
-  const settings: ChatSettings = { model: setup ? model?.id : data?.session.model ?? model?.id,
+  const settings: ChatSettings = { model: setup ? model?.id : summary?.model ?? model?.id,
     options: setup && model && setup.provider !== provider ? optionsForModel(model) :
       setup ? modelOptions(model, setup.options) : wanted?.options ?? modelOptions(model) };
   // Once editing begins, another tab changing its preferences must not reconfigure this draft.
@@ -142,7 +145,6 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   }, [setup, provider, model?.id, footerLoading, draft, attachments.length, unconfirmed]);
   const available = selectedProvider?.available === true;
   const canSignIn = selectedProvider?.canSignIn === true;
-  const cwd = data?.session.cwd ?? setup?.cwd;
   const scope = commandScope(provider, cwd);
   const draftIntent = savedState.draftIntent?.scope === scope ? savedState.draftIntent : undefined;
   const authState = selectedProvider?.auth?.status;
@@ -262,7 +264,9 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
               sessionId: prompt.clientMessageId, provider: chosen, cwd: directory, ...controls,
             });
             targetId = created.id;
-            if (!mounted.current || !setSavedState(current => ({
+            if (!mounted.current) return;
+            setCreatedSession(created);
+            if (!setSavedState(current => ({
               mode: "session", sessionId: created.id, ...(current.draft !== undefined && { draft: current.draft }), ...(current.draftIntent && {draftIntent: current.draftIntent}), attachments: current.attachments ?? [], pending: prompt,
             }))) return;
           } else {
@@ -303,6 +307,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
       setError(errorText(failure));
     } finally {
       locked.current = false;
+      setCreatedSession(undefined);
       setOperation(undefined);
     }
   }
@@ -463,5 +468,3 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     retrySend: () => { if (unconfirmed) void send(unconfirmed); },
   };
 }
-
-function dataDirectory(state: AgentState, sessionCwd?: string) { return state.mode === "setup" ? state.cwd : sessionCwd; }

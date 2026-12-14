@@ -67,6 +67,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
   const selectedIndex = options.findIndex(option => option.key === selected);
   const active = selectedIndex < 0 ? undefined : selectedIndex;
   const localReady = chat.ready && !chat.operation && !chat.attaching && !chat.withdrawal;
+  const showRetry = !chat.operation && (chat.unconfirmed || chat.withdrawal);
   const focus = () => input.current?.focus({ preventScroll: true });
   const actions: Record<AppCommandAction, { enabled: boolean; run(): void }> = {
     help: { enabled: !chat.operation, run: () => { edit("/"); focus(); } },
@@ -175,7 +176,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
     <div className="agent-dock">
       <div className="agent-lane">
         {children}
-        {(chat.notice || chat.error || chat.unconfirmed || chat.withdrawal || commandError) && (
+        {(chat.notice || chat.error || showRetry || commandError) && (
           <div className="agent-feedback scroll-y">
             {chat.notice && <span role="status">{chat.notice}</span>}
             {chat.error && <span role="alert">{chat.error}</span>}
@@ -188,8 +189,8 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
             {chat.id && chat.session?.phase === "error" && chat.ready &&
               <Button onClick={() => client.retrySession(chat.id!)}>Retry loading</Button>}
             {chat.session?.phase === "missing" && <Button onClick={chat.resetMissing}>New chat</Button>}
-            {chat.withdrawal && !chat.operation && <Button disabled={!chat.ready} onClick={() => void chat.restoreQueued()}>Retry return to composer</Button>}
-            {chat.unconfirmed && !chat.operation && <Button disabled={!chat.ready} onClick={chat.retrySend}>Retry send</Button>}
+            {showRetry && chat.withdrawal && <Button disabled={!chat.ready} onClick={() => void chat.restoreQueued()}>Retry return to composer</Button>}
+            {showRetry && chat.unconfirmed && <Button disabled={!chat.ready} onClick={chat.retrySend}>Retry send</Button>}
           </div>
         )}
         {chat.rateLimitFailure && chat.canRetryPrompt && <div className="agent-failure agent-retry-card"><span>Choose another available model or retry when your limit resets.</span><Button onClick={chat.retryPrompt}>Retry</Button></div>}
@@ -220,9 +221,10 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
                 pick(options[active ?? 0]!);
               }
             }} />
-          <div className="agent-composer-tools" data-loading={chat.footerLoading || undefined}>
+          <div className="agent-composer-tools" data-loading={chat.footerLoading || undefined}
+            data-sending={chat.ready && chat.operation === "sending" || undefined}>
             {!!chat.attachmentTypes.length && <IconButton aria-label="Attach files"
-              disabled={!chat.canAttach}
+              className="agent-control" disabled={!chat.canAttach}
               onClick={() => void chat.chooseAttachments()}><Paperclip size={16} /></IconButton>}
             <ComposerOptions chat={chat} visible={visible} focus={() => input.current?.focus({ preventScroll: true })}>
               {hasModel && <Connections key={JSON.stringify([chat.provider, chat.cwd, chat.id])} provider={chat.provider}

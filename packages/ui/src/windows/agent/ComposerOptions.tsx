@@ -78,12 +78,13 @@ export function ComposerOptions({ chat, visible, focus, children }: { chat: Retu
       const toggle = toggleState(option, current);
       const selected = option.type === "select" ? option.choices.find(choice => choice.id === current) : undefined;
       const overridden = option.overriddenBy && options[option.overriddenBy.id] === option.overriddenBy.value;
+      const unavailable = !!overridden || (!!toggle && toggle.next === undefined);
       const icon = !overridden && (toggle?.icon ?? selected?.icon);
       const Icon = icon ? settingIcons[icon] : option.role ? roleIcons[option.role] : Settings2;
       const value = overridden ? option.overriddenBy!.label : optionLabel(option, options);
       if (toggle) return <Tooltip key={option.id} content={`${option.name}: ${toggle.pressed ? "On" : "Off"}`}>
         <IconButton size="compact" className="agent-control" aria-label={option.name}
-          aria-pressed={toggle.pressed} disabled={disabled || !!overridden || toggle.next === undefined}
+          aria-pressed={toggle.pressed} disabled={disabled || unavailable} data-unavailable={unavailable || undefined}
           onClick={() => { if (toggle.next !== undefined) apply({ options: { [option.id]: toggle.next } }); }}>
           <Icon size={14} aria-hidden="true" />
         </IconButton>
@@ -94,7 +95,8 @@ export function ComposerOptions({ chat, visible, focus, children }: { chat: Retu
       return <Tooltip key={option.id} content={label}>
         <Trigger variant="ghost" size="compact" className="agent-control" aria-label={label}
           aria-haspopup="dialog" aria-expanded={open?.field === "option" && open.id === option.id}
-          disabled={disabled || !!overridden} onClick={e => setOpen(open?.field === "option" && open.id === option.id ? undefined : {field:"option",id:option.id,anchor:above(e.currentTarget)})}>
+          disabled={disabled || unavailable} data-unavailable={unavailable || undefined}
+          onClick={e => setOpen(open?.field === "option" && open.id === option.id ? undefined : {field:"option",id:option.id,anchor:above(e.currentTarget)})}>
           <Icon size={14} aria-hidden="true"/>{!compact && <span className="agent-control-label">{value}</span>}
         </Trigger>
       </Tooltip>;
