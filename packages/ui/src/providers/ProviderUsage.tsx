@@ -162,7 +162,7 @@ function UsagePanel({ provider, name, report }: { provider: string; name: string
         </Button>
       )}
       <section className="usage-resets" aria-label="Usage Resets">
-        <strong>Usage Resets</strong>
+        <strong className="usage-section-title">Usage Resets</strong>
         {!report?.resets?.length && (
           <p>{!report || pending ? "Checking availability…" : report.resets ? "No usage resets available." : "Reset availability unknown."}</p>
         )}
@@ -269,7 +269,7 @@ function QuotaDetails({ name, report, now }: { name: string; report?: UsageRepor
     <div className="provider-limits">
       {[...groups].map(([id, rows]) => (
         <section key={id ?? ""}>
-          {id && <strong>{rows[0]!.bucket?.name}</strong>}
+          {id && <strong className="usage-section-title">{rows[0]!.bucket?.name}</strong>}
           {rows.map((row) => (
             <div className="provider-limit" key={row.id}>
               <span>{row.label}</span>
