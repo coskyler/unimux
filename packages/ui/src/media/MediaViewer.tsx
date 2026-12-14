@@ -26,9 +26,9 @@ function Action({ label, icon: Icon, run, disabled }: {
   </Tooltip>;
 }
 
-const fit = { scale: 0.8, x: 0, y: 0 };
-const minScale = 0.2;
-const maxScale = 16;
+const fit = { scale: 1, x: 0, y: 0 };
+const minScale = 0.25;
+const maxScale = 20;
 function MediaViewer({ gallery, close }: { gallery: Gallery; close(): void }) {
   const client = useAgentClient();
   const [index, select] = useState(gallery.index);

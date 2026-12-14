@@ -4909,6 +4909,12 @@ test("the media viewer keeps one message in order, restores focus and survives v
   await page.keyboard.press("ArrowRight");
   const video = viewer.locator("video");
   await expect(video).toHaveJSProperty("videoWidth", 320);
+  await expect(video).toHaveJSProperty("controls", true);
+  const videoBox = (await video.boundingBox())!;
+  expect(videoBox.width).toBeCloseTo(viewport.width * 0.8, 1);
+  expect(videoBox.height).toBeLessThanOrEqual(viewport.height * 0.8);
+  expect(videoBox.x + videoBox.width / 2).toBeCloseTo(viewport.width / 2, 1);
+  expect(videoBox.y + videoBox.height / 2).toBeCloseTo(viewport.height / 2, 1);
   const handle = await video.elementHandle();
   await video.evaluate((el: HTMLVideoElement) => el.play());
   await viewer.getByRole("button", {name:"Next media"}).click();
