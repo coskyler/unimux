@@ -66,6 +66,36 @@ test("window attention is independent of window kind, uses stable sources, and i
 });
 
 
+test("mirrored tabs share source notices within one workspace and retain independent manual requests", () => {
+  const listeners = new Set<(facts: import("../src/windows/attention").AttentionFacts) => void>();
+  const kind = defineWindow({
+    kind: "shared", title: "Shared", version: 1, Component: () => null, readState: () => ({}),
+    attention: () => ({ key: "shared:1", subscribe(notify) {
+      listeners.add(notify);
+      notify({sequence:1, active:[]});
+      return () => listeners.delete(notify);
+    } }),
+  });
+  let focused: string | undefined = "a";
+  const attention = new WindowAttention(() => focused);
+  const registry = createWindowRegistry(kind);
+  attention.reconcile("one", {a:kind.create({}), b:kind.create({})}, registry);
+  attention.reconcile("two", {c:kind.create({})}, registry);
+  for (const notify of listeners) notify({sequence:2, active:[], latestNotice:2});
+  expect(attention.workspaceCount("one")).toBe(0);
+  expect(attention.workspaceCount("two")).toBe(1);
+  focused = undefined;
+  for (const notify of listeners) notify({sequence:3, active:["question"], latestNotice:3});
+  expect(attention.workspaceCount("one")).toBe(2);
+  attention.requestAttention("b", new AbortController().signal);
+  expect(attention.workspaceCount("one")).toBe(3);
+  attention.acknowledge("a");
+  expect(attention.get("b").count).toBe(1);
+  expect(attention.workspaceCount("one")).toBe(1);
+  expect(attention.workspaceCount("two")).toBe(2);
+  attention.dispose();
+});
+
 test("independent attention lifetimes coalesce, withdraw safely, and acknowledge without aborting requests", () => {
   const kind = defineWindow<{ text: string }>({
     kind: "plain", title: "Plain", version: 1, Component: () => null,

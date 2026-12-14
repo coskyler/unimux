@@ -1801,7 +1801,8 @@ test("two panes follow one session, resolve a shared approval, stop, and restore
     choices: [{ id: "allow", label: "Approve once", effect: "allow" as const, scope: "once" as const }],
   } });
   await expect(working).toBeHidden();
-  await expect(page.locator("header .workspace-notices")).toBeVisible();
+  // The focused mirror already displays this request.
+  await expect(page.locator("header .workspace-notices")).toBeHidden();
   expect(await newWorkspace.boundingBox()).toEqual(before);
   await expect(page.getByRole("region", { name: "Approval request" })).toHaveCount(2);
   await page.getByRole("button", { name: "Approve once" }).last().click();

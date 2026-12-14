@@ -160,7 +160,8 @@ sessions started through unimux and can resume saved conversations.
   `useWindowApi().requestAttention(windowId)`. The shared attention controller owns unread state.
   [Workspace focus](packages/ui/src/workspace/focus.ts) combines OS window focus with Dockview's active tab.
   Window hosts subscribe to it, and attention checks it when each notice arrives. Clicking a pane’s content or its tab
-  acknowledges that tab’s existing notices. Tabs and workspace badges project the same unread notices.
+  acknowledges that tab’s existing notices. Within a workspace, tabs showing the same source
+  share focus suppression and acknowledgment for matching notices, which count once in the workspace.
   The desktop host saves unread notices and observation cursors by tab ID in the workspace
   catalog. Notice and board revisions are independent so a layout save cannot undo an acknowledgment.
   Each open workspace observes its own sources. One native window observes the unopened workspaces.

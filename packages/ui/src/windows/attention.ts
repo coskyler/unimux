@@ -53,10 +53,16 @@ export class WindowAttention {
 
   private updateTotals() {
     const totals = new Map<string, number>();
+    const seen = new Set<string>();
     for (const [tab, state] of this.ledger.entries()) {
       if (!state.unread.length) continue;
       const id = this.membership.get(tab) ?? state.workspaceId;
-      totals.set(id, (totals.get(id) ?? 0) + state.unread.length);
+      for (const key of state.unread) {
+        const occurrence = JSON.stringify([id, state.source, key]);
+        if (seen.has(occurrence)) continue;
+        seen.add(occurrence);
+        totals.set(id, (totals.get(id) ?? 0) + 1);
+      }
     }
     if (totals.size !== this.totals.size || [...totals].some(([id, count]) => this.totals.get(id) !== count)) {
       this.totals = totals;
@@ -106,14 +112,23 @@ export class WindowAttention {
   };
 
   acknowledge(id: string) {
-    const unread = this.ledger.get(id)?.unread;
-    if (!unread?.length) return;
-    const seen = new Set(unread);
+    const current = this.ledger.get(id);
+    if (!current?.unread.length) return;
+    const seen = new Set(current.unread);
     this.views.set(id, { count: 0, flash: ++this.token });
-    this.ledger.update(id, state => {
-      if (!state?.unread.some(key => seen.has(key))) return state;
+    // Mirrored tabs observe the same occurrence. Manual requests have independent IDs.
+    const workspace = this.membership.get(id) ?? current.workspaceId;
+    const clearSeen = (state: NoticeState | null) => {
+      if (state?.source !== current.source || !state?.unread.some(key => seen.has(key))) return state;
       return { ...state, unread: state.unread.filter(key => !seen.has(key)) };
-    });
+    };
+    this.ledger.update(id, clearSeen);
+    if (!current.source) return;
+    for (const [tab, state] of this.ledger.entries()) {
+      if (tab !== id && state.source === current.source && (this.membership.get(tab) ?? state.workspaceId) === workspace) {
+        this.ledger.update(tab, clearSeen);
+      }
+    }
   }
   finishFlash(id: string, token = this.get(id).flash) {
     if (token === undefined || this.get(id).flash !== token) return;
@@ -123,7 +138,9 @@ export class WindowAttention {
 
   private observe(id: string, entry: Entry, facts: AttentionFacts) {
     if (this.entries.get(id) !== entry) return;
-    const focused = this.activeTab() === id;
+    const activeId = this.activeTab();
+    const active = activeId ? this.entries.get(activeId) : undefined;
+    const focused = activeId === id || (active?.workspaceId === entry.workspaceId && active.source?.key === entry.source!.key);
     this.ledger.update(id, state => {
       const source = entry.source!.key;
       const current = state && (!state.source || state.source === source) ? state : empty(entry.workspaceId);
