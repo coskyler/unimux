@@ -62,8 +62,8 @@ export function ModelUsage({ provider, name }: { provider: string; name: string 
 const outcomes: Record<ResetOutcome, string> = {
   reset: "Reset applied.",
   nothingToReset: "No eligible limits need a reset.",
-  noCredit: "No credit available.",
-  alreadyRedeemed: "This credit was already used.",
+  noCredit: "This reset is no longer available.",
+  alreadyRedeemed: "This reset was already used.",
 };
 
 function UsageMeter({ provider, name }: { provider: string; name: string }) {
@@ -160,52 +160,53 @@ function UsagePanel({ provider, name, report }: { provider: string; name: string
           Sign in
         </Button>
       )}
-      {!!report?.resets?.length && (
-        <section className="usage-credits" aria-label="Reset credits">
-          <strong>Reset credits</strong>
-          {report.resets.map(offer => {
-            const confirming = confirm?.id === offer.id;
-            return (
-              <div key={offer.id} className="usage-offer">
-                <div className="usage-heading">
-                  <strong>{offer.label}</strong>
-                  <span>{offer.count} left</span>
-                  {!confirming && (
-                    <Button size="compact" disabled={pending} aria-label={"Use " + offer.label}
-                      onClick={() => {
-                        focusPanel();
-                        setConfirm(offer);
-                      }}>
-                      Use credit
-                    </Button>
-                  )}
-                </div>
-                <p>{offer.description}</p>
-                {offer.expiresAt && (
-                  <div className="usage-expiry">
-                    <Clock3 size={12} aria-hidden="true" />
-                    <time dateTime={offer.expiresAt}>{creditExpiry(offer.expiresAt, offer.count, now)}</time>
-                  </div>
-                )}
-                {confirming && (
-                  <>
-                    <p>This uses one credit and can’t be undone.</p>
-                    <div className="usage-actions">
-                      <Button size="compact" onClick={() => {
-                        focusPanel();
-                        setConfirm(undefined);
-                      }}>Cancel</Button>
-                      <Button size="compact" variant="primary" disabled={pending} onClick={() => void update(offer)}>
-                        Confirm reset
-                      </Button>
-                    </div>
-                  </>
+      <section className="usage-resets" aria-label="Limit Resets">
+        <strong>Limit Resets</strong>
+        {!report?.resets?.length && (
+          <p>{!report || pending ? "Checking availability…" : report.issue ? "Reset availability unknown." : "No limit resets available."}</p>
+        )}
+        {report?.resets?.map(offer => {
+          const confirming = confirm?.id === offer.id;
+          return (
+            <div key={offer.id} className="usage-offer" role="group" aria-label={offer.label}>
+              <div className="usage-heading">
+                <strong>{offer.label}</strong>
+                <span>{offer.count} left</span>
+                {!confirming && (
+                  <Button size="compact" disabled={pending}
+                    onClick={() => {
+                      focusPanel();
+                      setConfirm(offer);
+                    }}>
+                    Use reset
+                  </Button>
                 )}
               </div>
-            );
-          })}
-        </section>
-      )}
+              <p>{offer.description}</p>
+              {offer.expiresAt && (
+                <div className="usage-expiry">
+                  <Clock3 size={12} aria-hidden="true" />
+                  <time dateTime={offer.expiresAt}>{resetExpiry(offer.expiresAt, now)}</time>
+                </div>
+              )}
+              {confirming && (
+                <>
+                  <p>This uses one reset and can’t be undone.</p>
+                  <div className="usage-actions">
+                    <Button size="compact" onClick={() => {
+                      focusPanel();
+                      setConfirm(undefined);
+                    }}>Cancel</Button>
+                    <Button size="compact" variant="primary" disabled={pending} onClick={() => void update(offer)}>
+                      Confirm reset
+                    </Button>
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        })}
+      </section>
       {status && <p role="status">{status}</p>}
     </div>
   );
@@ -224,11 +225,10 @@ function remaining(minutes: number) {
   return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
-function creditExpiry(value: string, count: number, now: number) {
+function resetExpiry(value: string, now: number) {
   const date = new Date(value);
   const minutes = Math.ceil((date.getTime() - now) / 60_000);
-  const label = count > 1 ? "Next credit expires in " : "Credit expires in ";
-  return minutes > 0 ? label + remaining(minutes) + " · " + timeLabel(date, now) : "Credit expired";
+  return minutes > 0 ? "Expires in " + remaining(minutes) + " · " + timeLabel(date, now) : "Expired";
 }
 
 function resetTime(value: string, now: number) {
