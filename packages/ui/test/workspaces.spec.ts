@@ -539,6 +539,9 @@ test("the split preview outlines and fills the half of the pane that will receiv
   } finally {
     await page.mouse.up();
   }
+  // Let the webview finish the drop before Playwright closes its context.
+  await expect(page.locator(panels)).toHaveCount(4);
+  await expect(pane(page, "Notes").locator(titles)).toHaveText(["Notes"]);
 });
 
 test("a whole pane moves and merges while keeping its tab order", async ({ page }) => {
