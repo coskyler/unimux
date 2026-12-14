@@ -367,8 +367,9 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
       }
       case "attachment.url": {
         const file = params.file as Attachment;
-        return respond({url:file.mimeType.startsWith("video/") ?
-          "data:video/webm;base64,"+previewVideo.toString("base64") : "data:image/png;base64,"+previewImage.toString("base64")});
+        // Keep media loading separate from the RPC response, as in the desktop app.
+        const extension = file.mimeType.startsWith("video/") ? "webm" : "png";
+        return respond({url: new URL(`/test/fixtures/preview.${extension}`, page.url()).href});
       }
       case "session.item.text": {
         void options.streamingPage!(Number(params.offset)).then(result => result ? respond(result) :
@@ -5370,7 +5371,10 @@ test("arbitrary file drops use compact durable sent-message cards above the orig
   expect(daemon.calls.filter(c=>c.method==="attachment.url").every(c=>["image/png","video/webm"].includes((c.params.file as Attachment).mimeType))).toBe(true);
   await page.reload();
   await expect(sent.locator(".agent-message-attachments .agent-attachment")).toHaveCount(6);
-  await expect(sent.locator(".agent-attachment-thumb img")).toBeVisible();
+  const previews = sent.locator(".agent-attachment-thumb");
+  await expect(previews.locator("video")).toHaveJSProperty("videoWidth", 320, { timeout: 15_000 });
+  await expect(previews.locator("img")).toHaveJSProperty("naturalWidth", 320, { timeout: 15_000 });
+  await expect(previews.locator("img")).toBeVisible();
   if(process.env.UNIMUX_VISUAL_AUDIT_DIR) {
     await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/sent-attachments.png`});
     await page.setViewportSize({width:490,height:680});
