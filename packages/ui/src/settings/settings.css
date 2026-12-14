@@ -26,15 +26,21 @@
 .settings-section + .settings-section { margin-block-start: 24px; }
 .settings-section h2 { margin-block-end: 8px; color: var(--text-muted); font-size: var(--font-size-compact); }
 .settings-section p { margin-block: 8px 0; overflow-wrap: anywhere; color: var(--text-muted); }
-.settings-list { border: 1px solid var(--border); border-radius: var(--radius-surface); overflow: clip; }
 .settings-list:empty { display: none; }
-.settings-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 42px; padding: 7px 12px; }
-.settings-row + .settings-row { border-top: 1px solid var(--border); }
+.settings-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 42px;
+  padding-block: 7px;
+  border-block-end: 1px solid var(--border);
+}
 .settings-key { flex: 1 1 110px; min-width: 0; overflow-wrap: anywhere; }
 .settings-description { display: block; margin-top: 4px; color: var(--text-muted); line-height: 1.45; }
 .settings-row kbd { font: inherit; color: var(--text-muted); }
 .settings-row .button { max-width: 100%; white-space: normal; }
-label.settings-row { cursor: pointer; }
+label.settings-row { padding-inline: 8px; cursor: pointer; }
 .settings-provider { display: flex; gap: 10px; align-items: center; }
 
 .theme-picker { min-width: 0; margin: 0; padding: 0; border: 0; }

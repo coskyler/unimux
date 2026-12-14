@@ -65,6 +65,21 @@ test("Settings opens once, keeps its section, and lists the registered shortcuts
   await expect(page.getByRole("tab", { name: "Agent" })).toHaveCount(1);
 });
 
+test("settings groups have only a bottom divider on each row", async ({ page }) => {
+  await page.goto("/settings.html");
+  for (const tab of ["General", "Shortcuts"]) {
+    await page.getByRole("button", { name: tab, exact: true }).click();
+    const section = page.getByRole("region", { name: tab, exact: true });
+    await expect(section.locator(".settings-row").first()).toBeVisible();
+    for (const group of await section.locator(".settings-list").all()) {
+      await expect(group).toHaveCSS("border-width", "0px");
+      for (const row of await group.locator(".settings-row").all()) {
+        await expect(row).toHaveCSS("border-width", "0px 0px 1px");
+      }
+    }
+  }
+});
+
 test("development builds show the disabled update action in General", async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window, { __TAURI__: {
