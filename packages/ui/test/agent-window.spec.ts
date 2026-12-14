@@ -4806,6 +4806,21 @@ test("the media viewer keeps one message in order, restores focus and survives v
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR)
     await page.screenshot({scale:"css", path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/viewer.png`});
   const original = (await enlarged.boundingBox())!;
+  const viewport = page.viewportSize()!;
+  expect(original.width).toBeCloseTo(viewport.width * 0.8, 1);
+  expect(original.height).toBeLessThanOrEqual(viewport.height * 0.8);
+  const zoomOut = viewer.getByRole("button", {name:"Zoom out"});
+  await zoomOut.click();
+  expect((await enlarged.boundingBox())!.width).toBeLessThan(original.width);
+  await page.mouse.move(270, 230);
+  await page.mouse.wheel(0, 1200);
+  await expect(zoomOut).toBeDisabled();
+  const smallest = (await enlarged.boundingBox())!;
+  expect(smallest.width).toBeCloseTo(viewport.width * 0.2, 1);
+  expect(smallest.x + smallest.width / 2).toBeCloseTo(viewport.width / 2, 1);
+  expect(smallest.y + smallest.height / 2).toBeCloseTo(viewport.height / 2, 1);
+  await viewer.getByRole("button", {name:"Fit image"}).click();
+  expect(await enlarged.boundingBox()).toEqual(original);
   await viewer.getByRole("button", {name:"Zoom in"}).click();
   expect((await enlarged.boundingBox())!.width).toBeGreaterThan(original.width);
   await page.mouse.move(630, 400);

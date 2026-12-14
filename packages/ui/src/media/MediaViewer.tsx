@@ -26,7 +26,9 @@ function Action({ label, icon: Icon, run, disabled }: {
   </Tooltip>;
 }
 
-const fit = { scale: 1, x: 0, y: 0 };
+const fit = { scale: 0.8, x: 0, y: 0 };
+const minScale = 0.2;
+const maxScale = 16;
 function MediaViewer({ gallery, close }: { gallery: Gallery; close(): void }) {
   const client = useAgentClient();
   const [index, select] = useState(gallery.index);
@@ -71,8 +73,9 @@ function MediaViewer({ gallery, close }: { gallery: Gallery; close(): void }) {
     stage.current?.focus({ preventScroll: true });
   }
   function constrain(scale: number, x: number, y: number) {
+    if (scale <= fit.scale) return { scale, x: 0, y: 0 };
     const clamp = (offset: number, size: number) => {
-      const limit = size * (scale - 1) / 2;
+      const limit = size * (scale - fit.scale) / 2;
       return Math.min(limit, Math.max(-limit, offset));
     };
     return { scale, x: clamp(x, image.current?.width ?? 0), y: clamp(y, image.current?.height ?? 0) };
@@ -80,7 +83,7 @@ function MediaViewer({ gallery, close }: { gallery: Gallery; close(): void }) {
   function zoom(factor: number, x = 0, y = 0) {
     if (!zoomable) return;
     setView(current => {
-      const scale = Math.max(1, Math.min(16, current.scale * factor));
+      const scale = Math.max(minScale, Math.min(maxScale, current.scale * factor));
       return constrain(scale, x + (current.x - x) * scale / current.scale, y + (current.y - y) * scale / current.scale);
     });
   }
@@ -116,9 +119,9 @@ function MediaViewer({ gallery, close }: { gallery: Gallery; close(): void }) {
         <img key={index} ref={image} src={src} alt={item.label} draggable={false} referrerPolicy="no-referrer"
           onLoad={({ currentTarget: img }) => img.style.setProperty("--ratio", String(img.naturalWidth / img.naturalHeight))}
           onError={() => setFailed(true)} onDoubleClick={() => setView(fit)}
-          style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, cursor: view.scale > 1 ? "grab" : "default" }}
+          style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, cursor: view.scale > fit.scale ? "grab" : "default" }}
           onPointerDown={event => {
-            if (view.scale === 1 || event.button !== 0) return;
+            if (view.scale <= fit.scale || event.button !== 0) return;
             event.currentTarget.setPointerCapture(event.pointerId);
             drag.current = { x: event.clientX - view.x, y: event.clientY - view.y };
           }}
@@ -137,8 +140,8 @@ function MediaViewer({ gallery, close }: { gallery: Gallery; close(): void }) {
     <div className="media-toolbar">
       <span aria-live="polite">{index + 1} / {gallery.items.length}</span>
       {zoomable && <>
-        <Action label="Zoom out" icon={Minus} disabled={view.scale <= 1} run={() => zoom(1/1.5)}/>
-        <Action label="Zoom in" icon={Plus} disabled={view.scale >= 16} run={() => zoom(1.5)}/>
+        <Action label="Zoom out" icon={Minus} disabled={view.scale <= minScale} run={() => zoom(1/1.5)}/>
+        <Action label="Zoom in" icon={Plus} disabled={view.scale >= maxScale} run={() => zoom(1.5)}/>
         <Action label="Fit image" icon={Maximize} run={() => setView(fit)}/>
       </>}
       {download && <Action label="Download" icon={Download} run={() => {
