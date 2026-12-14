@@ -55,9 +55,11 @@ function claudeFixture(observed: Options[], inputs?: SDKUserMessage[]) {
             yield stream({ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } });
             yield stream({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Checking the code" } });
             yield stream({ type: "content_block_stop", index: 0 });
-            yield stream({ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "read", name: "Read", input: {} } });
-            yield { type: "assistant", parent_tool_use_id: null, message: { id: "activity", content: [
-              { type: "thinking", thinking: "Checking the code" }, { type: "tool_use", id: "read", name: "Read", input: { file_path: "app.ts" } },
+            yield stream({ type: "content_block_start", index: 1, content_block: { type: "text", text: "Looking" } });
+            yield stream({ type: "content_block_start", index: 2, content_block: { type: "tool_use", id: "read", name: "Read", input: {} } });
+            yield { type: "assistant", parent_tool_use_id: null, message: { id: "activity", stop_reason: "tool_use", content: [
+              { type: "thinking", thinking: "Checking the code" }, { type: "text", text: "Looking" },
+              { type: "tool_use", id: "read", name: "Read", input: { file_path: "app.ts" } },
             ] } } as unknown as SDKMessage;
             yield { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "read", content: "file contents" }] } } as unknown as SDKMessage;
             yield { type: "system", subtype: "status", status: "compacting", uuid: "compact" } as unknown as SDKMessage;
@@ -546,7 +548,8 @@ test("Claude streams reasoning and native tool lifecycle independently of assist
   assert.ok(thought.some(e => e.type === "activity.updated" && e.status === "completed" && e.detail === "Checking the code"));
   assert.ok(snapshot.timeline.some(e => e.type === "tool.updated" && e.status === "completed" && e.category === "read" && e.paths?.[0] === "app.ts" && e.output === "file contents"));
   assert.ok(snapshot.timeline.some(e => e.type === "activity.updated" && e.category === "compaction" && e.status === "completed"));
-  assert.deepEqual(snapshot.timeline.flatMap(e => e.type === "message.assistant" ? [e.text] : []), ["Done"]);
+  assert.deepEqual(snapshot.timeline.flatMap(e => e.type === "message.assistant" ? [[e.text, e.phase]] : []),
+    [["Looking", "commentary"], ["Done", "final"]]);
 });
 
 test("Claude permission catalog respects native settings and machine-policy availability", () => {

@@ -55,7 +55,7 @@ interface ActiveTurn {
   message?: NativeMessage;
   tools: Map<string, ToolUpdate>;
   compactionId?: string;
-  hasText: boolean;
+  hasAnswer: boolean;
   diagnostic?: { code: string; text: string };
 }
 
@@ -225,7 +225,7 @@ class ClaudeSession implements ProviderSession {
   private async submitPrompt(text: string, context: ProviderTurn): Promise<TurnResult> {
     if (this.closed) throw new Error("Claude session is closed");
     const active: ActiveTurn = {
-      context, done: Promise.withResolvers(), tools: new Map(), hasText: false, text, steers: new Map(), startedSteers: new Set(),
+      context, done: Promise.withResolvers(), tools: new Map(), hasAnswer: false, text, steers: new Map(), startedSteers: new Set(),
       submitted: false,
       prompt: {
         type: "user", uuid: randomUUID(), message: { role: "user", content: await claudeContent(text, context.attachments) }, parent_tool_use_id: null,
@@ -450,7 +450,7 @@ class ClaudeSession implements ProviderSession {
     if ((init && !local || unclaimedReply) && this.hasConversation && !this.owner && !this.wake) {
       this.config.openTurn?.(context => {
         const wake: ActiveTurn = { context, done: Promise.withResolvers(), text: "", steers: new Map(),
-          startedSteers: new Set(), prepared: true, submitted: true, acknowledged: true, hasText: false, tools: new Map() };
+          startedSteers: new Set(), prepared: true, submitted: true, acknowledged: true, hasAnswer: false, tools: new Map() };
         this.wake = this.owner = wake;
         return wake.done.promise.finally(() => {
           if (this.wake === wake) this.wake = undefined;
@@ -528,11 +528,8 @@ class ClaudeSession implements ProviderSession {
         if (active.steers.size && message.subtype === "success" && !message.is_error) {
           active.heldSuccess = true;
           this.hasConversation = true;
-          if (!active.hasText) {
-            this.delta(active, message.uuid, message.result);
-            active.context.update({ type: "message.completed", itemId: message.uuid });
-          }
-          active.hasText = false;
+          this.resultText(active, message.uuid, message.result);
+          active.hasAnswer = false;
           return;
         }
         this.receive(active, message);
@@ -701,13 +698,17 @@ class ClaudeSession implements ProviderSession {
       active.context.saveSessionId(message.session_id);
       if (message.subtype === "success" && !message.is_error) {
         this.hasConversation = true;
-        if (!active.hasText) this.delta(active, message.uuid, message.result);
+        this.resultText(active, message.uuid, message.result);
         active.done.resolve({ outcome: "completed" });
       } else {
         const error = message.subtype === "success" ? message.result : message.errors?.join("\n");
         active.done.resolve(failedTurn(error, active.diagnostic));
       }
     }
+  }
+
+  private resultText(active: ActiveTurn, itemId: string, text: string): void {
+    if (text && !active.hasAnswer) active.context.update({ type: "message.completed", itemId, text, phase: "final" });
   }
 
   private nativeMessage(active: ActiveTurn, id: string): NativeMessage {
@@ -721,7 +722,8 @@ class ClaudeSession implements ProviderSession {
     const native = active.message;
     if (!native) return;
     const phase = native.stopReason === "tool_use" ? "commentary" : native.stopReason === "end_turn" ? "final" : undefined;
-    for (const { itemId, text, citations } of native.texts.values()) {
+    for (const { itemId, text, citations, emittedLength } of native.texts.values()) {
+      if (emittedLength && phase !== "commentary") active.hasAnswer = true;
       if (native.stopped || text !== undefined) active.context.update({ type: "message.completed", itemId, text, phase,
         ...(citations?.length && { citations }) });
     }
@@ -745,7 +747,6 @@ class ClaudeSession implements ProviderSession {
 
   private delta(active: ActiveTurn, itemId: string, delta: string): void {
     if (!delta) return;
-    active.hasText = true;
     active.context.update({ type: "message.delta", itemId, delta });
   }
 
