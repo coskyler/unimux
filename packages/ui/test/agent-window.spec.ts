@@ -5109,6 +5109,16 @@ test("usage reset rows group effects and expiration with their own action", asyn
   const confirm = fable.getByRole("button", { name: "Confirm" });
   await expect(confirm).toBeDisabled();
   expect(await confirm.boundingBox()).toEqual(before);
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) {
+    await confirm.evaluate(button => {
+      const animation = button.getAnimations()[0]!;
+      animation.pause();
+      animation.currentTime = 900;
+    });
+    await screenshot("waiting");
+    await expect(confirm).toBeEnabled();
+    await screenshot("ready");
+  }
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
   expect(daemon.calls.some(c => c.method === "provider.usage.reset")).toBe(false);
@@ -5146,15 +5156,25 @@ test("hovered usage confirms a specific reset before refreshing the bars", async
   const confirm = opus.getByRole("button", { name: "Confirm" });
   await expect(confirm).toBeDisabled();
   await expect(confirm).toHaveClass(/button--primary/);
-  const fill = confirm.locator(".usage-reset-wait");
-  expect(await fill.evaluate(el => el.clientWidth === el.parentElement!.clientWidth &&
-    el.clientHeight === el.parentElement!.clientHeight)).toBe(true);
+  const textBounds = () => confirm.evaluate(button => {
+    const range = document.createRange();
+    range.selectNodeContents(button.querySelector('[aria-hidden="false"]')!);
+    return range.getBoundingClientRect().toJSON();
+  });
+  const waitingText = await textBounds();
+  await expect(confirm).toHaveCSS("box-shadow", /inset/);
+  const fill = await confirm.evaluate(button => {
+    const animation = button.getAnimations()[0]!;
+    animation.pause();
+    animation.currentTime = 250;
+    const quarter = 100 - parseFloat(getComputedStyle(button).backgroundSize);
+    animation.currentTime = 500;
+    return { quarter, half: 100 - parseFloat(getComputedStyle(button).backgroundSize) };
+  });
+  expect(fill.quarter).toBeGreaterThan(0);
+  expect(fill.quarter).toBeLessThan(25);
+  expect(fill.half).toBeCloseTo(50);
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) {
-    await fill.evaluate(el => {
-      const animation = el.getAnimations()[0]!;
-      animation.pause();
-      animation.currentTime = 500;
-    });
     await popup.screenshot({path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/usage-wait.png"});
   }
   expect(await bounds()).toEqual(before);
@@ -5166,7 +5186,8 @@ test("hovered usage confirms a specific reset before refreshing the bars", async
   await confirm.evaluate(button => (button as HTMLButtonElement).click());
   await page.clock.runFor(1);
   await expect(confirm).toBeEnabled();
-  await expect(fill).toHaveCount(0);
+  await expect(confirm).toHaveCSS("animation-name", "none");
+  expect(await textBounds()).toEqual(waitingText);
   await expect(confirm).toBeFocused();
   await page.keyboard.down("Enter");
   await page.keyboard.up("Enter");

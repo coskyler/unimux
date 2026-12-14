@@ -398,20 +398,20 @@ button, h1, h2, p { margin: 0; }
   .usage-offer > .button { justify-self: start; }
 }
 .usage-offer + .usage-offer { padding-top: 8px; border-top: 1px solid var(--border); }
-.usage-reset-button { display: inline-grid; position: relative; isolation: isolate; overflow: hidden; }
-.usage-reset-button > span[aria-hidden] { grid-area: 1 / 1; }
+.usage-reset-button { display: inline-grid; }
+.usage-reset-button > span { grid-area: 1 / 1; }
 .usage-reset-button > span[aria-hidden="true"] { visibility: hidden; }
-.usage-reset-wait {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: var(--canvas);
-  opacity: 0.3;
-  transform-origin: right;
-  animation: usage-reset-fill linear forwards;
-  pointer-events: none;
+.usage-reset-button.button--primary {
+  background-image: linear-gradient(var(--accent-pending), var(--accent-pending));
+  background-position: right;
+  background-repeat: no-repeat;
+  background-size: 0% 100%;
 }
-@keyframes usage-reset-fill { to { transform: scaleX(0); } }
+.usage-reset-button[aria-disabled="true"]:enabled {
+  background-size: 100% 100%;
+  animation: usage-reset-fill ease-in-out forwards;
+}
+@keyframes usage-reset-fill { to { background-size: 0% 100%; } }
 @media (prefers-reduced-motion: reduce) {
-  .usage-reset-wait { animation-name: none; }
+  .usage-reset-button[aria-disabled="true"]:enabled { animation-name: none; }
 }

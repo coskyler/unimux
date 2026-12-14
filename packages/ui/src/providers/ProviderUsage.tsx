@@ -247,6 +247,7 @@ function ResetRow({ offer, now, pending, confirmation, onSelect, onUse }: {
       {blockedReason === undefined && !expired && (
         <Button size="compact" className="usage-reset-button" variant={confirmation ? "primary" : "secondary"}
           disabled={pending} aria-disabled={waiting || undefined}
+          style={{ animationDuration: RESET_CONFIRM_DELAY_MS + "ms" }}
           onKeyDown={event => {
             if (event.repeat && event.key === "Enter") event.preventDefault();
           }}
@@ -256,8 +257,6 @@ function ResetRow({ offer, now, pending, confirmation, onSelect, onUse }: {
           }}>
           <span aria-hidden={!!confirmation}>Use reset</span>
           <span aria-hidden={!confirmation}>Confirm</span>
-          {waiting && <span className="usage-reset-wait"
-            style={{ animationDuration: RESET_CONFIRM_DELAY_MS + "ms" }} />}
         </Button>
       )}
     </div>
