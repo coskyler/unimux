@@ -1102,6 +1102,28 @@ test("opening a tab during restore inherits the incoming session snapshot", asyn
   await expect(page.getByRole("article", { name: "You" })).toHaveCount(0);
 });
 
+test("the new tab shortcut opens a fresh Agent in the focused pane", async ({ page }) => {
+  await agentDaemon(page);
+  await page.goto("/");
+  await composer(page).fill("Left draft");
+  await page.keyboard.press("ControlOrMeta+d");
+  const active = page.locator('.agent-window[data-active="true"] textarea');
+  await active.fill("Right draft");
+  const right = page.locator(".dv-active-group");
+  const before = await right.boundingBox();
+  await page.keyboard.press("ControlOrMeta+t");
+  await expect(right.getByRole("tab")).toHaveCount(2);
+  await expect(page.getByRole("tablist")).toHaveCount(2);
+  expect(await right.boundingBox()).toEqual(before);
+  await expect(active).toHaveValue("");
+  await page.keyboard.type("New draft");
+  await expect(active).toHaveValue("New draft");
+  await expect(active).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+w");
+  await expect(active).toHaveValue("Right draft");
+  await expect(composer(page).first()).toHaveValue("Left draft");
+});
+
 test("split shortcuts open fresh Agent panes relative to the focused pane", async ({ page }) => {
   await page.goto("/");
   await composer(page).fill("Draft in the original pane");

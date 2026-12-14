@@ -11,6 +11,7 @@
   "previousWorkspace": { "label": "Previous Workspace", "menu": null, "binding": "CmdOrCtrl+[" },
   "nextWorkspace": { "label": "Next Workspace", "menu": null, "binding": "CmdOrCtrl+]" },
   "workspaceByNumber": { "label": "Switch to Workspace by Number", "menu": null, "binding": "CmdOrCtrl+1–9" },
+  "newTab": { "label": "New Tab", "menu": "File", "binding": "CmdOrCtrl+T" },
   "closeFocusedTab": { "label": "Close Tab", "menu": "File", "binding": "CmdOrCtrl+W" },
   "newWorkspace": { "label": "New Workspace", "menu": "File", "binding": "CmdOrCtrl+N" },
   "newWindow": { "label": "New Window", "menu": "File", "binding": "CmdOrCtrl+Shift+N" },

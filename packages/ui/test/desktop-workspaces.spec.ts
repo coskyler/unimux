@@ -99,6 +99,10 @@ test("native workspace and window shortcuts dispatch through the shared registry
   const calls = () => page.evaluate(() => (window as Window & {desktopCalls?: HostCall[]}).desktopCalls ?? []);
   await expect.poll(async()=> (await calls()).some(call=>call.command === "desktop_ready")).toBe(true);
   const trigger = (command:string) => page.evaluate(command=>window.dispatchEvent(new CustomEvent("desktop-shortcut",{detail:command})),command);
+  await trigger("newTab");
+  const pane = page.getByRole("tablist").filter({has:page.getByRole("tab",{name:"Layout"})});
+  await expect(pane.getByRole("tab", {name:"Tab 1", selected:true})).toBeFocused();
+  await expect(page.getByRole("tablist")).toHaveCount(3);
   await trigger("openSettings");
   await expect.poll(async()=> (await calls()).some(call=>call.command === "desktop_open_settings")).toBe(true);
   await trigger("newWindow");

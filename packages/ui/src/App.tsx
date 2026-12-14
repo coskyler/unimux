@@ -312,6 +312,7 @@ export function App({ windows, headerActions, desktop, agentClient }: {
     openSettings: showSettings,
     quit: host && !exiting ? () => void host.quit().catch(error => setActionError(String(error))) : undefined,
     toggleSidebar: changeSidebar,
+    newTab: () => boardForShortcut()?.openDefault(),
     closeFocusedTab: () => boardForShortcut()?.closeFocusedTab(),
     splitRight: () => boardForShortcut()?.openDefault({ direction: "right" }),
     splitBelow: () => boardForShortcut()?.openDefault({ direction: "below" }),
