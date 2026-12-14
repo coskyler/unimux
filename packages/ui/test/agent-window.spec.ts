@@ -1935,7 +1935,18 @@ test("working dots in different workspaces and the title bar pulse together", as
     }
     const samples = await sample();
     expect(new Set(samples.flat()).size).toBeGreaterThan(1);
-    expect(samples.filter(frame => new Set(frame).size !== 1)).toEqual([]);
+    // WebKit can round interpolated colors one channel step apart within a frame.
+    const starts = await dots.evaluateAll(elements => elements.map(dot =>
+      dot.getAnimations({subtree:true}).find(a => a instanceof CSSAnimation && a.animationName === "workspace-working-pulse")?.startTime));
+    expect(starts[0]).toEqual(expect.any(Number));
+    expect(new Set(starts).size).toBe(1);
+    for (const frame of samples) {
+      const colors = frame.map(color => color.match(/\d+/g)!.map(Number));
+      for (const channel of [0, 1, 2]) {
+        const values = colors.map(rgb => rgb[channel]!);
+        expect(Math.max(...values) - Math.min(...values)).toBeLessThanOrEqual(1);
+      }
+    }
   }
   await page.emulateMedia({reducedMotion:"reduce"});
   await expect.poll(() => dots.evaluateAll(elements =>
