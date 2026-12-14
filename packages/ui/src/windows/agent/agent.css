@@ -12,10 +12,11 @@
 .agent-lane { width: 100%; max-width: 760px; margin-inline: auto; min-width: 0; }
 .agent-muted { color: var(--text-muted); }
 .agent-transcript-region { position: relative; flex: 1; min-height: 0; }
-.agent-transcript { height: 100%; overflow-anchor: none; padding-inline: 14px; }
+/* Only the scroll origin is reversed. The single surface keeps DOM and selection order. */
+.agent-transcript { display: flex; flex-direction: column-reverse; height: 100%; overflow-anchor: none; padding-inline: 14px; }
 .agent-history-loading { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
 /* The virtualizer owns the scroll extent while a resized row is being measured. */
-.agent-transcript-messages { position: relative; min-width: 0; overflow-y: clip; }
+.agent-transcript-messages { flex: none; min-height: 100%; position: relative; min-width: 0; overflow-y: clip; }
 .agent-transcript-row { position: absolute; inset: 0 0 auto; display: grid; min-width: 0; }
 .agent-transcript-messages:focus { outline: none; }
 .agent-transcript:focus-visible { outline: none; }
@@ -126,12 +127,11 @@
 
 /* The timeline owns spacing; work rows share one icon, heading and detail grid. */
 /* The range is transparent to pointer input between the header and the last activity. */
-.agent-work-range { position: absolute; inset-inline: 0; z-index: 1; pointer-events: none; }
-.agent-work-range > .agent-transcript-row {
-  position: sticky;
-  pointer-events: auto;
-  background: var(--canvas);
-}
+.agent-work-range { position: absolute; inset-inline: 0; pointer-events: none; }
+.agent-work-range[data-expanded] { z-index: 1; }
+.agent-work-range[data-expanded] > .agent-transcript-row { position: sticky; }
+.agent-work-summary-control { pointer-events: auto; }
+.agent-work-range[data-expanded] .agent-work-summary-control { background: var(--canvas); }
 .agent-work-summary {
   min-width: 0;
   color: var(--text-muted);
@@ -229,7 +229,7 @@
 .agent-work-spinner { animation: agent-work-spin 1.25s linear infinite; }
 @keyframes agent-work-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .agent-work-spinner { animation: none; } }
-.agent-jump { position: absolute; inset-inline: 0; inset-block-end: 6px; display: flex; justify-content: center; pointer-events: none; }
+.agent-jump { position: absolute; z-index: 2; inset-inline: 0; inset-block-end: 6px; display: flex; justify-content: center; pointer-events: none; }
 .agent-jump .button { pointer-events: auto; box-shadow: 0 2px 7px var(--scrim); }
 
 .agent-dock { padding: 0 12px 3px; flex: 0 1 auto; min-height: 0; max-height: 78%; display: flex; }

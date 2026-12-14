@@ -1,0 +1,46 @@
+import type { HistoryRange } from "./transcriptHistory";
+import type { TranscriptRow } from "./transcriptWindow";
+
+export const GAP = 13;
+export type Anchor = { id: string; inset: number; page?: HistoryRange };
+export type Position = { anchor: Anchor | null; distance: number; height: number };
+
+export function layoutRows(rows: readonly TranscriptRow[], sizes: Map<string, number>) {
+  let total = 17;
+  const items = rows.map((row, index) => {
+    const start = total;
+    // WebKit rounds scrollTop to CSS pixels. Keep row origins on the same
+    // grid so repeated measurements above the reader cannot accumulate drift.
+    const size = Math.ceil(row.spacerHeight ?? sizes.get(row.id) ?? 53);
+    total += size + GAP;
+    return { row, index, start, size, end: start + size, rangeEnd: start + size };
+  });
+  // Sticky controls stay mounted across their range without changing row offsets.
+  for (const item of items) {
+    if (item.row.stickyThrough !== undefined) item.rangeEnd = items[item.row.stickyThrough]!.end;
+  }
+  return { items, total, byId: new Map(items.map(item => [item.row.id, item])) };
+}
+
+type Layout = ReturnType<typeof layoutRows>;
+
+// Row geometry is top-down. The browser measures from the bottom, so a
+// prepend changes both the row offset and the extent by the same amount.
+export function readingAnchor(layout: Layout, distance: number, height: number): Anchor | null {
+  const top = Math.max(0, layout.total - height - distance);
+  let item = layout.items.find(item => item.end > top) ?? layout.items.at(-1);
+  // A turn can acquire earlier children under the same header on the next page.
+  if (item?.row.stickyThrough !== undefined) item = layout.items[item.index + 1];
+  return item ? { id: item.row.id, inset: top - item.start, page: item.row.page } : null;
+}
+
+export function targetDistance(layout: Layout, { anchor, height, distance }: Position) {
+  if (!anchor) return 0;
+  const max = Math.max(0, layout.total - height);
+  const item = layout.byId.get(anchor.id);
+  // A reloaded spacer expands into individual rows at the same page origin.
+  const page = !item && anchor.page && layout.items.find(item => item.row.page === anchor.page);
+  const top = item ? item.start + Math.min(anchor.inset, item.size - 1)
+    : page ? page.start + anchor.inset : max - distance;
+  return Math.max(0, Math.min(max - top, max));
+}

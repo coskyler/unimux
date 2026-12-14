@@ -1,6 +1,5 @@
 import { ArrowDown } from "lucide-react";
 import {
-  useCallback,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -57,24 +56,13 @@ export function Transcript({
     [client, data?.session.id, data?.snapshotSequence],
   );
   useLayoutEffect(() => history?.follow(), [history]);
-  const syncScroll = useRef<() => void>(undefined);
-  const subscribe = useCallback(
-    (notify: () => void) =>
-      history
-        ? history.subscribe(() => {
-            syncScroll.current?.();
-            notify();
-          })
-        : emptySubscription(),
-    [history],
-  );
-  const revision = useSyncExternalStore(subscribe, history?.snapshot ?? emptySnapshot);
+  const revision = useSyncExternalStore(history?.subscribe ?? emptySubscription, history?.snapshot ?? emptySnapshot);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const { rows, pendingIds, retainedItems } = useMemo(() => {
     return projectTranscriptWindow(data, history?.pages ?? [], expanded, { live, stopping, sending });
   }, [history, revision, data, expanded, live, stopping, sending]);
-  const scroll = useTimelineScroll(rows, history, visible, live, onError, syncScroll);
-  const revealed = useTranscriptReveal(scroll.viewport, visible, rows.length > 0, !!data);
+  const scroll = useTimelineScroll(rows, history, visible, live, onError);
+  const revealed = useTranscriptReveal(scroll.viewport, visible, rows.length > 0, !!data, scroll.needsEarlier);
   const reviewed = useRef<string>(undefined);
   useImperativeHandle(ref, () => ({
     reviewRequest() {
@@ -132,7 +120,7 @@ export function Transcript({
       .catch((e) => onError(errorText(e)));
   }
   return (
-    <div className="agent-transcript-region" data-retained-items={retainedItems}>
+    <div ref={scroll.region} className="agent-transcript-region" data-retained-items={retainedItems}>
       <div
         className="agent-transcript scroll-y scroll-isolated"
         role="region"
@@ -147,12 +135,7 @@ export function Transcript({
             onCopy={copyAll}
             data-selectable
             tabIndex={-1}
-            style={{
-              visibility: revealed ? undefined : "hidden",
-              height: scroll.total,
-              // Even a fully folded page can scroll upward to reveal earlier history.
-              minHeight: history?.before != null ? "calc(100% + 2px)" : undefined,
-            }}
+            style={{ visibility: revealed ? undefined : "hidden", height: scroll.total }}
           >
             {scroll.mounted.map((item) => {
               const row = rows[item.index]!,
@@ -192,7 +175,7 @@ export function Transcript({
                 </div>
               );
               return disclosure ? (
-                <div key={row.id} className="agent-work-range" style={{top: item.start, height: item.rangeEnd - item.start}}>
+                <div key={row.id} className="agent-work-range" data-expanded={entry.expanded || undefined} style={{top: item.start, height: item.rangeEnd - item.start}}>
                   {content}
                 </div>
               ) : content;

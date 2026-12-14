@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { useEffectEvent, useLayoutEffect, useState, type RefObject } from "react";
 
 function pageIsMeasured(viewport: HTMLElement) {
   if (!viewport.clientHeight || !viewport.querySelector("[data-transcript-key]")) return false;
@@ -13,8 +13,9 @@ function pageIsMeasured(viewport: HTMLElement) {
 }
 
 // Coordinate the first visible page only. Leave continuing layout changes to the virtualizer.
-export function useTranscriptReveal(viewport: RefObject<HTMLDivElement | null>, visible: boolean, hasRows: boolean, loaded: boolean) {
+export function useTranscriptReveal(viewport: RefObject<HTMLDivElement | null>, visible: boolean, hasRows: boolean, loaded: boolean, filling: boolean) {
   const [revealed, setRevealed] = useState(false);
+  const ready = useEffectEvent(() => !filling);
   useLayoutEffect(() => {
     const list = viewport.current;
     if (!list || !visible || !loaded || revealed) return;
@@ -22,7 +23,7 @@ export function useTranscriptReveal(viewport: RefObject<HTMLDivElement | null>, 
     const deadline = performance.now() + 1000;
     let frame = requestAnimationFrame(check);
     function check(now: number) {
-      if (now >= deadline || pageIsMeasured(list!)) setRevealed(true);
+      if (now >= deadline || (ready() && pageIsMeasured(list!))) setRevealed(true);
       else frame = requestAnimationFrame(check);
     }
     return () => cancelAnimationFrame(frame);

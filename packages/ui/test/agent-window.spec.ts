@@ -446,6 +446,9 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
       const target = latest!;
       target.timeline = [...target.timeline];
       for (const event of events) {
+        if (event.type === "session.status") {
+          target.summary = {...target.summary, status: event.status, turnId: event.status === "idle" || event.status === "closed" ? null : event.turnId};
+        }
         const base = {sessionId: target.summary.id, sequence: ++target.sequence, at: fixtureAt};
         target.timeline.push(event.type === "message.assistant"
           ? {...base, ...event, startSequence: base.sequence, startedAt: fixtureAt}
@@ -2228,9 +2231,9 @@ test("switching agent tabs restores the reading row or follows new messages at t
   }
   await tabs.first().click();
   await expect(list.getByText("Arrived while hidden 12", {exact: true})).toBeInViewport();
-  await expect.poll(() => list.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
+  await expect.poll(() => list.evaluate(el => Math.abs(el.scrollTop))).toBeLessThan(2);
 
-  await list.evaluate(el => { el.scrollTop = Math.floor(el.scrollHeight / 2); });
+  await list.evaluate(el => { el.scrollTop = -Math.floor((el.scrollHeight - el.clientHeight) / 2); });
   await expect(page.getByRole("button", {name: "Jump to latest"})).toBeVisible();
   const anchor = await list.evaluate(async el => {
     // Land inside a mounted row so both browsers have the same unambiguous anchor.
@@ -2270,11 +2273,10 @@ test("scrolling near the top loads earlier messages and preserves the reading po
   const requests = () => daemon.calls.filter(call => call.method === "session.history").length;
   await expect(list.getByText("Message 52", {exact: true})).toBeInViewport();
   await expect(list.getByText("Message 20", {exact: true})).toHaveCount(0);
-  expect(requests()).toBe(0);
-  const approach = await list.evaluate(el => (el.scrollTop = Math.min(el.scrollTop - 20, 1.75 * el.clientHeight)));
-  expect(approach).toBeGreaterThan(300);
+  const approach = await list.evaluate(el => (el.scrollTop = el.clientHeight - el.scrollHeight + 1.75 * el.clientHeight));
+  expect(approach).toBeLessThan(0);
   await expect.poll(requests).toBe(1);
-  await list.evaluate(el => { el.scrollTop = 120; });
+  await list.evaluate(el => { el.scrollTop = el.clientHeight - el.scrollHeight + 120; });
   const anchor = await list.evaluate(el => {
     const top = el.getBoundingClientRect().top;
     const row = Array.from(el.querySelectorAll<HTMLElement>("[data-chat-row]")).find(row => row.getBoundingClientRect().bottom > top)!;
@@ -2285,10 +2287,10 @@ test("scrolling near the top loads earlier messages and preserves the reading po
   const anchorRow = list.locator(`[data-chat-row="${anchor.id}"]`);
   await expect.poll(() => anchorRow.evaluate((el, y) => Math.abs(el.getBoundingClientRect().top - y), anchor.y)).toBeLessThan(2);
   expect(requests()).toBe(1);
-  await list.evaluate(el => { el.scrollTop = 0; });
+  await list.evaluate(el => { el.scrollTop = -el.scrollHeight; });
   await expect(list.getByText("Oldest message", {exact: true})).toBeAttached();
-  await list.evaluate(el => { el.scrollTop = 0; });
-  await expect.poll(() => list.evaluate(el => [el.scrollTop, el.querySelector("[data-chat-row]")?.textContent])).toEqual([0, "Oldest message"]);
+  await list.evaluate(el => { el.scrollTop = -el.scrollHeight; });
+  await expect.poll(() => list.evaluate(el => [el.scrollHeight - el.clientHeight + el.scrollTop, el.querySelector("[data-chat-row]")?.textContent])).toEqual([0, "Oldest message"]);
   expect(requests()).toBe(2);
 });
 
@@ -2306,7 +2308,7 @@ for (const position of ["latest", "history"] as const) {
     const latest = list.getByText("Message 59", { exact: true });
     await expect(latest).toBeInViewport();
     if (position === "history") {
-      await list.evaluate(el => { el.scrollTop = Math.floor(el.scrollHeight / 2); });
+      await list.evaluate(el => { el.scrollTop = -Math.floor((el.scrollHeight - el.clientHeight) / 2); });
       await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
     }
     const readingPosition = () => list.evaluate(el => {
@@ -2320,7 +2322,7 @@ for (const position of ["latest", "history"] as const) {
     const checkPosition = async () => {
       if (position === "latest") {
         await expect(latest).toBeInViewport();
-        await expect.poll(() => list.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
+        await expect.poll(() => list.evaluate(el => Math.abs(el.scrollTop))).toBeLessThan(2);
       } else {
         await expect.poll(readingPosition).toEqual(anchor);
       }
@@ -2361,20 +2363,99 @@ test("a pane resize can temporarily clamp the transcript without losing its read
   const list = page.getByRole("region", { name: "Conversation" });
   await expect(list.getByText("Later message 29")).toBeInViewport();
   const offset = await list.evaluate(el => {
-    el.scrollTop = el.scrollHeight - el.clientHeight - 150;
+    el.scrollTop = -150;
     return el.scrollTop;
   });
   const jump = page.getByRole("button", { name: "Jump to latest" });
   await expect(jump).toBeVisible();
   await page.setViewportSize({ width: 800, height: 820 });
-  await expect.poll(() => list.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
+  await expect.poll(() => list.evaluate(el => Math.abs(el.scrollTop))).toBeLessThan(2);
   await expect(jump).toBeHidden();
   await page.setViewportSize({ width: 800, height: 480 });
   await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeCloseTo(offset, 0);
   await expect(jump).toBeVisible();
 });
 
-test("a folded latest page waits for upward input and stays collapsible while streaming", async ({page}) => {
+test("the first wheel gesture travels its full distance across a folded tail", async ({page}) => {
+  const daemon = await agentDaemon(page, {history: {pageSize: 100, delayMs: 45}});
+  await page.setViewportSize({width: 1100, height: 900});
+  await page.goto("/");
+  await composer(page).fill("First");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+  daemon.seedEvents([
+    {type:"message.assistant", turnId:"turn-1", itemId:"long", text:"Earlier paragraph.\n\n".repeat(150)},
+    {type:"message.user", turnId:"next", text:"Investigate"},
+    ...longTurn(210,"next"),
+    {type:"message.assistant", turnId:"next", itemId:"short", phase:"final", text:"Finished"},
+  ]);
+  await daemon.emit({type:"session.status", status:"idle", outcome:"completed", turnId:"next"});
+  await page.reload();
+  const list = page.locator(".agent-transcript");
+  await expect(list.getByText("Finished", {exact:true})).toBeVisible();
+  await expect(list.getByText("Finished", {exact:true})).toBeInViewport();
+  await list.hover();
+  const trace = await list.evaluateHandle(el => {
+    const stats = {writes:0, reverse:0, delivered:0};
+    const native = Object.getOwnPropertyDescriptor(Element.prototype,"scrollTop")!;
+    Object.defineProperty(el,"scrollTop",{
+      get() {return native.get!.call(el);},
+      set(y) {stats.writes++; native.set!.call(el,y);},
+    });
+    el.addEventListener("wheel",e=>stats.delivered-=(e as WheelEvent).deltaY,{passive:true});
+    let last = el.scrollTop;
+    el.addEventListener("scroll",()=>{
+      stats.reverse = Math.max(stats.reverse, el.scrollTop-last);
+      last = el.scrollTop;
+    });
+    return stats;
+  });
+  for (const pixels of [15,90,170,265,235,190,155,120,95,70,55,40,30,20,10,5])
+    await page.mouse.wheel(0,-pixels);
+  await expect.poll(()=>trace.evaluate(t=>t.delivered)).toBe(1565);
+  await expect.poll(()=>list.evaluate(el=>-el.scrollTop)).toBe(1565);
+  expect(await trace.jsonValue()).toMatchObject({writes:0, reverse:0});
+
+  const jump = page.getByRole("button", { name: "Jump to latest" });
+  await expect(jump).toBeVisible();
+  const center = await jump.evaluate(el => el.getBoundingClientRect().top + el.clientHeight / 2);
+  const header = list.locator('[data-chat-row="work:next"]');
+  await header.evaluate((el, center) => {
+    const box = el.getBoundingClientRect();
+    el.closest(".agent-transcript")!.scrollTop += box.top + box.height / 2 - center;
+  }, center);
+  await expect.poll(() => header.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return box.top + box.height / 2;
+  })).toBeCloseTo(center, -1);
+  await jump.click();
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBe(0);
+});
+
+test("a history prepend inside an expanded turn anchors its first visible activity", async ({page}) => {
+  const gate = Promise.withResolvers<void>();
+  const daemon = await agentDaemon(page,{history:{pageSize:40,ready:gate.promise}});
+  await page.goto("/");
+  await composer(page).fill("Investigate");
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  daemon.seedEvents(longTurn(70,"turn-1"));
+  await daemon.emit({type:"session.status",status:"idle",turnId:"turn-1",outcome:"completed"});
+  await page.reload();
+  const list = page.locator(".agent-transcript");
+  await list.locator(".agent-work-summary-control").click();
+  await list.evaluate(el=>el.scrollTop=-el.scrollHeight);
+  const first = list.locator("[data-nested]").first();
+  await expect(first).toBeInViewport();
+  const anchor = await first.evaluate(el=>({key:el.closest<HTMLElement>("[data-transcript-key]")!.dataset.transcriptKey,y:el.getBoundingClientRect().top}));
+  gate.resolve();
+  await expect(list.getByText("Checking file 0",{exact:true})).toBeAttached();
+  const row = list.locator(`[data-transcript-key="${anchor.key}"] [data-nested]`);
+  await expect(row).toBeInViewport();
+  await expect.poll(()=>row.evaluate(el=>el.getBoundingClientRect().top)).toBeCloseTo(anchor.y,0);
+});
+
+test("a folded latest page prefills without input and stays collapsible while streaming", async ({page}) => {
   const daemon = await agentDaemon(page, {history:{pageSize:4, ready:Promise.resolve()}});
   await page.setViewportSize({width: 650, height: 440});
   await page.goto("/");
@@ -2387,11 +2468,9 @@ test("a folded latest page waits for upward input and stays collapsible while st
   await page.reload();
   const list = page.getByRole("region", {name:"Conversation"});
   await expect(list.locator('[data-chat-row="work:turn-1"]')).toBeInViewport();
-  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
-  expect(daemon.calls.filter(call => call.method === "session.history")).toHaveLength(0);
+  await expect.poll(() => list.evaluate(el => el.scrollHeight - el.clientHeight)).toBe(0);
+  await expect.poll(() => daemon.calls.filter(call => call.method === "session.history").length).toBe(10);
   await expect(list.locator(".agent-transcript-messages")).toBeVisible();
-  await list.hover();
-  await page.mouse.wheel(0, -240);
   await expect(list.getByText("Earlier prompt")).toBeInViewport();
 
   const fold = list.locator('[data-chat-row="work:turn-1"] button');
@@ -2423,8 +2502,8 @@ test("one flick traverses folded pages without phantom space or retaining the wh
   daemon.seedEvents([
     ...longTurn(1200, "turn-1"),
     {type: "message.assistant", phase: "final", turnId: "turn-1", itemId: "answer", text: wideTable(32, 30)},
+    {type: "session.status", status: "idle", outcome: "completed", turnId: "turn-1"},
   ]);
-  await daemon.emit({type: "session.status", status: "idle", outcome: "completed", turnId: "turn-1"});
   await page.reload();
   const list = page.locator(".agent-transcript");
   const header = list.locator('[data-chat-row="work:turn-1"]');
@@ -2432,7 +2511,7 @@ test("one flick traverses folded pages without phantom space or retaining the wh
   const height = await list.evaluate(el => el.scrollHeight);
   await list.hover();
   await page.mouse.wheel(0, -3000);
-  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBe(0);
+  await expect.poll(() => list.evaluate(el => el.scrollHeight - el.clientHeight + el.scrollTop)).toBe(0);
   const motion = await header.evaluateHandle(el => {
     const y = el.getBoundingClientRect().top;
     const stats = { frame: 0, drift: 0 };
@@ -2475,11 +2554,11 @@ test("expanded activity stays collapsible across virtual pages and releases befo
   const offset = () => fold.evaluate(el =>
     el.getBoundingClientRect().top - el.closest(".agent-transcript")!.getBoundingClientRect().top);
   await expect(list.getByText("More results.", {exact: true}).last()).toBeInViewport();
-  await list.evaluate(el => {el.scrollTop = 0;});
+  await list.evaluate(el => {el.scrollTop = -el.scrollHeight;});
   await expect(list.getByText("Long investigation")).toBeAttached();
   await fold.click();
   await expect(list.getByText("Checking file 0", {exact: true})).toBeVisible();
-  const midTurn = () => list.evaluate(el => {el.scrollTop = el.scrollHeight / 2;});
+  const midTurn = () => list.evaluate(el => {el.scrollTop = -(el.scrollHeight - el.clientHeight) / 2;});
   await midTurn();
   await expect(list.locator("[data-nested]").first()).toBeAttached();
   await expect(list.getByText("Checking file 0", {exact: true})).toHaveCount(0);
@@ -2490,7 +2569,7 @@ test("expanded activity stays collapsible across virtual pages and releases befo
   await expect(list.locator('[data-chat-row^="activity:turn-1:"]').first()).toBeAttached();
   const resident = await page.locator(".agent-transcript-region").getAttribute("data-retained-items");
   expect(Number(resident)).toBeLessThan(600);
-  await list.evaluate(el => {el.scrollTop = el.scrollHeight;});
+  await list.evaluate(el => {el.scrollTop = 0;});
   await expect(fold).not.toBeInViewport();
   await midTurn();
   await expect(fold).toBeInViewport();
@@ -2518,7 +2597,7 @@ test("rich output mounts three pane heights ahead while scrolling inside a tall 
     text: '<div style="height:60px">Ready</div>\n\n```mermaid\nflowchart LR\nA --> B\n```\n\n$y=x$\n\n![Chart](https://example.test/chart.png)'});
   const rich = list.locator('[data-chat-row="assistant:turn-1:rich"]');
   await expect(rich).toBeAttached();
-  await list.evaluate(el => { el.scrollTop = 0; });
+  await list.evaluate(el => { el.scrollTop = -el.scrollHeight; });
   await expect(rich).toHaveCount(0);
 
   // Both viewport edges stay inside the same message as the preload boundary moves.
@@ -2537,7 +2616,7 @@ test("rich output mounts three pane heights ahead while scrolling inside a tall 
   await expect(rich).toHaveCount(0);
   await page.setViewportSize({width: 1280, height: 800});
   await expect(rich).toBeAttached();
-  await list.evaluate(el => { el.scrollTop = 0; });
+  await list.evaluate(el => { el.scrollTop = -el.scrollHeight; });
   await expect(rich).toHaveCount(0);
 });
 
@@ -2557,10 +2636,10 @@ test("an inline form retains unsent fields while its row is offscreen", async ({
   await account.blur();
   for (let i=0; i<40; i++) await daemon.emit({type:"message.user", turnId:"form-"+i, text:"Later "+i});
   const list = page.getByRole("region", {name:"Conversation"});
-  await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await list.evaluate(el => { el.scrollTop = 0; });
   await expect(list.getByText("Later 39")).toBeInViewport();
   await expect(account).not.toBeInViewport();
-  await list.evaluate(el => { el.scrollTop = 0; });
+  await list.evaluate(el => { el.scrollTop = -el.scrollHeight; });
   await expect(account).toBeInViewport();
   await expect(account).toHaveValue("unsent account");
 });
@@ -2585,7 +2664,7 @@ test("virtualized rows keep text selection and copy the entire revealed transcri
     document.getSelection()!.addRange(range);
     document.dispatchEvent(new Event("selectionchange"));
   });
-  await list.evaluate(el=>{el.scrollTop=0;});
+  await list.evaluate(el=>{el.scrollTop = -el.scrollHeight;});
   await expect(list.getByText("First copy row",{exact:true})).toBeInViewport();
   expect(await page.evaluate(()=>document.getSelection()?.toString())).toBe("Copy row 40");
   await list.press(await page.evaluate(()=>/Mac/.test(navigator.platform)?"Meta+a":"Control+a"));
@@ -2739,17 +2818,17 @@ test("scrolling stays inside explicit regions and nested code scrolls only horiz
     await expect(code).toHaveCSS("scrollbar-color", color);
     await expect(transcript).toHaveCSS("scrollbar-color", color);
   }
-  await transcript.evaluate(element => { element.scrollTop = 0; });
+  await transcript.evaluate(element => { element.scrollTop = -element.scrollHeight; });
   await expect(code).toBeInViewport();
   await expect.poll(() => code.evaluate(element => element.scrollWidth - element.clientWidth)).toBeGreaterThan(0);
   await code.hover();
   await page.mouse.wheel(400, 0);
   await expect.poll(() => code.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
-  await expect.poll(() => transcript.evaluate(element => element.scrollTop)).toBe(0);
+  await expect.poll(() => transcript.evaluate(element => element.scrollHeight - element.clientHeight + element.scrollTop)).toBe(0);
   // Vertical scrolling over a horizontal-only code block still moves the transcript.
   await page.mouse.wheel(0, 250);
-  await expect.poll(() => transcript.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
-  await transcript.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await expect.poll(() => transcript.evaluate(element => element.scrollHeight - element.clientHeight + element.scrollTop)).toBeGreaterThan(0);
+  await transcript.evaluate(element => { element.scrollTop = 0; });
   const bottom = await transcript.evaluate(element => element.scrollTop);
   await transcript.hover({ position: { x: 8, y: 30 } });
   await page.mouse.wheel(700, 900);
@@ -2801,13 +2880,13 @@ test("Markdown and grouped tools fit a narrow split and streaming respects the r
   await expect(original.getByRole("table")).toHaveCount(1);
   await expect(original.locator("script")).toHaveCount(0);
 
-  await transcript.evaluate((element) => { element.scrollTop = 55; });
+  await transcript.evaluate((element) => { element.scrollTop = element.clientHeight - element.scrollHeight + 55; });
   const jump = original.getByRole("button", { name: "Jump to latest" });
   await expect(jump).toBeVisible();
-  const position = await transcript.evaluate((element) => element.scrollTop);
+  const position = await transcript.evaluate((element) => element.scrollHeight - element.clientHeight + element.scrollTop);
   await daemon.emit({ type: "message.delta", turnId: "turn-1", itemId: "tail", delta: "A new streamed line." });
   await expect(original.getByText("A new streamed line.")).toBeAttached();
-  expect(await transcript.evaluate((element) => element.scrollTop)).toBeCloseTo(position, 0);
+  expect(await transcript.evaluate((element) => element.scrollHeight - element.clientHeight + element.scrollTop)).toBeCloseTo(position, 0);
   await jump.click();
   await expect(jump).toHaveCount(0);
 
@@ -2815,10 +2894,10 @@ test("Markdown and grouped tools fit a narrow split and streaming respects the r
   const bottom = await transcript.evaluate(element => element.scrollTop);
   await page.mouse.wheel(0, -12);
   await expect.poll(() => transcript.evaluate(element => element.scrollTop)).toBeLessThan(bottom);
-  const nearBottom = await transcript.evaluate(element => element.scrollTop);
+  const nearBottom = await transcript.evaluate(element => element.scrollHeight - element.clientHeight + element.scrollTop);
   await daemon.emit({type:"message.delta", turnId:"turn-1", itemId:"tail", delta:"\n\nAnother paragraph while reading."});
   await expect(original.getByText("Another paragraph while reading.")).toBeAttached();
-  await expect.poll(() => transcript.evaluate(element => element.scrollTop)).toBeCloseTo(nearBottom, 0);
+  await expect.poll(() => transcript.evaluate(element => element.scrollHeight - element.clientHeight + element.scrollTop)).toBeCloseTo(nearBottom, 0);
 });
 
 test("Markdown links open and copy independently of provider-confirmed citation groups", async ({ page }) => {
@@ -3335,7 +3414,7 @@ test("question navigation stays above the composer with a separately scrolling b
   await expect(card.getByText("First question",{exact:true})).not.toBeInViewport();
   await expect(next).toBeInViewport();
   await expect(composer(page)).toBeInViewport();
-  await transcript.evaluate(el=>{el.scrollTop=0;});
+  await transcript.evaluate(el=>{el.scrollTop = -el.scrollHeight;});
   await expect(page.getByRole("button",{name:"Jump to latest"})).toBeVisible();
   await next.click();
   await expect(card.getByText("Second question",{exact:true})).toBeInViewport();
@@ -3347,7 +3426,7 @@ test("question navigation stays above the composer with a separately scrolling b
   await expect(card.getByText("First question",{exact:true})).toBeInViewport();
   await card.getByRole("radio",{name:"Option 12",exact:true}).click();
   await expect(card).toBeInViewport({ratio:0.98});
-  expect(await transcript.evaluate(el=>el.scrollTop)).toBeLessThan(2);
+  expect(await transcript.evaluate(el=>el.scrollHeight - el.clientHeight + el.scrollTop)).toBeLessThan(2);
   await page.getByRole("button",{name:"Jump to latest"}).click();
   await expect(transcript.getByText("Response paragraph 24",{exact:true})).toBeInViewport();
 });
@@ -3978,7 +4057,7 @@ test("a Mermaid diagram loading above the reader preserves the anchor and reserv
   const anchor = list.locator('[data-transcript-key="user:later-3"]');
   const img = page.getByRole("img", {name:"Mermaid diagram"});
   try {
-    await list.evaluate(el => { el.scrollTop = 200; });
+    await list.evaluate(el => { el.scrollTop = el.clientHeight - el.scrollHeight + 200; });
     await expect(anchor).toBeInViewport();
     await anchor.evaluate(row => {
       const list = row.closest(".agent-transcript")!;
@@ -3989,7 +4068,7 @@ test("a Mermaid diagram loading above the reader preserves the anchor and reserv
     await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
     await expect.poll(() => anchor.evaluate(row => row.getBoundingClientRect().top)).toBeCloseTo(y, 0);
   } finally { pending.resolve(); }
-  await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await list.evaluate(el => { el.scrollTop = 0; });
   await expect(img).toHaveCount(0);
   await page.setViewportSize({width:480, height:680});
   const resume = await page.evaluateHandle(() => {
@@ -4001,7 +4080,7 @@ test("a Mermaid diagram loading above the reader preserves the anchor and reserv
     };
     return gate.resolve;
   });
-  await list.evaluate(el => { el.scrollTop = 0; });
+  await list.evaluate(el => { el.scrollTop = -el.scrollHeight; });
   const reserved = page.locator(".agent-mermaid img");
   await expect(reserved).toBeAttached();
   const height = (await reserved.boundingBox())!.height;
@@ -4361,13 +4440,13 @@ test("Markdown renders local media and automatically loads external HTTPS images
   await composer(page).focus();
   for (let i=0; i<72; i++) await daemon.emit({type:"message.user", turnId:"media-"+i, text:"Follow-up "+i});
   const scroll = page.getByRole("region", {name:"Conversation"});
-  await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
-  await expect(external).toHaveCount(0);
   await scroll.evaluate(el => { el.scrollTop = 0; });
+  await expect(external).toHaveCount(0);
+  await scroll.evaluate(el => { el.scrollTop = -el.scrollHeight; });
   await expect(external).toHaveJSProperty("naturalWidth",320);
   await page.reload();
   await expect(scroll).toBeVisible();
-  await scroll.evaluate(el => { el.scrollTop = 0; });
+  await scroll.evaluate(el => { el.scrollTop = -el.scrollHeight; });
   await expect(page.getByRole("img",{name:"Local illustration"})).toBeVisible();
 });
 
@@ -4387,7 +4466,7 @@ test("playing audio stays mounted when its transcript row leaves the viewport", 
   await audio.evaluate(async (el: HTMLAudioElement) => { el.muted = true; el.loop = true; await el.play(); });
   await composer(page).focus();
   for (let i=0; i<72; i++) await daemon.emit({type:"message.user",turnId:"audio-"+i,text:"Later "+i});
-  await page.getByRole("region", {name:"Conversation"}).evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await page.getByRole("region", {name:"Conversation"}).evaluate(el => { el.scrollTop = 0; });
   await expect(page.getByText("Later 71", {exact:true})).toBeInViewport();
   await expect(audio).not.toBeInViewport();
   await expect(audio).toHaveJSProperty("paused", false);
@@ -4414,7 +4493,7 @@ test("an image loading above the reader preserves position during upward scrolli
   }
   const anchor = list.locator('[data-transcript-key="user:later-3"]');
   try {
-    await list.evaluate(el => { el.scrollTop = 160; });
+    await list.evaluate(el => { el.scrollTop = el.clientHeight - el.scrollHeight + 160; });
     await expect(anchor).toBeInViewport();
     const image = page.getByRole("img", { name: "Chart" });
     const y = await anchor.evaluate(async row => {
@@ -4451,13 +4530,13 @@ test("a remounted Markdown image reserves its height at the current table-cell w
     await daemon.emit({ type: "message.user", turnId: "later-" + i, text: "Later message " + i });
   }
   const scroll = page.getByRole("region", { name: "Conversation" });
-  await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await scroll.evaluate(el => { el.scrollTop = 0; });
   await expect(frame).toHaveCount(0);
   await page.setViewportSize({ width: 480, height: 680 });
   await expect.poll(() => scroll.evaluate(el => el.clientWidth)).toBeLessThan(480);
   const pending = Promise.withResolvers<void>();
   options.fileReady = pending.promise;
-  await scroll.evaluate(el => { el.scrollTop = 0; });
+  await scroll.evaluate(el => { el.scrollTop = -el.scrollHeight; });
   try {
     await expect(frame).toBeVisible();
     const reserved = (await frame.boundingBox())!;
@@ -4723,7 +4802,7 @@ for (const scenario of histories) {
     await page.reload();
     const list = page.locator(".agent-transcript");
     await expect(list.locator("table").last()).toBeVisible();
-    const distance = () => list.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+    const distance = () => list.evaluate(el => Math.abs(el.scrollTop));
     await expect.poll(distance).toBeLessThanOrEqual(1);
     await composer(page).pressSequentially("abc def ".repeat(42));
     await composer(page).fill("wrapped\n".repeat(32));
@@ -4843,7 +4922,7 @@ test("background controls and queued work resize the transcript without changing
   await composer(page).fill("Tall opening\n".repeat(180));
   await sendButton(page).click();
   const list=page.locator(".agent-transcript");
-  const gap=()=>list.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop);
+  const gap=()=>list.evaluate(el=>Math.abs(el.scrollTop));
   await expect(page.getByRole("article",{name:"You"})).toBeVisible();
   await expect.poll(gap).toBe(0);
   const update=(kind:"command"|"subagent", status:"running"|"completed")=>
@@ -4854,13 +4933,13 @@ test("background controls and queued work resize the transcript without changing
   await update("subagent","running");
   await expect(page.getByRole("button",{name:"1 Agent"})).toBeVisible();
   await expect.poll(gap).toBe(0);
-  await list.evaluate(el=>{el.scrollTop=312;});
+  await list.evaluate(el=>{el.scrollTop = el.clientHeight - el.scrollHeight + 312;});
   await expect(page.getByRole("button",{name:"Jump to latest"})).toBeVisible();
   await update("command","completed");
   await update("subagent","completed");
   await expect(page.locator(".agent-background-track")).toHaveCount(0);
   await composer(page).pressSequentially("wrapped text ".repeat(24));
-  await expect.poll(()=>list.evaluate(el=>el.scrollTop)).toBe(312);
+  await expect.poll(()=>list.evaluate(el=>el.scrollHeight - el.clientHeight + el.scrollTop)).toBe(312);
   await page.getByRole("button",{name:"Jump to latest"}).click();
   await expect.poll(gap).toBe(0);
   await composer(page).press("ControlOrMeta+Enter");
