@@ -3,7 +3,7 @@ import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { Button } from "./design/Button";
-import { Input } from "./design/Input";
+import { InlineNameInput } from "./design/InlineNameInput";
 import { PopupMenu, type PopupAnchor } from "./design/PopupMenu";
 import { WorkspaceIndicators } from "./workspace/WorkspaceIndicators";
 import type { Workspace, WorkspaceShell } from "./workspaces";
@@ -75,13 +75,15 @@ export function WorkspaceSidebar({
             <WorkspaceRow key={workspace.id} id={workspace.id} selected={selected} open={open} editing={editingId === workspace.id}>
               {editingId === workspace.id ? (
                 <div className="workspace-editor">
-                  <WorkspaceNameInput
+                  <InlineNameInput
+                    label="Workspace name"
+                    maxLength={60}
                     name={workspace.name}
                     canFocus={visible && !moving}
                     onFinish={(name, returnFocus) => {
                       if (returnFocus) restoreFocus.current = workspace.id;
                       onEdit(undefined);
-                      if (name !== undefined) onRename(workspace.id, name);
+                      if (name) onRename(workspace.id, name);
                     }}
                   />
                   {badge}
@@ -179,50 +181,5 @@ function WorkspaceRow({ id, selected, open, editing, children }: {
     >
       {children}
     </div>
-  );
-}
-
-function WorkspaceNameInput({ name, canFocus, onFinish }: {
-  name: string;
-  canFocus: boolean;
-  onFinish(name: string | undefined, returnFocus: boolean): void;
-}) {
-  const [initial] = useState(name);
-  const [draft, setDraft] = useState(initial);
-  const input = useRef<HTMLInputElement>(null);
-  const finished = useRef(false);
-
-  useLayoutEffect(() => {
-    if (!canFocus || !input.current) return;
-    input.current.focus({ preventScroll: true });
-    input.current.select();
-  }, [canFocus]);
-
-  function finish(save: boolean, returnFocus: boolean) {
-    if (finished.current) return;
-    finished.current = true;
-    const next = draft.trim();
-    onFinish(save && next && next !== initial && next !== name ? next : undefined, returnFocus);
-  }
-
-  return (
-    <span className="workspace-name-field">
-      <span aria-hidden="true">{draft}</span>
-      <Input
-        ref={input}
-        variant="inline"
-        aria-label="Workspace name"
-        value={draft}
-        maxLength={60}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => finish(true, false)}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
-          event.preventDefault();
-          event.stopPropagation();
-          finish(event.key === "Enter", true);
-        }}
-      />
-    </span>
   );
 }

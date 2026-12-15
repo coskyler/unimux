@@ -174,29 +174,6 @@ button, h1, h2, p { margin: 0; }
 
 .workspace-editor { color: var(--text-muted); }
 
-.workspace-name-field {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  min-inline-size: 10ch;
-  margin-inline-start: -4px;
-}
-
-.workspace-name-field > * { grid-area: 1 / 1; }
-
-/* The hidden label sizes the field even in webviews without field-sizing. */
-.workspace-name-field > span {
-  padding-inline: 4px;
-  overflow: hidden;
-  visibility: hidden;
-  white-space: pre;
-}
-
-.workspace-name-field > .input {
-  inline-size: 0;
-  min-inline-size: 100%;
-  height: var(--field-height);
-}
-
 .workspace-link > span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
