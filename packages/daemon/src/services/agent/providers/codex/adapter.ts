@@ -10,7 +10,7 @@ import { commandAction } from "../commands.js";
 import { SteeringRejected, type ResolvedAttachment, type SteeringInput } from "../types.js";
 import { codexApprovalChoices, codexApprovalDescription, codexApprovalItem, type ApprovalItem } from "./approval.js";
 import { codexElicitation } from "./elicitation.js";
-import { codexActivity, codexPlan } from "./activity.js";
+import { codexActivity, codexImageData, codexPlan } from "./activity.js";
 import type { Interaction, InteractionResponse, ProviderCommand, Question, TurnResult } from "@unimux/daemon-protocol";
 import { errorMessage } from "../../../../errors.js";
 import type { LoginContext, ProviderDefinition, Provider, ProviderConfig, ProviderSession, ProviderTurn, TitleRequest } from "../types.js";
@@ -792,9 +792,9 @@ class CodexSession implements ProviderSession {
           return;
         }
         if (typeof item.result === "string") {
-          const data = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=]+)$/.exec(item.result);
-          if (data) {
-            active.context.update({type:"media.output",...media,source:{mimeType:data[1]!,data:data[2]!}});
+          const source = codexImageData(item.result);
+          if (source) {
+            active.context.update({type:"media.output",...media,source});
             return;
           }
         }

@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Download, ExternalLink, Maximize, Minus, Plus, X, type LucideIcon } from "lucide-react";
 import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { mediaDownloadUrl } from "@unimux/daemon-protocol";
 import { useAgentClient } from "../agentClient/context";
 import { IconButton } from "../design/Button";
 import { ModalDialog } from "../design/Dialog";
@@ -60,7 +61,7 @@ function MediaViewer({ gallery, close }: { gallery: Gallery; close(): void }) {
   }, [item]);
   const src = typeof item.source === "string" ? item.source : objectUrl?.source === item.source ? objectUrl.url : undefined;
   const external = src && /^https?:/.test(src) ? src : undefined;
-  const download = external ? external.startsWith("http://127.0.0.1:") ? external.split("#")[0] + "?download" : undefined : src;
+  const download = external ? external.startsWith("http://127.0.0.1:") ? mediaDownloadUrl(external) : undefined : src;
   const zoomable = item.kind === "image" && !failed;
 
   function focusStage() {

@@ -2,10 +2,10 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { constants } from "node:fs";
 import { mkdir, open, rename, rm, lstat, readFile, writeFile, type FileHandle } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
-import { previewMediaExtension, previewMediaMime, rpcError, type Attachment } from "@unimux/daemon-protocol";
+import { rpcError, type Attachment } from "@unimux/daemon-protocol";
 import { RpcError } from "../../../errors.js";
 import type { ResolvedAttachment, ToolFile } from "../providers/types.js";
-import { detectFileMime } from "./file-format.js";
+import { detectFileMime, matchesMediaType, mediaExtension, mediaMimeForPath } from "../media/file-format.js";
 
 function validateFilename(name: string) {
   if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\0"))
@@ -38,7 +38,7 @@ export class AttachmentStore {
   stage(source: string): Promise<Attachment> { return this.stageFile(source); }
 
   stageMedia(source: string): Promise<Attachment> {
-    const expected = previewMediaMime(source);
+    const expected = mediaMimeForPath(source);
     if (!expected) throw new RpcError(rpcError.invalidParams, "Unsupported media format");
     return this.stageFile(source,expected);
   }
@@ -103,13 +103,13 @@ export class AttachmentStore {
     if ("path" in source) {
       return this.stageMedia(source.path);
     }
-    const extension = previewMediaExtension(source.mimeType);
+    const extension = mediaExtension(source.mimeType);
     if (!extension) throw new RpcError(rpcError.invalidParams,"Unsupported media format");
     return this.decode(source, name ?? "Media." + extension, source.mimeType);
   }
 
   toolFile(file: ToolFile, number: number): Promise<Attachment> {
-    const extension = previewMediaExtension(file.mimeType);
+    const extension = mediaExtension(file.mimeType);
     const name = "Tool result " + number + (extension ? "." + extension : "");
     return this.decode(file, name, extension ? file.mimeType : undefined);
   }
@@ -160,10 +160,9 @@ export class AttachmentStore {
         hash.update(bytes);
         position += bytes.length;
         if (position < size) return null;
-        const head = Buffer.alloc(Math.min(size, 4096));
-        const { bytesRead } = await file.read(head, 0, head.length, 0);
-        const mimeType = detectFileMime(name,mimeHint,head.subarray(0,bytesRead));
-        if (options?.requiredMime && mimeType !== options.requiredMime) throw new RpcError(rpcError.invalidParams,"Unsupported media format");
+        const mimeType = await detectFileMime(file, size, name, mimeHint);
+        if (options?.requiredMime && !matchesMediaType(mimeType, options.requiredMime))
+          throw new RpcError(rpcError.invalidParams, "Unsupported media format");
         await options?.validate?.();
         if (aborted) throw new RpcError(rpcError.conflict, "Attachment upload cancelled");
         await close();

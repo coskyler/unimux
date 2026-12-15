@@ -11,16 +11,21 @@ const preview = (value: unknown) => value == null ? undefined : JSON.stringify(v
   return block?.type === "image" && typeof block.data === "string" ? {type:"image",mimeType:block.mimeType} : entry;
 });
 
+export function codexImageData(url: string): ToolFile | undefined {
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(url);
+  if (match) return { mimeType: match[1]!.toLowerCase(), data: url.slice(match[0].length) };
+}
+
 // Only extract native content blocks. Structured results can legitimately
 // have fields named data or blob.
 function resultBlock(value: unknown, files: ToolFile[]): unknown {
   const block = record(value);
   if (!block) return value;
   if (block.type === "inputImage" && typeof block.imageUrl === "string") {
-    const match = /^data:(image\/[^;,]+);base64,/.exec(block.imageUrl);
-    if (!match) return block;
-    files.push({ mimeType: match[1]!, data: block.imageUrl.slice(match[0].length) });
-    return { ...block, mimeType: match[1], imageUrl: undefined };
+    const image = codexImageData(block.imageUrl);
+    if (!image) return block;
+    files.push(image);
+    return { ...block, mimeType: image.mimeType, imageUrl: undefined };
   }
   const resource = block.type === "resource" ? record(block.resource) : undefined;
   const data = resource ? resource.blob : block.type === "image" || block.type === "video" || block.type === "audio" ? block.data : undefined;

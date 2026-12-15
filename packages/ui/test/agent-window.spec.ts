@@ -407,6 +407,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
       }
       case "attachment.url": {
         const file = params.file as Attachment;
+        if (options.fileBase) return respond({url: new URL(file.name, options.fileBase).href});
         // Keep media loading separate from the RPC response, as in the desktop app.
         const extension = file.mimeType.startsWith("video/") ? "webm" : "png";
         return respond({url: new URL(`/test/fixtures/preview.${extension}`, page.url()).href});
@@ -5131,6 +5132,29 @@ document.querySelector("#generated").src = URL.createObjectURL(new Blob([bytes],
   await page.keyboard.press("Escape");
   await page.getByAltText("First").click();
   await expect(viewer).toContainText("1 / 6");
+});
+
+test("native images use the webview decoder and offer the original when decoding fails", async ({page}) => {
+  const daemon = await agentDaemon(page, { fileBase: "http://127.0.0.1:1420/fixture-media/" });
+  await page.route("**/fixture-media/icon.svg", route => route.fulfill({contentType:"image/svg+xml",
+    body:'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><circle r="10"/></svg>'}));
+  await page.route("**/fixture-media/scan.heic", route => route.fulfill({contentType:"image/heic", body:"undecodable"}));
+  await page.goto("/");
+  await composer(page).fill("Show the results");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+  await daemon.emit({type:"tool.updated", turnId:"turn-1", itemId:"images", category:"image", name:"Images",
+    status:"completed", attachments:[
+      {id:"a".repeat(64), name:"icon.svg", mimeType:"image/svg+xml", size:90},
+      {id:"b".repeat(64), name:"scan.heic", mimeType:"image/heic", size:11},
+    ]});
+  await expect(page.getByRole("link", {name:"Download scan.heic"})).toHaveAttribute("href", /scan\.heic\?download$/);
+  await page.getByRole("img", {name:"icon.svg"}).click();
+  const viewer = page.getByRole("dialog", {name:"Media viewer"});
+  await expect(viewer.getByRole("img")).toHaveJSProperty("naturalWidth", 64);
+  await expect(viewer).toContainText("1 / 1");
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
 });
 
 test("media downloads use the file service name and keep the viewer open", async ({page}) => {

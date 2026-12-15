@@ -5,7 +5,7 @@ import { create as disposition } from "content-disposition";
 import { basename } from "node:path";
 import type { FileHandle } from "node:fs/promises";
 import { openReferencedFile, resolveReferencedFile } from "./referenced-file.js";
-import { isPreviewMedia, rpcError, type Attachment } from "@unimux/daemon-protocol";
+import { previewMediaKind, rpcError, type Attachment } from "@unimux/daemon-protocol";
 import { RpcError } from "../../../errors.js";
 import type { SessionManager } from "../sessions/manager.js";
 
@@ -18,7 +18,7 @@ export class MediaAccess {
   private signature(claim: string) { return createHmac("sha256", this.key).update(claim).digest("hex"); }
 
   url(base: string, source: MediaSource) {
-    if ("attachment" in source && (!isPreviewMedia(source.attachment.mimeType) || !source.attachment.size))
+    if ("attachment" in source && (!previewMediaKind(source.attachment.mimeType) || !source.attachment.size))
       throw new RpcError(rpcError.invalidParams, "This file does not have an inline media preview");
     const claim = Buffer.from(JSON.stringify(source)).toString("base64url");
     return base + "/media/" + claim + "." + this.signature(claim);
@@ -67,8 +67,10 @@ export class MediaAccess {
           "Content-Disposition": disposition(basename(source.path), {
             type: !download && (/^(image|video|audio)\//.test(mimeType) || mimeType === "application/pdf" || mimeType === "text/plain") ? "inline" : "attachment",
           }),
-          "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'",
         }),
+        "Content-Security-Policy": mimeType === "image/svg+xml"
+          ? "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'"
+          : "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'",
         ...("attachment" in source && download && { "Content-Disposition": disposition(basename(source.attachment.name)) }),
         "Content-Length": range.end - range.start + 1,
         "Accept-Ranges": "bytes",
