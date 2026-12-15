@@ -1936,11 +1936,13 @@ test("working dots in different workspaces and the title bar pulse together", as
     }
     const samples = await sample();
     expect(new Set(samples.flat()).size).toBeGreaterThan(1);
-    // WebKit can round interpolated colors one channel step apart within a frame.
+    // WebKit can report synchronized start times 1 ms apart.
     const starts = await dots.evaluateAll(elements => elements.map(dot =>
-      dot.getAnimations({subtree:true}).find(a => a instanceof CSSAnimation && a.animationName === "workspace-working-pulse")?.startTime));
-    expect(starts[0]).toEqual(expect.any(Number));
-    expect(new Set(starts).size).toBe(1);
+      dot.getAnimations({subtree:true}).find(a => a instanceof CSSAnimation && a.animationName === "workspace-working-pulse")?.startTime)
+      .filter(start => typeof start === "number"));
+    expect(starts).toHaveLength(3);
+    expect(Math.max(...starts) - Math.min(...starts)).toBeLessThanOrEqual(1);
+    // WebKit can round interpolated colors one channel step apart within a frame.
     for (const frame of samples) {
       const colors = frame.map(color => color.match(/\d+/g)!.map(Number));
       for (const channel of [0, 1, 2]) {
