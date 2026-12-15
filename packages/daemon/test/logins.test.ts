@@ -90,3 +90,12 @@ test("login ownership survives simultaneous sessions, renames, disabled provider
   assert.equal((await list()).find(l => l.id === a)?.retired,true);
   await assert.rejects(client.rpc("logins.remove",{loginId:"studio"}), /Default/);
 });
+
+test("managed environments replace inherited account selection regardless of key casing", async () => {
+  const { loginEnvironment } = await import("../src/services/agent/providers/environment.js");
+  const inherited = {Path:"system", Claude_Config_dir:"other", CLAUDECODE:"1", CodeX_home:"unrelated",
+    Anthropic_Api_Key:"unused", OPENAI_BASE_URL:"fixture", CLAUDE_SECURESTORAGE_CONFIG_DIR:"wrong"};
+  const managed = {directory:"isolated",loginId:"work",verify(){}};
+  assert.deepEqual(loginEnvironment(managed,{CODEX_HOME:"isolated"},inherited), {Path:"system",CODEX_HOME:"isolated"});
+  assert.deepEqual(loginEnvironment({...managed,directory:undefined},{},inherited),inherited);
+});

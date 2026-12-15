@@ -496,3 +496,32 @@ test("Codex can select the confirmed expiry even if App Server omits usage windo
   assert.equal(result.offers[1]?.description, "Restores your current Codex allowance.");
   assert.equal(await result.offers[1]?.redeem?.(crypto.randomUUID()), "reset");
 });
+
+test("managed Codex launches bind auth, usage, open and every subsequent send to one profile", async t => {
+  const root = await mkdtemp(join(tmpdir(), "codex-profiles-"));
+  t.after(() => rm(root, {recursive:true,force:true}));
+  await Promise.all(["home", "work"].map(async loginId => {
+    let expected = loginId + "@example.test";
+    const seen: string[] = [];
+    const adapter = codexProvider(process.execPath, [fixture, "--profile"], {
+      directory: join(root,loginId), loginId,
+      verify(account) {
+        if (account !== expected) throw new Error("Wrong account");
+        seen.push(account);
+      },
+    });
+    assert.equal((await adapter.auth!({action:"status"})).status, "signed_in");
+    assert.ok(await adapter.readUsage!());
+    const session = await adapter.open({cwd:root});
+    try {
+      assert.deepEqual(seen, [expected, expected, expected]);
+      expected = "someone-else@example.test";
+      await assert.rejects(session.run("Must never dispatch", {
+        signal:new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+      }), /Wrong account/);
+      await assert.rejects(adapter.open({cwd:root,nativeSessionId:"fixture-codex-thread"}), /Wrong account/);
+      assert.equal((await adapter.auth!({action:"status"})).status,"failed");
+      assert.equal(await adapter.readUsage!(), undefined);
+    } finally { await session.close(); }
+  }));
+});

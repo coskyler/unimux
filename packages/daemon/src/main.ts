@@ -1,15 +1,13 @@
 import { desktopPath } from "./desktop-path.js";
 import { isPackaged, readConfig } from "./config.js";
 import { startDaemon } from "./daemon.js";
-import { claudeProvider } from "./services/agent/providers/claude/adapter.js";
-import { claudeTitles } from "./services/agent/providers/claude/title.js";
-import { codexProvider, codexTitles } from "./services/agent/providers/codex/adapter.js";
+import { claudeDefinition } from "./services/agent/providers/claude/adapter.js";
+import { codexDefinition } from "./services/agent/providers/codex/adapter.js";
 
 try {
   if (isPackaged && process.platform === "darwin") process.env.PATH = await desktopPath(process.env.PATH ?? "");
   const daemon = await startDaemon(readConfig(), [
-    { ...claudeProvider(), titles: claudeTitles },
-    { ...codexProvider(), titles: codexTitles },
+    claudeDefinition, codexDefinition,
   ]);
   console.log(`unimux daemon at ${daemon.discovery.url}\nDiscovery file: ${daemon.discoveryPath}`);
   const stop = () => {

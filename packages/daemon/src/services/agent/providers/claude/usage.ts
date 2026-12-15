@@ -8,8 +8,7 @@ import type { ResetOutcome } from "@unimux/daemon-protocol";
 import type { ResetOffer, UsageObservation } from "../types.js";
 import { fields, loginFile, quotaJson, quotaWindow } from "../quota-http.js";
 
-async function claudeLogin() {
-  const env = process.env;
+async function claudeLogin(env: NodeJS.ProcessEnv) {
   if (process.platform === "darwin") {
     // Claude namespaces its Keychain item by the normalized, explicitly configured directory.
     const dir = env.CLAUDE_SECURESTORAGE_CONFIG_DIR ?? env.CLAUDE_CONFIG_DIR;
@@ -30,8 +29,7 @@ async function claudeLogin() {
   return loginFile(join(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), ".credentials.json"));
 }
 
-async function claudeToken() {
-  const env = process.env;
+async function claudeToken(env: NodeJS.ProcessEnv) {
   if (
     env.ANTHROPIC_API_KEY ||
     env.ANTHROPIC_AUTH_TOKEN ||
@@ -41,19 +39,19 @@ async function claudeToken() {
     )
   )
     return undefined;
-  const token = env.CLAUDE_CODE_OAUTH_TOKEN || fields((await claudeLogin()).claudeAiOauth).accessToken;
+  const token = env.CLAUDE_CODE_OAUTH_TOKEN || fields((await claudeLogin(env)).claudeAiOauth).accessToken;
   if (typeof token !== "string" || !token) return undefined;
   return token;
 }
 
-async function organization() {
-  const config = await loginFile(join(process.env.CLAUDE_CONFIG_DIR || homedir(), ".claude.json"));
+async function organization(env: NodeJS.ProcessEnv) {
+  const config = await loginFile(join(env.CLAUDE_CONFIG_DIR || homedir(), ".claude.json"));
   const id = fields(config.oauthAccount).organizationUuid;
   return typeof id === "string" && /^[a-z0-9-]+$/i.test(id) ? id : undefined;
 }
 
-export async function readClaudeUsage(version?: string) {
-  const token = await claudeToken();
+export async function readClaudeUsage(version?: string, env = process.env, verify?: () => Promise<void>) {
+  const token = await claudeToken(env);
   if (!token) return undefined;
   // Claude selects reset availability by client surface. Identify the configured CLI and host on both requests.
   const headers = {
@@ -66,7 +64,7 @@ export async function readClaudeUsage(version?: string) {
   const windows = claudeQuotaWindows(usage);
   const program = fields(usage.cedar_ember);
   if (!Array.isArray(program.grants)) return windows;
-  const org = await organization();
+  const org = await organization(env);
   const identity = createHash("sha256").update(token).digest("hex");
   const offers: ResetOffer[] = [];
   const now = Date.now();
@@ -109,11 +107,12 @@ export async function readClaudeUsage(version?: string) {
     }
 
     async function redeem(requestId: string): Promise<ResetOutcome> {
-      const current = await claudeToken();
+      await verify?.();
+      const current = await claudeToken(env);
       if (
         !current ||
         createHash("sha256").update(current).digest("hex") !== identity ||
-        (await organization()) !== org
+        (await organization(env)) !== org
       )
         throw new Error("Account changed");
       const response = await fetch("https://api.anthropic.com/api/organizations/" + org + "/reset_rate_limits", {

@@ -77,3 +77,25 @@ test("native Claude sign-in is shared, cancellable and can receive a verificatio
   await waitFor((state) => state.status === "signed_in");
   assert.deepEqual(await client.rpc("sessions.list"), []);
 });
+
+test("Claude launches SDK discovery and authentication with each login's own configuration", async t => {
+  const root = await mkdtemp(join(tmpdir(), "claude-profiles-"));
+  t.after(() => rm(root, {recursive:true,force:true}));
+  await Promise.all(["work","home"].map(async loginId => {
+    const directory = join(root,loginId);
+    const context = {loginId, directory, verify(account?: string, org?: string) {
+      assert.equal(account,loginId+"@example.test");
+      assert.equal(org,"org");
+    }};
+    const env = { ...process.env, CLAUDE_CONFIG_DIR:directory };
+    const native = claudeAuth(() => process.execPath, (file, args, options) => exec(file, ["--eval",
+      'console.log(JSON.stringify({loggedIn:true,email:require("node:path").basename(process.env.CLAUDE_CONFIG_DIR)+"@example.test",orgId:"org"}))',
+      "--", ...args], options), env, context);
+    assert.equal((await native.auth({action:"status"})).status,"signed_in");
+    const adapter = claudeProvider({context, executable:process.execPath, loadQuery: async () => ({options}) => {
+      assert.equal(options.env?.CLAUDE_CONFIG_DIR, directory);
+      return {async *[Symbol.asyncIterator]() {}, close(){}, async interrupt(){}, async supportedModels(){return [];}};
+    }});
+    await adapter.details!(root);
+  }));
+});

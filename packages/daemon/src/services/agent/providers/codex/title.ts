@@ -1,11 +1,11 @@
 import type { TitleRequest } from "../types.js";
 import type { CodexRpc } from "./rpc.js";
 
-export async function codexTitle(rpc: CodexRpc, { instructions, input, model, cwd, signal }: TitleRequest) {
+export async function codexTitle(rpc: CodexRpc, { instructions, input, model, cwd, signal }: TitleRequest, env = process.env) {
   const { config } = await rpc.request("config/read", { cwd, includeLayers: false }) as { config: Record<string, unknown> };
   // Keep custom backends and their credentials inside the configured provider.
   if ((config.model_provider && config.model_provider !== "openai") || config.openai_base_url ||
-    process.env.OPENAI_BASE_URL || config.chatgpt_base_url && config.chatgpt_base_url !== "https://chatgpt.com/backend-api/") return;
+    env.OPENAI_BASE_URL || config.chatgpt_base_url && config.chatgpt_base_url !== "https://chatgpt.com/backend-api/") return;
   const auth = await rpc.request("getAuthStatus", { includeToken: true, refreshToken: false }) as { authMethod?: string; authToken?: string };
   if (!auth.authToken) return;
   const endpoint = auth.authMethod === "chatgpt" ? "https://chatgpt.com/backend-api/codex/responses" :

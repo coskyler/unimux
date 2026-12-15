@@ -3,9 +3,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fields, loginFile, quotaJson, quotaWindow } from "../quota-http.js";
 
-export async function readCodexUsage() {
-  if (process.env.OPENAI_BASE_URL || process.env.CODEX_API_KEY || process.env.CODEX_ACCESS_TOKEN) return undefined;
-  const auth = await loginFile(join(process.env.CODEX_HOME || join(homedir(), ".codex"), "auth.json"));
+export async function readCodexUsage(env = process.env) {
+  if (env.OPENAI_BASE_URL || env.CODEX_API_KEY || env.CODEX_ACCESS_TOKEN) return undefined;
+  const auth = await loginFile(join(env.CODEX_HOME || join(homedir(), ".codex"), "auth.json"));
   if (auth.auth_mode && auth.auth_mode !== "chatgpt") return undefined;
   const tokens = fields(auth.tokens);
   if (typeof tokens.access_token !== "string" || !tokens.access_token) return undefined;

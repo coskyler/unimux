@@ -106,7 +106,12 @@ lines.on("line", (line) => {
     const expected = process.argv.includes("--complete") ? "dated" : undefined;
     reply(id, { outcome: typeof params?.idempotencyKey === "string" && params.creditId === expected ? "reset" : "noCredit" });
   }
-  if (method === "account/read") reply(id, { account: process.argv.includes("--credit") ? {type:"chatgpt",email:"fixture@example.test",planType:"pro"} : null, requiresOpenaiAuth: true });
+  if (method === "account/read" && process.argv.includes("--profile")) {
+    const profile = basename(process.env.CODEX_HOME ?? "");
+    const isolated = profile && process.argv.includes('cli_auth_credentials_store="file"') &&
+      process.argv.includes('model_provider="openai"') && !process.env.OPENAI_API_KEY;
+    reply(id, { account: isolated ? {type:"chatgpt",email:profile+"@example.test"} : null, requiresOpenaiAuth:true });
+  } else if (method === "account/read") reply(id, { account: process.argv.includes("--credit") ? {type:"chatgpt",email:"fixture@example.test",planType:"pro"} : null, requiresOpenaiAuth: true });
   if (method === "account/login/start") reply(id, { loginId: "fixture-login", authUrl: "https://auth.openai.com/oauth/authorize" });
   if (method === "account/rateLimits/read") {
     const account = { limitId: "codex", primary: { usedPercent: 42, windowDurationMins: 300 } };

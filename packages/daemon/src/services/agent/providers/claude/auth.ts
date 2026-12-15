@@ -1,3 +1,4 @@
+import type { LoginContext } from "../types.js";
 import { execFile, type ExecFileOptions } from "node:child_process";
 import { promisify } from "node:util";
 import { rpcError, type ProviderAuthAction, type ProviderAuthState } from "@unimux/daemon-protocol";
@@ -18,6 +19,8 @@ type Login = {
 export function claudeAuth(
   executable: () => string,
   run: (file: string, args: string[], options: ExecFileOptions & { encoding?: "utf8" }) => Login["process"] = exec,
+  env = process.env,
+  context?: LoginContext,
 ) {
   let login: Login | undefined;
   let checking: Promise<ProviderAuthState> | undefined;
@@ -26,13 +29,13 @@ export function claudeAuth(
   async function readStatus(): Promise<ProviderAuthState> {
     try {
       const { stdout } = await run(executable(), ["auth", "status", "--json"], {
-        timeout: STATUS_TIMEOUT, windowsHide: true,
+        env, timeout: STATUS_TIMEOUT, windowsHide: true,
       });
-      return parseStatus(stdout.toString());
+      return parseStatus(stdout.toString(), context);
     } catch (error) {
       // Claude exits with code 1 when signed out, while still returning JSON.
       if (error && typeof error === "object" && "code" in error && error.code === 1 &&
-          "stdout" in error && typeof error.stdout === "string") return parseStatus(error.stdout);
+          "stdout" in error && typeof error.stdout === "string") return parseStatus(error.stdout, context);
       return { status: "unknown" };
     }
   }
@@ -54,7 +57,7 @@ export function claudeAuth(
       // Native errors can contain authorization data. Present a fixed recovery message.
     }
     if (controller.signal.aborted) return { status: "signed_out" };
-    return { status: "failed", message: "Claude sign-in did not finish. Try again or run claude auth login in a terminal." };
+    return { status: "failed", message: "Claude sign-in did not finish. Try again from this login." };
   }
 
   async function auth(input: ProviderAuthAction): Promise<ProviderAuthState> {
@@ -86,7 +89,7 @@ export function claudeAuth(
     let process: Login["process"];
     try {
       process = run(executable(), ["auth", "login"], {
-        signal: controller.signal, timeout: LOGIN_TIMEOUT, windowsHide: true, maxBuffer: 64 * 1024,
+        env, signal: controller.signal, timeout: LOGIN_TIMEOUT, windowsHide: true, maxBuffer: 64 * 1024,
       });
     } catch {
       return { status: "failed", message: "Claude Code could not start. Check the configured executable." };
@@ -111,6 +114,14 @@ export function claudeAuth(
 
   return {
     auth,
+    async signOut() {
+      try { await run(executable(), ["auth","logout"], { env, timeout: STATUS_TIMEOUT, windowsHide: true }); }
+      catch { throw new RpcError(rpcError.unavailable, "Claude sign-out failed."); }
+    },
+    async verify() {
+      const state = await status();
+      if (state.status !== "signed_in") throw new Error(state.status === "failed" ? state.message : "Sign in to this Claude login first.");
+    },
     async shutdown() {
       login?.controller.abort();
       await login?.done;
@@ -128,10 +139,15 @@ function signInUrl(text: string): string | undefined {
   }
 }
 
-function parseStatus(stdout: string): ProviderAuthState {
+function parseStatus(stdout: string, context?: LoginContext): ProviderAuthState {
   try {
-    const result = JSON.parse(stdout) as { loggedIn?: unknown; authMethod?: unknown };
-    if (result.loggedIn === true) return { status: "signed_in" };
+    const result = JSON.parse(stdout) as { loggedIn?: unknown; authMethod?: unknown; email?: unknown; orgId?: unknown };
+    if (result.loggedIn === true) {
+      try {
+        context?.verify(typeof result.email === "string" ? result.email : undefined, typeof result.orgId === "string" ? result.orgId : undefined);
+      } catch { return {status:"failed", message:"Sign in with the original Claude account and organization."}; }
+      return { status: "signed_in" };
+    }
     if (result.loggedIn === false && result.authMethod === "none") return { status: "signed_out" };
   } catch {}
   return { status: "unknown" };

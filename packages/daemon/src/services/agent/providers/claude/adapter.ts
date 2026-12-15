@@ -1,3 +1,6 @@
+import { loginEnvironment } from "../environment.js";
+import { claudeTitle } from "./title.js";
+import { Worker } from "node:worker_threads";
 import { readFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { mcpInteraction, mcpResponse } from "../elicitation.js";
@@ -16,7 +19,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ApprovalChoice, ApprovalDetail, ChatSettings, ProviderDetails, ProviderCommand, Question, TurnResult, WebCitation, ToolUpdate } from "@unimux/daemon-protocol";
 import { errorMessage } from "../../../../errors.js";
-import type { Provider, ProviderConfig, ProviderSession, ProviderTurn } from "../types.js";
+import type { LoginContext, ProviderDefinition, Provider, ProviderConfig, ProviderSession, ProviderTurn } from "../types.js";
 import { claudeUsageEvent, readClaudeUsage } from "./usage.js";
 import { claudeAuth } from "./auth.js";
 import { claudeExecutable } from "./executable.js";
@@ -37,7 +40,7 @@ const CORRELATION_GRACE_MS = 5000;
 type ClaudeQuery = Pick<Query, typeof Symbol.asyncIterator | "interrupt" | "close"> & {
   cancelAsyncMessage?(uuid: string): Promise<boolean>;
   supportedCommands?: Query["supportedCommands"];
-} & Partial<Pick<Query, "applyFlagSettings" | "setPermissionMode" | "supportedModels" | "getContextUsage" | "mcpServerStatus" | "reconnectMcpServer" | "stopTask">>;
+} & Partial<Pick<Query, "accountInfo" | "applyFlagSettings" | "setPermissionMode" | "supportedModels" | "getContextUsage" | "mcpServerStatus" | "reconnectMcpServer" | "stopTask">>;
 type QueryFactory = (options: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => ClaudeQuery;
 
 interface ActiveTurn {
@@ -87,13 +90,36 @@ function textBlock(native: NativeMessage, index: number): NativeText {
 
 const ATTACHMENT_INPUTS = { nativeMimeTypes: [...IMAGE_ATTACHMENT_MIME_TYPES, "application/pdf"], fileReferences: true } as const;
 
+export const claudeDefinition: ProviderDefinition = {
+  id: "claude", name: "Claude Code",
+  createLogin: context => claudeProvider({ context }),
+};
+
+// resolveSettings reads process.env and has no environment argument.
+function profileSettings(cwd: string, env: NodeJS.ProcessEnv) {
+  return new Promise<ResolvedSettings | undefined>((resolve, reject) => {
+    const worker = new Worker(new URL("./settings-worker.js", import.meta.url), {env, workerData:cwd});
+    worker.once("message", resolve);
+    worker.once("error", reject);
+    worker.once("exit", () => resolve(undefined));
+  });
+}
+
 export function claudeProvider(options: {
+  context?: LoginContext;
   executable?: string;
   loadQuery?: () => Promise<QueryFactory>;
   resolveSettings?: (cwd: string) => Promise<ResolvedSettings | undefined>;
 } = {}): Provider {
-  const load = options.loadQuery ?? (async () => (await import("@anthropic-ai/claude-agent-sdk")).query);
+  const context = options.context;
+  const env = loginEnvironment(context, { CLAUDE_CONFIG_DIR: context?.directory });
+  const loadQuery = options.loadQuery ?? (async () => (await import("@anthropic-ai/claude-agent-sdk")).query);
   const executable = () => claudeExecutable(options.executable);
+  const auth = claudeAuth(executable, undefined, env, context);
+  const load = async (): Promise<QueryFactory> => {
+    const query = await loadQuery();
+    return input => query({ ...input, options: { ...input.options, env: { ...env, ...input.options.env } } });
+  };
   let version: string | undefined;
   async function readVersion() {
     const { stdout } = await execFileAsync(executable(), ["--version"], { timeout: 5000, windowsHide: true });
@@ -105,6 +131,7 @@ export function claudeProvider(options: {
     return version;
   }
   const readSettings = options.resolveSettings ?? (async (cwd: string) => options.loadQuery ? undefined :
+    context?.directory ? profileSettings(cwd, env) :
     import("@anthropic-ai/claude-agent-sdk").then(sdk => sdk.resolveSettings({ cwd })).catch(() => undefined));
   return {
     id: "claude",
@@ -114,8 +141,15 @@ export function claudeProvider(options: {
     commandActions: [commandAction("freshChat", "native:clear"), commandAction("login", "native:login"),
       commandAction("model"), commandAction("connections")],
     capabilities: { steer: true, attachments: ATTACHMENT_INPUTS },
-    ...claudeAuth(executable),
-    async readUsage() { return readClaudeUsage(await cliVersion()); },
+    ...auth,
+    ...(context && { titles: { defaultModel:"haiku", async generate(request) {
+      await auth.verify();
+      return claudeTitle(request, executable(), env);
+    } } }),
+    async readUsage() {
+      if (context) await auth.verify();
+      return readClaudeUsage(await cliVersion(), env, context && auth.verify);
+    },
     async details(cwd = homedir()): Promise<ProviderDetails> {
       const launch = await load();
       const controller = new AbortController();
@@ -161,7 +195,14 @@ export function claudeProvider(options: {
       } };
     },
     async open(config) {
-      return new ClaudeSession(config, executable(), await load(), () => readSettings(config.cwd));
+      return new ClaudeSession(config, executable(), await load(), () => readSettings(config.cwd), context && (async query => {
+        const info = await query.accountInfo?.();
+        if (context.directory && (!info?.email || (info.apiProvider && info.apiProvider !== "firstParty"))) {
+          throw new Error("Could not verify this Claude login.");
+        }
+        await auth.verify();
+        if (info?.email || context.directory) context.verify(info?.email);
+      }));
     },
   };
 }
@@ -190,6 +231,7 @@ class ClaudeSession implements ProviderSession {
     private readonly executable: string,
     private readonly launch: QueryFactory,
     private readonly readSettings: () => Promise<ResolvedSettings | undefined>,
+    private readonly verify?: (query: ClaudeQuery) => Promise<void>,
   ) {
     this.hasConversation = !!config.nativeSessionId;
     this.nativeSessionId = config.nativeSessionId;
@@ -244,6 +286,7 @@ class ClaudeSession implements ProviderSession {
     this.active = active;
     try {
       if (!this.query) await this.prepare();
+      if (this.query && this.verify) await this.verify(this.query);
       if (context.signal.aborted) return { outcome: "interrupted" };
       if (context.settings) {
         try { await this.configure(context.settings); }
@@ -264,6 +307,8 @@ class ClaudeSession implements ProviderSession {
   async steer(text: string, input: SteeringInput) {
     const active = this.active ?? this.wake;
     if (!active || this.owner !== active || !this.query || active.context.signal.aborted) throw new SteeringRejected("Claude is not accepting steering input yet; queue the message instead");
+    try { await this.verify?.(this.query); }
+    catch (error) { throw new SteeringRejected(errorMessage(error)); }
     const content = await claudeContent(input.literal ? text.replace(/^(\s*)\//, "$1\\/") : text, input.attachments)
       .catch(error => { throw new SteeringRejected(errorMessage(error)); });
     if ((this.active ?? this.wake) !== active || this.owner !== active || active.context.signal.aborted) throw new SteeringRejected("The Claude turn finished before steering");
@@ -380,7 +425,7 @@ class ClaudeSession implements ProviderSession {
         prompt: input(),
         options: {
           cwd: this.config.cwd,
-          env: { CLAUDE_CODE_ARTIFACT: "1", ...process.env, ...this.config.shellEnv },
+          env: { CLAUDE_CODE_ARTIFACT: "1", ...this.config.shellEnv },
           model: this.config.model,
           resume: this.config.nativeSessionId,
           pathToClaudeCodeExecutable: this.executable,

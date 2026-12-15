@@ -13,7 +13,7 @@ import { codexElicitation } from "./elicitation.js";
 import { codexActivity, codexPlan } from "./activity.js";
 import type { Interaction, InteractionResponse, ProviderCommand, Question, TurnResult } from "@unimux/daemon-protocol";
 import { errorMessage } from "../../../../errors.js";
-import type { Provider, ProviderConfig, ProviderSession, ProviderTurn, TitleRequest } from "../types.js";
+import type { LoginContext, ProviderDefinition, Provider, ProviderConfig, ProviderSession, ProviderTurn, TitleRequest } from "../types.js";
 import type { InitializeParams } from "./generated/InitializeParams.js";
 import type { AgentMessageDeltaNotification } from "./generated/v2/AgentMessageDeltaNotification.js";
 import type { ThreadResumeParams } from "./generated/v2/ThreadResumeParams.js";
@@ -21,7 +21,8 @@ import type { ThreadStartParams } from "./generated/v2/ThreadStartParams.js";
 import type { TurnInterruptParams } from "./generated/v2/TurnInterruptParams.js";
 import type { TurnStartParams } from "./generated/v2/TurnStartParams.js";
 import { codexUsageEvent, codexUsageSnapshot } from "./usage.js";
-import { codexAccount } from "./account.js";
+import { loginEnvironment } from "../environment.js";
+import { codexAccount, verifyCodexLogin } from "./account.js";
 import { codexPages } from "./pages.js";
 import { CodexConnections } from "./connections.js";
 import { CodexRpc } from "./rpc.js";
@@ -62,17 +63,29 @@ const COMPACT: ProviderCommand = {
 
 const ATTACHMENT_INPUTS = { nativeMimeTypes: [...IMAGE_ATTACHMENT_MIME_TYPES], fileReferences: true } as const;
 
+export const codexDefinition: ProviderDefinition = {
+  id: "codex", name: "Codex",
+  createLogin: context => codexProvider(undefined, undefined, context),
+};
+
 export function codexProvider(
   command = process.env.UNIMUX_CODEX_PATH || "codex",
   args: readonly string[] = ["app-server"],
+  context?: LoginContext,
 ): Provider {
+  const env = loginEnvironment(context, { CODEX_HOME: context?.directory });
+  const launchArgs = context?.directory ? [...args, "-c", 'cli_auth_credentials_store="file"', "-c", 'model_provider="openai"'] : args;
+  const connect = (cwd: string, shellEnv?: Record<string,string>) =>
+    new CodexRpc(command, cwd, launchArgs, { ...env, ...shellEnv });
   return {
     id: "codex",
     name: "Codex",
     commandActions: [commandAction("freshChat"), commandAction("login"),
       commandAction("model"), commandAction("connections")],
     capabilities: { steer: true, attachments: ATTACHMENT_INPUTS },
-    ...codexAccount(command, args, initialize),
+    ...codexAccount(connect, initialize, env, context),
+    ...(context && { titles: { defaultModel: "gpt-6-luna",
+      generate: (request: TitleRequest) => generateCodexTitle(request, connect(request.cwd), env, context) } }),
     async probe() {
       try {
         const launch = codexLaunch(command, ["--version"]);
@@ -83,7 +96,7 @@ export function codexProvider(
       }
     },
     async commands(cwd) {
-      const rpc = new CodexRpc(command, cwd, args);
+      const rpc = connect(cwd);
       try {
         await initialize(rpc);
         return [...(await listSkills(rpc, cwd)).map(({ path: _, ...command }) => command), COMPACT, USAGE];
@@ -92,7 +105,7 @@ export function codexProvider(
       }
     },
     async inspectDraft(cwd) {
-      const rpc = new CodexRpc(command, cwd, args);
+      const rpc = connect(cwd);
       const source = new CodexConnections(rpc, cwd);
       rpc.onNotification((method, params) => source.notify(method, params));
       rpc.onClose(() => source.dispose());
@@ -102,7 +115,7 @@ export function codexProvider(
       } catch (error) { await rpc.close(); throw error; }
     },
     open(config) {
-      return CodexSession.open(new CodexRpc(command, config.cwd, args, { ...process.env, ...config.shellEnv }), config);
+      return CodexSession.open(connect(config.cwd, config.shellEnv), config, context);
     },
   };
 }
@@ -165,7 +178,7 @@ class CodexSession implements ProviderSession {
   private readonly inventory: CodexConnections;
   private currentPolicy?: string;
 
-  static async open(rpc: CodexRpc, config: ProviderConfig): Promise<CodexSession> {
+  static async open(rpc: CodexRpc, config: ProviderConfig, login?: LoginContext): Promise<CodexSession> {
     // Native frames can arrive in the same pipe read as the attach response.
     // Capture them before initialization, then route only after verifying the root.
     const ready = Promise.withResolvers<CodexSession | undefined>();
@@ -188,6 +201,7 @@ class CodexSession implements ProviderSession {
     handle("tool/requestUserInput", (s, p, id) => s.question(p, id));
     try {
       await initialize(rpc);
+      await verifyCodexLogin(rpc, login);
       const { cwd, model, nativeSessionId } = config;
       // PATH is inherited from the App Server process so a configured shell PATH still wins.
       const overrides = Object.entries(config.shellEnv ?? {}).filter(([key]) => key !== "PATH");
@@ -201,7 +215,7 @@ class CodexSession implements ProviderSession {
       const threadId = record(record(result)?.thread)?.id;
       if (typeof threadId !== "string" || (nativeSessionId && threadId !== nativeSessionId)) throw new Error("Codex App Server did not return the requested thread");
       const session = new CodexSession(rpc, threadId, cwd, !!nativeSessionId, config.onUsage, config.request, config.onBackgroundWork,
-        new CodexPermissions(codexPermissionBaseline(result)), record(result)?.model as string | undefined, config);
+        new CodexPermissions(codexPermissionBaseline(result)), record(result)?.model as string | undefined, config, login);
       for (const { method, params, chars } of early) session.notify(method, params, chars);
       ready.resolve(session);
       if (nativeSessionId) void session.restoreBackgroundWork();
@@ -224,6 +238,7 @@ class CodexSession implements ProviderSession {
     private readonly permissionPolicy: CodexPermissions,
     private readonly initialModel?: string,
     private readonly telemetry: Pick<ProviderConfig, "onContext" | "onTelemetryChanged" | "openTurn" | "backgroundReported"> = {},
+    private readonly login?: LoginContext,
   ) {
     this.inventory = new CodexConnections(rpc, cwd, threadId);
     this.background = new CodexBackgroundWork(rpc, threadId, () => [threadId, ...this.childThreads], onBackgroundWork);
@@ -367,6 +382,8 @@ class CodexSession implements ProviderSession {
 
   async steer(text: string, input: SteeringInput) {
     const active = this.controlledTurn();
+    try { await verifyCodexLogin(this.rpc, this.login); }
+    catch (error) { throw new SteeringRejected(errorMessage(error)); }
     if (!active || active.terminal || active.compaction || active.context.signal.aborted) throw new SteeringRejected("Codex is not accepting steering input yet");
     const expectedTurnId = await active.started?.catch(() => undefined);
     if (!expectedTurnId || this.controlledTurn() !== active || active.terminal || active.context.signal.aborted) throw new SteeringRejected("The Codex turn finished before steering");
@@ -397,6 +414,8 @@ class CodexSession implements ProviderSession {
     }
     if (context.signal.aborted) return { outcome: "interrupted" };
     if (this.closed) return { outcome: "failed", error: "Codex session closed" };
+    await verifyCodexLogin(this.rpc, this.login);
+    if (context.signal.aborted) return { outcome: "interrupted" };
     const active = codexTurn(context);
     this.active = active;
     let timer: NodeJS.Timeout | undefined;
@@ -975,16 +994,14 @@ function codexErrorCode(info: unknown, onUsage: ProviderConfig["onUsage"]): Turn
   if (info === "unauthorized" || status.includes(401)) return "authentication_required";
 }
 
-export const codexTitles = { defaultModel: "gpt-6-luna", generate: generateCodexTitle };
-
-async function generateCodexTitle(request: TitleRequest) {
-  const rpc = new CodexRpc(process.env.UNIMUX_CODEX_PATH || "codex", request.cwd, ["app-server"]);
+async function generateCodexTitle(request: TitleRequest, rpc: CodexRpc, env: NodeJS.ProcessEnv, context: LoginContext) {
   const cancel = () => { void rpc.close(); };
   request.signal.addEventListener("abort", cancel, { once: true });
   try {
     request.signal.throwIfAborted();
     await initialize(rpc);
-    return await codexTitle(rpc, request);
+    await verifyCodexLogin(rpc, context);
+    return await codexTitle(rpc, request, env);
   } finally {
     request.signal.removeEventListener("abort", cancel);
     await rpc.close();
