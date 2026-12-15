@@ -540,6 +540,11 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
     dropReceipt: () => { loseNextReceipt = true; },
     dropCreateReceipt: () => { loseCreateReceipt = true; },
     setAuth: (value: ProviderAuthState) => { auth = value; },
+    async showSignInPage(browserUrl: string, acceptsCode?: true) {
+      // The UI shows its loading state before the start request reaches the daemon.
+      await expect.poll(() => auth.status).toBe("signing_in");
+      auth = { status: "signing_in", browserUrl, acceptsCode };
+    },
     setCommands: (loginId: string, entries: ProviderCommand[]) => { commandOverrides.set(loginId, entries); },
   };
 }
@@ -597,7 +602,7 @@ test("browser sign-in shows centered instructions until the login completes", as
   await expect(dialog.getByRole("status", {name: "Preparing sign-in"})).toBeVisible();
   const bounds = await dialog.boundingBox();
   const browserUrl = "https://example.test/sign-in";
-  daemon.setAuth({status: "signing_in", browserUrl});
+  await daemon.showSignInPage(browserUrl);
   const instructions = dialog.getByRole("status");
   await expect(instructions).toContainText("Complete sign-in in your browser.");
   await expect(instructions).toContainText("This window will close automatically.");
@@ -675,7 +680,7 @@ test("Claude sign-in from the first prompt keeps the draft until explicitly sent
   await page.clock.pauseAt(new Date("2026-01-01T01:00:00Z"));
   const previousPolls = statusPolls();
   const authUrl = "https://claude.com/cai/oauth/authorize?state=fixture";
-  daemon.setAuth({ status: "signing_in", acceptsCode: true, browserUrl: authUrl });
+  await daemon.showSignInPage(authUrl, true);
   const code = dialog.getByLabel("Verification code");
   const verify = footer.getByRole("button", { name: "Verify", exact: true });
   const openPage = footer.getByRole("button", { name: "Open sign-in page" });
