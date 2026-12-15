@@ -88,7 +88,7 @@ function ProviderRow({provider, logins}: {provider: Catalog; logins: Catalog[]})
           signOut={() => setAction({type:"signOut", id:login.id})}
           toggle={() => mutation.run(() => client.request("logins.update", {loginId:login.id, enabled:!login.enabled}))}/>)}
         <Button variant="ghost" size="compact" disabled={!ready} onClick={() => setAction({type:"add"})}>
-          <Plus size={14} aria-hidden="true" />Add login
+          <Plus size={16} aria-hidden="true" />Add login
         </Button>
       </>}
     </div>

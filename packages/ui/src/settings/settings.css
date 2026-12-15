@@ -47,7 +47,8 @@ label.settings-row { padding-inline: 8px; cursor: pointer; }
 .provider-disclosure[aria-expanded="true"] > svg { transform: rotate(90deg); }
 .provider-login-count { margin-inline-start: auto; color: var(--text-muted); font-size: var(--font-size-small); }
 .provider-logins { container-type: inline-size; padding-inline-start: 22px; border-block-end: 1px solid var(--border); }
-.provider-logins > .button { margin-block: 7px; }
+.provider-logins .settings-row { padding-block: 12px; }
+.provider-logins > .button { margin-block: 10px 16px; padding-inline-start: 0; gap: 10px; }
 @container (max-width: 320px) {
   .provider-logins .settings-row { display: grid; grid-template-columns: auto auto 1fr auto; justify-items: start; }
   .provider-logins .settings-key { grid-area: 1 / 1 / 2 / 4; }
