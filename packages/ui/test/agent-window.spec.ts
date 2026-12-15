@@ -1171,6 +1171,8 @@ test("the composer reserves its footer until the saved session controls are read
 });
 
 test("picker search starts on typing, resets the active row and commits only after effort", async ({page}) => {
+  // The desktop app supports macOS versions with WebKit older than Safari 17.4.
+  await page.addInitScript(() => { Reflect.deleteProperty(Map, "groupBy"); });
   const daemon = await agentDaemon(page);
   await page.goto("/");
   const model = page.getByRole("button", {name:/^Model:/});

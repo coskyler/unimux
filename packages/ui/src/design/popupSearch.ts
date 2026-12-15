@@ -43,6 +43,12 @@ export function searchPopupItems(items: readonly PopupItem[], query: string): re
   }).sort((a, b) => a.score - b.score);
 
   // Each login stays together, ordered by its best match.
-  const groups = Map.groupBy(matches, ({ item }) => item.groupId ?? item.group);
-  return [...groups.values()].flatMap(group => group.map(({ item }) => item));
+  const groups = new Map<string | undefined, PopupItem[]>();
+  for (const { item } of matches) {
+    const key = item.groupId ?? item.group;
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return [...groups.values()].flat();
 }
