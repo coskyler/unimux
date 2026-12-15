@@ -133,6 +133,17 @@ export class SessionManager {
     return result;
   }
 
+  disconnectLogin(loginId: string, remove: boolean) {
+    if (this.store.loginBusy(loginId)) throw new RpcError(rpcError.conflict, "Finish active or queued work before changing this login.");
+    const sessions = [...this.sessions.values()].filter(s => s.summary.loginId === loginId);
+    if (sessions.some(s => s.active || s.overlapping?.size || s.inspectors || s.opening)) {
+      throw new RpcError(rpcError.conflict, "This login is still in use.");
+    }
+    return this.registry.disconnect(loginId, remove, async () => {
+      await Promise.all(sessions.map(session => this.closeRuntime(session)));
+    });
+  }
+
   async create({ sessionId, loginId: provider, cwd: directory, ...settings }: ChatSettings & {
     sessionId?: string; loginId: string; cwd: string;
   }): Promise<SessionSummary> {
@@ -154,6 +165,7 @@ export class SessionManager {
       if (previous) return previous;
     }
     if (this.stopping) throw new RpcError(rpcError.unavailable, "Daemon is stopping");
+    this.registry.requireEnabled(provider);
     const now = new Date().toISOString();
     const session: SessionSummary = {
       options: {}, ...settings, loginId: provider, cwd, id: sessionId ?? randomUUID(), status: "idle", turnId: null, createdAt: now, updatedAt: now,
@@ -465,6 +477,7 @@ export class SessionManager {
     const session = this.get(id);
     const repeated = receipt();
     if (repeated) return repeated;
+    this.registry.get(provider);
     if (answer && !this.store.pendingRequests(id).some(request => request.id === answer.requestId && request.responseMode === "message")) {
       throw new RpcError(rpcError.conflict, "Question is no longer pending");
     }
@@ -847,7 +860,7 @@ export class SessionManager {
       cwd: session.summary.cwd,
       instructions: [this.instructions, provider.instructions].filter(Boolean).join("\n\n") || undefined,
       shellEnv: { ...this.shellEnv, UNIMUX_SESSION_ID: session.summary.id },
-      onUsage: this.registry.usage(provider.id).observer(),
+      onUsage: this.registry.usage(session.summary.loginId).observer(),
       onContext: context => {
         if (session.runtimeLifetime === lifetime && !lifetime.signal.aborted) this.telemetry(session).context({
           ...context, nativeSessionId: context.nativeSessionId ?? session.nativeId,

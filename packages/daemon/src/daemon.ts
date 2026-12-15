@@ -8,12 +8,12 @@ import { cliHelp, PROTOCOL_VERSION } from "@unimux/daemon-protocol";
 import type { DaemonConfig } from "./config.js";
 import { createGitService } from "./services/git/service.js";
 import { openAgentService } from "./services/agent/service.js";
-import type { Provider } from "./services/agent/providers/types.js";
+import type { Provider, ProviderDefinition } from "./services/agent/providers/types.js";
 import type { SessionTiming } from "./services/agent/sessions/manager.js";
 import { makeToken, publishDiscovery, type Discovery } from "./transport/auth.js";
 import { openWebSocket } from "./transport/websocket.js";
 
-export async function startDaemon(config: DaemonConfig, providers: readonly Provider[], timing?: SessionTiming): Promise<{
+export async function startDaemon(config: DaemonConfig, providers: readonly (Provider | ProviderDefinition)[], timing?: SessionTiming): Promise<{
   discovery: Discovery;
   discoveryPath: string;
   close(): Promise<void>;

@@ -196,3 +196,15 @@ export type ProviderAuthState =
 export type ProviderAuthAction =
   | { action: "status" | "start" | "cancel" }
   | { action: "code"; code: string };
+
+export interface LoginStatus extends ProviderStatus {
+  providerId: string;
+  providerName: string;
+  providerEnabled: boolean;
+  enabled: boolean;
+  kind: "default" | "managed";
+  customName?: string;
+  icon?: string;
+  account?: string;
+  retired?: boolean;
+}

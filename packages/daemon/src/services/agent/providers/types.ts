@@ -104,6 +104,7 @@ export interface TitleRequest {
 }
 
 export interface Provider {
+  signOut?(): Promise<void>;
   cliOverrides?: CliOverrides;
   instructions?: string;
   titles?: { defaultModel: string; generate(request: TitleRequest): Promise<string | undefined> };
@@ -119,4 +120,17 @@ export interface Provider {
   shutdown?(): Promise<void>;
   inspectDraft?(cwd: string): Promise<ConnectionLease>;
   open(config: ProviderConfig): Promise<ProviderSession>;
+}
+
+export interface LoginContext {
+  readonly loginId: string;
+  /** Absent for the existing native CLI installation. */
+  readonly directory?: string;
+  verify(account: string | undefined, organization?: string): void;
+}
+
+export interface ProviderDefinition {
+  id: string;
+  name: string;
+  createLogin(context: LoginContext): Provider;
 }

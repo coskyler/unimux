@@ -2,6 +2,8 @@
 
 ## Connect
 
+A provider identifies an integration. A login identifies one account profile. Use the opaque `loginId` from `logins.list` for account operations. A session keeps its original login for its lifetime. Only logins with both `providerEnabled` and `enabled` can create new sessions.
+
 Read `discovery.json` from the daemon’s data directory as the current user. The directory is under `$XDG_STATE_HOME` (default `~/.local/state`) on macOS and Linux, or `%LOCALAPPDATA%` on Windows. The official build uses the `app.unimux.release` subdirectory. Development uses `unimux` unless `UNIMUX_DATA_DIR` overrides it.
 
 Connect to the loopback URL in the file. Send a JSON-RPC 2.0 `hello` as the first request, using the client’s supported protocol version and the per-process token from discovery.
@@ -24,6 +26,10 @@ Small requests fit in one text frame. For larger messages, use the shared [frame
 | `git.open`, `git.close` | Open a resolved target and receive a connection-scoped `handle`. Live targets emit `git.changed` with that handle. Close it when the tab is hidden. Disconnect releases all handles. |
 | `git.directory`, `git.changes` | Read the children of one directory (optional relative `path`) or the scoped comparison’s changed paths and line counts. Both take a `handle`. |
 | `git.file`, `git.external` | Read the selected relative `path` on a handle, supplying `previousPath` for renamed patches. External open materializes a file from the chosen side (`from` or `to` in a comparison) under its original filename. |
+| `providers.update` | `providerId`, `enabled`. A master switch for new conversations. Individual login settings survive disabling a provider. |
+| `logins.list` | Empty. Returns login IDs, provider IDs and names, effective display names, optional icon and account, kind, availability, command actions and both enable flags. Re-read after `logins.changed` or reconnect. Retired rows identify saved history only. |
+| `logins.create`, `logins.update` | Supply `providerId` to create a managed login or `loginId` to update. Optional `name`, `icon` (built-in icon key), `enabled`. Null clears a display override. Creation returns the new login ID. |
+| `logins.remove`, `logins.signOut` | `loginId`. Requires idle sessions. Removal permanently retires a managed login and retains readable history. Sign-out operates on the native account. |
 | `providers.list` | Empty. Reports whether each executable is installed and runnable, whether the provider has a sign-in flow, and its opted-in app command actions. |
 | `login.titleModel` | `loginId`. Returns its title model and available choices. Supply `model` to select an advertised model for future naming requests. |
 | `login.details` | `loginId`. Optional absolute `cwd`. Returns provider capabilities and a model catalog with typed option descriptors, native defaults, choice descriptions, and live-change support. An option’s optional `command` is its preferred local slash name without the leading slash. The client allocates collision-free spellings and applies the same control as a click. Discovery sends no user prompt. |

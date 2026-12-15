@@ -17,8 +17,20 @@ const response = z.union([
   z.object({ cancel: z.literal(true) }).strict(),
 ]);
 
+const profile = {
+  name: z.string().trim().min(1).nullable().optional(),
+  icon: z.string().regex(/^[a-z][a-z0-9-]*$/).nullable().optional(),
+  enabled: z.boolean().optional(),
+};
+
 export const agentMethods = {
   "providers.list": empty,
+  "providers.update": z.object({ providerId: id, enabled: z.boolean() }).strict(),
+  "logins.list": empty,
+  "logins.create": z.object({ providerId: id, ...profile }).strict(),
+  "logins.update": z.object({ loginId: id, ...profile }).strict(),
+  "logins.remove": z.object({ loginId: id }).strict(),
+  "logins.signOut": z.object({ loginId: id }).strict(),
   "login.usage.refresh": z.object({ loginId: id }).strict(),
   "login.usage.reset": z.object({ loginId: id, offer: id }).strict(),
   "login.usage.watch": z.object({ loginId: id, enabled: z.boolean() }).strict(),

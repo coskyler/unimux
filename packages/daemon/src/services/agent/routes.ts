@@ -19,6 +19,7 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
   });
 
   function connect(send: SendNotification, httpOrigin: string): RpcClient {
+    const stopCatalog = registry.onChange(() => send(notification("logins.changed", {})));
     const stopAuth = registry.onAuth((loginId, state) => {
       send(notification("login.auth.changed", { loginId, state }));
     });
@@ -41,16 +42,22 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
     };
     const handlers: Record<keyof typeof agentMethods, Handler> = {
       "html.preview.url": route(agentMethods["html.preview.url"], () => ({ url: httpOrigin + "/html-preview" })),
+      "providers.update": route(agentMethods["providers.update"], input => registry.setProvider(input)),
+      "logins.list": route(agentMethods["logins.list"], () => registry.listLogins()),
+      "logins.create": route(agentMethods["logins.create"], input => registry.add(input)),
+      "logins.update": route(agentMethods["logins.update"], input => registry.update(input)),
+      "logins.remove": route(agentMethods["logins.remove"], ({loginId}) => manager.disconnectLogin(loginId, true)),
+      "logins.signOut": route(agentMethods["logins.signOut"], ({loginId}) => manager.disconnectLogin(loginId, false)),
       "providers.list": route(agentMethods["providers.list"], () => registry.list()),
       "login.usage.refresh": route(agentMethods["login.usage.refresh"], ({loginId}) => registry.usage(loginId).refresh()),
       "login.usage.reset": route(agentMethods["login.usage.reset"], ({loginId,offer}) => registry.usage(loginId).reset(offer)),
       "login.usage.watch": route(agentMethods["login.usage.watch"], ({ loginId, enabled }) => {
-        const usage = registry.usage(loginId);
+
         if (!enabled) {
           quotaWatches.get(loginId)?.();
           quotaWatches.delete(loginId);
         } else if (!quotaWatches.has(loginId)) {
-          quotaWatches.set(loginId, usage.watch((windows, details) =>
+          quotaWatches.set(loginId, registry.usage(loginId).watch((windows, details) =>
             send(notification("login.usage.changed", { loginId, windows, ...details }))));
         }
       }),
@@ -146,6 +153,7 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
     function close() {
       connections.dispose();
       void abortUpload().catch(() => {});
+      stopCatalog();
       stopAuth();
       for (const stop of quotaWatches.values()) stop();
       for (const stop of telemetryWatches.values()) stop();

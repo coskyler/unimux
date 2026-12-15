@@ -1,31 +1,129 @@
-import { rpcError, type ProviderAuthAction, type ProviderAuthState, type ProviderDetails, type ProviderStatus } from "@unimux/daemon-protocol";
+import { rpcError, type MethodParameters, type LoginStatus, type ProviderAuthAction, type ProviderAuthState, type ProviderDetails, type ProviderStatus } from "@unimux/daemon-protocol";
 import { errorMessage, RpcError } from "../../../errors.js";
-import type { Provider } from "./types.js";
+import type { LoginStore, LoginRecord } from "./logins.js";
+import type { Provider, ProviderDefinition } from "./types.js";
 import { ProviderUsage } from "./usage.js";
 import { advertisedCommandActions } from "./commands.js";
 
 export class ProviderRegistry {
-  private readonly providers = new Map<string, Provider>();
-
+  private readonly definitions = new Map<string, Provider | ProviderDefinition>();
+  private readonly logins = new Map<string, LoginRecord>();
+  private readonly adapters = new Map<string, Provider>();
   private readonly quotas = new Map<string, ProviderUsage>();
+  private readonly changes = new Set<() => void>();
+  private readonly changing = new Set<string>();
 
-  constructor(providers: readonly Provider[]) {
+  constructor(providers: readonly (Provider | ProviderDefinition)[], private readonly store?: LoginStore) {
+    const records = store?.load() ?? [];
     for (const provider of providers) {
-      if (this.providers.has(provider.id)) throw new Error(`Duplicate provider: ${provider.id}`);
-      this.providers.set(provider.id, provider);
+      const id = provider.id;
+      if (this.definitions.has(id)) throw new Error(`Duplicate provider: ${id}`);
+      this.definitions.set(id, provider);
+      this.bind(records.find(r => r.id === id) ?? { id, providerId: id, enabled: true });
+      for (const record of records) if (record.providerId === id && record.id !== id) this.bind(record);
     }
   }
 
+  private bind(record: LoginRecord) {
+    const definition = this.definitions.get(record.providerId)!;
+    if (!record.retired) {
+      const adapter = "createLogin" in definition
+        ? definition.createLogin(this.store!.context(record, () => this.changed()))
+        : definition;
+      this.adapters.set(record.id, adapter);
+    }
+    this.logins.set(record.id, record);
+  }
+
+  onChange(listener: () => void) {
+    this.changes.add(listener);
+    return () => { this.changes.delete(listener); };
+  }
+
+  private changed() {
+    for (const listener of this.changes) listener();
+  }
+
+  setProvider({ providerId, enabled }: MethodParameters<"providers.update">) {
+    if (!this.definitions.has(providerId)) throw new RpcError(rpcError.notFound, "Unknown provider");
+    this.store!.setEnabled(providerId, enabled);
+    this.changed();
+  }
+
+  add(input: MethodParameters<"logins.create">) {
+    const definition = this.definitions.get(input.providerId);
+    if (!definition || !("createLogin" in definition)) throw new RpcError(rpcError.unavailable, "This provider cannot add logins");
+    const record = this.store!.create(input);
+    this.bind(record);
+    try { this.store!.save(record); }
+    catch (e) { this.logins.delete(record.id); this.adapters.delete(record.id); throw e; }
+    this.changed();
+    return record.id;
+  }
+
+  update({ loginId, name, icon, enabled }: MethodParameters<"logins.update">) {
+    this.get(loginId);
+    const record = this.logins.get(loginId)!;
+    const next = { ...record, enabled: enabled ?? record.enabled,
+      customName: name === undefined ? record.customName : name ?? undefined,
+      icon: icon === undefined ? record.icon : icon ?? undefined };
+    this.store!.save(next);
+    Object.assign(record, next);
+    this.changed();
+  }
+
+  async disconnect(id: string, remove: boolean, close: () => Promise<void>) {
+    const adapter = this.get(id);
+    const record = this.logins.get(id)!;
+    if (remove && record.providerId === id) throw new RpcError(rpcError.conflict, "Default logins cannot be removed");
+    if (this.quotas.get(id)?.busy) throw new RpcError(rpcError.conflict, "A usage reset is in progress");
+    this.changing.add(id);
+    try {
+      await close();
+      await adapter.shutdown?.();
+      if (remove) {
+        const next = {...record, retired:true, enabled:false};
+        this.store!.save(next);
+        Object.assign(record, next);
+        this.adapters.delete(id);
+        this.quotas.get(id)?.dispose();
+        this.quotas.delete(id);
+      } else {
+        if (!adapter.signOut) throw new RpcError(rpcError.unavailable, "Sign out is unavailable");
+        await adapter.signOut();
+      }
+    } finally {
+      this.changing.delete(id);
+      this.authReads.delete(id);
+      this.authStates.delete(id);
+      this.invalidate(id);
+      this.changed();
+    }
+    if (!remove) await this.auth(id, {action:"status"});
+  }
+
+  private invalidate(id: string) {
+    for (const key of this.detailsCache.keys()) if (JSON.parse(key)[0] === id) this.detailsCache.delete(key);
+    this.quotas.get(id)?.invalidate();
+  }
+
   get(id: string): Provider {
-    const provider = this.providers.get(id);
-    if (!provider) throw new RpcError(rpcError.notFound, `Unknown provider: ${id}`);
-    return provider;
+    if (this.changing.has(id)) throw new RpcError(rpcError.conflict, "Login is changing");
+    const adapter = this.adapters.get(id);
+    if (!adapter) throw new RpcError(rpcError.notFound, "Login is no longer available");
+    return adapter;
+  }
+
+  requireEnabled(id: string) {
+    this.get(id);
+    const record = this.logins.get(id)!;
+    if (!record.enabled || this.store?.enabled(record.providerId) === false) throw new RpcError(rpcError.unavailable, "Login is disabled");
   }
 
   usage(id: string) {
+    const provider = this.get(id);
     let usage = this.quotas.get(id);
     if (!usage) {
-      const provider = this.get(id);
       usage = new ProviderUsage(provider.readUsage?.bind(provider));
       this.quotas.set(id, usage);
     }
@@ -33,7 +131,8 @@ export class ProviderRegistry {
   }
 
   list(): Promise<ProviderStatus[]> {
-    return Promise.all([...this.providers.values()].map(async (provider) => {
+    return Promise.all([...this.definitions.keys()].map(async (id) => {
+      const provider = this.adapters.get(id)!;
       const base = { id: provider.id, name: provider.name, canSignIn: !!provider.auth, commandActions: advertisedCommandActions(provider) };
       try {
         return { ...await provider.probe(), ...base };
@@ -41,6 +140,20 @@ export class ProviderRegistry {
         return { ...base, available: false, detail: errorMessage(error) };
       }
     }));
+  }
+
+  async listLogins(): Promise<LoginStatus[]> {
+    const providers = await this.list();
+    return providers.flatMap(provider => {
+      const providerEnabled = this.store?.enabled(provider.id) ?? true;
+      return [...this.logins.values()].filter(record => record.providerId === provider.id).map(record => ({
+        ...provider, id: record.id, providerId: provider.id, providerName: provider.name,
+        name: record.customName ?? provider.name, customName: record.customName, icon: record.icon,
+        account: record.account, providerEnabled, enabled: record.enabled, retired: record.retired,
+        available: !record.retired && provider.available, canSignIn: !record.retired && provider.canSignIn,
+        kind: record.id === provider.id ? "default" as const : "managed" as const,
+      }));
+    });
   }
 
   private readonly detailsCache = new Map<string, { expires: number; result: Promise<ProviderDetails> }>();
@@ -93,10 +206,7 @@ export class ProviderRegistry {
         const previous = this.authStates.get(id)?.state.status;
         this.authStates.set(id, { state, at: Date.now() });
         if (previous !== state.status) {
-          if (previous) {
-            for (const key of this.detailsCache.keys()) if (JSON.parse(key)[0] === id) this.detailsCache.delete(key);
-            this.usage(id).invalidate();
-          }
+          if (previous) this.invalidate(id);
           for (const listener of this.listeners) listener(id, state);
         }
       }
@@ -107,7 +217,7 @@ export class ProviderRegistry {
   }
 
   async shutdown(): Promise<void> {
-    await Promise.allSettled([...this.providers.values()].map((provider) => provider.shutdown?.()));
+    await Promise.allSettled([...this.adapters.values()].map((provider) => provider.shutdown?.()));
   }
 }
 

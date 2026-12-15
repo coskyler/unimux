@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import type { RequestListener } from "node:http";
 import { delimiter, dirname, join } from "node:path";
 import { ProviderRegistry } from "./providers/registry.js";
-import type { Provider } from "./providers/types.js";
+import type { Provider, ProviderDefinition } from "./providers/types.js";
 import { SessionManager, type SessionTiming } from "./sessions/manager.js";
 import { AttachmentStore } from "./sessions/attachments.js";
 import { SessionStore } from "./sessions/store.js";
@@ -12,12 +12,12 @@ import { htmlPreviewPage, htmlPreviewPolicy } from "./media/html-preview.js";
 import { MediaAccess } from "./media/media.js";
 import { createAgentRoutes } from "./routes.js";
 
-export async function openAgentService(dataDir: string, providers: readonly Provider[], timing?: SessionTiming) {
+export async function openAgentService(dataDir: string, providers: readonly (Provider | ProviderDefinition)[], timing?: SessionTiming) {
   await using startup = new AsyncDisposableStack();
   const instructions = readFileSync(new URL(import.meta.resolve("#agent-instructions")), "utf8").trim();
   const store = new SessionStore(join(dataDir, "sessions.sqlite"));
   startup.defer(() => store.close());
-  const registry = new ProviderRegistry(providers);
+  const registry = new ProviderRegistry(providers, store.logins);
   startup.defer(() => registry.shutdown());
   const manager = new SessionManager(registry, store, timing, new AttachmentStore(join(dataDir, "attachments")), instructions, {
     PATH: [dirname(fileURLToPath(import.meta.resolve("#cli"))), process.env.PATH].filter(Boolean).join(delimiter),

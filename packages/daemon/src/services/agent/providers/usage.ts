@@ -26,6 +26,13 @@ export class ProviderUsage {
 
   constructor(private readonly read?: () => Promise<UsageRead>) {}
 
+  get busy() { return this.resetting; }
+
+  dispose() {
+    this.listeners.clear();
+    this.invalidate();
+  }
+
   watch(listener: Listener) {
     this.listeners.add(listener);
     if (this.windows) listener(this.windows, this.details());

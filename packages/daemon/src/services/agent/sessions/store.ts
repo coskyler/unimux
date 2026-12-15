@@ -1,3 +1,5 @@
+import { LoginStore } from "../providers/logins.js";
+import { dirname } from "node:path";
 import { splitItem, itemMetadata, hydrateItem, ConversationBodies } from "./content.js";
 import { DatabaseSync } from "node:sqlite";
 import { isConversationItemActive, holdsCompletion, applyConversationEvent, conversationActivity, conversationItemId, mergeConversationItems, type ConversationItem, type PendingRequest, type Attachment } from "@unimux/daemon-protocol";
@@ -87,6 +89,7 @@ function readSession(row: SessionRow): StoredSession {
 }
 
 export class SessionStore {
+  readonly logins: LoginStore;
   private readonly db: DatabaseSync;
   private readonly bodies: ConversationBodies;
   private readonly staged = new Map<string, Map<string, StagedItem>>();
@@ -119,6 +122,7 @@ export class SessionStore {
       if (!this.db.prepare("PRAGMA table_info(sessions)").all().some(column => column.name === "title")) {
         this.db.exec("ALTER TABLE sessions ADD COLUMN title TEXT");
       }
+      this.logins = new LoginStore(this.db, dirname(path));
       this.bodies = new ConversationBodies(this.db);
       if (version === 1) {
         this.db.exec(`BEGIN;
@@ -159,6 +163,12 @@ export class SessionStore {
       this.db.close();
       throw error;
     }
+  }
+
+  loginBusy(id: string) {
+    return !!this.db.prepare(`SELECT 1 FROM sessions s WHERE s.provider=? AND
+      (s.status IN ('running','waiting') OR EXISTS (SELECT 1 FROM queued_messages WHERE session_id=s.id)
+      OR EXISTS (SELECT 1 FROM conversation_items WHERE session_id=s.id AND (${ACTIVE_BACKGROUND} OR ${PENDING_REPORT} OR (json_extract(item,'$.type')='request.opened' AND json_extract(item,'$.resolution') IS NULL)))) LIMIT 1`).get(id);
   }
 
   titleModel(provider: string) {
