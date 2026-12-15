@@ -1544,24 +1544,34 @@ test("a new provider supplies its own usage periods and compact meter labels", a
   expect(daemon.calls.find(c => c.method === "login.usage.reset")?.params).toEqual({ loginId: "studio", offer: "render" });
 });
 
-test("title-bar provider keeps its height across loading, one quota and sign-in", async ({ page }) => {
+test("title-bar logins stay aligned across loading, usage, unavailable and sign-in", async ({ page }) => {
   const details = Promise.withResolvers<void>();
   const daemon = await agentDaemon(page, { usageReady: details.promise, singleQuota: true });
   await page.goto("/");
   const row = page.getByRole("region", { name: "Claude Code", exact: true });
   await expect(row.getByText("Loading…")).toBeVisible();
-  const height = await row.evaluate(el => el.getBoundingClientRect().height);
+  const layout = () => page.locator(".login-meters .provider-summary").evaluateAll(rows =>
+    rows.map(row => {
+      const {x, width, height} = row.getBoundingClientRect();
+      return {x, width, height, iconX: row.querySelector(".provider-icon")!.getBoundingClientRect().x};
+    }));
+  const initial = await layout();
+  expect(initial).toHaveLength(2);
   details.resolve();
   await expect(row.getByRole("progressbar", { name: "Claude Code Weekly usage" })).toBeVisible();
-  expect(await row.evaluate(el => el.getBoundingClientRect().height)).toBe(height);
+  expect(await layout()).toEqual(initial);
+  await daemon.usage("claude", [], {issue: "unavailable"});
+  await expect(row).toContainText("Usage unavailable");
+  expect(await layout()).toEqual(initial);
 
   daemon.setAuth({ status: "signed_out" });
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   const signIn = row.getByRole("button", { name: "Sign in to Claude Code" });
   await expect(signIn).toBeVisible();
-  expect(await row.evaluate(el => el.getBoundingClientRect().height)).toBe(height);
+  expect(await layout()).toEqual(initial);
   await signIn.click();
   await expect(page.getByRole("dialog", { name: "Sign in to Claude Code" })).toBeVisible();
+  expect(await layout()).toEqual(initial);
 });
 
 test("provider rows stack quota windows beside one icon and model browsing can be cancelled", async ({ page }) => {

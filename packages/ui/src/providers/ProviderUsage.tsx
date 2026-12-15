@@ -16,17 +16,17 @@ export function ProviderUsage() {
       const status = !accounts.ready ? "Offline" : !entry.available ? "Unavailable" : undefined;
       const needsSignIn = ["signed_out", "signing_in", "failed"].includes(entry.auth?.status ?? "");
       if (!status && !needsSignIn) return <UsageMeter key={entry.id} loginId={entry.id} name={entry.name} />;
+      const icon = <ProviderIcon loginId={entry.id} size={14} />;
       return (
         <section className="provider-summary" key={entry.id} aria-label={entry.name}>
-          <ProviderIcon loginId={entry.id} size={14} />
-          {status ?? (
+          {status ? <>{icon}{status}</> : (
             <Button
               variant="ghost"
-              className="provider-sign-in"
+              className="provider-trigger"
               aria-label={`Sign in to ${entry.name}`}
               onClick={() => accounts.signIn(entry.id)}
             >
-              Sign in
+              {icon}Sign in
             </Button>
           )}
         </section>
