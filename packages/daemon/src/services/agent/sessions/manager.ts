@@ -133,42 +133,46 @@ export class SessionManager {
     return result;
   }
 
-  disconnectLogin(loginId: string, remove: boolean) {
+  private readonly draftInspections = new Map<string, number>();
+
+  changeLogin(loginId: string, action: "remove" | "signOut" | "start") {
+    if (this.draftInspections.has(loginId)) throw new RpcError(rpcError.conflict, "Close Connections before changing this login.");
     if (this.store.loginBusy(loginId)) throw new RpcError(rpcError.conflict, "Finish active or queued work before changing this login.");
     const sessions = [...this.sessions.values()].filter(s => s.summary.loginId === loginId);
     if (sessions.some(s => s.active || s.overlapping?.size || s.inspectors || s.opening)) {
       throw new RpcError(rpcError.conflict, "This login is still in use.");
     }
-    return this.registry.disconnect(loginId, remove, async () => {
+    return this.registry.changeLogin(loginId, action, async () => {
+      this.titles.clear(loginId);
       await Promise.all(sessions.map(session => this.closeRuntime(session)));
     });
   }
 
-  async create({ sessionId, loginId: provider, cwd: directory, ...settings }: ChatSettings & {
+  async create({ sessionId, loginId, cwd: directory, ...settings }: ChatSettings & {
     sessionId?: string; loginId: string; cwd: string;
   }): Promise<SessionSummary> {
-    this.registry.get(provider);
+    this.registry.get(loginId);
     const cwd = await existingDirectory(directory);
     const existing = () => {
       const summary = sessionId && (this.sessions.get(sessionId)?.summary ?? this.store.get(sessionId)?.summary);
       if (!summary) return;
-      if (summary.loginId !== provider || summary.cwd !== cwd) {
-        throw new RpcError(rpcError.conflict, "Session ID belongs to another provider or directory");
+      if (summary.loginId !== loginId || summary.cwd !== cwd) {
+        throw new RpcError(rpcError.conflict, "Session ID belongs to another login or directory");
       }
       return summary;
     };
     let previous = existing();
     if (previous) return previous;
     if (Object.keys(settings).length) {
-      settings = validateControls(await this.registry.details(provider, cwd), settings);
+      settings = validateControls(await this.registry.details(loginId, cwd), settings);
       previous = existing();
       if (previous) return previous;
     }
     if (this.stopping) throw new RpcError(rpcError.unavailable, "Daemon is stopping");
-    this.registry.requireEnabled(provider);
+    this.registry.requireEnabled(loginId);
     const now = new Date().toISOString();
     const session: SessionSummary = {
-      options: {}, ...settings, loginId: provider, cwd, id: sessionId ?? randomUUID(), status: "idle", turnId: null, createdAt: now, updatedAt: now,
+      options: {}, ...settings, loginId, cwd, id: sessionId ?? randomUUID(), status: "idle", turnId: null, createdAt: now, updatedAt: now,
     };
     this.store.create(session);
     return session;
@@ -184,9 +188,10 @@ export class SessionManager {
   }
 
   private async applySettings(id: string, settings: ChatSettings) {
-    const provider = this.get(id).summary.loginId;
-    const details = await this.registry.details(provider, this.get(id).summary.cwd);
+    const loginId = this.get(id).summary.loginId;
+    const details = await this.registry.details(loginId, this.get(id).summary.cwd);
     const session = this.get(id);
+    this.registry.get(loginId);
     settings = validateControls(details, settings, session.summary);
     if (this.stopping) throw new RpcError(rpcError.unavailable, "Daemon is stopping");
     const previous = session.summary;
@@ -264,7 +269,16 @@ export class SessionManager {
   private async inspectDraft(id: string, cwd: string) {
     const provider = this.registry.get(id);
     if (!provider.inspectDraft) throw new Error("This provider cannot inspect draft connections");
-    return provider.inspectDraft(cwd);
+    this.draftInspections.set(id, (this.draftInspections.get(id) ?? 0) + 1);
+    const release = () => {
+      const count = this.draftInspections.get(id)!;
+      if (count === 1) this.draftInspections.delete(id);
+      else this.draftInspections.set(id, count - 1);
+    };
+    try {
+      const lease = await provider.inspectDraft(cwd);
+      return { ...lease, release: () => lease.release().finally(release) };
+    } catch (error) { release(); throw error; }
   }
 
   async stopBackgroundWork(id: string, workId: string): Promise<void> {
@@ -433,9 +447,9 @@ export class SessionManager {
     return this.admit(id, clientMessageId, text, { command: { id: commandId, args: slash.args } }, attachments, delivery);
   }
 
-  private async resolveAttachments(provider: string, attachments?: Attachment[]): Promise<ResolvedAttachment[]> {
+  private async resolveAttachments(loginId: string, attachments?: Attachment[]): Promise<ResolvedAttachment[]> {
     if (!attachments?.length) return [];
-    const supported = this.registry.get(provider).capabilities?.attachments;
+    const supported = this.registry.get(loginId).capabilities?.attachments;
     if (!this.attachments || attachments.some(file => !acceptsAttachmentType(supported,file.mimeType))) {
       throw new RpcError(rpcError.invalidParams, "This provider does not support the selected attachments");
     }
@@ -443,8 +457,8 @@ export class SessionManager {
   }
 
   private async admit(id: string, clientMessageId: string, text: string, mode?: SendMode, attachments?: Attachment[], delivery?: Delivery | "auto", expectedTurnId?: string, answer?: { requestId: string; resolution: InteractionResolution }): Promise<{ turnId: string }> {
-    // The provider is immutable; do not retain an evictable ManagedSession across I/O.
-    const provider = this.get(id).summary.loginId;
+    // The login is immutable; do not retain an evictable ManagedSession across I/O.
+    const loginId = this.get(id).summary.loginId;
     const digest = createHash("sha256").update(text);
     if (attachments?.length) digest.update(JSON.stringify(attachments.map(conversationAttachment)));
     const hash = digest.digest("hex");
@@ -472,12 +486,12 @@ export class SessionManager {
           throw new RpcError(rpcError.notFound,"Attachment is unavailable");
       }
     }
-    const resolved = attachments?.length ? await this.resolveAttachments(provider, attachments) : [];
+    const resolved = attachments?.length ? await this.resolveAttachments(loginId, attachments) : [];
     // Admission from here to the first native send is synchronous. Reacquire the authoritative session.
     const session = this.get(id);
     const repeated = receipt();
     if (repeated) return repeated;
-    this.registry.get(provider);
+    this.registry.get(loginId);
     if (answer && !this.store.pendingRequests(id).some(request => request.id === answer.requestId && request.responseMode === "message")) {
       throw new RpcError(rpcError.conflict, "Question is no longer pending");
     }
@@ -502,7 +516,7 @@ export class SessionManager {
       // Resolve automatic delivery only after preflight and prior-turn settlement.
       // No provider-specific policy or second admission attempt is needed.
       delivery = steerable && active.phase === "running" && session.summary.status === "running" &&
-        this.registry.get(provider).capabilities?.steer ? "steer" : "queue";
+        this.registry.get(loginId).capabilities?.steer ? "steer" : "queue";
       expectedTurnId = active?.id;
     }
     if (delivery === "steer") {

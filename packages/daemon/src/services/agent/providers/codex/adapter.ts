@@ -112,6 +112,7 @@ export function codexProvider(
       rpc.onClose(() => source.dispose());
       try {
         await initialize(rpc);
+        await verifyCodexLogin(rpc, context);
         return { source, valid: () => !rpc.closed, release: () => rpc.close() };
       } catch (error) { await rpc.close(); throw error; }
     },
@@ -340,6 +341,7 @@ class CodexSession implements ProviderSession {
     if (context.signal.aborted) return { outcome: "interrupted" };
     if (id === USAGE.id) {
       if (args || context.attachments?.length) return { outcome: "failed", error: "Codex /usage takes no arguments or attachments." };
+      await verifyCodexLogin(this.rpc, this.login);
       const result = await this.rpc.request("account/rateLimits/read", {});
       const windows = codexUsageSnapshot(result);
       this.onUsage?.({ type: "update", windows });
@@ -525,7 +527,7 @@ class CodexSession implements ProviderSession {
 
   permissionSummary() { return this.currentPolicy ?? this.permissionPolicy.summary; }
 
-  async connections() { return this.inventory; }
+  async connections() { await verifyCodexLogin(this.rpc, this.login); return this.inventory; }
 
   close(): Promise<void> {
     this.background.close();

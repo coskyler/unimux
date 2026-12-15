@@ -12,7 +12,7 @@ function excerpt(message: Message) {
 }
 
 export class SessionTitles {
-  private readonly pending = new Map<string, AbortController>();
+  private readonly pending = new Map<string, { loginId: string; controller: AbortController }>();
 
   constructor(private readonly registry: ProviderRegistry, private readonly store: SessionStore) {}
 
@@ -20,6 +20,7 @@ export class SessionTitles {
     const titles = this.registry.get(loginId).titles;
     if (!titles) throw new RpcError(rpcError.unavailable, "Session naming unavailable");
     const { models } = await this.registry.details(loginId);
+    this.registry.get(loginId);
     if (selection !== undefined) {
       if (!models.some(model => model.id === selection)) throw new RpcError(rpcError.invalidParams, "Unknown title model for this provider");
       this.store.saveTitleModel(loginId, selection === titles.defaultModel ? undefined : selection);
@@ -31,9 +32,9 @@ export class SessionTitles {
     const titles = this.registry.get(loginId).titles;
     const latest = excerpt(event);
     if (!titles || !latest.text) return;
-    this.pending.get(id)?.abort();
+    this.pending.get(id)?.controller.abort();
     const controller = new AbortController();
-    this.pending.set(id, controller);
+    this.pending.set(id, { loginId, controller });
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]);
     void Promise.resolve().then(async () => {
       signal.throwIfAborted();
@@ -47,12 +48,15 @@ export class SessionTitles {
     }).catch(() => {
       // Naming is optional. Keep the last durable title when inference fails.
     }).finally(() => {
-      if (this.pending.get(id) === controller) this.pending.delete(id);
+      if (this.pending.get(id)?.controller === controller) this.pending.delete(id);
     });
   }
 
-  clear() {
-    for (const job of this.pending.values()) job.abort();
-    this.pending.clear();
+  clear(loginId?: string) {
+    for (const [id, job] of this.pending) {
+      if (loginId && job.loginId !== loginId) continue;
+      job.controller.abort();
+      this.pending.delete(id);
+    }
   }
 }

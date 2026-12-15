@@ -24,11 +24,16 @@ export class ProviderRegistry {
     }
   }
 
+  private get storage() {
+    if (!this.store) throw new Error("Login storage is unavailable");
+    return this.store;
+  }
+
   private bind(record: LoginRecord) {
     const definition = this.definitions.get(record.providerId)!;
     if (!record.retired) {
       const adapter = "createLogin" in definition
-        ? definition.createLogin(this.store!.context(record, () => this.changed()))
+        ? definition.createLogin(this.storage.context(record, () => this.changed()))
         : definition;
       this.adapters.set(record.id, adapter);
     }
@@ -46,16 +51,16 @@ export class ProviderRegistry {
 
   setProvider({ providerId, enabled }: MethodParameters<"providers.update">) {
     if (!this.definitions.has(providerId)) throw new RpcError(rpcError.notFound, "Unknown provider");
-    this.store!.setEnabled(providerId, enabled);
+    this.storage.setEnabled(providerId, enabled);
     this.changed();
   }
 
   add(input: MethodParameters<"logins.create">) {
     const definition = this.definitions.get(input.providerId);
     if (!definition || !("createLogin" in definition)) throw new RpcError(rpcError.unavailable, "This provider cannot add logins");
-    const record = this.store!.create(input);
+    const record = this.storage.create(input);
     this.bind(record);
-    try { this.store!.save(record); }
+    try { this.storage.save(record); }
     catch (e) { this.logins.delete(record.id); this.adapters.delete(record.id); throw e; }
     this.changed();
     return record.id;
@@ -67,28 +72,28 @@ export class ProviderRegistry {
     const next = { ...record, enabled: enabled ?? record.enabled,
       customName: name === undefined ? record.customName : name ?? undefined,
       icon: icon === undefined ? record.icon : icon ?? undefined };
-    this.store!.save(next);
+    this.storage.save(next);
     Object.assign(record, next);
     this.changed();
   }
 
-  async disconnect(id: string, remove: boolean, close: () => Promise<void>) {
+  async changeLogin(id: string, action: "remove" | "signOut" | "start", close: () => Promise<void>) {
     const adapter = this.get(id);
     const record = this.logins.get(id)!;
-    if (remove && record.providerId === id) throw new RpcError(rpcError.conflict, "Default logins cannot be removed");
+    if (action === "remove" && record.providerId === id) throw new RpcError(rpcError.conflict, "Default logins cannot be removed");
     if (this.quotas.get(id)?.busy) throw new RpcError(rpcError.conflict, "A usage reset is in progress");
     this.changing.add(id);
     try {
       await close();
-      await adapter.shutdown?.();
-      if (remove) {
+      if (action !== "start") await adapter.shutdown?.();
+      if (action === "remove") {
         const next = {...record, retired:true, enabled:false};
-        this.store!.save(next);
+        this.storage.save(next);
         Object.assign(record, next);
         this.adapters.delete(id);
         this.quotas.get(id)?.dispose();
         this.quotas.delete(id);
-      } else {
+      } else if (action === "signOut") {
         if (!adapter.signOut) throw new RpcError(rpcError.unavailable, "Sign out is unavailable");
         await adapter.signOut();
       }
@@ -99,7 +104,8 @@ export class ProviderRegistry {
       this.invalidate(id);
       this.changed();
     }
-    if (!remove) await this.auth(id, {action:"status"});
+    if (action === "start") return this.auth(id, {action});
+    if (action === "signOut") await this.auth(id, {action:"status"});
   }
 
   private invalidate(id: string) {

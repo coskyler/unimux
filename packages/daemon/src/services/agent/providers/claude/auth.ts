@@ -26,16 +26,16 @@ export function claudeAuth(
   let checking: Promise<ProviderAuthState> | undefined;
   let failed: ProviderAuthState | undefined;
 
-  async function readStatus(): Promise<ProviderAuthState> {
+  async function readStatus(runtime?: {email?:string}): Promise<ProviderAuthState> {
     try {
       const { stdout } = await run(executable(), ["auth", "status", "--json"], {
         env, timeout: STATUS_TIMEOUT, windowsHide: true,
       });
-      return parseStatus(stdout.toString(), context);
+      return parseStatus(stdout.toString(), context, runtime);
     } catch (error) {
       // Claude exits with code 1 when signed out, while still returning JSON.
       if (error && typeof error === "object" && "code" in error && error.code === 1 &&
-          "stdout" in error && typeof error.stdout === "string") return parseStatus(error.stdout, context);
+          "stdout" in error && typeof error.stdout === "string") return parseStatus(error.stdout, context, runtime);
       return { status: "unknown" };
     }
   }
@@ -118,8 +118,8 @@ export function claudeAuth(
       try { await run(executable(), ["auth","logout"], { env, timeout: STATUS_TIMEOUT, windowsHide: true }); }
       catch { throw new RpcError(rpcError.unavailable, "Claude sign-out failed."); }
     },
-    async verify() {
-      const state = await status();
+    async verify(runtime?: {email?:string}) {
+      const state = runtime ? await readStatus(runtime) : await status();
       if (state.status !== "signed_in") throw new Error(state.status === "failed" ? state.message : "Sign in to this Claude login first.");
     },
     async shutdown() {
@@ -139,12 +139,14 @@ function signInUrl(text: string): string | undefined {
   }
 }
 
-function parseStatus(stdout: string, context?: LoginContext): ProviderAuthState {
+function parseStatus(stdout: string, context?: LoginContext, runtime?: {email?:string}): ProviderAuthState {
   try {
     const result = JSON.parse(stdout) as { loggedIn?: unknown; authMethod?: unknown; email?: unknown; orgId?: unknown };
     if (result.loggedIn === true) {
       try {
-        context?.verify(typeof result.email === "string" ? result.email : undefined, typeof result.orgId === "string" ? result.orgId : undefined);
+        const email = typeof result.email === "string" ? result.email : undefined;
+        if (runtime && runtime.email !== email) throw new Error("Claude runtime account changed");
+        context?.verify(email, typeof result.orgId === "string" ? result.orgId : undefined);
       } catch { return {status:"failed", message:"Sign in with the original Claude account and organization."}; }
       return { status: "signed_in" };
     }

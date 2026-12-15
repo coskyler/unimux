@@ -168,16 +168,18 @@ export class SessionStore {
   loginBusy(id: string) {
     return !!this.db.prepare(`SELECT 1 FROM sessions s WHERE s.provider=? AND
       (s.status IN ('running','waiting') OR EXISTS (SELECT 1 FROM queued_messages WHERE session_id=s.id)
-      OR EXISTS (SELECT 1 FROM conversation_items WHERE session_id=s.id AND (${ACTIVE_BACKGROUND} OR ${PENDING_REPORT} OR (json_extract(item,'$.type')='request.opened' AND json_extract(item,'$.resolution') IS NULL)))) LIMIT 1`).get(id);
+      OR EXISTS (SELECT 1 FROM conversation_items WHERE session_id=s.id AND (${ACTIVE_BACKGROUND} OR ${PENDING_REPORT}))
+      OR EXISTS (SELECT 1 FROM conversation_items WHERE session_id=s.id AND (${ACTIVE_ITEM})
+        AND json_extract(item,'$.type')='request.opened')) LIMIT 1`).get(id);
   }
 
-  titleModel(provider: string) {
-    return this.db.prepare("SELECT model FROM provider_title_models WHERE provider=?").get(provider)?.model as string | undefined;
+  titleModel(loginId: string) {
+    return this.db.prepare("SELECT model FROM provider_title_models WHERE provider=?").get(loginId)?.model as string | undefined;
   }
 
-  saveTitleModel(provider: string, override: string | undefined) {
-    if (override === undefined) this.db.prepare("DELETE FROM provider_title_models WHERE provider=?").run(provider);
-    else this.db.prepare("INSERT OR REPLACE INTO provider_title_models VALUES (?,?)").run(provider, override);
+  saveTitleModel(loginId: string, override: string | undefined) {
+    if (override === undefined) this.db.prepare("DELETE FROM provider_title_models WHERE provider=?").run(loginId);
+    else this.db.prepare("INSERT OR REPLACE INTO provider_title_models VALUES (?,?)").run(loginId, override);
   }
 
   precedingMessages(sessionId: string, sequence: number, limit: number) {

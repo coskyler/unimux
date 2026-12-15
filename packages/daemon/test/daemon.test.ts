@@ -574,7 +574,7 @@ test("concurrent creates recover one session, including after metadata eviction"
   await delay(35);
   assert.deepEqual(await client.rpc("session.create", params), first[0]);
   assert.deepEqual(await client.rpc("sessions.list"), [first[0]]);
-  await assert.rejects(peer.rpc("session.create", { ...params, cwd: tmpdir() }), /another provider or directory/);
+  await assert.rejects(peer.rpc("session.create", { ...params, cwd: tmpdir() }), /another login or directory/);
 });
 
 test("an idle runtime without a native conversation is released after a rejected command", { timeout: 5000 }, async t => {

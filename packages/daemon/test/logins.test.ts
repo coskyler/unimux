@@ -63,6 +63,8 @@ test("login ownership survives simultaneous sessions, renames, disabled provider
   }));
   await assert.rejects(create(a,b), /another/);
   await assert.rejects(client.rpc("logins.remove",{loginId:a}), /work/);
+  await assert.rejects(client.rpc("login.auth",{loginId:a, action:"start"}), /work/);
+  await assert.rejects(client.rpc("logins.signOut",{loginId:b}), /work/);
   gate.resolve();
   for (const loginId of [a,b]) {
     await client.event(e => e.sessionId === loginId && e.type === "session.status" && e.outcome === "completed");
@@ -82,6 +84,9 @@ test("login ownership survives simultaneous sessions, renames, disabled provider
   assert.equal(login.icon,"home");
   assert.equal(login.account,a+"@example.test");
   assert.throws(() => contexts.get(a)!.verify("someone-else"), /Account changed/);
+  contexts.get(a)!.verify(login.account, "studio-one");
+  assert.throws(() => contexts.get(a)!.verify(login.account, "studio-two"), /Account changed/);
+  assert.throws(() => contexts.get(a)!.verify(login.account), /Account changed/);
   await assert.rejects(create(a,"new"), /disabled/);
   assert.equal((await create(b,"new")).loginId,b);
   await client.rpc("logins.remove",{loginId:a});

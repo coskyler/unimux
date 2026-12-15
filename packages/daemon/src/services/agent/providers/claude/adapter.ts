@@ -120,6 +120,13 @@ export function claudeProvider(options: {
     const query = await loadQuery();
     return input => query({ ...input, options: { ...input.options, env: { ...env, ...input.options.env } } });
   };
+  async function verifyRuntime(query: ClaudeQuery) {
+    const info = await query.accountInfo?.();
+    if (context?.directory && (!info?.email || (info.apiProvider && info.apiProvider !== "firstParty"))) {
+      throw new Error("Could not verify this Claude login.");
+    }
+    await auth.verify({email: info?.email});
+  }
   let version: string | undefined;
   async function readVersion() {
     const { stdout } = await execFileAsync(executable(), ["--version"], { timeout: 5000, windowsHide: true });
@@ -188,6 +195,8 @@ export function claudeProvider(options: {
       const source = new ClaudeConnections(query);
       let closed = false;
       const done = (async () => { for await (const _ of query) {} })().catch(() => {}).finally(() => { closed = true; source.dispose(); });
+      try { if (context) await verifyRuntime(query); }
+      catch (error) { ended.resolve(); query.close(); throw error; }
       return { source, valid: () => !closed, async release() {
         ended.resolve();
         const timer = setTimeout(() => query.close(), 3000);
@@ -195,14 +204,7 @@ export function claudeProvider(options: {
       } };
     },
     async open(config) {
-      return new ClaudeSession(config, executable(), await load(), () => readSettings(config.cwd), context && (async query => {
-        const info = await query.accountInfo?.();
-        if (context.directory && (!info?.email || (info.apiProvider && info.apiProvider !== "firstParty"))) {
-          throw new Error("Could not verify this Claude login.");
-        }
-        await auth.verify();
-        if (info?.email || context.directory) context.verify(info?.email);
-      }));
+      return new ClaudeSession(config, executable(), await load(), () => readSettings(config.cwd), context && verifyRuntime);
     },
   };
 }
@@ -376,6 +378,7 @@ class ClaudeSession implements ProviderSession {
   async connections() {
     if (!this.query) await this.prepare();
     if (!this.query) throw new Error("Claude runtime is unavailable");
+    await this.verify?.(this.query);
     return this.inventory ??= new ClaudeConnections(this.query);
   }
 

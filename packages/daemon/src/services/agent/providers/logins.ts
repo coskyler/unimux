@@ -55,7 +55,7 @@ export class LoginStore {
         if (record.retired) throw new RpcError(rpcError.unavailable, "Login was removed");
         if (!account && !record.account && !directory) return;
         if (!account || (record.account && record.account !== account) ||
-            (record.organization && organization && record.organization !== organization)) {
+            (record.organization && record.organization !== organization)) {
           throw new RpcError(rpcError.conflict, "Account changed or could not be verified. Sign in with the original account.");
         }
         if (!record.account || (organization && !record.organization)) {
