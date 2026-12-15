@@ -532,7 +532,8 @@ test("tab menu actions share type-to-search and keyboard dismissal", async ({pag
   await expect(target).toBeFocused();
   await target.press("Shift+F10");
   await expect(page.getByRole("menuitem").first()).toBeFocused();
-  await page.keyboard.type("right");
+  await page.keyboard.type("splr");
+  await expect(page.getByRole("menuitem")).toHaveText(["Split right"]);
   await page.keyboard.press("Enter");
   await expect(page.locator(panels)).toHaveCount(4);
 });

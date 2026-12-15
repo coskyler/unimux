@@ -280,7 +280,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
         if (options.rejectTitleModel?.(String(params.loginId), params.model as string | undefined)) {
           return send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "Unknown method" } }) });
         }
-        const models = params.loginId === "claude" ? ["haiku", "sonnet"] : ["gpt-6-luna", "codex-test"];
+        const models = params.loginId === "claude" ? ["haiku", "sonnet"] : ["gpt-6-luna", "codex-test", "gpt-astra-6.3"];
         const selected = calls.findLast(call => call.method === method && call.params.loginId === params.loginId && call.params.model)?.params.model;
         return respond({ model: selected ?? models[0], models: models.map(id => ({ id, name: id })) });
       }
@@ -5696,7 +5696,9 @@ test("Agents settings isolates each provider’s title models and remembers the 
   await page.getByRole("menuitemradio", { name: "sonnet" }).click();
   await expect(claude).toHaveText("sonnet");
   await codex.click();
-  await expect(page.getByRole("menuitemradio")).toHaveText(["gpt-6-luna", "codex-test"]);
+  await expect(page.getByRole("menuitemradio")).toHaveText(["gpt-6-luna", "codex-test", "gpt-astra-6.3"]);
+  await page.keyboard.type("63");
+  await expect(page.getByRole("menuitemradio")).toHaveText(["gpt-astra-6.3"]);
   await page.keyboard.press("Escape");
   await page.reload();
   await expect(claude).toHaveText("sonnet");
