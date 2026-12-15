@@ -4606,7 +4606,12 @@ test("provider options, context meter, model quotas, MCP and rate-limit recovery
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({scale:"css",path:`${process.env.UNIMUX_VISUAL_AUDIT_DIR}/mcp.png`});
   await popup.getByRole("button",{name:"Sign in"}).click();
   await expect.poll(()=>daemon.openedLinks).toContain("https://example.test/sign-in");
+  // Disabling the focused action during sign-in can leave focus on the body.
+  await popup.evaluate(() => (document.activeElement as HTMLElement)?.blur());
   await page.keyboard.press("Escape");
+  await expect(popup).toHaveCount(0);
+  await expect(mcp).toBeFocused();
+  expect(daemon.calls.some(call => call.method === "session.interrupt")).toBe(false);
   await daemon.emit({type:"session.status",status:"idle",outcome:"failed",turnId:"turn-1",errorCode:"rate_limit",error:"Usage limit reached"});
   await expect(page.getByRole("button",{name:"Retry",exact:true})).toBeVisible();
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) {

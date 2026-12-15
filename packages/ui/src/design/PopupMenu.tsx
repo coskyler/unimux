@@ -51,6 +51,17 @@ export function PopupSurface({ anchor, children, onClose, className, label }: {
       onClose();
     }
 
+    function dismiss(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+      // Disabling a focused action can move focus to body, where Escape would stop the active turn.
+      const target = event.target;
+      if (!(target instanceof Node) || (target !== document.body && !menu?.contains(target) && !anchor.element.contains(target))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      anchor.element.focus({ preventScroll: true });
+    }
+
     // Check clipping after layout. During a window resize Dockview can still have its old bounds.
     const visibility = new IntersectionObserver(entries => {
       if (!entries.at(-1)?.isIntersecting) onClose();
@@ -60,11 +71,13 @@ export function PopupSurface({ anchor, children, onClose, className, label }: {
     // Control pickers follow their trigger. A context menu belongs to the clicked point.
     const dismissOnScroll = anchor.placement ? [] : getOverflowAncestors(anchor.element);
     document.addEventListener("pointerdown", outside, true);
+    if (label) document.addEventListener("keydown", dismiss, true);
     for (const ancestor of dismissOnScroll) ancestor.addEventListener("scroll", onClose);
     window.addEventListener("blur", onClose);
     return () => {
       visibility.disconnect();
       document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("keydown", dismiss, true);
       for (const ancestor of dismissOnScroll) ancestor.removeEventListener("scroll", onClose);
       window.removeEventListener("blur", onClose);
     };
@@ -77,13 +90,6 @@ export function PopupSurface({ anchor, children, onClose, className, label }: {
       onBlur={(event) => {
         const next = event.relatedTarget;
         if (label && next && !event.currentTarget.contains(next) && !anchor.element.contains(next)) onClose();
-      }}
-      onKeyDown={(event) => {
-        if (!label || event.key !== "Escape") return;
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-        anchor.element.focus({ preventScroll: true });
       }}>
       {children}
     </div>,
