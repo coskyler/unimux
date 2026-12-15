@@ -335,6 +335,10 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
         {kind: "mcp", discovery: "ready", rows: [{id:"direct",name:"Notion",source:"Direct MCP",status:"needs-auth",actions:["signIn"]}]}
       ]);
       case "connections.action": return respond({authorizationUrl:"https://example.test/sign-in"});
+      case "logins.signOut":
+        auth = {status:"signed_out"};
+        await send({type:"frame",frame:JSON.stringify({jsonrpc:"2.0",method:"login.auth.changed",params:{loginId:params.loginId,state:auth}})},sender);
+        return respond(null);
       case "login.auth":
         if (params.action === "start") auth = { status: "signing_in" };
         if (params.action === "cancel") auth = { status: "signed_out" };
@@ -6084,4 +6088,25 @@ test("two logins can share a model while drafts, permissions, usage and sessions
   await composer(page).fill("Stay here");
   await expect(page.getByRole("article",{name:"You"})).toBeVisible();
   await expect(sendButton(page)).toBeDisabled();
+});
+
+test("Settings keeps sign-in inside the selected login and restores the login list on dismissal", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/settings.html#providers");
+  const manage = page.getByRole("button", {name:"Manage Claude Code logins"});
+  await manage.click();
+  const list = page.getByRole("dialog", {name:"Claude Code logins"});
+  await list.getByRole("button",{name:"Sign out"}).click();
+  const confirm = page.getByRole("dialog",{name:"Sign out Claude Code?"});
+  await expect(confirm).toContainText("also signs out your CLI");
+  await confirm.getByRole("button",{name:"Sign out"}).click();
+  await list.getByRole("button",{name:"Sign in"}).click();
+  const dialog = page.getByRole("dialog",{name:"Sign in to Claude Code"});
+  await expect(dialog.getByRole("status",{name:"Preparing sign-in"})).toBeVisible();
+  await expect(dialog.locator("form")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(list).toBeVisible();
+  await expect.poll(() => daemon.calls.some(c => c.method === "login.auth" && c.params.action === "cancel" && c.params.loginId === "claude")).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(manage).toBeFocused();
 });

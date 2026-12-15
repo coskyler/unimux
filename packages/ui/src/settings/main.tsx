@@ -10,6 +10,7 @@ import "../design/tokens.css";
 import { initializeTheme } from "../design/theme";
 import "../design/scroll.css";
 import "../design/controls.css";
+import "../design/dialog.css";
 import "../styles.css";
 import "./settings.css";
 

@@ -1,9 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ProviderAuthAction, ProviderAuthState, LoginStatus } from "@unimux/daemon-protocol";
-import { useAgentClient } from "../agentClient/context";
+import { useAgentClient, useAgentConnection } from "../agentClient/context";
 import { errorText } from "../agentClient/client";
-import { ProviderSignInDialog } from "../windows/agent/ProviderSignIn";
-import { useLoginList } from "./useLoginList";
+import { ProviderSignInDialog } from "./ProviderSignInDialog";
 
 export type Catalog = LoginStatus & { auth?: ProviderAuthState };
 type Accounts = {
@@ -31,9 +30,19 @@ function ProviderMonitor({ id, refreshAuth }: { id: string; refreshAuth: Account
 
 export function Providers({ children }: { children: ReactNode }) {
   const client = useAgentClient();
-  const { entries: providers, ready, listSettled, selected, error: listError } = useLoginList();
+  const ready = useAgentConnection().phase === "ready";
+  useEffect(() => client.retain(), [client]);
+  const { entries: logins, error: listError } = useSyncExternalStore(client.followLogins, client.getLogins);
+  const selected = client.enabledLogins ?? [];
+  const listSettled = !!logins || !!listError;
   const [auth, setAuth] = useState<Record<string, ProviderAuthState>>({});
-  const entries = providers.map(provider => ({ ...provider, auth: auth[provider.id] }));
+  const names = new Map<string, number>();
+  for (const login of logins ?? []) if (!login.retired) names.set(login.name, (names.get(login.name) ?? 0) + 1);
+  const entries = (logins ?? []).map(login => {
+    const hint = login.account ?? (login.kind === "default" ? "Default" : login.id.slice(0, 8));
+    const duplicate = (names.get(login.name) ?? 0) > 1;
+    return { ...login, name: duplicate ? login.name + " · " + hint : login.name, auth: auth[login.id] };
+  });
   const update = useCallback((id: string, state: ProviderAuthState) => {
     setAuth(previous => ({ ...previous, [id]: state }));
   }, []);

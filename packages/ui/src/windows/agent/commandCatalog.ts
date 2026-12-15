@@ -12,8 +12,8 @@ export type SlashCommand = (LocalCommand | ProviderCommand) & {
 };
 
 export type DraftIntent = { scope: string; name: string } & ({ key: string } | { literal: true });
-export function commandScope(provider: string | undefined, cwd: string | undefined) {
-  return provider && cwd ? JSON.stringify([provider, cwd]) : undefined;
+export function commandScope(loginId: string | undefined, cwd: string | undefined) {
+  return loginId && cwd ? JSON.stringify([loginId, cwd]) : undefined;
 }
 export function providerCommandKey(id: string) { return `provider:${id}`; }
 export function commandKey(command: LocalCommand | ProviderCommand) {

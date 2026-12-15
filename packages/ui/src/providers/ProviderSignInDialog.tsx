@@ -1,30 +1,13 @@
+import "./sign-in.css";
 import type { ProviderAuthState } from "@unimux/daemon-protocol";
-import { ExternalLink, LogIn } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { useEffect, useId, useState, type RefObject } from "react";
-import { errorText } from "../../agentClient/client";
-import { Button } from "../../design/Button";
-import { Dialog } from "../../design/Dialog";
-import { Input } from "../../design/Input";
+import { errorText } from "../agentClient/client";
+import { Button } from "../design/Button";
+import { Dialog } from "../design/Dialog";
+import { Input } from "../design/Input";
 
 const SIGN_IN_DETAILS_DELAY_MS = 1000;
-
-export function SignInCard({ name, signedIn, disabled, onSignIn, onRetry }: {
-  name: string;
-  signedIn: boolean;
-  disabled: boolean;
-  onSignIn(): void;
-  onRetry?(): void;
-}) {
-  return (
-    <div className="agent-failure agent-sign-in-card">
-      <LogIn size={15} aria-hidden="true" />
-      <p role="status">{signedIn ? `Signed in to ${name}` : `Sign in to ${name}`}</p>
-      {signedIn
-        ? onRetry && <Button variant="primary" disabled={disabled} onClick={onRetry}>Retry prompt</Button>
-        : <Button variant="primary" shape="pill" disabled={disabled} onClick={onSignIn}>Sign in</Button>}
-    </div>
-  );
-}
 
 export function ProviderSignInDialog({ name, state, online, onDismiss, onStart, onOpenPage, onCode, focusFallback }: {
   name: string;

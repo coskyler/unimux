@@ -184,6 +184,7 @@ export class AgentClient {
       this.attempts = 0;
       this.setConnection({ phase: "ready" });
       for (const entry of this.sessions.values()) void this.attach(entry);
+      this.refreshLogins();
       for (const sessionId of this.telemetryWatches.keys()) this.attachTelemetry(sessionId);
     }, (error: unknown) => {
       if (generation === this.generation) this.lost(errorText(error));
@@ -208,23 +209,29 @@ export class AgentClient {
     await this.transport.openSignInPage(url);
   }
 
-  private loginCatalog?: LoginStatus[];
+  private loginCatalog: { entries?: LoginStatus[]; error?: string } = {};
   private catalogRequest?: Promise<LoginStatus[]>;
-
-  async loadLogins() {
-    const request = this.catalogRequest = this.request("logins.list", {});
-    const items = await request;
-    if (this.catalogRequest === request) this.loginCatalog = items;
-    return items;
-  }
+  getLogins = () => this.loginCatalog;
 
   get enabledLogins() {
-    return this.loginCatalog?.filter(p => p.enabled && p.providerEnabled && !p.retired).map(p => p.id);
+    return this.loginCatalog.entries?.filter(p => p.enabled && p.providerEnabled && !p.retired).map(p => p.id);
   }
 
-  onLoginsChanged(listener: () => void) {
+  followLogins = (listener: Listener) => {
     this.loginListeners.add(listener);
+    if (this.loginListeners.size === 1) this.refreshLogins();
     return () => { this.loginListeners.delete(listener); };
+  };
+
+  private refreshLogins() {
+    if (!this.loginListeners.size || this.status.phase !== "ready") return;
+    const request = this.catalogRequest = this.request("logins.list", {});
+    const publish = (snapshot: typeof this.loginCatalog) => {
+      if (this.catalogRequest !== request) return;
+      this.loginCatalog = snapshot;
+      for (const listener of this.loginListeners) listener();
+    };
+    void request.then(entries => publish({ entries }), error => publish({ ...this.loginCatalog, error:errorText(error) }));
   }
 
   watchUsage(loginId: string, listener: (report: UsageReport) => void) {
@@ -463,9 +470,10 @@ export class AgentClient {
       this.telemetryChanged(sessionId, state);
     } else if ("method" in packet && packet.method === "logins.changed") {
       this.commandLists.clear();
-      for (const listener of this.loginListeners) listener();
+      this.refreshLogins();
     } else if ("method" in packet && packet.method === "login.auth.changed" && "params" in packet) {
       const { loginId, state } = packet.params as { loginId: string; state: ProviderAuthState };
+      this.commandLists.clear();
       for (const listener of this.authListeners) listener(loginId, state);
     } else if ("method" in packet && packet.method === "login.usage.changed" && "params" in packet) {
       const report = packet.params as UsageReport & { loginId: string };

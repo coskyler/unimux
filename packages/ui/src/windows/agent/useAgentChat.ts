@@ -403,6 +403,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const notice = session?.phase === "missing" ? "This saved session could not be found." :
     !ready ? connection.error ?? "Connecting to the daemon…" :
     session?.phase === "error" ? session.error :
+    accounts.listError ? accounts.listError :
     accounts.listSettled && loginId && (!selectedProvider || selectedProvider.retired) ? "This login is no longer available." :
     setup && loginId && accounts.listSettled && !accounts.selected.includes(loginId) ? "This login is disabled. Choose another login or enable it in Settings." :
     setup && accounts.selected.length === 0 ? "Select a provider to start a chat." :

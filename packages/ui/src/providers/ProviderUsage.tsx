@@ -107,6 +107,7 @@ type ResetConfirmation = { id: string; ready: boolean };
 function UsagePanel({ loginId, name, report }: { loginId: string; name: string; report?: UsageReport }) {
   const client = useAgentClient();
   const accounts = useContext(AccountsContext);
+  const account = accounts?.entries.find(entry => entry.id === loginId);
   const panel = useRef<HTMLDivElement>(null);
   const [confirm, setConfirm] = useState<ResetConfirmation>();
   const [busy, setBusy] = useState(false);
@@ -158,9 +159,9 @@ function UsagePanel({ loginId, name, report }: { loginId: string; name: string; 
           {pending ? "Refreshing…" : "Refresh"}
         </Button>
       </div>
-      {accounts?.entries.find(entry => entry.id === loginId)?.account}
+      {account?.account && !name.endsWith(account.account) && <span>{account.account}</span>}
       <QuotaDetails name={name} report={report} now={now} />
-      {report?.issue === "auth" && accounts?.entries.find((p) => p.id === loginId)?.canSignIn && (
+      {report?.issue === "auth" && accounts && account?.canSignIn && (
         <Button size="compact" onClick={() => {
           focusPanel();
           accounts.signIn(loginId);

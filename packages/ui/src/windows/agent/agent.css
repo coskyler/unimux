@@ -289,44 +289,6 @@
 .agent-sign-in-card:has(.button--pill) {
   padding: var(--surface-pill-padding);
 }
-.agent-sign-in-code p { color: var(--text-muted); font-size: var(--font-size-compact); }
-.agent-sign-in-code, .agent-sign-in-code label { display: grid; gap: 4px; }
-.agent-sign-in-content { display: grid; }
-.agent-sign-in-content > * { grid-area: 1 / 1; }
-.agent-sign-in-wave {
-  place-self: center;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.agent-sign-in-wave span {
-  width: 7px;
-  height: 48px;
-  border-radius: var(--radius-round);
-  background: var(--accent);
-  transform: scaleY(.34);
-  animation: agent-sign-in-wave 1.15s cubic-bezier(.45, 0, .4, 1) infinite;
-}
-.agent-sign-in-wave span:nth-child(2) { animation-delay: -1.04s; transform: scaleY(.58); }
-.agent-sign-in-wave span:nth-child(3) { animation-delay: -.93s; transform: scaleY(.87); }
-.agent-sign-in-wave span:nth-child(4) { animation-delay: -.82s; transform: scaleY(.58); }
-.agent-sign-in-wave span:nth-child(5) { animation-delay: -.71s; }
-
-@keyframes agent-sign-in-wave {
-  0%, 100% { opacity: .55; transform: scaleY(.26); }
-  43% { opacity: 1; transform: scaleY(1); }
-  70% { opacity: .8; transform: scaleY(.48); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .agent-sign-in-wave span { animation: none; }
-}
-
-.agent-sign-in-code[data-pending="true"], .agent-sign-in-action[data-pending="true"],
-.dialog-actions:has(.agent-sign-in-action):not(:has(.agent-sign-in-action[data-pending="false"])) {
-  visibility: hidden;
-}
-
 .agent-window[data-active="true"] .agent-composer { border-color: var(--accent); }
 .agent-composer textarea {
   display: block;

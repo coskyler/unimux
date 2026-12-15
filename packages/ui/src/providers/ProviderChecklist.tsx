@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { errorText } from "../agentClient/client";
 import { useAgentClient } from "../agentClient/context";
@@ -26,6 +26,7 @@ export function ProviderChecklist() {
   const { entries, ready, listError } = useAccounts();
   const client = useAgentClient();
   const [open, setOpen] = useState<string>();
+  const trigger = useRef<HTMLButtonElement>(null);
   const mutation = useMutation();
   const providers = entries.filter(entry => entry.kind === "default");
   const current = providers.find(p => p.id === open);
@@ -36,14 +37,14 @@ export function ProviderChecklist() {
         <SettingsRow key={id} label={<span className="settings-provider">
           <LoginIcon providerId={id} size={18} />{providerName}</span>}>
           <Button size="compact" variant="ghost" aria-label={`Manage ${providerName} logins`}
-            onClick={() => setOpen(id)}>Logins ({logins(id).length})</Button>
+            onClick={event => { trigger.current = event.currentTarget; setOpen(id); }}>Logins ({logins(id).length})</Button>
           <input type="checkbox" aria-label={providerName} checked={providerEnabled} disabled={!ready || mutation.busy}
             onChange={() => mutation.run(() => client.request("providers.update", {providerId:id, enabled:!providerEnabled}))} />
         </SettingsRow>)}
     </SettingsGroup>
     {!ready ? <p>Connect to the daemon to manage logins.</p> : listError && <p role="alert">{listError}</p>}
     {mutation.alert}
-    {current && <Logins provider={current} logins={logins(current.id)} close={() => setOpen(undefined)} />}
+    {current && <Logins trigger={trigger} provider={current} logins={logins(current.id)} close={() => setOpen(undefined)} />}
   </>;
 }
 
@@ -69,7 +70,7 @@ function LoginRow({ login, edit, remove, signOut, toggle, disabled }: {
 
 type Action = { type: "add" } | { type: "edit" | "remove" | "signOut"; id: string };
 
-function Logins({provider, logins, close}: {provider:Catalog; logins:Catalog[]; close():void}) {
+function Logins({provider, logins, close, trigger}: {provider:Catalog; logins:Catalog[]; close():void; trigger:RefObject<HTMLButtonElement | null>}) {
   const {ready} = useAccounts();
   const client = useAgentClient();
   const mutation = useMutation();
@@ -77,7 +78,7 @@ function Logins({provider, logins, close}: {provider:Catalog; logins:Catalog[]; 
   const current = action && "id" in action ? logins.find(p => p.id === action.id) : undefined;
   const dismiss = () => setAction(undefined);
   return <>
-    <Dialog title={provider.providerName + " logins"} onDismiss={close}
+    <Dialog title={provider.providerName + " logins"} onDismiss={close} focusFallback={trigger}
       description={provider.providerEnabled ? "The default login shares your CLI account. Added logins have their own settings and sign-in." :
         "This provider is disabled. Your login choices will apply when you enable it."}
       actions={<Button variant="primary" disabled={!ready} onClick={() => setAction({type:"add"})}><Plus size={14}/>Add login</Button>}>

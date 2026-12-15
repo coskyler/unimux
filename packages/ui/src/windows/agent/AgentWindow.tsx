@@ -16,7 +16,7 @@ import { readQuestionDraft } from "./questionDraft";
 import { PendingQuestions } from "./QuestionForm";
 import { BackgroundWorkPanel } from "./BackgroundWork";
 import { QueuedFollowups } from "./QueuedFollowups";
-import { SignInCard } from "./ProviderSignIn";
+import { SignInCard } from "./SignInCard";
 import { Transcript, type TranscriptHandle } from "./Transcript";
 import { newAgentSetup, readAttachments, readDraftIntent, readPending, readWithdrawal, useAgentChat, type AgentState } from "./useAgentChat";
 import "./agent.css";
@@ -132,7 +132,7 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
         windowApi.open(sessionRecord(session.id));
         return false;
       }}>
-        {chat.loginId && (chat.signedOut || chat.authFailure) && (
+        {chat.loginId && chat.canSignIn && (chat.signedOut || chat.authFailure) && (
           <SignInCard name={chat.selectedProvider?.name ?? "Provider"} signedIn={chat.authState === "signed_in"}
             disabled={!chat.ready} onSignIn={chat.signIn} onRetry={chat.canRetryPrompt ? chat.retryPrompt : undefined} />
         )}
