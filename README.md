@@ -21,7 +21,7 @@
 
 ### Multiple logins
 
-Open **Settings → Providers → Logins** to add a login, set an optional name or icon, and sign in. The default login shares the native CLI configuration. Signing out of that login also signs out the CLI. Added logins use separate native profiles under the daemon’s data directory, with their own account and settings.
+Open **Settings → Providers** and expand a provider to add a login, set an optional name or icon, and sign in. The default login shares the native CLI configuration. Signing out of that login also signs out the CLI. Added logins use separate native profiles under the daemon’s data directory, with their own account and settings.
 
 Each enabled login has a usage meter and a model group. Turning off a provider hides all its logins while preserving their individual switches. Disabling a login prevents new conversations. Existing chats stay bound to their original login, even after a restart. Sign back in with the same account to continue. To use another account, add a login and start a new chat.
 

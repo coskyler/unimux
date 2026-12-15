@@ -60,7 +60,7 @@ export function Settings() {
     <SettingsPage key={section.id} title={section.label}>
       {section.id === "general" && <Updates />}
       {section.id === "appearance" && <SettingsSection title="Themes"><ThemePicker /></SettingsSection>}
-      {section.id === "providers" && <SettingsSection title="Enabled providers"><ProviderChecklist /></SettingsSection>}
+      {section.id === "providers" && <SettingsSection title="Enabled providers and logins"><ProviderChecklist /></SettingsSection>}
       {section.id === "agents" && <AgentSettings />}
       {section.id === "shortcuts" && <Shortcuts />}
       {error && <p role="alert">{error}</p>}

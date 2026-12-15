@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { useEffect, useId, useState } from "react";
+import { ChevronRight, Pencil, Plus, Trash2 } from "lucide-react";
 import { errorText } from "../agentClient/client";
 import { useAgentClient } from "../agentClient/context";
 import { Button, IconButton } from "../design/Button";
@@ -24,27 +24,13 @@ function useMutation() {
 
 export function ProviderChecklist() {
   const { entries, ready, listError } = useAccounts();
-  const client = useAgentClient();
-  const [open, setOpen] = useState<string>();
-  const trigger = useRef<HTMLButtonElement>(null);
-  const mutation = useMutation();
-  const providers = entries.filter(entry => entry.kind === "default");
-  const current = providers.find(p => p.id === open);
-  const logins = (id: string) => entries.filter(p => p.providerId === id && !p.retired);
   return <>
     <SettingsGroup>
-      {providers.map(({ id, providerName, providerEnabled }) =>
-        <SettingsRow key={id} label={<span className="settings-provider">
-          <LoginIcon providerId={id} size={18} />{providerName}</span>}>
-          <Button size="compact" variant="ghost" aria-label={`Manage ${providerName} logins`}
-            onClick={event => { trigger.current = event.currentTarget; setOpen(id); }}>Logins ({logins(id).length})</Button>
-          <input type="checkbox" aria-label={providerName} checked={providerEnabled} disabled={!ready || mutation.busy}
-            onChange={() => mutation.run(() => client.request("providers.update", {providerId:id, enabled:!providerEnabled}))} />
-        </SettingsRow>)}
+      {entries.filter(entry => entry.kind === "default").map(provider =>
+        <ProviderRow key={provider.id} provider={provider}
+          logins={entries.filter(login => login.providerId === provider.id && !login.retired)} />)}
     </SettingsGroup>
     {!ready ? <p>Connect to the daemon to manage logins.</p> : listError && <p role="alert">{listError}</p>}
-    {mutation.alert}
-    {current && <Logins trigger={trigger} provider={current} logins={logins(current.id)} close={() => setOpen(undefined)} />}
   </>;
 }
 
@@ -70,28 +56,45 @@ function LoginRow({ login, edit, remove, signOut, toggle, disabled }: {
 
 type Action = { type: "add" } | { type: "edit" | "remove" | "signOut"; id: string };
 
-function Logins({provider, logins, close, trigger}: {provider:Catalog; logins:Catalog[]; close():void; trigger:RefObject<HTMLButtonElement | null>}) {
+function ProviderRow({provider, logins}: {provider: Catalog; logins: Catalog[]}) {
   const {ready} = useAccounts();
   const client = useAgentClient();
   const mutation = useMutation();
+  const listId = useId();
+  const [expanded, setExpanded] = useState(false);
   const [action, setAction] = useState<Action>();
   const current = action && "id" in action ? logins.find(p => p.id === action.id) : undefined;
-  const dismiss = () => setAction(undefined);
+  const {id, providerName, providerEnabled} = provider;
+  const disabled = !ready || mutation.busy;
   return <>
-    <Dialog title={provider.providerName + " logins"} onDismiss={close} focusFallback={trigger}
-      description={provider.providerEnabled ? "The default login shares your CLI account. Added logins have their own settings and sign-in." :
-        "This provider is disabled. Your login choices will apply when you enable it."}
-      actions={<Button variant="primary" disabled={!ready} onClick={() => setAction({type:"add"})}><Plus size={14}/>Add login</Button>}>
-      <SettingsGroup>
-        {logins.map(login => <LoginRow key={login.id} login={login} disabled={!ready || mutation.busy}
+    <SettingsRow label={
+      <Button className="provider-disclosure" variant="ghost" aria-label={`Manage ${providerName} logins`}
+        aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(value => !value)}>
+        <ChevronRight size={14} aria-hidden="true" />
+        <LoginIcon providerId={id} size={18} />
+        {providerName}
+        <span className="provider-login-count">{logins.length} {logins.length === 1 ? "login" : "logins"}</span>
+      </Button>}>
+      <input type="checkbox" aria-label={providerName} checked={providerEnabled} disabled={disabled}
+        onChange={() => mutation.run(() => client.request("providers.update", {providerId:id, enabled:!providerEnabled}))} />
+    </SettingsRow>
+    <div id={listId} className="provider-logins" role="group" aria-label={providerName + " logins"} hidden={!expanded}>
+      {expanded && <>
+        <p>{providerEnabled ? "The default login shares your CLI account. Added logins have their own settings and sign-in." :
+          "This provider is disabled. Your login choices will apply when you enable it."}</p>
+        {logins.map(login => <LoginRow key={login.id} login={login} disabled={disabled}
           edit={() => setAction({type:"edit", id:login.id})}
           remove={() => setAction({type:"remove", id:login.id})}
           signOut={() => setAction({type:"signOut", id:login.id})}
           toggle={() => mutation.run(() => client.request("logins.update", {loginId:login.id, enabled:!login.enabled}))}/>)}
-      </SettingsGroup>
-      {mutation.alert}
-    </Dialog>
-    {action && (action.type === "add" || current) && <LoginAction action={action} login={current} provider={provider} close={dismiss}/>}
+        <Button variant="ghost" size="compact" disabled={!ready} onClick={() => setAction({type:"add"})}>
+          <Plus size={14} aria-hidden="true" />Add login
+        </Button>
+      </>}
+    </div>
+    {mutation.alert}
+    {action && (action.type === "add" || current) &&
+      <LoginAction action={action} login={current} provider={provider} close={() => setAction(undefined)} />}
   </>;
 }
 

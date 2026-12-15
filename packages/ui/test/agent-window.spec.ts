@@ -6081,14 +6081,13 @@ test("two logins can share a model while drafts, permissions, usage and sessions
   await expect(work).not.toBeChecked();
   await expect(sendButton(page)).toBeDisabled();
   await expect(page.getByText(/This login is disabled/)).toBeVisible();
-  await settings.keyboard.press("Escape");
   const global = settings.getByRole("checkbox", {name:"Codex",exact:true});
   await global.click();
   await expect(global).not.toBeChecked();
   await expect(page.getByRole("progressbar", {name:"Codex Weekly usage"})).toHaveCount(0);
   await global.click();
   await expect(global).toBeChecked();
-  await manage.click();
+  await expect(manage).toHaveAttribute("aria-expanded", "true");
   await expect(work).not.toBeChecked();
   await work.click();
   await expect(work).toBeChecked();
@@ -6123,9 +6122,18 @@ test("two logins can share a model while drafts, permissions, usage and sessions
 test("Settings keeps sign-in inside the selected login and restores the login list on dismissal", async ({page}) => {
   const daemon = await agentDaemon(page);
   await page.goto("/settings.html#providers");
+  await page.setViewportSize({width:420, height:320});
   const manage = page.getByRole("button", {name:"Manage Claude Code logins"});
-  await manage.click();
-  const list = page.getByRole("dialog", {name:"Claude Code logins"});
+  await expect(page.getByRole("heading", {name:"Enabled providers and logins"})).toBeVisible();
+  await expect(manage).toHaveAttribute("aria-expanded", "false");
+  await manage.press("Enter");
+  const list = page.getByRole("group", {name:"Claude Code logins"});
+  await expect(list).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const codex = page.getByRole("button", {name:"Manage Codex logins"});
+  await codex.click();
+  await expect(list).toBeVisible();
+  await expect(page.getByRole("group", {name:"Codex logins"})).toBeVisible();
   await list.getByRole("button",{name:"Sign out"}).click();
   const confirm = page.getByRole("dialog",{name:"Sign out Claude Code?"});
   await expect(confirm).toContainText("also signs out your CLI");
@@ -6137,6 +6145,8 @@ test("Settings keeps sign-in inside the selected login and restores the login li
   await page.keyboard.press("Escape");
   await expect(list).toBeVisible();
   await expect.poll(() => daemon.calls.some(c => c.method === "login.auth" && c.params.action === "cancel" && c.params.loginId === "claude")).toBe(true);
-  await page.keyboard.press("Escape");
+  await manage.press("Space");
+  await expect(list).toBeHidden();
   await expect(manage).toBeFocused();
+  await expect(codex).toHaveAttribute("aria-expanded", "true");
 });
