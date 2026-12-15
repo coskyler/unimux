@@ -16,19 +16,19 @@ export class SessionTitles {
 
   constructor(private readonly registry: ProviderRegistry, private readonly store: SessionStore) {}
 
-  async settings(provider: string, selection?: string): Promise<TitleModelSettings> {
-    const titles = this.registry.get(provider).titles;
+  async settings(loginId: string, selection?: string): Promise<TitleModelSettings> {
+    const titles = this.registry.get(loginId).titles;
     if (!titles) throw new RpcError(rpcError.unavailable, "Session naming unavailable");
-    const { models } = await this.registry.details(provider);
+    const { models } = await this.registry.details(loginId);
     if (selection !== undefined) {
       if (!models.some(model => model.id === selection)) throw new RpcError(rpcError.invalidParams, "Unknown title model for this provider");
-      this.store.saveTitleModel(provider, selection === titles.defaultModel ? undefined : selection);
+      this.store.saveTitleModel(loginId, selection === titles.defaultModel ? undefined : selection);
     }
-    return { model: this.store.titleModel(provider) ?? titles.defaultModel, models: models.map(({ id, name, description }) => ({ id, name, description })) };
+    return { model: this.store.titleModel(loginId) ?? titles.defaultModel, models: models.map(({ id, name, description }) => ({ id, name, description })) };
   }
 
-  update({ id, provider, cwd, title }: SessionSummary, event: Extract<SessionEvent, { type: "message.user" }>, save: (title: string) => void) {
-    const titles = this.registry.get(provider).titles;
+  update({ id, loginId, cwd, title }: SessionSummary, event: Extract<SessionEvent, { type: "message.user" }>, save: (title: string) => void) {
+    const titles = this.registry.get(loginId).titles;
     const latest = excerpt(event);
     if (!titles || !latest.text) return;
     this.pending.get(id)?.abort();
@@ -39,7 +39,7 @@ export class SessionTitles {
       signal.throwIfAborted();
       if (!title) save([...latest.text.split(/\r?\n/, 1)[0]!].slice(0, 24).join("").trimEnd());
       const messages = this.store.precedingMessages(id, event.sequence, 4).map(excerpt);
-      const model = this.store.titleModel(provider) ?? titles.defaultModel;
+      const model = this.store.titleModel(loginId) ?? titles.defaultModel;
       return titles.generate({ model, cwd, instructions, input: JSON.stringify({ previousTitle: title, messages: [...messages, latest] }), signal });
     }).then(value => {
       const result = value?.trim().replace(/^["“]|["”]$/g, "").trim();

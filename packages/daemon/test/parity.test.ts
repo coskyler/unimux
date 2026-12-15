@@ -28,7 +28,7 @@ test("Codex steering retains both user messages and drains durable queued attach
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const path = join(dataDir, "image.png");
   await writeFile(path, png);
@@ -61,7 +61,7 @@ test("Queued messages survive shutdown and do not start until explicitly resumed
   let daemon = await start();
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   let client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const first = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "hold for steer", clientMessageId: "first" });
   await client.event(e => e.type === "message.delta" && e.turnId === first.turnId);
@@ -84,7 +84,7 @@ test("Codex MCP forms and confirmed child approval requests remain pending acros
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])], { idleTimeoutMs: 20 });
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   let client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const formTurn = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "mcp form", clientMessageId: "form" });
   const form = await client.event(e => e.type === "request.opened" && e.request.kind === "form");
@@ -140,7 +140,7 @@ for (const cancelled of [false, true]) test(`Claude uses native multimodal block
   }) })]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "claude", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const path = join(dataDir, "image.png");
   await writeFile(path, png);
@@ -162,7 +162,7 @@ test("steers bind to the submitted foreground generation and multiple accepted m
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const send = (clientMessageId: string, text: string, extra = {}) => client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId, text, ...extra });
   const previous = await send("previous", "first turn");
@@ -220,7 +220,7 @@ test("attachment preflight does not retain a stale managed session across idle e
   };
   const manager = new SessionManager(new ProviderRegistry([provider]), store, { idleTimeoutMs: 5 }, attachments);
   t.after(async () => { release.resolve(); await manager.shutdown(); store.close(); await rm(dataDir, { recursive: true, force: true }); });
-  const { id } = await manager.create({ provider: provider.id, cwd: dataDir });
+  const { id } = await manager.create({ loginId: provider.id, cwd: dataDir });
   const path = join(dataDir, "image.png");
   await writeFile(path, png);
   const file = await attachments.draft(await attachments.stage(path));
@@ -242,7 +242,7 @@ test("Codex buffers native interaction requests that arrive before thread attach
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture, "--early-request"])]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   await client.rpc("session.send", { sessionId, text: "hold for steer", clientMessageId: "first" });
   const request = await client.event(e => e.type === "request.opened" && e.request.kind === "form");
@@ -274,7 +274,7 @@ test("Claude subagent approval survives the foreground result and does not gate 
   }) })]);
   t.after(async () => { allowFinish.resolve(); await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   let client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "claude", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const first = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "root prompt", clientMessageId: "root" });
   const request = await client.event(e => e.type === "request.opened");
@@ -307,7 +307,7 @@ test("daemon recovery marks admitted but unconfirmed steering uncertain without 
   const db = join(dataDir, "sessions.sqlite");
   const original = new SessionStore(db);
   const at = new Date().toISOString();
-  const session: SessionSummary = { id: "recover", provider: "fixture", cwd: dataDir, status: "running", turnId: "turn", createdAt: at, updatedAt: at };
+  const session: SessionSummary = { id: "recover", loginId: "fixture", cwd: dataDir, status: "running", turnId: "turn", createdAt: at, updatedAt: at };
   original.create(session);
   original.record(session, [
     { type: "message.user", sessionId: session.id, turnId: "turn", clientMessageId: "pending", text: "pending", at, sequence: 1, steering: { status: "pending" } },
@@ -352,7 +352,7 @@ test("steering handoff is FIFO and undispatched input cannot leak across a finis
   };
   const manager = new SessionManager(new ProviderRegistry([provider]), store);
   t.after(async () => { finish.resolve(); firstAck.resolve(); secondAck.resolve(); await manager.shutdown(); store.close(); await rm(dataDir, { recursive: true, force: true }); });
-  const { id } = await manager.create({ provider: provider.id, cwd: dataDir });
+  const { id } = await manager.create({ loginId: provider.id, cwd: dataDir });
   const first = await manager.send(id, "root", "first");
   await started.promise;
   const steer = (message: string) => manager.send(id, message, message, undefined, undefined, "steer", first.turnId);
@@ -410,7 +410,7 @@ for (const asynchronous of [false, true]) test(`Codex ${asynchronous ? "asynchro
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: "ask", text: asynchronous ? "async questions 40" : "questions 40" });
   const opened = await client.event(e => e.type === "request.opened");
@@ -441,7 +441,7 @@ test("native asynchronous questions reclassify provisional text, survive restart
   let daemon = await start();
   t.after(async()=>{await daemon.close();await rm(dataDir,{recursive:true,force:true});});
   let client = await connect(daemon.discovery);
-  const {id:sessionId} = await client.rpc<SessionSummary>("session.create",{provider:"codex",cwd:dataDir});
+  const {id:sessionId} = await client.rpc<SessionSummary>("session.create",{loginId:"codex",cwd:dataDir});
   await client.rpc("session.subscribe",{sessionId});
   await client.rpc("session.send",{sessionId,clientMessageId:"ask",text:"async question fixture"});
   const opened = await client.event(e=>e.type === "request.opened");
@@ -474,7 +474,7 @@ test("async Codex answers steer the still-active turn rather than starting a sec
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: "ask", text: "async question hold" });
   const opened = await client.event(e => e.type === "request.opened");
@@ -515,7 +515,7 @@ test("async answers queue when the active provider cannot steer, then drain norm
   };
   const manager = new SessionManager(new ProviderRegistry([provider]), store);
   t.after(async () => { finish.resolve(); await manager.shutdown(); store.close(); await rm(dataDir, { recursive: true, force: true }); });
-  const { id } = await manager.create({ provider: provider.id, cwd: dataDir });
+  const { id } = await manager.create({ loginId: provider.id, cwd: dataDir });
   await manager.send(id, "ask", "ask");
   await opened.promise;
   const request = manager.snapshot(id).pendingRequests[0]!;
@@ -540,7 +540,7 @@ test("Codex tool results keep files, text and failures on the original activity"
   const manager = new SessionManager(new ProviderRegistry([codexProvider(process.execPath, [fixture])]), store,
     {}, new AttachmentStore(join(dataDir, "attachments")));
   t.after(async () => { await manager.shutdown(); store.close(); await rm(dataDir, {recursive:true,force:true}); });
-  const {id} = await manager.create({provider:"codex",cwd:dataDir});
+  const {id} = await manager.create({loginId:"codex",cwd:dataDir});
   const completed = Promise.withResolvers<void>();
   manager.listen(event => {
     if (event.type === "session.status" && event.outcome === "completed") completed.resolve();
@@ -573,7 +573,7 @@ test("native image generation retains its activity category through media settle
   const manager = new SessionManager(new ProviderRegistry([codexProvider(process.execPath, [fixture])]), store,
     {}, new AttachmentStore(join(dataDir, "attachments")));
   t.after(async () => { await manager.shutdown(); store.close(); await rm(dataDir, {recursive:true,force:true}); });
-  const {id} = await manager.create({provider:"codex",cwd:dataDir});
+  const {id} = await manager.create({loginId:"codex",cwd:dataDir});
   const completed = Promise.withResolvers<void>();
   const statuses: string[] = [];
   const unlisten = manager.listen(event => {
@@ -596,7 +596,7 @@ test("native image and file change output are durable and image reads require a 
   let daemon=await start();
   t.after(async()=>{await daemon.close();await rm(dataDir,{recursive:true,force:true});});
   let client=await connect(daemon.discovery);
-  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{provider:"codex",cwd:dataDir});
+  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{loginId:"codex",cwd:dataDir});
   await client.rpc("session.subscribe",{sessionId});
   await client.rpc("session.send",{sessionId,clientMessageId:"output",text:"image output fixture"});
   await client.event(e=>e.type === "tool.updated" && e.category === "image" && e.status === "running");
@@ -610,7 +610,7 @@ test("native image and file change output are durable and image reads require a 
   const file=image.attachments[0]!;
   const {url}=await client.rpc<{url:string}>("attachment.url",{sessionId,file});
   assert.deepEqual(Buffer.from(await (await fetch(url)).arrayBuffer()),png);
-  const {id:other}=await client.rpc<SessionSummary>("session.create",{provider:"codex",cwd:dataDir});
+  const {id:other}=await client.rpc<SessionSummary>("session.create",{loginId:"codex",cwd:dataDir});
   await assert.rejects(client.rpc("attachment.url",{sessionId:other,file}),/unavailable/);
   assert.ok(snapshot.timeline.some(e=>e.type === "tool.updated" && e.fileChanges?.[0]?.diff === "-old\n+new"));
 });
@@ -621,7 +621,7 @@ test("queue withdrawal is idempotent across restart and promotion admits exactly
   let daemon = await start();
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   let client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const first = await client.rpc<{turnId:string}>("session.send", {sessionId, clientMessageId:"first",text:"hold for steer"});
   await client.event(e => e.type === "message.delta" && e.turnId === first.turnId);
@@ -682,7 +682,7 @@ test("withdrawing a queue head during preflight starts the next follow-up exactl
   };
   const manager = new SessionManager(new ProviderRegistry([provider]), store, {}, attachments);
   t.after(async () => { resume.resolve(); finish.resolve(); await manager.shutdown(); store.close(); await rm(dir, {recursive: true, force: true}); });
-  const {id} = await manager.create({provider: "fixture", cwd: dir});
+  const {id} = await manager.create({loginId: "fixture", cwd: dir});
   await manager.send(id, "first", "first");
   await manager.send(id, "head", "head", undefined, [file], "queue");
   const {turnId} = await manager.send(id, "next", "next", undefined, undefined, "queue");
@@ -720,7 +720,7 @@ test("cancelling an asynchronous question during attachment preflight cannot sen
   const store = new SessionStore(join(dataDir,"sessions.sqlite"));
   const manager = new SessionManager(new ProviderRegistry([provider]),store,{},attachments);
   t.after(async()=>{release.resolve();await manager.shutdown();store.close();await rm(dataDir,{recursive:true,force:true});});
-  const {id}=await manager.create({provider:"fixture",cwd:dataDir});
+  const {id}=await manager.create({loginId:"fixture",cwd:dataDir});
   const finished=Promise.withResolvers<void>();
   const stop=manager.listen(event=>{ if(event.type==="session.status" && event.outcome==="completed") finished.resolve(); });
   await manager.send(id,"ask","ask");
@@ -739,7 +739,7 @@ test("mixed Codex attachments use native images and managed references through q
   const daemon=await startDaemon({dataDir,port:0},[codexProvider(process.execPath,[fixture])]);
   t.after(async()=>{await daemon.close();await rm(dataDir,{recursive:true,force:true});});
   const client=await connect(daemon.discovery);
-  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{provider:"codex",cwd:dataDir});
+  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{loginId:"codex",cwd:dataDir});
   await client.rpc("session.subscribe",{sessionId});
   const files:Attachment[]=[];
   for(const [name,bytes] of [["diagram.png",png],["notes.txt",Buffer.from("fixture text")],["manual.pdf",Buffer.from("%PDF-1.7 fixture")],["clip.mp4",Buffer.from("0000ftypisomfixture")]] as const) {
@@ -771,7 +771,7 @@ test("arbitrary and empty files can be staged without exposing active content th
   const daemon=await startDaemon({dataDir,port:0},[codexProvider(process.execPath,[fixture])]);
   t.after(async()=>{await daemon.close();await rm(dataDir,{recursive:true,force:true});});
   const client=await connect(daemon.discovery);
-  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{provider:"codex",cwd:dataDir});
+  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{loginId:"codex",cwd:dataDir});
   const arbitrary=await client.rpc<Attachment>("attachment.upload",{uploadId:"unknown",name:"sample.unknownext",mimeType:"",offset:0,data:Buffer.from("untagged").toString("base64"),size:8});
   assert.equal(arbitrary.mimeType,"application/octet-stream");
   const empty=await client.rpc<Attachment>("attachment.upload",{uploadId:"empty",name:"empty.txt",mimeType:"text/plain",offset:0,data:"",size:0});
@@ -858,7 +858,7 @@ test("a native-only future provider cannot receive unsupported reference attachm
   const daemon=await startDaemon({dataDir,port:0},[provider]);
   t.after(async()=>{await daemon.close();await rm(dataDir,{recursive:true,force:true});});
   const client=await connect(daemon.discovery);
-  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{provider:provider.id,cwd:dataDir});
+  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{loginId:provider.id,cwd:dataDir});
   const path=join(dataDir,"notes.txt");await writeFile(path,"test");
   const file=await client.rpc<Attachment>("attachment.stage",{path});
   await assert.rejects(client.rpc("session.send",{sessionId,clientMessageId:"reference",text:"open",attachments:[file]}),/does not support the selected attachments/);

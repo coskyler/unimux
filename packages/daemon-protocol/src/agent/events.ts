@@ -73,7 +73,7 @@ export interface ProviderDetails {
 export interface SessionSummary extends ChatSettings {
   title?: string;
   id: string;
-  provider: string;
+  loginId: string;
   cwd: string;
   status: SessionStatus;
   turnId: string | null;

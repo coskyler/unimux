@@ -15,10 +15,10 @@ export function ProviderUsage() {
     .map((entry) => {
       const status = !accounts.ready ? "Offline" : !entry.available ? "Unavailable" : undefined;
       const needsSignIn = ["signed_out", "signing_in", "failed"].includes(entry.auth?.status ?? "");
-      if (!status && !needsSignIn) return <UsageMeter key={entry.id} provider={entry.id} name={entry.name} />;
+      if (!status && !needsSignIn) return <UsageMeter key={entry.id} loginId={entry.id} name={entry.name} />;
       return (
         <section className="provider-summary" key={entry.id} aria-label={entry.name}>
-          <ProviderIcon provider={entry.id} size={14} />
+          <ProviderIcon loginId={entry.id} size={14} />
           {status ?? (
             <Button
               variant="ghost"
@@ -34,7 +34,7 @@ export function ProviderUsage() {
     });
 }
 
-function useUsage(provider: string) {
+function useUsage(loginId: string) {
   const client = useAgentClient();
   const [report, setReport] = useState<UsageReport>();
   useEffect(() => {
@@ -43,7 +43,7 @@ function useUsage(provider: string) {
       if (document.hidden) {
         stop?.();
         stop = undefined;
-      } else stop ??= client.watchUsage(provider, setReport);
+      } else stop ??= client.watchUsage(loginId, setReport);
     }
     syncVisibility();
     document.addEventListener("visibilitychange", syncVisibility);
@@ -51,7 +51,7 @@ function useUsage(provider: string) {
       document.removeEventListener("visibilitychange", syncVisibility);
       stop?.();
     };
-  }, [client, provider]);
+  }, [client, loginId]);
   return report;
 }
 
@@ -62,16 +62,16 @@ const outcomes: Record<ResetOutcome, string> = {
   alreadyRedeemed: "This reset was already used.",
 };
 
-function UsageMeter({ provider, name }: { provider: string; name: string }) {
-  const report = useUsage(provider);
+function UsageMeter({ loginId, name }: { loginId: string; name: string }) {
+  const report = useUsage(loginId);
   // The title bar fits two meters. The panel shows every window in provider order.
   const windows = report?.windows.filter((row) => !row.bucket).slice(0, 2);
-  const details = <UsagePanel provider={provider} name={name} report={report} />;
+  const details = <UsagePanel loginId={loginId} name={name} report={report} />;
   return (
     <section className="provider-summary" aria-label={name}>
       <Tooltip interactive content={details} delayMs={0} placement="bottom">
         <Button variant="ghost" className="provider-trigger" aria-label={name + " usage"}>
-          <ProviderIcon provider={provider} size={14} />
+          <ProviderIcon loginId={loginId} size={14} />
           {windows?.length ? (
             <span className="provider-meters">
               {windows.map((row) => (
@@ -104,7 +104,7 @@ function UsageMeter({ provider, name }: { provider: string; name: string }) {
 const RESET_CONFIRM_DELAY_MS = 1000;
 type ResetConfirmation = { id: string; ready: boolean };
 
-function UsagePanel({ provider, name, report }: { provider: string; name: string; report?: UsageReport }) {
+function UsagePanel({ loginId, name, report }: { loginId: string; name: string; report?: UsageReport }) {
   const client = useAgentClient();
   const accounts = useContext(AccountsContext);
   const panel = useRef<HTMLDivElement>(null);
@@ -139,8 +139,8 @@ function UsagePanel({ provider, name, report }: { provider: string; name: string
     setStatus("");
     setConfirm(undefined);
     try {
-      if (offer) setStatus(outcomes[await client.request("provider.usage.reset", { provider, offer: offer.id })]);
-      else await client.request("provider.usage.refresh", { provider });
+      if (offer) setStatus(outcomes[await client.request("login.usage.reset", { loginId, offer: offer.id })]);
+      else await client.request("login.usage.refresh", { loginId });
     } catch (e) {
       setStatus(e instanceof Error ? e.message : "Could not update usage.");
     } finally {
@@ -150,7 +150,7 @@ function UsagePanel({ provider, name, report }: { provider: string; name: string
   return (
     <div ref={panel} className="usage-panel" tabIndex={-1}>
       <div className="usage-heading">
-        <ProviderIcon provider={provider} size={14} />
+        <ProviderIcon loginId={loginId} size={14} />
         <strong>{name}</strong>
         <Button size="compact" variant="ghost" aria-label="Refresh usage" disabled={pending || coolingDown}
           onClick={() => void update()}>
@@ -159,10 +159,10 @@ function UsagePanel({ provider, name, report }: { provider: string; name: string
         </Button>
       </div>
       <QuotaDetails name={name} report={report} now={now} />
-      {report?.issue === "auth" && accounts?.entries.find((p) => p.id === provider)?.canSignIn && (
+      {report?.issue === "auth" && accounts?.entries.find((p) => p.id === loginId)?.canSignIn && (
         <Button size="compact" onClick={() => {
           focusPanel();
-          accounts.signIn(provider);
+          accounts.signIn(loginId);
         }}>
           Sign in
         </Button>

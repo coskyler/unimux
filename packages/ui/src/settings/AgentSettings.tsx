@@ -25,7 +25,7 @@ function TitleModelRow({ provider, online }: { provider: ProviderStatus; online:
       return;
     }
     let current = true;
-    void client.request("provider.titleModel", { provider: provider.id }).then(
+    void client.request("login.titleModel", { loginId: provider.id }).then(
       result => { if (current) setSettings(result); },
       () => { if (current) { setSettings(undefined); setError("load"); } },
     );
@@ -37,7 +37,7 @@ function TitleModelRow({ provider, online }: { provider: ProviderStatus; online:
     setSaving(true);
     setError(undefined);
     try {
-      setSettings(await client.request("provider.titleModel", { provider: provider.id, model }));
+      setSettings(await client.request("login.titleModel", { loginId: provider.id, model }));
     } catch { setError("save"); }
     finally { setSaving(false); }
   }

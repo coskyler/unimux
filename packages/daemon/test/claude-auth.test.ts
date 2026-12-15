@@ -49,7 +49,7 @@ test("native Claude sign-in is shared, cancellable and can receive a verificatio
     await rm(dataDir, { recursive: true, force: true });
   });
   const client = await connect(daemon.discovery);
-  const action = (input: ProviderAuthAction) => client.rpc<ProviderAuthState>("provider.auth", { provider: "claude", ...input });
+  const action = (input: ProviderAuthAction) => client.rpc<ProviderAuthState>("login.auth", { loginId: "claude", ...input });
   async function waitFor(predicate: (state: ProviderAuthState) => boolean) {
     const deadline = performance.now() + 3000;
     do {

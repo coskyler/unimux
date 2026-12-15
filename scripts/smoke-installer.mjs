@@ -61,7 +61,7 @@ try {
   client = await connect(discovery);
   const providers = await client.rpc("providers.list");
   assert.equal(providers.find(provider => provider.id === "codex")?.available, true, "Installed Codex CLI must be available");
-  const { id: sessionId } = await client.rpc("session.create", { provider: "claude", cwd: scratch });
+  const { id: sessionId } = await client.rpc("session.create", { loginId: "claude", cwd: scratch });
   await client.rpc("session.subscribe", { sessionId });
   const { turnId } = await client.rpc("session.send", { sessionId, clientMessageId: crypto.randomUUID(), text: "Check the installed build." });
   const settled = await client.event(e => e.type === "session.status" && e.turnId === turnId && e.outcome, 45_000);

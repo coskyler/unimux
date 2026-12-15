@@ -13,10 +13,10 @@ import { builtInProviders } from "../../providers/icons";
 import { lastAgentConfiguration, rememberAgentConfiguration, rememberModel, rememberedModel, optionsForModel } from "../../providers/preferences";
 import { commandScope, providerCommandKey, type DraftIntent } from "./commandCatalog";
 
-export type AgentSetup = ChatSettings & { mode: "setup"; provider?: string; cwd: string };
+export type AgentSetup = ChatSettings & { mode: "setup"; loginId?: string; cwd: string };
 export function newAgentSetup(home: string, config: Omit<AgentSetup, "mode"> | undefined = lastAgentConfiguration()): AgentSetup {
-  const { cwd = home, provider, model, options } = config ?? {};
-  return { mode: "setup", cwd, ...(provider && { provider }), ...(model && { model }), ...(options && { options }) };
+  const { cwd = home, loginId, model, options } = config ?? {};
+  return { mode: "setup", cwd, ...(loginId && { loginId }), ...(model && { model }), ...(options && { options }) };
 }
 
 export type AgentState = (AgentSetup | { mode: "session"; sessionId: string }) & { draft?: string; draftIntent?: DraftIntent; attachments?: Attachment[]; pending?: Prompt; withdrawal?: Withdrawal; questionDraft?: SavedQuestionDraft };
@@ -112,40 +112,40 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const setup = savedState.mode === "setup" ? savedState : undefined;
   // Creation supplies the controls before the subscription supplies the transcript.
   const summary = data?.session ?? (session?.phase === "syncing" && createdSession?.id === id ? createdSession : undefined);
-  const fixedProvider = summary?.provider;
+  const fixedProvider = summary?.loginId;
   const cwd = setup?.cwd ?? summary?.cwd;
-  const setupProviders = setup?.provider ? [...new Set([...accounts.selected, setup.provider])] : accounts.selected;
+  const setupProviders = setup?.loginId ? [...new Set([...accounts.selected, setup.loginId])] : accounts.selected;
   const providers = useProviderCatalogs(accounts.entries, setup ? setupProviders : fixedProvider ? [fixedProvider] : [], cwd, ready);
   useEffect(() => fixedProvider ? accounts.watch(fixedProvider) : undefined, [accounts.watch, fixedProvider]);
   const eligible = providers.filter(p => setup ? setupProviders.includes(p.id) : p.id === fixedProvider);
-  const models = eligible.flatMap(p => (p.details?.models ?? []).map(model => ({ ...model, provider: p.id, group: p.name })));
+  const models = eligible.flatMap(p => (p.details?.models ?? []).map(model => ({ ...model, loginId: p.id, group: p.name })));
   const wanted = setup ?? summary;
-  const wantedProvider = fixedProvider ?? (eligible.some(p => p.id === setup?.provider && p.available && (!p.details || p.details.models.length) && !p.error) ? setup?.provider : undefined);
+  const wantedProvider = fixedProvider ?? (eligible.some(p => p.id === setup?.loginId && p.available && (!p.details || p.details.models.length) && !p.error) ? setup?.loginId : undefined);
   const pendingCatalog = eligible.some(p => (!wantedProvider || p.id === wantedProvider) && p.available && !p.details && p.error === undefined);
   const footerLoading = !connection.error && session?.phase !== "missing" && session?.phase !== "error" &&
     (!accounts.listSettled || (session?.phase === "syncing" && !summary) || pendingCatalog);
-  const candidates = models.filter(m => !wantedProvider || m.provider === wantedProvider);
-  const wantedModel = !setup?.provider || wantedProvider ? wanted?.model : undefined;
+  const candidates = models.filter(m => !wantedProvider || m.loginId === wantedProvider);
+  const wantedModel = !setup?.loginId || wantedProvider ? wanted?.model : undefined;
   const preferred = wantedModel ? candidates.find(m => m.id === wantedModel) ?? candidates.find(m => m.resolvedModel === wantedModel) : undefined;
   const fallback = candidates.find(m => m.isDefault) ?? candidates[0];
-  const savedModel = setup && !preferred && fallback && rememberedModel(fallback.provider);
+  const savedModel = setup && !preferred && fallback && rememberedModel(fallback.loginId);
   const model = !setup && wantedModel ? preferred : preferred ??
-    (savedModel ? candidates.find(m => m.provider === fallback?.provider && m.id === savedModel) : undefined) ?? fallback;
-  const provider = fixedProvider ?? model?.provider ?? wantedProvider;
-  const selectedProvider = providers.find((entry) => entry.id === provider);
+    (savedModel ? candidates.find(m => m.loginId === fallback?.loginId && m.id === savedModel) : undefined) ?? fallback;
+  const loginId = fixedProvider ?? model?.loginId ?? wantedProvider;
+  const selectedProvider = providers.find((entry) => entry.id === loginId);
   const settings: ChatSettings = { model: setup ? model?.id : summary?.model ?? model?.id,
-    options: setup && model && setup.provider !== provider ? optionsForModel(model) :
+    options: setup && model && setup.loginId !== loginId ? optionsForModel(model) :
       setup ? modelOptions(model, setup.options) : wanted?.options ?? modelOptions(model) };
   // Once editing begins, another tab changing its preferences must not reconfigure this draft.
   useEffect(() => {
-    if (setup && !setup.provider && !unconfirmed && !footerLoading && provider && model && (draft || attachments.length)) {
-      setSavedState(current => current.mode === "setup" && !current.provider && !current.pending
-        ? {...current, provider, ...settings} : current);
+    if (setup && !setup.loginId && !unconfirmed && !footerLoading && loginId && model && (draft || attachments.length)) {
+      setSavedState(current => current.mode === "setup" && !current.loginId && !current.pending
+        ? {...current, loginId, ...settings} : current);
     }
-  }, [setup, provider, model?.id, footerLoading, draft, attachments.length, unconfirmed]);
+  }, [setup, loginId, model?.id, footerLoading, draft, attachments.length, unconfirmed]);
   const available = selectedProvider?.available === true;
   const canSignIn = selectedProvider?.canSignIn === true;
-  const scope = commandScope(provider, cwd);
+  const scope = commandScope(loginId, cwd);
   const draftIntent = savedState.draftIntent?.scope === scope ? savedState.draftIntent : undefined;
   const authState = selectedProvider?.auth?.status;
   const signedOut = authState === "signed_out" || authState === "signing_in" || authState === "failed";
@@ -164,7 +164,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     return busy || data?.queued.length ? "queue" : undefined;
   }
   const items = data?.items;
-  const canFreshChat = ready && !!provider && !!cwd && !operation && !attaching && !unconfirmed && !withdrawal &&
+  const canFreshChat = ready && !!loginId && !!cwd && !operation && !attaching && !unconfirmed && !withdrawal &&
     (!!setup || session?.phase === "ready");
   const lastPrompt = data?.lastPrompt;
   const retryableFailure = useMemo(() => {
@@ -176,8 +176,8 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const rateLimitFailure = retryableFailure?.errorCode === "rate_limit" ? retryableFailure.turnId ?? undefined : undefined;
   const { refreshAuth } = accounts;
   useEffect(() => {
-    if (authFailure && canSignIn && provider && ready) void refreshAuth(provider).catch(() => {});
-  }, [authFailure, canSignIn, provider, ready, refreshAuth]);
+    if (authFailure && canSignIn && loginId && ready) void refreshAuth(loginId).catch(() => {});
+  }, [authFailure, canSignIn, loginId, ready, refreshAuth]);
   const isCommandText = (text: string) => /^\s*\/[a-z\d][a-z\d_:-]*(?=\s|$)/i.test(text);
   const canRetryPrompt = !!lastPrompt && !lastPrompt.steering && !!retryableFailure && !busy && liveIdle() && !operation && !unconfirmed && !draft.trim() && !attachments.length && !withdrawal && !data?.queued.length &&
     !data?.lastPromptUsedTool &&
@@ -204,12 +204,12 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   }
 
   function freshChat() {
-    if (!canFreshChat || locked.current || !provider || !cwd || attachments.length) return false;
+    if (!canFreshChat || locked.current || !loginId || !cwd || attachments.length) return false;
     const retained = !!id && (busy || !!data?.queued.length || !!data?.pending.length ||
       !!items?.some(item => item.type === "background.updated" && isBackgroundActive(item.work)));
     // Like Paseo, retarget the tab; never mutate a conversation shared by other views.
     // The next send creates a new daemon session and therefore a new native context.
-    if (!setSavedState(() => ({ mode: "setup", provider, cwd, ...settings, draft: "" }))) return false;
+    if (!setSavedState(() => ({ mode: "setup", loginId, cwd, ...settings, draft: "" }))) return false;
     setError(undefined);
     setStoppingTurn(undefined);
     setDetachedWork(retained || (!id && detachedWork));
@@ -248,7 +248,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
         let release: (() => void) | undefined;
         try {
           if (setup) {
-            const chosen = unconfirmed ? setup.provider : provider;
+            const chosen = unconfirmed ? setup.loginId : loginId;
             if (!chosen) return;
             const directory = setup.cwd;
             if (!mounted.current) return;
@@ -256,12 +256,12 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
             const { model, options } = initial;
             const controls = { model, options };
             if (!unconfirmed && !setSavedState(current => ({
-              ...checkpointPrompt(current, prompt), mode: "setup", provider: chosen, cwd: directory,
+              ...checkpointPrompt(current, prompt), mode: "setup", loginId: chosen, cwd: directory,
               ...Object.fromEntries(Object.entries(controls).filter(([, value]) => value !== undefined)),
             }))) return;
             await checkpoint();
             const created = await client.request("session.create", {
-              sessionId: prompt.clientMessageId, provider: chosen, cwd: directory, ...controls,
+              sessionId: prompt.clientMessageId, loginId: chosen, cwd: directory, ...controls,
             });
             targetId = created.id;
             if (!mounted.current) return;
@@ -411,23 +411,23 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     setup && detachedWork ? "Previous conversation was left active. Use /resume to return." : undefined;
 
   return {
-    id, setup, provider, cwd, homeDirectory, data, ready, connection, session, footerLoading,
+    id, setup, loginId, cwd, homeDirectory, data, ready, connection, session, footerLoading,
     draft, draftIntent, scope, setDraft, attachments, attaching, attachmentTypes, canAttach, chooseAttachments, receiveAttachments, canSteer, queueAction, canRestore, restoreQueued, steerQueued, withdrawal,
     removeAttachment: (key: string) => setSavedState(current => ({ ...current, attachments: (current.attachments ?? []).filter(file => attachmentKey(file) !== key) })),
     operation, unconfirmed, notice, error, setError, canSend, busy, stopping, draftDelivery,
     canSignIn, signedOut, authState, authFailure, rateLimitFailure, canRetryPrompt, models, model, settings, selectedProvider,
-    signIn: () => { if (provider) accounts.signIn(provider); },
+    signIn: () => { if (loginId) accounts.signIn(loginId); },
     chooseFolder, stop, resume, attach, canFreshChat, freshChat,
-    configure: async (patch: ChatSettings, nextProvider = provider) => {
+    configure: async (patch: ChatSettings, nextProvider = loginId) => {
       if (!nextProvider || unconfirmed) return;
       setError(undefined);
-      const target = models.find(m => m.provider === nextProvider && m.id === (patch.model ?? model?.id));
+      const target = models.find(m => m.loginId === nextProvider && m.id === (patch.model ?? model?.id));
       const remember = (result: ChatSettings) => {
         if (target && result.options) rememberModel(target, result.options, patch.model ? undefined : patch.options);
       };
       if (setup) {
         const next = mergeSettings(settings, patch);
-        updateSetup({ ...next, provider: nextProvider });
+        updateSetup({ ...next, loginId: nextProvider });
         remember(next);
       }
       else if (id && ready) {

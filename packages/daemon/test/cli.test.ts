@@ -23,7 +23,7 @@ test("CLI help and dispatch use the calling session's command overrides", async 
   const client = await connect(daemon.discovery);
   cleanup.defer(() => client.close());
   async function session(provider: string) {
-    const created = await client.rpc<{ id: string }>("session.create", { provider, cwd: dataDir });
+    const created = await client.rpc<{ id: string }>("session.create", { loginId: provider, cwd: dataDir });
     return created.id;
   }
   const entry = fileURLToPath(new URL("../src/cli/main.js", import.meta.url));

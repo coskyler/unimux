@@ -37,45 +37,45 @@ export function toggleProvider(id: string, defaults = DEFAULT_PROVIDERS) {
   write(SELECTED, selected.includes(id) ? selected.filter(value => value !== id) : [...selected, id]);
 }
 
-type AgentConfiguration = ChatSettings & { provider: string; cwd: string };
+type AgentConfiguration = ChatSettings & { loginId: string; cwd: string };
 
-export function lastAgentConfiguration(): (ChatSettings & { cwd: string; provider?: string }) | undefined {
+export function lastAgentConfiguration(): (ChatSettings & { cwd: string; loginId?: string }) | undefined {
   try {
     const value = JSON.parse(localStorage.getItem(LAST) ?? "null");
-    if (!value || typeof value.provider !== "string" || !value.provider ||
+    if (!value || typeof value.loginId !== "string" || !value.loginId ||
         typeof value.cwd !== "string" || !value.cwd || value.cwd.length > 32768 ||
         (value.model !== undefined && typeof value.model !== "string")) return;
     const enabled = selectedProviders(localStorage.getItem(SELECTED));
-    if (enabled && !enabled.includes(value.provider)) return { cwd: value.cwd };
+    if (enabled && !enabled.includes(value.loginId)) return { cwd: value.cwd };
     const options = optionSelectionsSchema.optional().safeParse(value.options);
     if (options.success) return {
-      provider: value.provider, cwd: value.cwd, ...(value.model && { model: value.model }),
+      loginId: value.loginId, cwd: value.cwd, ...(value.model && { model: value.model }),
       ...(options.data && { options: options.data }),
     };
   } catch {}
 }
 
-export function rememberAgentConfiguration({ provider, cwd, model, options }: AgentConfiguration) {
-  write(LAST, { provider, cwd, model, options });
+export function rememberAgentConfiguration({ loginId, cwd, model, options }: AgentConfiguration) {
+  write(LAST, { loginId, cwd, model, options });
 }
 
-type CatalogModel = ProviderModel & { provider: string };
-const preferenceKey = (provider: string, model?: string) =>
-  "unimux.composer." + JSON.stringify([provider, model]);
+type CatalogModel = ProviderModel & { loginId: string };
+const preferenceKey = (loginId: string, model?: string) =>
+  "unimux.composer." + JSON.stringify([loginId, model]);
 
 function readOptions(key: string): OptionSelections {
   try { return optionSelectionsSchema.parse(JSON.parse(localStorage.getItem(key) ?? "{}")); }
   catch { return {}; }
 }
 
-export function rememberedModel(provider: string) {
-  return localStorage.getItem("unimux.model." + provider) ?? undefined;
+export function rememberedModel(loginId: string) {
+  return localStorage.getItem("unimux.model." + loginId) ?? undefined;
 }
 
 export function optionsForModel(next: CatalogModel, current?: CatalogModel, options: OptionSelections = {}) {
-  const shared = readOptions(preferenceKey(next.provider));
-  const specific = readOptions(preferenceKey(next.provider, next.id));
-  const same = current?.provider === next.provider;
+  const shared = readOptions(preferenceKey(next.loginId));
+  const specific = readOptions(preferenceKey(next.loginId, next.id));
+  const same = current?.loginId === next.loginId;
   const preferred: OptionSelections = same ? {...options} : {};
   for (const option of next.options) {
     const global = option.role === "permissions" || option.role === "mode";
@@ -89,7 +89,7 @@ export function optionsForModel(next: CatalogModel, current?: CatalogModel, opti
 }
 
 export function rememberModel(model: CatalogModel, options: OptionSelections, explicit?: OptionSelections) {
-  const shared = readOptions(preferenceKey(model.provider));
+  const shared = readOptions(preferenceKey(model.loginId));
   const specific: OptionSelections = {};
   for (const option of model.options) {
     const value = options[option.id];
@@ -98,7 +98,7 @@ export function rememberModel(model: CatalogModel, options: OptionSelections, ex
       if (Object.hasOwn(explicit ?? {}, option.id) || !Object.hasOwn(shared, option.id)) shared[option.id] = value;
     } else specific[option.id] = value;
   }
-  localStorage.setItem("unimux.model." + model.provider, model.id);
-  localStorage.setItem(preferenceKey(model.provider), JSON.stringify(shared));
-  localStorage.setItem(preferenceKey(model.provider, model.id), JSON.stringify(specific));
+  localStorage.setItem("unimux.model." + model.loginId, model.id);
+  localStorage.setItem(preferenceKey(model.loginId), JSON.stringify(shared));
+  localStorage.setItem(preferenceKey(model.loginId, model.id), JSON.stringify(specific));
 }

@@ -34,20 +34,20 @@ test("Codex discovers models signed out and applies shared conversation settings
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
   const peer = await connect(daemon.discovery);
-  const auth = (action: string) => client.rpc<ProviderAuthState>("provider.auth", { provider: "codex", action });
+  const auth = (action: string) => client.rpc<ProviderAuthState>("login.auth", { loginId: "codex", action });
   assert.equal((await auth("status")).status, "signed_out");
-  const details = await client.rpc<ProviderDetails>("provider.details", { provider: "codex" });
+  const details = await client.rpc<ProviderDetails>("login.details", { loginId: "codex" });
   assert.deepEqual(details.models.map(m => m.id), ["fixture"]);
   assert.deepEqual(details.models[0]?.options.map(o => o.command), ["effort", "permissions", "speed", "plan"]);
   assert.deepEqual(selectChoices(details, "speed").map(t => t.id), ["normal", "priority", "flex"]);
   assert.deepEqual(selectChoices(details, "agentMode").map(m => m.id), ["agent", "plan"]);
-  await assert.rejects(client.rpc("session.create", { provider: "codex", cwd: dataDir, model: "unknown" }), /Unsupported model/);
-  await assert.rejects(client.rpc("session.create", { provider: "codex", cwd: dataDir, options: { effort: "unknown" } }), /Unsupported effort/);
-  await assert.rejects(client.rpc("session.create", { provider: "codex", cwd: dataDir, options: { speed: "fast" } }), /Unsupported speed/);
+  await assert.rejects(client.rpc("session.create", { loginId: "codex", cwd: dataDir, model: "unknown" }), /Unsupported model/);
+  await assert.rejects(client.rpc("session.create", { loginId: "codex", cwd: dataDir, options: { effort: "unknown" } }), /Unsupported effort/);
+  await assert.rejects(client.rpc("session.create", { loginId: "codex", cwd: dataDir, options: { speed: "fast" } }), /Unsupported speed/);
   assert.equal((await auth("start")).status, "signing_in");
   assert.equal((await auth("cancel")).status, "signed_out");
   assert.deepEqual(await client.rpc("sessions.list"), []);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dataDir });
   await peer.rpc("session.subscribe", { sessionId });
   const settings = { model: "fixture", options: { effort: "high", speed: "flex", permissions: "autoReview", agentMode: "plan" } };
   await assert.rejects(client.rpc("session.configure", { sessionId, settings: { model: "unknown" } }), /Unsupported model/);
@@ -55,10 +55,10 @@ test("Codex discovers models signed out and applies shared conversation settings
   await assert.rejects(client.rpc("session.configure", { sessionId, settings: { options: { permissions: "acceptEdits" } } }), /Unsupported permissions/);
   await assert.rejects(client.rpc("session.configure", { sessionId, settings: { options: { agentMode: "unknown" } } }), /Unsupported agentMode/);
   await client.rpc("session.configure", { sessionId, settings });
-  await assert.rejects(client.rpc("session.configure", { sessionId, settings: { provider: "claude" } }));
+  await assert.rejects(client.rpc("session.configure", { sessionId, settings: { loginId: "claude" } }));
   const changed = await peer.event(event => event.type === "session.settings");
   assert.deepEqual(changed.settings, settings);
-  await peer.rpc("provider.usage.watch", { provider: "codex", enabled: true });
+  await peer.rpc("login.usage.watch", { loginId: "codex", enabled: true });
   await client.rpc("session.send", { sessionId, text: "inspect settings", clientMessageId: "one" });
   await client.rpc("session.configure", { sessionId, settings: { options: { agentMode: "agent" } } });
   const message = await peer.event(event => event.type === "message.assistant");
@@ -73,7 +73,7 @@ test("Codex discovers models signed out and applies shared conversation settings
   const { session } = await reopened.rpc<SessionSnapshot>("session.subscribe", { sessionId });
   assert.equal(session.options?.agentMode, "agent");
   assert.equal(session.options?.effort, "high");
-  assert.equal(session.provider, "codex");
+  assert.equal(session.loginId, "codex");
   await reopened.rpc("session.send", { sessionId, text: "inspect settings", clientMessageId: "two" });
   const next = await reopened.event(event => event.type === "message.assistant");
   const resumedSettings = JSON.parse(next.text);
@@ -102,12 +102,12 @@ test("Codex lists enabled project skills and dispatches skills and compaction th
     await rm(dataDir, { recursive: true, force: true });
   });
   const client = await connect(daemon.discovery);
-  const commands = await client.rpc<ProviderCommand[]>("provider.commands", { provider: "codex", cwd: dataDir });
+  const commands = await client.rpc<ProviderCommand[]>("login.commands", { loginId: "codex", cwd: dataDir });
   assert.deepEqual(commands.map(({ id }) => id), ["skill:fixture-skill", "skill:clear", "skill:compact", "skill:usage", "native:compact", "native:usage"]);
   assert.deepEqual(commands.filter(command => command.kind === "skill").map(command => command.name), ["fixture-skill", "clear", "compact", "usage"]);
   assert.ok(commands.every((entry) => !("path" in entry)));
   assert.deepEqual(await client.rpc("sessions.list"), []);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const command = (id: string, text: string) => client.rpc<{ turnId: string }>("session.command", {
     sessionId, clientMessageId: id, commandId: id, text,
@@ -117,8 +117,8 @@ test("Codex lists enabled project skills and dispatches skills and compaction th
   const skill = await settled((await command("skill:fixture-skill", "/fixture-skill inspect")).turnId);
   assert.ok(skill.type === "session.status" && skill.outcome === "completed");
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "skill received"));
-  assert.deepEqual(await client.rpc("provider.commands", { sessionId }), commands);
-  await client.rpc("provider.usage.watch", { provider: "codex", enabled: true });
+  assert.deepEqual(await client.rpc("login.commands", { sessionId }), commands);
+  await client.rpc("login.usage.watch", { loginId: "codex", enabled: true });
   const usage = await settled((await command("native:usage", "/usage")).turnId);
   assert.ok(usage.type === "session.status" && usage.outcome === "completed");
   assert.deepEqual(client.quotas.get("codex"), [{ id: "primary", label: "Session", shortLabel: "sess", order: 0, used: 42 },
@@ -144,7 +144,7 @@ test("Codex runs through WebSocket and stdio, handles requests, and recovers its
   });
 
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const send = (text: string) => client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: text, text });
   const settled = (turnId: string) => client.event((event) =>
@@ -211,7 +211,7 @@ test("a completed direct Codex child wakes its idle parent without adding a user
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
   t.after(async () => { await daemon.close(); await rm(dataDir, {recursive:true,force:true}); });
   const client = await connect(daemon.discovery);
-  const {id: sessionId} = await client.rpc<SessionSummary>("session.create",{provider:"codex",cwd:dataDir});
+  const {id: sessionId} = await client.rpc<SessionSummary>("session.create",{loginId:"codex",cwd:dataDir});
   await client.rpc("session.subscribe",{sessionId});
   const {turnId} = await client.rpc<{turnId:string}>("session.send",{sessionId,clientMessageId:"review",text:"dispatch reviewer"});
   await client.event(e => e.type === "session.status" && e.turnId !== turnId && e.outcome === "completed");
@@ -230,7 +230,7 @@ test("Codex approvals are scoped to the native turn and describe the precise ope
     await rm(dataDir, { recursive: true, force: true });
   });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { cwd: dataDir, provider: "codex" });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { cwd: dataDir, loginId: "codex" });
   await client.rpc("session.subscribe", { sessionId });
   const send = (text: string) => client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: text, text });
   const settled = (turnId: string) => client.event((event) => event.type === "session.status" && event.turnId === turnId && !!event.outcome);
@@ -298,7 +298,7 @@ test("Codex Stop waits for owned terminal cleanup and preserves previous command
     await rm(dataDir, { recursive: true, force: true });
   });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { cwd: dataDir, provider: "codex" });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { cwd: dataDir, loginId: "codex" });
   await client.rpc("session.subscribe", { sessionId });
   const send = (text: string, clientMessageId = text) =>
     client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId, text });
@@ -356,7 +356,7 @@ test("Codex native reasoning, tool output and plan progress use one resumable ac
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const first = await connect(daemon.discovery);
-  const { id: sessionId } = await first.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir });
+  const { id: sessionId } = await first.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dataDir });
   await first.rpc("session.subscribe", { sessionId });
   const { turnId } = await first.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: "work", text: "activity fixture" });
   const streamed = await first.event(e => e.type === "activity.delta" && e.itemId === "command");
@@ -390,13 +390,13 @@ test("native configured defaults, runtime context, MCP identity and structured r
   }]);
   t.after(async()=>{await daemon.close();await rm(dataDir,{recursive:true,force:true});});
   const client = await connect(daemon.discovery);
-  const details = await client.rpc<ProviderDetails>("provider.details",{provider:"codex",cwd:dataDir});
+  const details = await client.rpc<ProviderDetails>("login.details",{loginId:"codex",cwd:dataDir});
   const speed = details.models[0]?.options.find(o=>o.id==="speed");
   assert.equal(speed?.defaultValue,"priority");
   assert.notEqual(speed?.live,true);
-  const { id:sessionId } = await client.rpc<SessionSummary>("session.create",{provider:"codex",cwd:dataDir});
+  const { id:sessionId } = await client.rpc<SessionSummary>("session.create",{loginId:"codex",cwd:dataDir});
   await client.rpc("session.subscribe",{sessionId});
-  await client.rpc("provider.usage.watch", { provider: "codex", enabled: true });
+  await client.rpc("login.usage.watch", { loginId: "codex", enabled: true });
   await client.rpc("session.send",{sessionId,clientMessageId:"limit",text:"rate limit failure"});
   const failure = await client.event(e=>e.type==="session.status" && e.outcome==="failed");
   assert.equal(failure.type === "session.status" && failure.errorCode,"rate_limit");
@@ -446,11 +446,11 @@ test("Codex exposes explicit Full access only when native requirements allow it 
   const daemon = await startDaemon({ dataDir, port: 0 }, [provider]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
-  const details = await client.rpc<ProviderDetails>("provider.details", { provider: "codex", cwd: dataDir });
+  const details = await client.rpc<ProviderDetails>("login.details", { loginId: "codex", cwd: dataDir });
   assert.ok(selectChoices(details, "permissions").some(choice => choice.id === "fullAccess"));
   assert.ok(selectChoices(await codexProvider(process.execPath, [fixture, "--restricted-permissions"]).details!(), "permissions").every(choice => choice.id !== "fullAccess"));
   assert.ok(selectChoices(await codexProvider(process.execPath, [fixture, "--unknown-requirements"]).details!(), "permissions").every(choice => choice.id !== "fullAccess"));
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dataDir, model: "fixture", options: { permissions: "fullAccess" } });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dataDir, model: "fixture", options: { permissions: "fullAccess" } });
   await client.rpc("session.subscribe", { sessionId });
   async function inspect(clientMessageId: string) {
     const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "inspect permissions", clientMessageId });

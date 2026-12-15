@@ -41,7 +41,7 @@ try {
   });
 
   await Promise.all(Array.from({ length: sessionCount }, async (_, index) => {
-    const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: provider.id, cwd: dataDir });
+    const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: provider.id, cwd: dataDir });
     await client.rpc("session.subscribe", { sessionId });
     await client.rpc("session.send", { sessionId, clientMessageId: String(index), text: "benchmark" });
   }));

@@ -48,7 +48,7 @@ export function Providers({ children }: { children: ReactNode }) {
   const act = useCallback(async (id: string, input: ProviderAuthAction) => {
     const revision = (revisions.current.get(id) ?? 0) + 1;
     revisions.current.set(id, revision);
-    const state = await client.request("provider.auth", { provider: id, ...input });
+    const state = await client.request("login.auth", { loginId: id, ...input });
     if (revisions.current.get(id) === revision) update(id, state);
     return state;
   }, [client, update]);

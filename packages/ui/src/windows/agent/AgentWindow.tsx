@@ -132,8 +132,8 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
         windowApi.open(sessionRecord(session.id));
         return false;
       }}>
-        {chat.provider && (chat.signedOut || chat.authFailure) && (
-          <SignInCard name={providerName(chat.provider)} signedIn={chat.authState === "signed_in"}
+        {chat.loginId && (chat.signedOut || chat.authFailure) && (
+          <SignInCard name={providerName(chat.loginId)} signedIn={chat.authState === "signed_in"}
             disabled={!chat.ready} onSignIn={chat.signIn} onRetry={chat.canRetryPrompt ? chat.retryPrompt : undefined} />
         )}
         {chat.id && <BackgroundWorkPanel sessionId={chat.id} items={chat.data?.items} online={live} visible={isVisible} onError={chat.setError}/>}
@@ -182,14 +182,14 @@ export function createAgentWindow(homeDirectory: string, client: AgentClient) {
         return { mode: "session", sessionId: value.sessionId, ...composer, ...(questionDraft && { questionDraft }), ...(withdrawal && { withdrawal }) };
       }
       if (value.mode === "setup" &&
-        (value.provider === undefined || (typeof value.provider === "string" && !!value.provider)) &&
+        (value.loginId === undefined || (typeof value.loginId === "string" && !!value.loginId)) &&
         (value.cwd === undefined || (typeof value.cwd === "string" && value.cwd.length > 0 && value.cwd.length <= 32768))) {
         return {
           mode: "setup",
           ...composer,
           ...(typeof value.model === "string" && !!value.model ? { model: value.model } : {}),
           ...(optionSelectionsSchema.safeParse(value.options).success ? { options: optionSelectionsSchema.parse(value.options) } : {}),
-          ...(value.provider !== undefined ? { provider: value.provider } : {}),
+          ...(value.loginId !== undefined ? { loginId: value.loginId } : {}),
           cwd: typeof value.cwd === "string" ? value.cwd : homeDirectory,
         };
       }

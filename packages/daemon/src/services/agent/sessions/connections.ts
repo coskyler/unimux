@@ -88,7 +88,7 @@ export class ConnectionInspections {
 
   async acquire(scope: Scope, changed: () => void) {
     if (this.stopped) throw new Error("Daemon is stopping");
-    const key = "sessionId" in scope ? JSON.stringify([scope.sessionId]) : JSON.stringify([scope.provider, scope.cwd]);
+    const key = "sessionId" in scope ? JSON.stringify([scope.sessionId]) : JSON.stringify([scope.loginId, scope.cwd]);
     let entry = this.sources.get(key);
     if (!entry || (entry.lease && !entry.lease.valid())) {
       const created: Inspection = new Inspection(this.manager.inspect(scope), () => {

@@ -19,33 +19,33 @@ const response = z.union([
 
 export const agentMethods = {
   "providers.list": empty,
-  "provider.usage.refresh": z.object({ provider: id }).strict(),
-  "provider.usage.reset": z.object({ provider: id, offer: id }).strict(),
-  "provider.usage.watch": z.object({ provider: id, enabled: z.boolean() }).strict(),
-  "provider.titleModel": z.object({ provider: id, model: id.optional() }).strict(),
-  "provider.details": z.object({ provider: id, cwd: z.string().min(1).max(32768).optional() }).strict(),
+  "login.usage.refresh": z.object({ loginId: id }).strict(),
+  "login.usage.reset": z.object({ loginId: id, offer: id }).strict(),
+  "login.usage.watch": z.object({ loginId: id, enabled: z.boolean() }).strict(),
+  "login.titleModel": z.object({ loginId: id, model: id.optional() }).strict(),
+  "login.details": z.object({ loginId: id, cwd: z.string().min(1).max(32768).optional() }).strict(),
   "session.telemetry.watch": session.extend({ enabled: z.boolean() }),
   "session.background.list": session,
   "session.background.await": session.extend({ workId: id, waiting: z.boolean() }),
   "session.background.stop": session.extend({ workId: id }),
-  "connections.open": z.union([session, z.object({ provider: id, cwd }).strict()]),
+  "connections.open": z.union([session, z.object({ loginId: id, cwd }).strict()]),
   "connections.read": z.object({ handle: id, refresh: z.boolean().optional() }).strict(),
   "connections.action": z.object({ handle: id, connectionId: id, action: z.enum(["reconnect", "signIn"]) }).strict(),
   "connections.close": z.object({ handle: id }).strict(),
   "session.configure": session.extend({ settings }),
-  "provider.auth": z.union([
-    z.object({ provider: id, action: z.enum(["status", "start", "cancel"]) }).strict(),
-    z.object({ provider: id, action: z.literal("code"), code: z.string().min(1).max(2048).regex(/^[!-~]+$/) }).strict(),
+  "login.auth": z.union([
+    z.object({ loginId: id, action: z.enum(["status", "start", "cancel"]) }).strict(),
+    z.object({ loginId: id, action: z.literal("code"), code: z.string().min(1).max(2048).regex(/^[!-~]+$/) }).strict(),
   ]),
-  "provider.commands": z.union([
+  "login.commands": z.union([
     session,
-    z.object({ provider: id, cwd }).strict(),
+    z.object({ loginId: id, cwd }).strict(),
   ]),
   "sessions.list": z.object({
     before: z.object({ createdAt: z.iso.datetime(), id }).strict().optional(),
     limit: z.number().int().min(1).max(200).optional(),
   }).strict().default({}),
-  "session.create": settings.extend({ sessionId: id.optional(), provider: id, cwd }),
+  "session.create": settings.extend({ sessionId: id.optional(), loginId: id, cwd }),
   "session.subscribe": session,
   "session.unsubscribe": session,
   "session.history": session.extend({

@@ -5,7 +5,7 @@ import { ClientInspections, ConnectionInspections } from "../src/services/agent/
 import type { ConnectionLease } from "../src/services/agent/providers/types.js";
 import type { ConnectionGroup } from "@unimux/daemon-protocol";
 
-const scope = { provider: "test", cwd: process.cwd() };
+const scope = { loginId: "test", cwd: process.cwd() };
 
 test("panes share in-flight reads, own separate handles and retain only accepted native authentication", async () => {
   let opens = 0, reads = 0, releases = 0;

@@ -61,8 +61,8 @@ test("the official Claude executable releases an idle process and resumes throug
     },
   }], { idleTimeoutMs: 250 });
   const client = await connect(daemon.discovery);
-  await client.rpc("provider.details", { provider: "claude", cwd: dataDir });
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
+  await client.rpc("login.details", { loginId: "claude", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "claude", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   async function checkTurn(clientMessageId: string, text: string) {
     const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId, text });

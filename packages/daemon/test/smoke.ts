@@ -14,7 +14,7 @@ const client = await connect(discovery);
 let sessionId: string | undefined;
 try {
   ({ id: sessionId } = await client.rpc<SessionSummary>("session.create", {
-    provider, cwd: resolve(process.argv[3] ?? process.cwd()),
+    loginId: provider, cwd: resolve(process.argv[3] ?? process.cwd()),
   }));
   await client.rpc("session.subscribe", { sessionId });
   const { turnId } = await client.rpc<{ turnId: string }>("session.send", {

@@ -39,7 +39,7 @@ test("releasing a deferred result uses its new notice sequence and keeps its tim
   const [outcome] = projectConversation([{...base, type:"session.status", status:"idle", outcome:"completed", sequence:3, completionDeferred:true}]);
   if (outcome?.type !== "session.status") throw new Error("Missing outcome");
   const state = fromSnapshot({
-    session:{id:"session", provider:"claude", cwd:directory, status:"idle", turnId:null, createdAt:startAt, updatedAt:startAt},
+    session:{id:"session", loginId:"claude", cwd:directory, status:"idle", turnId:null, createdAt:startAt, updatedAt:startAt},
     workState:"working", timeline:[outcome], sequence:6, pendingRequests:[], historyBefore:null,
   });
   const {completionDeferred, ...released} = outcome;
@@ -54,7 +54,7 @@ test("streaming deltas preserve history until the assistant message settles", ()
   const base = { at: startAt, sessionId: "session", turnId: "turn" };
   let state = fromSnapshot({
     workState: "working",
-    session: { id: "session", provider: "codex", cwd: directory, status: "running", turnId: "turn", createdAt: startAt, updatedAt: startAt },
+    session: { id: "session", loginId: "codex", cwd: directory, status: "running", turnId: "turn", createdAt: startAt, updatedAt: startAt },
     timeline: [], sequence: 0, pendingRequests: [], historyBefore: null,
   });
   const delta = { ...base, type: "message.delta" as const, itemId: "reply", delta: "x" };
@@ -71,7 +71,7 @@ test("streaming deltas preserve history until the assistant message settles", ()
 });
 
 test("activity snapshots merge with paginated history and preserve authoritative stopping state", () => {
-  const session: SessionSummary = { id: "session", provider: "codex", cwd: directory, status: "running", turnId: "turn",
+  const session: SessionSummary = { id: "session", loginId: "codex", cwd: directory, status: "running", turnId: "turn",
     createdAt: startAt, updatedAt: startAt };
   const base = { sessionId: "session", turnId: "turn", at: startAt };
   const activity = { ...base, type: "tool.updated" as const, itemId: "read", name: "Read", category: "read" as const,
@@ -95,7 +95,7 @@ test("activity snapshots merge with paginated history and preserve authoritative
 });
 
 test("media progress shares turn disclosure while media results remain inline", () => {
-  const session: SessionSummary = { id: "session", provider: "codex", cwd: directory, status: "running", turnId: "turn",
+  const session: SessionSummary = { id: "session", loginId: "codex", cwd: directory, status: "running", turnId: "turn",
     createdAt: startAt, updatedAt: startAt };
   let state = fromSnapshot({session, workState: "working", timeline: [], sequence: 0, pendingRequests: [], historyBefore: null});
   const base = {sessionId: session.id, turnId: "turn", at: startAt};
@@ -119,7 +119,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -148,9 +148,9 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
     }, { id: activeConnection, packet });
   }
 
-  function usage(provider: string, windows: QuotaWindow[], details: Partial<UsageReport> = {}) {
-    return send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", method: "provider.usage.changed",
-      params: { provider, windows, resets: [], ...details } }) });
+  function usage(loginId: string, windows: QuotaWindow[], details: Partial<UsageReport> = {}) {
+    return send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", method: "login.usage.changed",
+      params: { loginId, windows, resets: [], ...details } }) });
   }
 
   async function emit(body: SessionEventBody & Pick<SessionEvent, "workState">, at = fixtureAt, target = latest) {
@@ -240,15 +240,15 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
         return respond([{ id: "claude", name: "Claude Code", available: true, canSignIn: true, commandActions: fixtureActions },
           { id: "codex", name: "Codex", available: true, commandActions: fixtureActions },
           ...(options.customProvider ? [{ id: "studio", name: "Studio", available: true }] : [])]);
-      case "provider.titleModel": {
-        if (options.rejectTitleModel?.(String(params.provider), params.model as string | undefined)) {
+      case "login.titleModel": {
+        if (options.rejectTitleModel?.(String(params.loginId), params.model as string | undefined)) {
           return send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "Unknown method" } }) });
         }
-        const models = params.provider === "claude" ? ["haiku", "sonnet"] : ["gpt-6-luna", "codex-test"];
-        const selected = calls.findLast(call => call.method === method && call.params.provider === params.provider && call.params.model)?.params.model;
+        const models = params.loginId === "claude" ? ["haiku", "sonnet"] : ["gpt-6-luna", "codex-test"];
+        const selected = calls.findLast(call => call.method === method && call.params.loginId === params.loginId && call.params.model)?.params.model;
         return respond({ model: selected ?? models[0], models: models.map(id => ({ id, name: id })) });
       }
-      case "provider.details":
+      case "login.details":
         await options.detailsReady;
         const mode = { id: "agentMode", command: "plan", name: "Plan mode", role: "mode", type: "select", toggleChoice: "plan", defaultValue: "agent",
           choices: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan", icon: "list-checks" }] };
@@ -257,30 +257,30 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
             choices: [{ id: "low", name: "Low" }, ...(!small ? [{ id: "high", name: "High" }] : [])] },
           { id: "permissions", command: "permissions", name: "Permissions", role: "permissions", type: "select", defaultValue: "default",
             choices: [{ id: "default", name: "Default permissions", icon: "shield" }, ...(!small ? [{ id: "auto", name: "Auto-review", icon: "shield-check" }] : []),
-              { id: params.provider === "claude" ? "bypassPermissions" : "fullAccess", name: "Full access", icon: "shield-alert", caution: true,
+              { id: params.loginId === "claude" ? "bypassPermissions" : "fullAccess", name: "Full access", icon: "shield-alert", caution: true,
                 description: "Provider-managed restrictions still apply." }],
-            ...(params.provider === "claude" && { overriddenBy: { id: "agentMode", value: "plan", label: "Plan permissions" } }) },
+            ...(params.loginId === "claude" && { overriddenBy: { id: "agentMode", value: "plan", label: "Plan permissions" } }) },
           { id: "speed", command: "speed", name: "Speed", role: "speed", type: "select", defaultValue: "normal", choices: [
-            { id: "normal", name: "Normal", icon: "gauge" }, ...(!small ? [params.provider === "codex" ? { id: "flex", name: "Flex", icon: "clock" } : { id: "fast", name: "Fast", icon: "zap" }] : [])] },
+            { id: "normal", name: "Normal", icon: "gauge" }, ...(!small ? [params.loginId === "codex" ? { id: "flex", name: "Flex", icon: "clock" } : { id: "fast", name: "Fast", icon: "zap" }] : [])] },
           mode,
-          ...(options.advanced && !small && params.provider === "claude" ? [{ id: "ultracode", command: "boost", type: "toggle", name: "Ultracode", icon: "code-xml", defaultValue: false }] : []),
+          ...(options.advanced && !small && params.loginId === "claude" ? [{ id: "ultracode", command: "boost", type: "toggle", name: "Ultracode", icon: "code-xml", defaultValue: false }] : []),
         ];
         return respond({ ...(options.parity && { capabilities: { steer: true, attachments: {nativeMimeTypes:["image/png"],fileReferences:true} } }), models: [{
-          id: params.provider === "claude" ? "sonnet" : "codex-test", name: params.provider === "claude" ? "Sonnet" : "Codex model",
-          options: modelOptions(), isDefault: true }, ...(params.provider === "codex" ? [{ id: "codex-mini", name: "Codex mini", options: modelOptions(true) }] : [])] });
-      case "provider.usage.refresh":
-        await usage(String(params.provider), [{...weeklyQuota,used:80},{...weeklyQuota,used:93,bucket:{id:"opus",name:"Opus"}}], {
+          id: params.loginId === "claude" ? "sonnet" : "codex-test", name: params.loginId === "claude" ? "Sonnet" : "Codex model",
+          options: modelOptions(), isDefault: true }, ...(params.loginId === "codex" ? [{ id: "codex-mini", name: "Codex mini", options: modelOptions(true) }] : [])] });
+      case "login.usage.refresh":
+        await usage(String(params.loginId), [{...weeklyQuota,used:80},{...weeklyQuota,used:93,bucket:{id:"opus",name:"Opus"}}], {
           resets:[{id:"all",label:"Full reset",description:"Refills your session and weekly limits.",count:2,expiresAt:new Date(Date.now() + 181_800_000).toISOString()},
             {id:"model",label:"Opus reset",description:"Refills only your Opus weekly limit.",count:1}],
         });
         return respond(null);
-      case "provider.usage.reset":
-        await usage(String(params.provider), [{...weeklyQuota,used:params.offer==="model"?80:0},{...weeklyQuota,used:0,bucket:{id:"opus",name:"Opus"}}]);
+      case "login.usage.reset":
+        await usage(String(params.loginId), [{...weeklyQuota,used:params.offer==="model"?80:0},{...weeklyQuota,used:0,bucket:{id:"opus",name:"Opus"}}]);
         return respond("reset");
-      case "provider.usage.watch":
+      case "login.usage.watch":
         if (params.enabled) {
           await options.usageReady;
-          await usage(String(params.provider), options.singleQuota ? [{ ...weeklyQuota, used: 28 }] :
+          await usage(String(params.loginId), options.singleQuota ? [{ ...weeklyQuota, used: 28 }] :
             [{ ...sessionQuota, used: 8 }, { ...weeklyQuota, used: 28 }]);
         }
         return respond(null);
@@ -302,13 +302,13 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
         {kind: "mcp", discovery: "ready", rows: [{id:"direct",name:"Notion",source:"Direct MCP",status:"needs-auth",actions:["signIn"]}]}
       ]);
       case "connections.action": return respond({authorizationUrl:"https://example.test/sign-in"});
-      case "provider.auth":
+      case "login.auth":
         if (params.action === "start") auth = { status: "signing_in" };
         if (params.action === "cancel") auth = { status: "signed_out" };
         if (params.action === "code" && params.code === "fixture-code") auth = { status: "signed_in" };
         return respond(auth);
-      case "provider.commands":
-        return respond(commandOverrides.get(String(params.provider ?? session?.provider)) ?? ((params.provider ?? session?.provider) === "claude" ? [
+      case "login.commands":
+        return respond(commandOverrides.get(String(params.loginId ?? session?.loginId)) ?? ((params.loginId ?? session?.loginId) === "claude" ? [
           { kind: "native", id: "native:compact", name: "compact", description: "Reduce context", requiresSession: true },
           { kind: "skill", id: "skill:code-check", name: "code-check", description: "Check your project", argumentHint: "[file]" },
           { kind: "skill", id: "skill:login", name: "login", description: "Conflicting provider skill" },
@@ -319,7 +319,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
       case "sessions.list": return respond(!params.before ? [...sessions.values()].reverse().map(value => value.summary) : []);
       case "session.create": {
         const sessionId = String(params.sessionId);
-        latest = sessions.get(sessionId) ?? { summary: { ...params, id: sessionId, provider: String(params.provider), cwd: String(params.cwd),
+        latest = sessions.get(sessionId) ?? { summary: { ...params, id: sessionId, loginId: String(params.loginId), cwd: String(params.cwd),
           status: "idle", turnId: null, createdAt: fixtureAt, updatedAt: fixtureAt }, sequence: 0, timeline: [], pendingRequests: [], queued: [] };
         sessions.set(sessionId, latest);
         if (loseCreateReceipt) {
@@ -493,13 +493,13 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (provider: 
     dropReceipt: () => { loseNextReceipt = true; },
     dropCreateReceipt: () => { loseCreateReceipt = true; },
     setAuth: (value: ProviderAuthState) => { auth = value; },
-    setCommands: (provider: string, entries: ProviderCommand[]) => { commandOverrides.set(provider, entries); },
+    setCommands: (loginId: string, entries: ProviderCommand[]) => { commandOverrides.set(loginId, entries); },
   };
 }
 
-async function selectProvider(page: Page, provider: string, effort = "Low") {
+async function selectProvider(page: Page, loginId: string, effort = "Low") {
   await page.getByRole("button", { name: /^Model:/ }).click();
-  await page.getByRole("menuitemradio", { name: provider === "Claude" ? "Sonnet" : "Codex model", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: loginId === "Claude" ? "Sonnet" : "Codex model", exact: true }).click();
   await page.getByRole("dialog", { name: "Effort" }).getByRole("menuitemradio", { name: effort, exact: true }).click();
 }
 
@@ -588,7 +588,7 @@ test("Claude sign-in from the first prompt keeps the draft until explicitly sent
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect.poll(() => daemon.calls.filter(({ method, params }) =>
-    method === "provider.auth" && params.action === "cancel").length).toBe(1);
+    method === "login.auth" && params.action === "cancel").length).toBe(1);
   await expect(page.getByText("Sign in to Claude Code", { exact: true })).toBeVisible();
   await expect(message).toHaveValue("Keep this draft");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -601,7 +601,7 @@ test("Claude sign-in from the first prompt keeps the draft until explicitly sent
   const waveBounds = (await loading.boundingBox())!;
   expect(waveBounds.x + waveBounds.width / 2).toBeCloseTo(pendingBounds!.x + pendingBounds!.width / 2);
   const statusPolls = () => daemon.calls.filter(({ method, params }) =>
-    method === "provider.auth" && params.action === "status").length;
+    method === "login.auth" && params.action === "status").length;
   await page.clock.pauseAt(new Date("2026-01-01T01:00:00Z"));
   const previousPolls = statusPolls();
   const authUrl = "https://claude.com/cai/oauth/authorize?state=fixture";
@@ -920,7 +920,7 @@ test("clear leaves a shared conversation and its work intact, and the next promp
   const creates = daemon.calls.filter(call => call.method === "session.create");
   expect(creates).toHaveLength(2);
   expect(creates[1]!.params.sessionId).not.toBe(original.sessionId);
-  expect(creates[1]!.params).toMatchObject({ provider: original.provider, cwd: original.cwd, model: original.model, options: original.options });
+  expect(creates[1]!.params).toMatchObject({ loginId: original.loginId, cwd: original.cwd, model: original.model, options: original.options });
   await expect(right.getByRole("article", { name: "You" })).toHaveText("Original conversation");
   await expect(right.getByRole("region", { name: "Approval request" })).toBeVisible();
   expect(daemon.calls.filter(call => ["session.command", "session.close", "session.interrupt", "session.respond", "session.queue.remove"].includes(call.method))).toHaveLength(0);
@@ -946,7 +946,7 @@ test("provider selection filters drafts, while an existing chat keeps its provid
   await composer(page).press("Enter");
   await expect(page.getByRole("article", { name: "You" })).toBeVisible();
   expect(daemon.calls.find(c => c.method === "session.create")?.params).toMatchObject({
-    provider: "codex", model: "codex-test", options: { effort: "high", speed: "flex", permissions: "auto", agentMode: "plan" } });
+    loginId: "codex", model: "codex-test", options: { effort: "high", speed: "flex", permissions: "auto", agentMode: "plan" } });
   const settings = await providerSettings(page);
   const codex = settings.getByRole("checkbox", { name: "Codex", exact: true });
   await codex.click();
@@ -986,11 +986,11 @@ test("Claude Plan owns permissions and leaving it restores the draft's choice", 
   await expect(page.getByRole("button", { name: "Permissions: Auto-review" })).toBeEnabled();
 });
 
-for (const [provider, nativeMode] of [["Claude", "bypassPermissions"], ["Codex", "fullAccess"]] as const) {
-  test(`${provider} Full access uses the provider catalog and can be changed back to default`, async ({ page }) => {
+for (const [loginId, nativeMode] of [["Claude", "bypassPermissions"], ["Codex", "fullAccess"]] as const) {
+  test(`${loginId} Full access uses the provider catalog and can be changed back to default`, async ({ page }) => {
     const daemon = await agentDaemon(page);
     await page.goto("/");
-    await selectProvider(page, provider);
+    await selectProvider(page, loginId);
     const permission = page.getByRole("button", { name: "Permissions: Default permissions" });
     await permission.click();
     const full = page.getByRole("menuitemradio", { name: "Full access" });
@@ -998,7 +998,7 @@ for (const [provider, nativeMode] of [["Claude", "bypassPermissions"], ["Codex",
     await expect(full.locator(".lucide-shield-alert")).toHaveCount(1);
     await full.hover();
     await expect(page.getByRole("tooltip")).toHaveText("Provider-managed restrictions still apply.");
-    if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ scale: "css", path: `${process.env.UNIMUX_VISUAL_AUDIT_DIR}/${provider.toLowerCase()}-permissions.png` });
+    if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ scale: "css", path: `${process.env.UNIMUX_VISUAL_AUDIT_DIR}/${loginId.toLowerCase()}-permissions.png` });
     await full.click();
     const selected = page.getByRole("button", { name: "Permissions: Full access" });
     await expect(selected).toBeVisible();
@@ -1057,7 +1057,7 @@ test("the first send keeps the composer steady through subscription and catalog 
     await expect(sendButton(page)).toBeDisabled();
     await expect(field).toHaveValue("Start a run");
     snapshot.resolve();
-    await expect.poll(() => daemon.calls.slice(before).some(c => c.method === "provider.details" || c.method === "session.send")).toBe(true);
+    await expect.poll(() => daemon.calls.slice(before).some(c => c.method === "login.details" || c.method === "session.send")).toBe(true);
     await expect(model).toBeVisible();
     details.resolve();
     await expect(page.getByRole("article", { name: "You" })).toHaveText("Start a run");
@@ -1083,7 +1083,7 @@ test("the composer reserves its footer until the saved session controls are read
   const details = Promise.withResolvers<void>();
   options.providerListReady = list.promise;
   options.detailsReady = details.promise;
-  const catalogReads = () => daemon.calls.filter(c => c.method === "provider.details").length;
+  const catalogReads = () => daemon.calls.filter(c => c.method === "login.details").length;
   const before = catalogReads();
   const footer = page.locator(".agent-composer-tools");
   const bounds = () => page.locator(".agent-composer").boundingBox();
@@ -1254,7 +1254,7 @@ test("new Agent tabs inherit their source settings while new workspaces use the 
   await active.getByRole("button", { name: "Send", exact: true }).click();
   await expect(active.getByRole("article", { name: "You" })).toHaveText("Start session");
   expect(daemon.calls.find(call => call.method === "session.create")?.params).toMatchObject({
-    cwd: directory, provider: "claude", model: "sonnet",
+    cwd: directory, loginId: "claude", model: "sonnet",
     options: { effort: "high", speed: "fast", permissions: "auto", agentMode: "plan", ultracode: true },
   });
   await active.getByRole("button", { name: "Ultracode", pressed: true }).click();
@@ -1431,7 +1431,7 @@ test("title-bar usage follows window visibility independently of the sidebar", a
   await expect(session).not.toHaveAttribute("data-warning");
   await expect(weekly).toHaveAttribute("data-warning", "true");
   await page.getByRole("button", { name: "Hide sidebar" }).click();
-  const watches = () => daemon.calls.filter(c => c.method === "provider.usage.watch" && c.params.provider === "claude");
+  const watches = () => daemon.calls.filter(c => c.method === "login.usage.watch" && c.params.loginId === "claude");
   await expect(weekly).toHaveAttribute("value", "80");
   expect(watches()).toHaveLength(1);
   async function setHidden(hidden: boolean) {
@@ -1475,7 +1475,7 @@ test("a new provider supplies its own usage periods and compact meter labels", a
   await pass.getByRole("button", { name: "Use reset" }).click();
   await pass.getByRole("button", { name: "Confirm" }).click();
   await expect(panel).toContainText("Reset applied.");
-  expect(daemon.calls.find(c => c.method === "provider.usage.reset")?.params).toEqual({ provider: "studio", offer: "render" });
+  expect(daemon.calls.find(c => c.method === "login.usage.reset")?.params).toEqual({ loginId: "studio", offer: "render" });
 });
 
 test("title-bar provider keeps its height across loading, one quota and sign-in", async ({ page }) => {
@@ -1545,7 +1545,7 @@ test("draft launch settings override last use, and provider selection syncs acro
   await page.goto("/");
   await selectProvider(page, "Codex");
   await page.evaluate(() => localStorage.setItem("unimux.lastAgentConfiguration", JSON.stringify({
-    provider: "claude", model: "sonnet", cwd: "/other", options: { effort: "high" } })));
+    loginId: "claude", model: "sonnet", cwd: "/other", options: { effort: "high" } })));
   await page.reload();
   await expect(page.getByRole("button", { name: "Model: Codex model Low" })).toBeVisible();
   const other = await context.newPage();
@@ -1767,7 +1767,7 @@ test("a draft over 2 MiB survives desktop save and restore before the first send
     typeof tab.state === "object" && tab.state !== null && "draft" in tab.state && tab.state.draft === draft)).toBe(true);
   await selectProvider(page, "Codex");
   await expect.poll(() => Object.values(daemon.boards.get("unimux")!.windows).some(tab =>
-    typeof tab.state === "object" && tab.state !== null && "provider" in tab.state && tab.state.provider === "codex")).toBe(true);
+    typeof tab.state === "object" && tab.state !== null && "provider" in tab.state && tab.state.loginId === "codex")).toBe(true);
   await page.reload();
   expect(await message.evaluate((el, expected) => (el as HTMLTextAreaElement).value === expected, draft)).toBe(true);
   await expect(page.getByRole("button", { name: "Model: Codex model Low" })).toBeVisible();
@@ -1899,7 +1899,7 @@ test("the first send uses the home folder without prompting and keeps the compos
   expect(await message.evaluate((element, original) => element === original, input)).toBe(true);
   expect(daemon.calls.filter(({ method }) => method.startsWith("session.") && method !== "session.telemetry.watch").map(({ method }) => method))
     .toEqual(["session.create", "session.subscribe", "session.send"]);
-  expect(daemon.calls.find(({ method }) => method === "session.create")?.params).toMatchObject({ provider: "codex", cwd: homeDirectory, model: "codex-test", options: { effort: "low" } });
+  expect(daemon.calls.find(({ method }) => method === "session.create")?.params).toMatchObject({ loginId: "codex", cwd: homeDirectory, model: "codex-test", options: { effort: "low" } });
   expect(daemon.folderPicks()).toBe(0);
   await expect(page.getByRole("button", { name: "Folder: ~" })).toBeDisabled();
   await page.reload();
@@ -4296,10 +4296,10 @@ test("asynchronous question drafts and answer attachments survive reload, rich p
   expect(daemon.calls.find(c=>c.method==="session.respond")?.params.response).toMatchObject({answers:{choice:["simple"],detail:["Keep it compact"]},attachments:[{name:"diagram.png"}]});
 });
 
-for (const provider of ["Claude", "Codex"]) test(`${provider} Connections loads on demand during setup and chat, and context survives reconnect`, async ({ page }) => {
+for (const loginId of ["Claude", "Codex"]) test(`${loginId} Connections loads on demand during setup and chat, and context survives reconnect`, async ({ page }) => {
   const daemon = await agentDaemon(page, { parity: true });
   await page.goto("/");
-  await selectProvider(page, provider);
+  await selectProvider(page, loginId);
   const meter = page.getByRole("progressbar", { name: "Context window utilization" });
   const mcp = page.getByRole("button", { name: /^Connections$/ });
   const popup = page.getByRole("dialog", { name: "Connections" });
@@ -4316,7 +4316,7 @@ for (const provider of ["Claude", "Codex"]) test(`${provider} Connections loads 
   await composer(page).fill("Hello");
   await sendButton(page).click();
   await expect.poll(() => daemon.calls.filter(call => call.method === "session.telemetry.watch" && call.params.enabled).length).toBe(1);
-  const context = { used: 43000, max: 100000, model: provider === "Claude" ? "sonnet" : "codex-test" };
+  const context = { used: 43000, max: 100000, model: loginId === "Claude" ? "sonnet" : "codex-test" };
   await daemon.telemetry({ context: { status: "ready", value: context } });
   await expect(meter).toHaveText("");
   await expect(meter.locator("circle[pathLength]")).toHaveAttribute("stroke-dashoffset", "57");
@@ -5529,7 +5529,7 @@ test("Agents settings isolates each provider’s title models and remembers the 
 
 test("title model load failures use the picker label and failed saves preserve the selection", async ({ page }) => {
   let rejectSave = true;
-  await agentDaemon(page, { rejectTitleModel: (provider, model) => provider === "claude" || (!!model && rejectSave) });
+  await agentDaemon(page, { rejectTitleModel: (loginId, model) => loginId === "claude" || (!!model && rejectSave) });
   await page.goto("/settings.html#agents");
   const claude = page.getByRole("button", { name: "Claude Code title model" });
   const codex = page.getByRole("button", { name: "Codex title model" });
@@ -5711,7 +5711,7 @@ test("usage actions support keyboard focus and moving away cancels unconfirmed r
   await expect(page.locator(".tooltip")).toHaveCount(0);
   await trigger.hover();
   await expect(panel.getByRole("group", {name:"Opus reset"}).getByRole("button", {name:"Use reset"})).toBeVisible();
-  expect(daemon.calls.filter(call => call.method === "provider.usage.reset")).toHaveLength(0);
+  expect(daemon.calls.filter(call => call.method === "login.usage.reset")).toHaveLength(0);
 });
 
 test("usage hands off to sign-in when authorization expires", async ({ page }) => {
@@ -5815,7 +5815,7 @@ test("usage reset rows group effects and expiration with their own action", asyn
   }
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
-  expect(daemon.calls.some(c => c.method === "provider.usage.reset")).toBe(false);
+  expect(daemon.calls.some(c => c.method === "login.usage.reset")).toBe(false);
 });
 
 test("hovered usage confirms a specific reset before refreshing the bars", async ({page})=>{
@@ -5874,7 +5874,7 @@ test("hovered usage confirms a specific reset before refreshing the bars", async
   expect(await bounds()).toEqual(before);
   await expect(resets).not.toContainText(/credit|can’t be undone|cancel/i);
   await expect(opus).toContainText("Refills only your Opus weekly limit.");
-  const claims=()=>daemon.calls.filter(call=>call.method==="provider.usage.reset");
+  const claims=()=>daemon.calls.filter(call=>call.method==="login.usage.reset");
   await page.clock.runFor(999);
   await expect(confirm).toBeDisabled();
   await confirm.evaluate(button => (button as HTMLButtonElement).click());
@@ -5892,7 +5892,7 @@ test("hovered usage confirms a specific reset before refreshing the bars", async
   await confirm.click();
   await expect(popup).toContainText("Reset applied.");
   await expect(resets).toContainText("No usage resets available.");
-  expect(claims().map(c=>c.params)).toEqual([{provider:"claude",offer:"model"}]);
+  expect(claims().map(c=>c.params)).toEqual([{loginId:"claude",offer:"model"}]);
   await expect(popup.getByRole("progressbar",{name:"Opus Weekly used"})).toHaveAttribute("value","0");
   await expect(meter.getByRole("progressbar")).toHaveAttribute("value","80");
   await page.keyboard.press("Escape");

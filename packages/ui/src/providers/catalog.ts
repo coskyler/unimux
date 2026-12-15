@@ -21,22 +21,22 @@ export function useProviderCatalogs(entries: Catalog[], ids: string[], cwd: stri
     // Narrowing the picker to the session provider keeps its catalog visible during refresh.
     setSnapshot(current => {
       const retained: Record<string, CatalogRead> = {};
-      for (const [provider, auth] of providers) {
-        const read = current[provider];
-        if (read?.cwd === cwd && read.auth === auth && read.value.details) retained[provider] = read;
+      for (const [loginId, auth] of providers) {
+        const read = current[loginId];
+        if (read?.cwd === cwd && read.auth === auth && read.value.details) retained[loginId] = read;
       }
       return retained;
     });
     function load() {
-      for (const [provider, auth] of providers) {
-        if (reading.has(provider) || Date.now() - (fetched.get(provider) ?? 0) < 45_000) continue;
-        reading.add(provider);
+      for (const [loginId, auth] of providers) {
+        if (reading.has(loginId) || Date.now() - (fetched.get(loginId) ?? 0) < 45_000) continue;
+        reading.add(loginId);
         const publish = (value: Details) => {
-          if (!cancelled) setSnapshot(current => ({ ...current, [provider]: { cwd: cwd!, auth, value } }));
+          if (!cancelled) setSnapshot(current => ({ ...current, [loginId]: { cwd: cwd!, auth, value } }));
         };
-        void client.request("provider.details", { provider, cwd: cwd! }).then(details => {
-          fetched.set(provider, Date.now()); publish({ details });
-        }, error => publish({ error: errorText(error) })).finally(() => reading.delete(provider));
+        void client.request("login.details", { loginId, cwd: cwd! }).then(details => {
+          fetched.set(loginId, Date.now()); publish({ details });
+        }, error => publish({ error: errorText(error) })).finally(() => reading.delete(loginId));
       }
     }
     load();

@@ -71,7 +71,7 @@ function readSession(row: SessionRow): StoredSession {
   return {
     summary: {
       id: row.id,
-      provider: row.provider,
+      loginId: row.provider,
       ...(row.title && { title: row.title }),
       cwd: row.cwd,
       options: JSON.parse(row.options ?? "{}"),
@@ -193,7 +193,7 @@ export class SessionStore {
     try {
       this.db.prepare(`
         INSERT INTO sessions (id, provider, cwd, model, status, turn_id, created_at, updated_at, sequence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
-      `).run(session.id, session.provider, session.cwd, session.model ?? null,
+      `).run(session.id, session.loginId, session.cwd, session.model ?? null,
         session.status, session.turnId, session.createdAt, session.updatedAt);
       this.saveOptions(session);
       this.db.exec("COMMIT");

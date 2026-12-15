@@ -60,7 +60,7 @@ test("prompt admission waits for configuration and propagates a rejected selecti
   const registry = new ProviderRegistry([provider]);
   const manager = new SessionManager(registry, store);
   t.after(async () => { await manager.shutdown(); store.close(); });
-  const { id } = await manager.create({ provider: "fake", cwd: process.cwd() });
+  const { id } = await manager.create({ loginId: "fake", cwd: process.cwd() });
   const release = Promise.withResolvers<void>();
   t.mock.method(registry, "details", async () => {
     await release.promise;
@@ -153,7 +153,7 @@ test("commits an interrupted turn once after SQLite contention clears during clo
   });
 
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "fake", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "fake", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const send = (clientMessageId: string) =>
     client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId, text: clientMessageId });
@@ -212,7 +212,7 @@ test("shutdown persists staged text and its outcome after a transient write lock
     await rm(dataDir, { recursive: true, force: true });
   });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "fake", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "fake", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: "first", text: "one" });
   blocker.exec("BEGIN IMMEDIATE");
@@ -236,7 +236,7 @@ test("shutdown reports an unflushed item even when no foreground turn owns it", 
   const blocker = new DatabaseSync(path);
   t.after(async () => { blocker.close(); store.close(); await rm(dataDir, { recursive: true, force: true }); });
   const manager = new SessionManager(new ProviderRegistry([fakeProvider([])]), store, { settlementRetryMs: 0 });
-  const { id: sessionId } = await manager.create({ provider: "fake", cwd: dataDir });
+  const { id: sessionId } = await manager.create({ loginId: "fake", cwd: dataDir });
   const at = new Date().toISOString();
   store.stage({ type: "background.updated", sessionId, sequence: 1, at, turnId: null,
     work: { id: "task", kind: "command", status: "completed", startedAt: at, title: "Finished task" } });
@@ -277,7 +277,7 @@ test("accepting Stop while saving native media holds queued prompts", async t =>
     await rm(dataDir, { recursive: true, force: true });
   });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "fake", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "fake", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: "first", text: "first" });
   await saving.promise;
@@ -320,7 +320,7 @@ test("a new prompt retries the previous settlement after the automatic retry win
     await rm(dataDir, { recursive: true, force: true });
   });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "fake", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "fake", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const send = (text: string) => client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: text, text });
   const first = await send("first");
@@ -366,7 +366,7 @@ test("authenticates, reconnects to pending work, deduplicates prompts, and resum
   await once(blocked, "close");
 
   const first = await connect(daemon.discovery);
-  const { id } = await first.rpc<SessionSummary>("session.create", { provider: "fake", cwd: dataDir });
+  const { id } = await first.rpc<SessionSummary>("session.create", { loginId: "fake", cwd: dataDir });
   const session = { sessionId: id };
   await first.rpc("session.subscribe", session);
   const prompt = { ...session, clientMessageId: "original", text: "Finish." };
@@ -437,7 +437,7 @@ test("preserves full deferred output through reconnect and settlement", async (t
     await rm(dataDir, { recursive: true, force: true });
   });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "fake", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "fake", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const { turnId } = await client.rpc<{ turnId: string }>("session.send", {
     sessionId, clientMessageId: "long", text: "long output",
@@ -533,7 +533,7 @@ test("idle release rechecks active work and a prompt during shutdown resumes wit
     await rm(dataDir, { recursive: true, force: true });
   });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "fixture", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "fixture", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const send = (clientMessageId: string, text: string) =>
     client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId, text });
@@ -567,7 +567,7 @@ test("concurrent creates recover one session, including after metadata eviction"
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
   const peer = await connect(daemon.discovery);
-  const params = { sessionId: "draft-id", provider: "fake", cwd: dataDir };
+  const params = { sessionId: "draft-id", loginId: "fake", cwd: dataDir };
   const first = await Promise.all([client.rpc("session.create", params), peer.rpc("session.create", params)]);
   assert.deepEqual(first[0], first[1]);
   await peer.rpc("session.subscribe", { sessionId: params.sessionId });
@@ -589,7 +589,7 @@ test("an idle runtime without a native conversation is released after a rejected
   const daemon = await startDaemon({ dataDir, port: 0 }, [provider], { idleTimeoutMs: 10 });
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "fake", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "fake", cwd: dataDir });
   await client.rpc("session.command", { sessionId, clientMessageId: "first", commandId: "missing", text: "/missing" });
   await retired.promise;
   const snapshot = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
@@ -634,7 +634,7 @@ test("session titles follow admitted user messages and survive stale inference, 
   const store = new SessionStore(path);
   const manager = new SessionManager(new ProviderRegistry([provider]), store);
   try {
-    const { id } = await manager.create({ provider: "fake", cwd: directory });
+    const { id } = await manager.create({ loginId: "fake", cwd: directory });
     await manager.send(id, "one", "Repair the scrollbar");
     await delay(0);
     assert.equal(store.get(id)?.summary.title, "Repair the scrollbar");

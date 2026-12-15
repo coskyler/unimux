@@ -8,11 +8,11 @@ import type { AgentConnection, AgentTransport } from "./transport";
 
 interface Results extends GitResults, DesktopResults {
   "providers.list": ProviderStatus[];
-  "provider.titleModel": TitleModelSettings;
-  "provider.details": ProviderDetails;
-  "provider.usage.watch": null;
-  "provider.usage.refresh": null;
-  "provider.usage.reset": ResetOutcome;
+  "login.titleModel": TitleModelSettings;
+  "login.details": ProviderDetails;
+  "login.usage.watch": null;
+  "login.usage.refresh": null;
+  "login.usage.reset": ResetOutcome;
   "session.telemetry.watch": SessionTelemetry | null;
   "session.background.stop": null;
   "connections.open": {handle: string};
@@ -20,8 +20,8 @@ interface Results extends GitResults, DesktopResults {
   "connections.close": null;
   "connections.action": { authorizationUrl?: string };
   "session.configure": SessionSummary;
-  "provider.auth": ProviderAuthState;
-  "provider.commands": ProviderCommand[];
+  "login.auth": ProviderAuthState;
+  "login.commands": ProviderCommand[];
   "sessions.list": SessionSummary[];
   "session.create": SessionSummary;
   "session.subscribe": SessionSnapshot;
@@ -214,13 +214,13 @@ export class AgentClient {
     return this.providerList;
   }
 
-  watchUsage(provider: string, listener: (report: UsageReport) => void) {
-    let watch = this.quotaWatches.get(provider);
+  watchUsage(loginId: string, listener: (report: UsageReport) => void) {
+    let watch = this.quotaWatches.get(loginId);
     if (!watch) {
       watch = { listeners: new Set() };
-      this.quotaWatches.set(provider, watch);
-      void this.request("provider.usage.watch", { provider, enabled: true }).catch(() => {
-        if (this.quotaWatches.get(provider) === watch) this.usageChanged(provider, {windows:[],issue:"unavailable"});
+      this.quotaWatches.set(loginId, watch);
+      void this.request("login.usage.watch", { loginId, enabled: true }).catch(() => {
+        if (this.quotaWatches.get(loginId) === watch) this.usageChanged(loginId, {windows:[],issue:"unavailable"});
       });
     }
     const current = watch;
@@ -228,9 +228,9 @@ export class AgentClient {
     if (current.report) listener(current.report);
     return () => {
       current.listeners.delete(listener);
-      if (current.listeners.size || this.quotaWatches.get(provider) !== current) return;
-      this.quotaWatches.delete(provider);
-      void this.request("provider.usage.watch", { provider, enabled: false }).catch(() => {});
+      if (current.listeners.size || this.quotaWatches.get(loginId) !== current) return;
+      this.quotaWatches.delete(loginId);
+      void this.request("login.usage.watch", { loginId, enabled: false }).catch(() => {});
     };
   }
 
@@ -276,20 +276,20 @@ export class AgentClient {
     for (const listener of entry.listeners) listener();
   }
 
-  private usageChanged(provider: string, report: UsageReport) {
-    const watch = this.quotaWatches.get(provider);
+  private usageChanged(loginId: string, report: UsageReport) {
+    const watch = this.quotaWatches.get(loginId);
     if (!watch) return;
     watch.report = report;
     for (const listener of watch.listeners) listener(report);
   }
 
-  commands(scope: MethodParameters<"provider.commands">) {
+  commands(scope: MethodParameters<"login.commands">) {
     const key = JSON.stringify(scope);
     const cached = this.commandLists.get(key);
     if (cached && cached.expires > Date.now()) return cached.result;
     this.commandLists.delete(key);
     if (this.commandLists.size >= 32) this.commandLists.delete(this.commandLists.keys().next().value!);
-    const result = this.request("provider.commands", scope);
+    const result = this.request("login.commands", scope);
     const entry = { result, expires: Date.now() + 20_000 };
     this.commandLists.set(key, entry);
     void result.catch(() => {
@@ -448,12 +448,12 @@ export class AgentClient {
     } else if ("method" in packet && packet.method === "session.telemetry.changed" && "params" in packet) {
       const { sessionId, state } = packet.params as { sessionId: string; state: SessionTelemetry };
       this.telemetryChanged(sessionId, state);
-    } else if ("method" in packet && packet.method === "provider.auth.changed" && "params" in packet) {
-      const { provider, state } = packet.params as { provider: string; state: ProviderAuthState };
-      for (const listener of this.authListeners) listener(provider, state);
-    } else if ("method" in packet && packet.method === "provider.usage.changed" && "params" in packet) {
-      const report = packet.params as UsageReport & { provider: string };
-      this.usageChanged(report.provider, report);
+    } else if ("method" in packet && packet.method === "login.auth.changed" && "params" in packet) {
+      const { loginId, state } = packet.params as { loginId: string; state: ProviderAuthState };
+      for (const listener of this.authListeners) listener(loginId, state);
+    } else if ("method" in packet && packet.method === "login.usage.changed" && "params" in packet) {
+      const report = packet.params as UsageReport & { loginId: string };
+      this.usageChanged(report.loginId, report);
     }
   }
 

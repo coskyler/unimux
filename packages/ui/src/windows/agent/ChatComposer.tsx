@@ -52,12 +52,12 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
   const live = chat.ready && chat.session?.phase === "ready";
   const hasModel = !!(chat.model || chat.settings.model);
   const folderName = chat.cwd === chat.homeDirectory ? "~" : chat.cwd ? directoryName(chat.cwd) : undefined;
-  const provider = chat.provider ? providerName(chat.provider) : "Provider";
+  const provider = chat.loginId ? providerName(chat.loginId) : "Provider";
   const slash = chat.draftIntent && "literal" in chat.draftIntent ? undefined : parseSlash(chat.draft);
   const focus = () => input.current?.focus({ preventScroll: true });
   const controller = useComposerOptions(chat, visible, focus);
   const catalog = useSlashCommands({
-    provider: chat.provider, sessionId: chat.id, cwd: chat.cwd, canSignIn: chat.canSignIn,
+    loginId: chat.loginId, sessionId: chat.id, cwd: chat.cwd, canSignIn: chat.canSignIn,
     actions: controller.commands,
     enabled: visible && chat.ready && !!slash,
   });

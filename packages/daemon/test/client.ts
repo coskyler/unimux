@@ -22,8 +22,8 @@ export async function connect(discovery: Discovery) {
       events.push(value.params as SessionEvent);
     } else if (value.method === "session.telemetry.changed") {
       telemetry.set(value.params.sessionId, value.params.state);
-    } else if (value.method === "provider.usage.changed") {
-      quotas.set(value.params.provider, value.params.windows);
+    } else if (value.method === "login.usage.changed") {
+      quotas.set(value.params.loginId, value.params.windows);
     } else {
       const handler = pending.get(value.id);
       pending.delete(value.id);

@@ -41,7 +41,7 @@ test("a hard daemon exit clears pending approvals, interrupts the turn, and neve
   }
 
   const first = await spawnHost();
-  const { id: sessionId } = await first.client.rpc<SessionSummary>("session.create", { provider: "fixture", cwd: dataDir });
+  const { id: sessionId } = await first.client.rpc<SessionSummary>("session.create", { loginId: "fixture", cwd: dataDir });
   await first.client.rpc("session.subscribe", { sessionId });
   const prompt = { sessionId, clientMessageId: "first", text: "wait" };
   const original = await first.client.rpc<{ turnId: string }>("session.send", prompt);

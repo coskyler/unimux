@@ -12,7 +12,7 @@ const labels: Record<ProviderConnection["status"], string> = {
   "needs-auth": "Sign-in required", pending: "Connecting", disabled: "Disabled", unknown: "Status unavailable",
 };
 
-interface Scope { sessionId?: string; provider?: string; cwd?: string }
+interface Scope { sessionId?: string; loginId?: string; cwd?: string }
 
 export function Connections({ anchor, onActivate, onClose, ready, ...scope }: Scope & {
   anchor?: PopupAnchor; onActivate(element: HTMLElement): void; onClose(): void; ready: boolean;
@@ -34,7 +34,7 @@ function LoadingConnections() {
   return <div className="agent-mcp-message" role="status">Loading connections…</div>;
 }
 
-function Inventory({ sessionId, provider, cwd }: Scope) {
+function Inventory({ sessionId, loginId, cwd }: Scope) {
   const client = useAgentClient();
   const [groups, setGroups] = useState<ConnectionGroup[]>();
   const [error, setError] = useState<string>();
@@ -70,8 +70,8 @@ function Inventory({ sessionId, provider, cwd }: Scope) {
     const release = (id: string) => void client.request("connections.close", { handle: id }).catch(() => {});
     async function open() {
       try {
-        if (!sessionId && (!provider || !cwd)) throw new Error("Select a provider and folder");
-        const result = await client.request("connections.open", sessionId ? { sessionId } : { provider: provider!, cwd: cwd! });
+        if (!sessionId && (!loginId || !cwd)) throw new Error("Select a provider and folder");
+        const result = await client.request("connections.open", sessionId ? { sessionId } : { loginId: loginId!, cwd: cwd! });
         if (disposed) { release(result.handle); return; }
         handle = result.handle;
         active.current = { handle, refresh: () => void refresh(true) };
@@ -81,7 +81,7 @@ function Inventory({ sessionId, provider, cwd }: Scope) {
     }
     void open();
     return () => { disposed = true; active.current = undefined; unsubscribe?.(); if (handle) release(handle); };
-  }, [client, sessionId, provider, cwd]);
+  }, [client, sessionId, loginId, cwd]);
 
   async function act(id: string, action: ConnectionAction) {
     const inspection = active.current;

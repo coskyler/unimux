@@ -62,7 +62,7 @@ test("observation revisions remain increasing after idle session metadata is evi
     id: "fake", name: "Fake", async probe() { return { available: true }; }, async open() { return runtime(); },
   }]), store, { idleTimeoutMs: 10 });
   t.after(async () => { await manager.shutdown(); store.close(); });
-  const session = await manager.create({ provider: "fake", cwd: process.cwd() });
+  const session = await manager.create({ loginId: "fake", cwd: process.cwd() });
   const first = manager.watchTelemetry(session.id, () => {});
   first.stop();
   t.mock.timers.tick(10);
@@ -98,7 +98,7 @@ test("watchers do not create or pin runtimes; context survives daemon restart", 
   t.after(() => client.close());
   const second = await connect(daemon.discovery);
   t.after(() => second.close());
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "fake", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "fake", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   await client.rpc("session.telemetry.watch", { sessionId, enabled: true });
   await second.rpc("session.telemetry.watch", { sessionId, enabled: true });

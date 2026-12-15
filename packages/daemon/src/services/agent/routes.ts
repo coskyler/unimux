@@ -19,8 +19,8 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
   });
 
   function connect(send: SendNotification, httpOrigin: string): RpcClient {
-    const stopAuth = registry.onAuth((provider, state) => {
-      send(notification("provider.auth.changed", { provider, state }));
+    const stopAuth = registry.onAuth((loginId, state) => {
+      send(notification("login.auth.changed", { loginId, state }));
     });
     const connections = new ClientInspections(inspections, handle => send(notification("connections.changed", { handle })));
     const quotaWatches = new Map<string, () => void>();
@@ -42,20 +42,20 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
     const handlers: Record<keyof typeof agentMethods, Handler> = {
       "html.preview.url": route(agentMethods["html.preview.url"], () => ({ url: httpOrigin + "/html-preview" })),
       "providers.list": route(agentMethods["providers.list"], () => registry.list()),
-      "provider.usage.refresh": route(agentMethods["provider.usage.refresh"], ({provider}) => registry.usage(provider).refresh()),
-      "provider.usage.reset": route(agentMethods["provider.usage.reset"], ({provider,offer}) => registry.usage(provider).reset(offer)),
-      "provider.usage.watch": route(agentMethods["provider.usage.watch"], ({ provider, enabled }) => {
-        const usage = registry.usage(provider);
+      "login.usage.refresh": route(agentMethods["login.usage.refresh"], ({loginId}) => registry.usage(loginId).refresh()),
+      "login.usage.reset": route(agentMethods["login.usage.reset"], ({loginId,offer}) => registry.usage(loginId).reset(offer)),
+      "login.usage.watch": route(agentMethods["login.usage.watch"], ({ loginId, enabled }) => {
+        const usage = registry.usage(loginId);
         if (!enabled) {
-          quotaWatches.get(provider)?.();
-          quotaWatches.delete(provider);
-        } else if (!quotaWatches.has(provider)) {
-          quotaWatches.set(provider, usage.watch((windows, details) =>
-            send(notification("provider.usage.changed", { provider, windows, ...details }))));
+          quotaWatches.get(loginId)?.();
+          quotaWatches.delete(loginId);
+        } else if (!quotaWatches.has(loginId)) {
+          quotaWatches.set(loginId, usage.watch((windows, details) =>
+            send(notification("login.usage.changed", { loginId, windows, ...details }))));
         }
       }),
-      "provider.titleModel": route(agentMethods["provider.titleModel"], ({ provider, model }) => manager.titles.settings(provider, model)),
-      "provider.details": route(agentMethods["provider.details"], ({ provider, cwd }) => registry.details(provider, cwd)),
+      "login.titleModel": route(agentMethods["login.titleModel"], ({ loginId, model }) => manager.titles.settings(loginId, model)),
+      "login.details": route(agentMethods["login.details"], ({ loginId, cwd }) => registry.details(loginId, cwd)),
       "session.background.list": route(agentMethods["session.background.list"], ({ sessionId }) => {
         cli.require("tasks", sessionId);
         return manager.backgroundTasks(sessionId);
@@ -78,8 +78,8 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
       "connections.action": route(agentMethods["connections.action"], p => connections.get(p.handle).act(p.connectionId, p.action)),
       "connections.close": route(agentMethods["connections.close"], p => { connections.close(p.handle); return null; }),
       "session.configure": route(agentMethods["session.configure"], ({ sessionId, settings }) => manager.configure(sessionId, settings)),
-      "provider.auth": route(agentMethods["provider.auth"], ({ provider, ...input }) => registry.auth(provider, input)),
-      "provider.commands": route(agentMethods["provider.commands"], (scope) => manager.commands(scope)),
+      "login.auth": route(agentMethods["login.auth"], ({ loginId, ...input }) => registry.auth(loginId, input)),
+      "login.commands": route(agentMethods["login.commands"], (scope) => manager.commands(scope)),
       "sessions.list": route(agentMethods["sessions.list"], (params) => manager.list(params)),
       "session.create": route(agentMethods["session.create"], (params) => manager.create(params)),
       "session.subscribe": route(agentMethods["session.subscribe"], ({ sessionId }) => {

@@ -3,8 +3,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAgentClient } from "../../agentClient/context";
 import { commandAvailable, resolveCommands, type LocalCommand, type SlashCommand } from "./commandCatalog";
 
-export function useSlashCommands({ provider, sessionId, cwd, canSignIn, actions, enabled }: {
-  provider?: string;
+export function useSlashCommands({ loginId, sessionId, cwd, canSignIn, actions, enabled }: {
+  loginId?: string;
   sessionId?: string;
   cwd?: string;
   canSignIn: boolean;
@@ -12,11 +12,11 @@ export function useSlashCommands({ provider, sessionId, cwd, canSignIn, actions,
   enabled: boolean;
 }) {
   const client = useAgentClient();
-  const scope = sessionId && provider ? `session:${sessionId}` : provider && cwd ? JSON.stringify([provider, cwd]) : undefined;
+  const scope = sessionId && loginId ? `session:${sessionId}` : loginId && cwd ? JSON.stringify([loginId, cwd]) : undefined;
   const [catalog, setCatalog] = useState<{ scope: string; commands: ProviderCommand[]; unavailable?: true }>();
   useEffect(() => {
-    if (!enabled || !scope || !provider) return;
-    const params = sessionId ? { sessionId } : cwd ? { provider, cwd } : undefined;
+    if (!enabled || !scope || !loginId) return;
+    const params = sessionId ? { sessionId } : cwd ? { loginId, cwd } : undefined;
     if (!params) return;
     let current = true;
     void client.commands(params).then((commands) => {
@@ -25,7 +25,7 @@ export function useSlashCommands({ provider, sessionId, cwd, canSignIn, actions,
       if (current) setCatalog({ scope, commands: [], unavailable: true });
     });
     return () => { current = false; };
-  }, [client, cwd, enabled, provider, scope, sessionId]);
+  }, [client, cwd, enabled, loginId, scope, sessionId]);
 
   const result = catalog?.scope === scope ? catalog : undefined;
   const resolved = useMemo(() => resolveCommands(actions ?? [], result?.commands ?? []), [actions, result?.commands]);

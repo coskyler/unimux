@@ -72,8 +72,8 @@ test("uploads and native media are durable while local paths serve live file byt
   let daemon=await start();
   t.after(async()=>{await daemon.close();await rm(dir,{recursive:true,force:true});});
   let client=await connect(daemon.discovery);
-  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{provider:"fixture",cwd});
-  const {id:other}=await client.rpc<SessionSummary>("session.create",{provider:"fixture",cwd});
+  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{loginId:"fixture",cwd});
+  const {id:other}=await client.rpc<SessionSummary>("session.create",{loginId:"fixture",cwd});
   await client.rpc("session.subscribe",{sessionId});
   const staged=await client.rpc<Attachment>("attachment.stage",{path:clip});
   assert.equal(staged.size,clipSize);
@@ -195,7 +195,7 @@ test("queued follow-ups have no total count cap and keep attachment drafts when 
   const daemon=await startDaemon({dataDir:join(dir,"data"),port:0},[provider]);
   t.after(async()=>{await daemon.close();await rm(dir,{recursive:true,force:true});});
   const client=await connect(daemon.discovery);
-  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{provider:"fixture",cwd:dir});
+  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{loginId:"fixture",cwd:dir});
   await client.rpc("session.subscribe",{sessionId});
   await client.rpc("session.send",{sessionId,clientMessageId:"hold",text:"hold"});
   await client.event(e=>e.type==="request.opened");
@@ -233,7 +233,7 @@ test("history cursors page disk and staged items together in either direction", 
   const store = new SessionStore(join(dir, "sessions.sqlite"));
   t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
   const at = new Date().toISOString();
-  const session: SessionSummary = { id:"s", provider:"fixture", cwd:dir, status:"idle", turnId:null, createdAt:at, updatedAt:at };
+  const session: SessionSummary = { id:"s", loginId:"fixture", cwd:dir, status:"idle", turnId:null, createdAt:at, updatedAt:at };
   store.create(session);
   const message = (sequence: number): SessionEvent => ({
     type:"message.user", sessionId:session.id, turnId:String(sequence), at, sequence, text:String(sequence),

@@ -63,7 +63,7 @@ export function RecentSessions({ anchor, onClose, onSelect }: {
                 onClick={() => { onSelect(session); onClose(); }}>
                 <span>{directoryName(session.cwd)}</span>
                 <span className="agent-recent-meta">
-                  <span>{providerName(session.provider)} · {session.status}</span>
+                  <span>{providerName(session.loginId)} · {session.status}</span>
                   <time dateTime={session.createdAt}>{new Date(session.createdAt).toLocaleDateString()}</time>
                 </span>
               </Button>

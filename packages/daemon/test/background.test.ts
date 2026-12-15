@@ -133,7 +133,7 @@ test("background records remain in canonical session history after the foregroun
   let daemon = await startDaemon({dataDir:dir,port:0},[provider]);
   t.after(async()=>{await daemon.close();await rm(dir,{recursive:true,force:true});});
   let client=await connect(daemon.discovery);
-  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{provider:"fixture",cwd:dir});
+  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{loginId:"fixture",cwd:dir});
   await client.rpc("session.subscribe",{sessionId});
   const {turnId}=await client.rpc<{turnId:string}>("session.send",{sessionId,clientMessageId:"prompt",text:"Start"});
   await client.event(e=>e.type==="session.status"&&e.outcome==="completed");
@@ -145,7 +145,7 @@ test("background records remain in canonical session history after the foregroun
   assert.ok(original?.type==="background.updated");
   assert.equal(original.turnId,turnId);
   assert.equal(original.work.status,"running");
-  const {id:other}=await client.rpc<SessionSummary>("session.create",{provider:"fixture",cwd:dir});
+  const {id:other}=await client.rpc<SessionSummary>("session.create",{loginId:"fixture",cwd:dir});
   await assert.rejects(client.rpc("session.background.stop",{sessionId:other,workId:original.work.id}),/no longer/);
   await client.rpc("session.background.stop",{sessionId,workId:original.work.id});
   snapshot=await client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
@@ -180,7 +180,7 @@ test("Codex app server reports live native work after the root completes, and st
   const daemon = await startDaemon({ dataDir: dir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
   t.after(async () => { await daemon.close(); await rm(dir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "codex", cwd: dir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dir });
   await client.rpc("session.subscribe", { sessionId });
   const { turnId } = await client.rpc<{turnId:string}>("session.send", { sessionId, clientMessageId: "launch", text: "visible background" });
   await client.event(e => e.type === "session.status" && e.turnId === turnId && e.outcome === "completed");
@@ -203,7 +203,7 @@ test("old active background work is selected even outside the current history pa
   const store = new SessionStore(join(dir, "sessions.sqlite"));
   t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
   const at = new Date().toISOString();
-  const session: SessionSummary = { id: "session", provider: "fixture", cwd: dir, status: "idle", turnId: null, createdAt: at, updatedAt: at };
+  const session: SessionSummary = { id: "session", loginId: "fixture", cwd: dir, status: "idle", turnId: null, createdAt: at, updatedAt: at };
   store.create(session);
   const events: SessionEvent[] = [{
     type: "background.updated", sessionId: session.id, sequence: 1, at, turnId: "launch",
@@ -250,7 +250,7 @@ test("only awaited work holds a successful completion through parent delivery", 
   const daemon = await startDaemon({dataDir:dir,port:0},[provider]);
   t.after(async()=>{await daemon.close();await rm(dir,{force:true,recursive:true});});
   const client = await connect(daemon.discovery);
-  const {id: sessionId} = await client.rpc<SessionSummary>("session.create", {provider:"fixture",cwd:dir});
+  const {id: sessionId} = await client.rpc<SessionSummary>("session.create", {loginId:"fixture",cwd:dir});
   const snapshot = () => client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
   await snapshot();
   await client.rpc("session.send",{sessionId,clientMessageId:"prompt",text:"Build and review"});
@@ -300,7 +300,7 @@ for (const first of ["prompt", "wake"] as const) test(`overlapping turns stay wo
     }};
   const manager = new SessionManager(new ProviderRegistry([provider]), store);
   t.after(async () => { prompt.resolve(); wake.resolve(); await manager.shutdown(); store.close(); });
-  const {id} = await manager.create({provider:"fixture", cwd:process.cwd()});
+  const {id} = await manager.create({loginId:"fixture", cwd:process.cwd()});
   const outcomes: SessionEvent[] = [];
   manager.listen(event => { if (event.type === "session.status" && event.outcome) outcomes.push(event); });
   await manager.send(id,"prompt","go");
@@ -332,7 +332,7 @@ test("a deferred turn settles once when its last wait clears without a new turn"
   const manager = new SessionManager(new ProviderRegistry([provider]), store);
   t.after(async () => { await manager.shutdown(); store.close(); });
   manager.listen(e => events.push(e));
-  const {id} = await manager.create({provider:"fixture", cwd:process.cwd()});
+  const {id} = await manager.create({loginId:"fixture", cwd:process.cwd()});
   const {turnId} = await manager.send(id,"prompt","go");
   await until(() => events.some(e => e.type === "session.status" && !!e.outcome));
   const held = manager.snapshot(id);

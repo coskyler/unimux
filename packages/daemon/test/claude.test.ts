@@ -191,7 +191,7 @@ test("Claude preserves each native text block, its citations and its position am
   })]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "claude", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   for (const text of ["streamed", "aggregate", "aggregate after stream"]) {
     const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: text, text });
@@ -227,9 +227,9 @@ test("Claude validates per-model controls and restores the selected permissions 
   const daemon = await startDaemon({ dataDir, port: 0 }, [provider]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
-  const details = await client.rpc<ProviderDetails>("provider.details", { provider: "claude", cwd: dataDir });
+  const details = await client.rpc<ProviderDetails>("login.details", { loginId: "claude", cwd: dataDir });
   assert.deepEqual(details.models[0]?.options.map(o => o.command), ["permissions", "speed", "plan"]);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir,
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "claude", cwd: dataDir,
     model: "large", options: { permissions: "auto", speed: "fast", agentMode: "plan" } });
   await client.rpc("session.subscribe", { sessionId });
   const configure = (settings: object) => client.rpc("session.configure", { sessionId, settings });
@@ -302,7 +302,7 @@ test("Claude keeps autonomous results separate, and background permissions wait 
     await rm(dataDir, { recursive: true, force: true });
   });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { cwd: dataDir, provider: "claude" });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { cwd: dataDir, loginId: "claude" });
   await client.rpc("session.subscribe", { sessionId });
   const send = (text: string) => client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: text, text });
   const settled = (turnId: string) => client.event((event) =>
@@ -341,9 +341,9 @@ test("Claude rejection and diagnostic refresh stale usage once without a manual 
   }]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "claude", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
-  await client.rpc("provider.usage.watch", { provider: "claude", enabled: true });
+  await client.rpc("login.usage.watch", { loginId: "claude", enabled: true });
   await client.rpc("session.send", { sessionId, clientMessageId: "limit", text: "limit" });
   await client.event(e => e.type === "session.status" && e.outcome === "failed");
   assert.equal(reads, 2);
@@ -362,13 +362,13 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
   });
 
   const client = await connect(daemon.discovery);
-  const { id: sessionId, cwd } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
+  const { id: sessionId, cwd } = await client.rpc<SessionSummary>("session.create", { loginId: "claude", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const send = (text: string) => client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: text, text });
   const settled = (turnId: string) => client.event((event) =>
     event.type === "session.status" && event.turnId === turnId && event.outcome !== undefined);
 
-  await client.rpc("provider.usage.watch", { provider: "claude", enabled: true });
+  await client.rpc("login.usage.watch", { loginId: "claude", enabled: true });
   for (const state of ["discarded", "refused"]) {
     const { turnId } = await send(state);
     const event = await settled(turnId);
@@ -452,7 +452,7 @@ test("Claude native web citations survive completion and history without classif
   }), readUsage: async () => [] }]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "claude", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const send = async (id: string, text: string) => {
     const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: id, text });
@@ -488,14 +488,14 @@ test("Claude command discovery starts no conversation and sign-in failures prese
     await rm(dataDir, { recursive: true, force: true });
   });
   const client = await connect(daemon.discovery);
-  assert.deepEqual((await client.rpc<ProviderCommand[]>("provider.commands", { provider: "claude", cwd: dataDir }))
+  assert.deepEqual((await client.rpc<ProviderCommand[]>("login.commands", { loginId: "claude", cwd: dataDir }))
     .map(({ id, requiresSession }) => [id, requiresSession]), [["native:compact", true], ["skill:project-check", undefined], ["native:logout", undefined]]);
   const [status] = await client.rpc<import("@unimux/daemon-protocol").ProviderStatus[]>("providers.list");
   assert.deepEqual(status?.commandActions?.map(({ name, action }) => [name, action]), [["clear", "freshChat"], ["login", "login"], ["model", "model"], ["connections", "connections"]]);
   assert.equal(options[0]?.persistSession, false);
   assert.deepEqual(await client.rpc("sessions.list"), []);
 
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "claude", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const settled = (turnId: string) => client.event((event) =>
     event.type === "session.status" && event.turnId === turnId && !!event.outcome);
@@ -554,7 +554,7 @@ for (const continuation of [true, false]) test(`Claude releases an awaited task 
   })]);
   t.after(async () => { report.resolve(); await daemon.close(); await rm(dataDir, {recursive:true,force:true}); });
   const client = await connect(daemon.discovery);
-  const {id:sessionId} = await client.rpc<SessionSummary>("session.create", {provider:"claude",cwd:dataDir});
+  const {id:sessionId} = await client.rpc<SessionSummary>("session.create", {loginId:"claude",cwd:dataDir});
   const snapshot = () => client.rpc<SessionSnapshot>("session.subscribe", {sessionId});
   await snapshot();
   const {turnId} = await client.rpc<{turnId:string}>("session.send",{sessionId,clientMessageId:"prompt",text:"Review"});
@@ -614,7 +614,7 @@ test("Claude streams reasoning and native tool lifecycle independently of assist
   }), readUsage: async () => [] }]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dataDir });
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "claude", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: "activity", text: "activity fixture" });
   await client.event(e => e.type === "session.status" && e.turnId === turnId && e.outcome === "completed");
@@ -663,7 +663,7 @@ test("Claude explicitly switches native permission modes within one query, inclu
   const daemon = await startDaemon({ dataDir: dir, port: 0 }, [provider]);
   t.after(async () => { await daemon.close(); await rm(dir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
-  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { provider: "claude", cwd: dir, model: "fixture",
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "claude", cwd: dir, model: "fixture",
     options: { permissions: "default", agentMode: "agent" } });
   await client.rpc("session.subscribe", { sessionId });
   async function turn(clientMessageId: string, outcome = "completed") {
@@ -706,7 +706,7 @@ test("Claude keeps supported image/PDF blocks native and adds other files as pro
   const daemon=await startDaemon({dataDir,port:0},[{...claudeProvider({executable:process.execPath,loadQuery:async()=>claudeFixture([],inputs)}),readUsage:async()=>[]}]);
   t.after(async()=>{await daemon.close();await rm(dataDir,{recursive:true,force:true});});
   const client=await connect(daemon.discovery);
-  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{provider:"claude",cwd:dataDir});
+  const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{loginId:"claude",cwd:dataDir});
   await client.rpc("session.subscribe",{sessionId});
   const image=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDh8AAAAASUVORK5CYII=","base64");
   const pdf=Buffer.from("%PDF-1.7 fixture");

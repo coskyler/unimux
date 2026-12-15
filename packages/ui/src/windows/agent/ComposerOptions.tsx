@@ -18,7 +18,7 @@ const settingIcons = {
   "list-checks": ListChecks, "code-xml": CodeXml,
 } satisfies Record<SettingIcon, LucideIcon>;
 const roleIcons = { permissions: Shield, speed: Gauge, mode: Waypoints, reasoning: Settings2 };
-const modelKey = (provider: string, id: string) => JSON.stringify([provider, id]);
+const modelKey = (loginId: string, id: string) => JSON.stringify([loginId, id]);
 function optionLabel(option: ProviderOption, selections: OptionSelections) {
   const selected = selections[option.id] ?? option.defaultValue;
   return option.type === "toggle" ? (selected ? "On" : "Off") : option.choices.find(choice => choice.id === selected)?.name ?? (typeof selected === "string" ? selected + " (unavailable)" : option.name);
@@ -45,8 +45,8 @@ export function useComposerOptions(chat: Chat, visible: boolean, focus: () => vo
   const close = useCallback(() => setOpen(undefined), []);
   useEffect(() => { if (!visible) close(); }, [visible, close]);
   const disabled = !chat.ready || !!chat.operation || chat.attaching || !!chat.unconfirmed;
-  function apply(patch: ChatSettings, provider = chat.provider) {
-    void chat.configure(patch, provider);
+  function apply(patch: ChatSettings, loginId = chat.loginId) {
+    void chat.configure(patch, loginId);
     close();
     focus();
   }
@@ -93,26 +93,26 @@ export function ComposerOptions({ chat, controller, visible }: {
   const { open, setOpen, close, apply, controls, disabled } = controller;
   const { settings, models } = chat;
   const options = settings.options ?? {};
-  const selectedModel = modelKey(chat.provider ?? "", chat.model?.id ?? settings.model ?? "");
-  const modelChoices = models.map(m => ({ id: modelKey(m.provider, m.id), name: m.name, group: m.group, description: m.description }));
+  const selectedModel = modelKey(chat.loginId ?? "", chat.model?.id ?? settings.model ?? "");
+  const modelChoices = models.map(m => ({ id: modelKey(m.loginId, m.id), name: m.name, group: m.group, description: m.description }));
   const reasoning = chat.model?.options.find(o => o.role === "reasoning");
   const currentName = modelChoices.find(m => m.id === selectedModel)?.name ?? settings.model;
   const modelLabel = currentName ? `${currentName}${reasoning ? " " + optionLabel(reasoning, options) : ""}` : "Model";
-  const candidate = open?.field === "model" && open.candidate ? models.find(m => modelKey(m.provider, m.id) === open.candidate) : undefined;
+  const candidate = open?.field === "model" && open.candidate ? models.find(m => modelKey(m.loginId, m.id) === open.candidate) : undefined;
   const candidateReasoning = candidate?.options.find(o => o.role === "reasoning" && (o.type === "toggle" || o.choices.length));
   const candidateOptions = candidate ? optionsForModel(candidate, chat.model, options) : {};
   const activeOption = controls.find(control => control.expanded && !control.unavailable)?.option;
   function pickModel(id: string) {
-    const next = models.find(m => modelKey(m.provider, m.id) === id);
+    const next = models.find(m => modelKey(m.loginId, m.id) === id);
     if (!next || open?.field !== "model") return;
     if (next.options.some(o => o.role === "reasoning" && (o.type === "toggle" || o.choices.length))) setOpen({ ...open, candidate: id });
-    else apply({ model: next.id, options: optionsForModel(next, chat.model, options) }, next.provider);
+    else apply({ model: next.id, options: optionsForModel(next, chat.model, options) }, next.loginId);
   }
   return <div className="agent-context">
     <Button variant="ghost" size="compact" className="agent-control" aria-label={`Model: ${modelLabel}`}
       aria-haspopup="dialog" aria-expanded={open?.field === "model"} disabled={disabled}
       onClick={e => controller.model(e.currentTarget)}>
-      <ProviderIcon provider={chat.provider} size={12} /><span className="agent-control-label">{modelLabel}</span>
+      <ProviderIcon loginId={chat.loginId} size={12} /><span className="agent-control-label">{modelLabel}</span>
     </Button>
     {controls.map(({ option, current, toggle, overridden, unavailable, expanded, activate }) => {
       if (option === reasoning) return null;
@@ -144,14 +144,14 @@ export function ComposerOptions({ chat, controller, visible }: {
         selected={[String(candidateOptions[candidateReasoning.id] ?? "")]}
         back={{current:candidate.name,label:"Back to models",run:()=>setOpen({field:"model",anchor:open.anchor})}}
         choices={choices(candidateReasoning)} onClose={close}
-        onPick={value=>apply({model:candidate.id,options:{...candidateOptions,[candidateReasoning.id]:candidateReasoning.type==="toggle" ? value==="true" : value}},candidate.provider)}/> :
+        onPick={value=>apply({model:candidate.id,options:{...candidateOptions,[candidateReasoning.id]:candidateReasoning.type==="toggle" ? value==="true" : value}},candidate.loginId)}/> :
       <ChoicePicker key="model" title="Model" anchor={open.anchor} choices={modelChoices} selected={[selectedModel]}
         onClose={close} onPick={pickModel} empty={chat.setup && !modelChoices.length ? (chat.notice?.startsWith("Select a provider") ? "No providers selected" : "No models available") : undefined}/>)}
     {open?.field === "option" && activeOption && <ChoicePicker title={activeOption.name} anchor={open.anchor} choices={choices(activeOption)}
       selected={[String(options[activeOption.id] ?? activeOption.defaultValue ?? "")]} onClose={close}
       onPick={id=>apply({options:{[activeOption.id]:activeOption.type==="toggle" ? id==="true" : id}})}/>}
-    {(chat.model || settings.model) && <Connections key={JSON.stringify([chat.provider, chat.cwd, chat.id])}
-      provider={chat.provider} cwd={chat.cwd} sessionId={chat.id} ready={chat.ready}
+    {(chat.model || settings.model) && <Connections key={JSON.stringify([chat.loginId, chat.cwd, chat.id])}
+      loginId={chat.loginId} cwd={chat.cwd} sessionId={chat.id} ready={chat.ready}
       anchor={visible && open?.field === "connections" ? open.anchor : undefined}
       onActivate={controller.connections} onClose={close}/>}
   </div>;

@@ -133,15 +133,15 @@ export class SessionManager {
     return result;
   }
 
-  async create({ sessionId, provider, cwd: directory, ...settings }: ChatSettings & {
-    sessionId?: string; provider: string; cwd: string;
+  async create({ sessionId, loginId: provider, cwd: directory, ...settings }: ChatSettings & {
+    sessionId?: string; loginId: string; cwd: string;
   }): Promise<SessionSummary> {
     this.registry.get(provider);
     const cwd = await existingDirectory(directory);
     const existing = () => {
       const summary = sessionId && (this.sessions.get(sessionId)?.summary ?? this.store.get(sessionId)?.summary);
       if (!summary) return;
-      if (summary.provider !== provider || summary.cwd !== cwd) {
+      if (summary.loginId !== provider || summary.cwd !== cwd) {
         throw new RpcError(rpcError.conflict, "Session ID belongs to another provider or directory");
       }
       return summary;
@@ -156,7 +156,7 @@ export class SessionManager {
     if (this.stopping) throw new RpcError(rpcError.unavailable, "Daemon is stopping");
     const now = new Date().toISOString();
     const session: SessionSummary = {
-      options: {}, ...settings, provider, cwd, id: sessionId ?? randomUUID(), status: "idle", turnId: null, createdAt: now, updatedAt: now,
+      options: {}, ...settings, loginId: provider, cwd, id: sessionId ?? randomUUID(), status: "idle", turnId: null, createdAt: now, updatedAt: now,
     };
     this.store.create(session);
     return session;
@@ -172,7 +172,7 @@ export class SessionManager {
   }
 
   private async applySettings(id: string, settings: ChatSettings) {
-    const provider = this.get(id).summary.provider;
+    const provider = this.get(id).summary.loginId;
     const details = await this.registry.details(provider, this.get(id).summary.cwd);
     const session = this.get(id);
     settings = validateControls(details, settings, session.summary);
@@ -227,12 +227,12 @@ export class SessionManager {
     this.telemetry(session).metadata(settings, session.runtime?.permissionSummary?.());
   }
 
-  async inspect(scope: { sessionId: string } | { provider: string; cwd: string }): Promise<ConnectionLease> {
-    if (!("sessionId" in scope)) return this.inspectDraft(scope.provider, await existingDirectory(scope.cwd));
+  async inspect(scope: { sessionId: string } | { loginId: string; cwd: string }): Promise<ConnectionLease> {
+    if (!("sessionId" in scope)) return this.inspectDraft(scope.loginId, await existingDirectory(scope.cwd));
     const session = this.get(scope.sessionId);
     if (session.summary.status === "closed" || session.closing) throw new Error("Conversation is closed");
     if (!session.nativeId && !session.runtime && !session.opening && !session.active) {
-      const lease = await this.inspectDraft(session.summary.provider, session.summary.cwd);
+      const lease = await this.inspectDraft(session.summary.loginId, session.summary.cwd);
       return { ...lease, valid: () => {
         const current = this.get(scope.sessionId);
         return lease.valid() && !current.nativeId && !current.runtime && !current.opening &&
@@ -282,7 +282,7 @@ export class SessionManager {
     this.writeBackgroundWork(session, work, previous?.type === "background.updated" ? previous.turnId : null);
   }
 
-  providerForSession(id: string) { return this.registry.get(this.get(id).summary.provider); }
+  providerForSession(id: string) { return this.registry.get(this.get(id).summary.loginId); }
 
   backgroundTasks(id: string) { return this.store.backgroundWork(this.get(id).summary.id); }
 
@@ -359,10 +359,10 @@ export class SessionManager {
     return result;
   }
 
-  async commands(scope: { sessionId: string } | { provider: string; cwd: string }): Promise<ProviderCommand[]> {
+  async commands(scope: { sessionId: string } | { loginId: string; cwd: string }): Promise<ProviderCommand[]> {
     const session = "sessionId" in scope ? this.get(scope.sessionId) : undefined;
-    const target = "provider" in scope ? scope : session!.summary;
-    const provider = this.registry.get(target.provider);
+    const target = "loginId" in scope ? scope : session!.summary;
+    const provider = this.registry.get(target.loginId);
     const cwd = session ? target.cwd : await existingDirectory(target.cwd);
     const runtime = session?.runtime;
     const commands = (runtime && !runtime.closed && !session?.releasing ? await runtime.commands?.() : undefined) ??
@@ -415,7 +415,7 @@ export class SessionManager {
     }
     const slash = parseSlash(text);
     if (!slash?.name) throw new RpcError(rpcError.invalidParams, "Invalid command invocation");
-    if (isLocalCommand(this.registry.get(this.get(id).summary.provider), commandId)) {
+    if (isLocalCommand(this.registry.get(this.get(id).summary.loginId), commandId)) {
       throw new RpcError(rpcError.invalidParams, "This command is handled by the app.");
     }
     return this.admit(id, clientMessageId, text, { command: { id: commandId, args: slash.args } }, attachments, delivery);
@@ -432,7 +432,7 @@ export class SessionManager {
 
   private async admit(id: string, clientMessageId: string, text: string, mode?: SendMode, attachments?: Attachment[], delivery?: Delivery | "auto", expectedTurnId?: string, answer?: { requestId: string; resolution: InteractionResolution }): Promise<{ turnId: string }> {
     // The provider is immutable; do not retain an evictable ManagedSession across I/O.
-    const provider = this.get(id).summary.provider;
+    const provider = this.get(id).summary.loginId;
     const digest = createHash("sha256").update(text);
     if (attachments?.length) digest.update(JSON.stringify(attachments.map(conversationAttachment)));
     const hash = digest.digest("hex");
@@ -593,11 +593,11 @@ export class SessionManager {
     const before = this.get(id);
     const queued = this.store.queued(id).find(item => item.clientMessageId === clientMessageId);
     if (!queued || queued.command) throw new RpcError(rpcError.conflict, "This message is not available for steering");
-    const resolved = await this.resolveAttachments(before.summary.provider, queued.attachments);
+    const resolved = await this.resolveAttachments(before.summary.loginId, queued.attachments);
     const session = this.get(id);
     const active = session.active;
     if (!this.store.queued(id).some(item => item.clientMessageId === clientMessageId) || !active || active.id !== expectedTurnId ||
-        !active.runtime?.steer || !this.registry.get(session.summary.provider).capabilities?.steer || active.phase !== "running" ||
+        !active.runtime?.steer || !this.registry.get(session.summary.loginId).capabilities?.steer || active.phase !== "running" ||
         session.summary.status !== "running" || active.cancelled || active.settlement || this.stopping) {
       throw new RpcError(rpcError.conflict, "The queued message cannot be steered right now");
     }
@@ -611,7 +611,7 @@ export class SessionManager {
     if (!this.canStartQueue(before)) return;
     const item = this.store.queued(id)[0];
     if (!item) return;
-    const attachments = await this.resolveAttachments(before.summary.provider, item.attachments);
+    const attachments = await this.resolveAttachments(before.summary.loginId, item.attachments);
     const session = this.get(id);
     if (!this.canStartQueue(session) || this.store.queueHeadId(id) !== item.clientMessageId) return;
     this.startTurn(session, item, attachments);
@@ -841,7 +841,7 @@ export class SessionManager {
     if (this.stopping || session.closing) throw new Error("Conversation is closing");
     if (session.runtime) return session.runtime;
     if (session.opening) return session.opening;
-    const provider = this.registry.get(session.summary.provider);
+    const provider = this.registry.get(session.summary.loginId);
     const lifetime = session.runtimeLifetime = new AbortController();
     const opening = provider.open({
       cwd: session.summary.cwd,
@@ -942,7 +942,7 @@ export class SessionManager {
         result = await Promise.race([run, turn.forcedResult.promise]);
         this.telemetry(session).refresh(true);
         if (result.errorCode === "authentication_required" && !turn.cancelled) {
-          this.registry.expireAuth(session.summary.provider);
+          this.registry.expireAuth(session.summary.loginId);
           // Reopen with fresh credentials when the provider confirms release is safe.
           const releasable = await Promise.resolve().then(() => runtime.canReleaseIdle?.()).catch(() => false);
           if (releasable && !turn.cancelled) await this.releaseRuntime(session, runtime).catch(() => {});
