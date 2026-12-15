@@ -44,7 +44,7 @@ function TitleModelRow({ provider, online }: { provider: ProviderStatus; online:
   }
 
   return <>
-    <SettingsRow label={<span className="settings-provider"><ProviderIcon loginId={provider.id}/>{provider.name}</span>}>
+    <SettingsRow icon={<ProviderIcon loginId={provider.id}/>} label={provider.name}>
       <Button variant="ghost" size="compact" disabled={!available || !settings?.models.length || saving}
         aria-label={`${provider.name} title model`} aria-haspopup="dialog" aria-expanded={!!anchor}
         onClick={event => {

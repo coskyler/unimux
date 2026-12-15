@@ -1,11 +1,11 @@
-import { useEffect, useId, useState } from "react";
-import { ChevronRight, Pencil, Plus, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { errorText } from "../agentClient/client";
 import { useAgentClient } from "../agentClient/context";
 import { Button, IconButton } from "../design/Button";
 import { Dialog } from "../design/Dialog";
 import { Input } from "../design/Input";
-import { SettingsGroup, SettingsRow } from "../settings/Layout";
+import { SettingsDisclosure, SettingsGroup, SettingsRow } from "../settings/Layout";
 import { LoginIcon, loginIcons, ProviderIcon } from "./icons";
 import { useAccounts, type Catalog } from "./Providers";
 
@@ -43,14 +43,16 @@ function LoginRow({ login, edit, remove, signOut, toggle, disabled }: {
   const signedIn = login.auth?.status === "signed_in";
   const status = !login.available ? "Unavailable" : login.auth?.status === "failed" ? login.auth.message :
     signedIn ? login.account ?? "Signed in" : login.auth?.status === "signed_out" ? "Signed out" : login.account;
-  return <SettingsRow label={<span className="settings-provider"><ProviderIcon loginId={login.id}/>{login.name}</span>}
-    description={[login.kind === "default" ? "Default" : "Managed", status].filter(Boolean).join(" · ")}>
-    {login.canSignIn && login.available &&
-      <Button size="compact" disabled={disabled || !login.auth} onClick={signedIn ? signOut : () => signIn(login.id)}>
-        {signedIn ? "Sign out" : "Sign in"}
-      </Button>}
-    <IconButton aria-label={`Edit ${login.name}`} onClick={edit}><Pencil size={14}/></IconButton>
-    {login.kind === "managed" && <IconButton aria-label={`Remove ${login.name}`} onClick={remove}><Trash2 size={14}/></IconButton>}
+  return <SettingsRow icon={<ProviderIcon loginId={login.id}/>} label={login.name}
+    description={[login.kind === "default" ? "Default" : "Managed", status].filter(Boolean).join(" · ")}
+    actions={<>
+      {login.canSignIn && login.available &&
+        <Button size="compact" disabled={disabled || !login.auth} onClick={signedIn ? signOut : () => signIn(login.id)}>
+          {signedIn ? "Sign out" : "Sign in"}
+        </Button>}
+      <IconButton aria-label={`Edit ${login.name}`} onClick={edit}><Pencil size={14}/></IconButton>
+      {login.kind === "managed" && <IconButton aria-label={`Remove ${login.name}`} onClick={remove}><Trash2 size={14}/></IconButton>}
+    </>}>
     <input type="checkbox" aria-label={`Enable ${login.name}`} checked={login.enabled} disabled={disabled} onChange={toggle}/>
   </SettingsRow>;
 }
@@ -61,37 +63,30 @@ function ProviderRow({provider, logins}: {provider: Catalog; logins: Catalog[]})
   const {ready} = useAccounts();
   const client = useAgentClient();
   const mutation = useMutation();
-  const listId = useId();
-  const [expanded, setExpanded] = useState(false);
   const [action, setAction] = useState<Action>();
   const current = action && "id" in action ? logins.find(p => p.id === action.id) : undefined;
   const {id, providerName, providerEnabled} = provider;
   const disabled = !ready || mutation.busy;
   return <>
-    <SettingsRow label={
-      <Button className="provider-disclosure" variant="ghost" aria-label={`Manage ${providerName} logins`}
-        aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(value => !value)}>
-        <ChevronRight size={14} aria-hidden="true" />
-        <LoginIcon providerId={id} size={18} />
-        {providerName}
-        <span className="provider-login-count">{logins.length} {logins.length === 1 ? "login" : "logins"}</span>
-      </Button>}>
-      <input type="checkbox" aria-label={providerName} checked={providerEnabled} disabled={disabled}
-        onChange={() => mutation.run(() => client.request("providers.update", {providerId:id, enabled:!providerEnabled}))} />
-    </SettingsRow>
-    <div id={listId} className="provider-logins" role="group" aria-label={providerName + " logins"} hidden={!expanded}>
-      {expanded && <>
-        {!providerEnabled && <p className="settings-description">This provider is disabled. Your login choices will apply when you enable it.</p>}
-        {logins.map(login => <LoginRow key={login.id} login={login} disabled={disabled}
-          edit={() => setAction({type:"edit", id:login.id})}
-          remove={() => setAction({type:"remove", id:login.id})}
-          signOut={() => setAction({type:"signOut", id:login.id})}
-          toggle={() => mutation.run(() => client.request("logins.update", {loginId:login.id, enabled:!login.enabled}))}/>)}
-        <Button variant="ghost" size="compact" disabled={!ready} onClick={() => setAction({type:"add"})}>
-          <Plus size={16} aria-hidden="true" />Add login
-        </Button>
-      </>}
-    </div>
+    <SettingsDisclosure
+      label={<><LoginIcon providerId={id} size={18} />{providerName}</>}
+      triggerLabel={`Manage ${providerName} logins`}
+      groupLabel={`${providerName} logins`}
+      summary={`${logins.length} ${logins.length === 1 ? "login" : "logins"}`}
+      control={<input type="checkbox" aria-label={providerName} checked={providerEnabled} disabled={disabled}
+        onChange={() => mutation.run(() => client.request("providers.update", {providerId:id, enabled:!providerEnabled}))} />}
+      action={{
+        label: <><Plus size={16} aria-hidden="true" />Add login</>,
+        disabled: !ready,
+        onClick: () => setAction({type:"add"}),
+      }}>
+      {!providerEnabled && <p className="settings-description">This provider is disabled. Your login choices will apply when you enable it.</p>}
+      {logins.map(login => <LoginRow key={login.id} login={login} disabled={disabled}
+        edit={() => setAction({type:"edit", id:login.id})}
+        remove={() => setAction({type:"remove", id:login.id})}
+        signOut={() => setAction({type:"signOut", id:login.id})}
+        toggle={() => mutation.run(() => client.request("logins.update", {loginId:login.id, enabled:!login.enabled}))}/>)}
+    </SettingsDisclosure>
     {mutation.alert}
     {action && (action.type === "add" || current) &&
       <LoginAction action={action} login={current} provider={provider} close={() => setAction(undefined)} />}

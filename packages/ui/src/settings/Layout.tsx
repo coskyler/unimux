@@ -1,4 +1,6 @@
-import { useId, type ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
+import { useId, useState, type ReactNode } from "react";
+import { Button } from "../design/Button";
 
 type Content = { title: string; children: ReactNode };
 
@@ -22,12 +24,47 @@ export function SettingsGroup({children}: {children: ReactNode}) {
   return <div className="settings-list">{children}</div>;
 }
 
-export function SettingsRow({label, description, children, field = false}: {
-  label: ReactNode; description?: ReactNode; children: ReactNode; field?: boolean;
+export function SettingsRow({label, icon, description, actions, children, field = false}: {
+  label: ReactNode; icon?: ReactNode; description?: ReactNode; actions?: ReactNode; children: ReactNode; field?: boolean;
 }) {
   const Row = field ? "label" : "div";
   return <Row className="settings-row">
-    <span className="settings-key">{label}{description && <span className="settings-description">{description}</span>}</span>
+    <span className="settings-key">
+      {icon ? <span className="settings-row-label">{icon}{label}</span> : label}
+      {description && <span className="settings-description">{description}</span>}
+    </span>
+    {actions && <div className="settings-row-actions">{actions}</div>}
     {children}
   </Row>;
+}
+
+export function SettingsDisclosure({label, triggerLabel, groupLabel, summary, control, action, children}: {
+  label: ReactNode;
+  triggerLabel?: string;
+  groupLabel: string;
+  summary?: ReactNode;
+  control?: ReactNode;
+  action?: { label: ReactNode; onClick(): void; disabled?: boolean };
+  children: ReactNode;
+}) {
+  const id = useId();
+  const [expanded, setExpanded] = useState(false);
+  return <>
+    <SettingsRow label={
+      <Button className="settings-disclosure" variant="ghost" aria-label={triggerLabel}
+        aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(value => !value)}>
+        <ChevronRight className="settings-disclosure-chevron" size={14} aria-hidden="true" />
+        {label}
+        {summary != null && <span className="settings-disclosure-summary">{summary}</span>}
+      </Button>}>
+      {control}
+    </SettingsRow>
+    <div id={id} className="settings-disclosure-body" role="group" aria-label={groupLabel} hidden={!expanded}>
+      {expanded && <>
+        {children}
+        {action && <Button className="settings-disclosure-action" variant="ghost" size="compact"
+          disabled={action.disabled} onClick={action.onClick}>{action.label}</Button>}
+      </>}
+    </div>
+  </>;
 }
