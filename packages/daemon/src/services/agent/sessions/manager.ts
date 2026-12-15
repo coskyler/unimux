@@ -1143,12 +1143,15 @@ export class SessionManager {
     const id = `assistant:${turn.id}:${itemId}`;
     if (!this.store.item(session.summary.id,id) && update.text) this.appendText(session,turn,{type:"message.delta",itemId,delta:update.text,phase,delivery});
     const item = this.store.item(session.summary.id,id);
-    const partial = item?.type === "message.assistant" && item.streaming ? item : undefined;
+    // A late native completion is authoritative even after another answer began.
+    const partial = item?.type === "message.assistant" &&
+      (item.streaming || (item.superseded && !update.superseded && update.text !== undefined)) ? item : undefined;
     if (item && !partial || !partial && !attachments?.length) return;
     let text = partial?.text ?? "";
     if (update.text !== undefined) text = update.text;
     const citations = update.citations && normalizeWebCitations(update.citations);
     const event = this.assistantEvent(session, {turnId:turn.id,itemId,text,startSequence:partial?.startSequence ?? session.sequence+1,startedAt:partial?.startedAt ?? new Date().toISOString(),
+      ...(update.superseded && { interrupted: true, superseded: true }),
       phase:phase ?? partial?.phase,delivery:delivery ?? partial?.delivery,...(citations?.length && {citations}),...(attachments?.length && {attachments})});
     this.store.record(session.summary,[event],event.sequence);
     this.publish(session, event);

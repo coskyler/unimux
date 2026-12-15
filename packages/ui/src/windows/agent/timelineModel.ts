@@ -56,12 +56,12 @@ export function mediaOutput(item: ConversationItem) {
 function isWork(item: ConversationItem): boolean {
   return item.type === "background.updated" || isActivity(item) ||
     item.type === "request.opened" && !isPendingQuestion(item) ||
-    item.type === "message.assistant" && item.phase === "commentary" && !item.attachments?.length;
+    item.type === "message.assistant" && (item.phase === "commentary" || !!item.superseded) && !item.attachments?.length;
 }
 
 function staysVisible(item: ConversationItem, liveWork: boolean) {
   return !!mediaOutput(item) || item.type === "request.opened" && !item.resolution ||
-    liveWork && (item.type === "message.assistant" || isActivity(item) && item.category === "plan");
+    liveWork && (item.type === "message.assistant" && !item.superseded || isActivity(item) && item.category === "plan");
 }
 
 // A range wholly inside one disclosure has no independent height while folded.

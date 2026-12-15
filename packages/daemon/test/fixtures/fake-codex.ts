@@ -194,6 +194,44 @@ lines.on("line", (line) => {
     const mixed = inspectMixedAttachments(input);
     if (mixed) { finish(mixed); return; }
     switch (text) {
+      case "silent stream retry":
+      case "announced stream retry": {
+        const phase = text === "silent stream retry" ? "final_answer" : undefined;
+        function stream(id: string, delta: string, classification = phase, delivery?: string) {
+          notify("item/started", { item: { id, type: "agentMessage", phase: classification, delivery, text: "" } });
+          notify("item/agentMessage/delta", { itemId: id, delta });
+        }
+        notify("item/completed", { item: { id: "complete", type: "agentMessage", text: "Independent reply", phase: "final_answer" } });
+        stream("partial", "A partial answer", "partial_answer");
+        stream("async", "An async reply", "final_answer", "async");
+        stream("first", "Abandoned text");
+        if (!phase) notify("error", { willRetry: true, error: { message: "Retrying" } });
+        stream("second", "Recovered");
+        notify("item/completed", { item: { id: "second", type: "agentMessage", text: "Recovered answer", phase } });
+        notify("turn/completed", { turn: { id: turnId, status: "completed" } });
+        break;
+      }
+      case "late delta":
+      case "late completion": {
+        for (const id of ["one", "two"]) {
+          notify("item/started", { item: { id, type: "agentMessage", phase: "final_answer" } });
+          notify("item/agentMessage/delta", { itemId: id, delta: "Opening words" });
+        }
+        if (text === "late delta") notify("item/agentMessage/delta", { itemId: "one", delta: " continued" });
+        for (const id of text === "late delta" ? ["two"] : ["one", "two"])
+          notify("item/completed", { item: { id, type: "agentMessage", phase: "final_answer", text: "Final " + id } });
+        notify("turn/completed", { turn: { id: turnId, status: "completed" } });
+        break;
+      }
+      case "unrelated stream retry":
+        notify("item/agentMessage/delta", { itemId: "unrelated", delta: "Genuine unfinished reply" });
+        notify("error", { willRetry: true });
+        notify("item/agentMessage/delta", { itemId: "unrelated", delta: " continued" });
+        notify("error", { threadId: "other", willRetry: true });
+        notify("error", { turnId: "other", willRetry: true });
+        notify("error", { willRetry: false });
+        finish("Separate answer");
+        break;
       case "async questions 40":
         notify("item/completed", { item: { id: "many-questions", type: "agentMessage", phase: "final_answer", delivery: "async",
           questions: Array.from({ length: 40 }, (_, i) => ({ title: `Question ${i + 1}?`, options: ["Yes", "No"] })) } });

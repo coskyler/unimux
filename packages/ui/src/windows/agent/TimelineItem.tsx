@@ -13,14 +13,16 @@ import { MessageStatus, SteeringStatus } from "./MessageStatus";
 
 function Message({item,online,nested,bodyStatus}: {item:MessageItem;online:boolean;nested?:boolean;bodyStatus?:ReactNode}) {
   const user = item.type === "message.user";
-  const commentary = !user && (item.phase === "commentary" || (item.streaming && !item.phase));
+  const commentary = !user && (item.superseded || item.phase === "commentary" || (item.streaming && !item.phase));
   return <article className={`agent-message agent-message--${user ? "user" : "assistant"}${commentary ? " agent-message--commentary" : ""}`}
     data-chat-row={item.id} data-nested={nested || undefined}
     aria-label={user ? "You" : "Assistant"}>
     {nested && <MessageSquare size={16} className="agent-work-icon" aria-hidden="true"/>}
     <div className={user ? "agent-user-message" : "agent-assistant-message"}>
     {bodyStatus}
-    {!user && item.interrupted && <MessageStatus icon={CircleAlert} label="Response incomplete" warning/>}
+    {!user && item.interrupted && (item.superseded
+      ? <MessageStatus icon={RotateCcw} label="Earlier response attempt"/>
+      : <MessageStatus icon={CircleAlert} label="Response incomplete" warning/>)}
     {user && item.steering && <SteeringStatus delivery={item.steering}/>}
     <div className="agent-message-content">
       {user ? <>

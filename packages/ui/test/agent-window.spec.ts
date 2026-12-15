@@ -4141,6 +4141,39 @@ test("generated image, native diff and highlighted fenced code render from durab
 });
 
 
+test("a retried response keeps the abandoned attempt in activity through reload", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  await composer(page).fill("Review the project");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  const first = { turnId: "turn-1", itemId: "first", phase: "final" } as const;
+  await daemon.emit({ type: "message.delta", ...first, delta: "Original attempt" });
+  const original = page.getByText("Original attempt", {exact: true});
+  await expect(original).toBeVisible();
+  await daemon.emit({ type: "message.assistant", ...first, startSequence: 5, startedAt: startAt,
+    text: "Original attempt", interrupted: true, superseded: true });
+  await expect(original).toHaveCount(0);
+  await daemon.emit({ type: "message.delta", turnId: "turn-1", itemId: "next", phase: "final", delta: "Replacement" });
+  await expect(page.getByText("Replacement", {exact: true})).toBeVisible();
+  await expect(original).toHaveCount(0);
+  await daemon.emit({ type: "message.assistant", turnId: "turn-1", itemId: "next", phase: "final",
+    startSequence: 7, startedAt: startAt, text: "Replacement answer" });
+  await daemon.emit({ type: "session.status", turnId: "turn-1", status: "idle", outcome: "completed", startedAt: startAt });
+  await page.reload();
+  await expect(page.getByText("Replacement answer")).toBeVisible();
+  await expect(original).toHaveCount(0);
+  await page.locator('[data-chat-row="work:turn-1"] button').click();
+  await expect(original).toBeVisible();
+  await expect(page.getByRole("status", { name: "Earlier response attempt" })).toBeVisible();
+
+  await daemon.emit({ type: "message.assistant", turnId: "turn-2", itemId: "unfinished", phase: "final",
+    startSequence: 9, startedAt: startAt, text: "Keep this interruption visible", interrupted: true });
+  await daemon.emit({ type: "session.status", turnId: "turn-2", status: "idle", outcome: "interrupted" });
+  await expect(page.getByText("Keep this interruption visible")).toBeVisible();
+  await expect(page.getByRole("status", { name: "Response incomplete" })).toBeVisible();
+});
+
 test("expanded work preserves canonical chronology and pending input survives folding", async ({page})=>{
   const daemon=await agentDaemon(page,{parity:true});
   await page.goto("/");
