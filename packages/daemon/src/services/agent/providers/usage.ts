@@ -9,7 +9,7 @@ const USAGE_RETRY_MS = 60_000;
 const SIGNAL_COOLDOWN_MS = 15_000;
 type Listener = (windows: QuotaWindow[], details: Omit<UsageReport, "windows">) => void;
 
-/** One quota snapshot and polling clock per provider across all watching windows. */
+/** One quota snapshot and polling clock per login across all watching windows. */
 export class ProviderUsage {
   private readonly listeners = new Set<Listener>();
   private windows?: QuotaWindow[];

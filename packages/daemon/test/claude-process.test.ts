@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { SessionSummary } from "@unimux/daemon-protocol";
 import { startDaemon } from "../src/daemon.js";
-import { claudeProvider } from "../src/services/agent/providers/claude/adapter.js";
+import { claudeDefinition } from "../src/services/agent/providers/claude/adapter.js";
 import { connect } from "./client.js";
 
 test("the official Claude executable releases an idle process and resumes through the WebSocket", { timeout: 20_000 }, async (t) => {
@@ -39,23 +39,28 @@ test("the official Claude executable releases an idle process and resumes throug
     await rm(dataDir, { recursive: true, force: true });
   });
 
-  const real = claudeProvider();
   let allowIdleRelease = false;
   const released = Promise.withResolvers<void>();
   let closedRuntimes = 0;
   daemon = await startDaemon({ dataDir, port: 0 }, [{
-    ...real,
-    async open(config) {
-      const runtime = await real.open(config);
+    ...claudeDefinition,
+    createLogin(context) {
+      const real = claudeDefinition.createLogin(context);
       return {
-        get closed() { return runtime.closed; },
-        run: (text, turn) => runtime.run(text, turn),
-        interrupt: () => runtime.interrupt(),
-        canReleaseIdle: () => allowIdleRelease && (runtime.canReleaseIdle?.() ?? false),
-        async close() {
-          await runtime.close();
-          closedRuntimes++;
-          released.resolve();
+        ...real,
+        async open(config) {
+          const runtime = await real.open(config);
+          return {
+            get closed() { return runtime.closed; },
+            run: (text, turn) => runtime.run(text, turn),
+            interrupt: () => runtime.interrupt(),
+            canReleaseIdle: () => allowIdleRelease && (runtime.canReleaseIdle?.() ?? false),
+            async close() {
+              await runtime.close();
+              closedRuntimes++;
+              released.resolve();
+            },
+          };
         },
       };
     },

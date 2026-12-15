@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { LoginStatus, SessionSnapshot, SessionSummary } from "@unimux/daemon-protocol";
 import type { LoginContext, ProviderDefinition } from "../src/services/agent/providers/types.js";
+import { ProviderRegistry } from "../src/services/agent/providers/registry.js";
+import { loginEnvironment } from "../src/services/agent/providers/environment.js";
+import { SessionStore } from "../src/services/agent/sessions/store.js";
 import { startDaemon } from "../src/daemon.js";
 import { connect } from "./client.js";
 
@@ -96,11 +99,62 @@ test("login ownership survives simultaneous sessions, renames, disabled provider
   await assert.rejects(client.rpc("logins.remove",{loginId:"studio"}), /Default/);
 });
 
-test("managed environments replace inherited account selection regardless of key casing", async () => {
-  const { loginEnvironment } = await import("../src/services/agent/providers/environment.js");
+test("managed environments replace inherited account selection regardless of key casing", () => {
   const inherited = {Path:"system", Claude_Config_dir:"other", CLAUDECODE:"1", CodeX_home:"unrelated",
     Anthropic_Api_Key:"unused", OPENAI_BASE_URL:"fixture", CLAUDE_SECURESTORAGE_CONFIG_DIR:"wrong"};
   const managed = {directory:"isolated",loginId:"work",verify(){}};
   assert.deepEqual(loginEnvironment(managed,{CODEX_HOME:"isolated"},inherited), {Path:"system",CODEX_HOME:"isolated"});
   assert.deepEqual(loginEnvironment({...managed,directory:undefined},{},inherited),inherited);
+});
+
+test("usage grants, sign-out and retiring observers stay within one login", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-login-usage-"));
+  const store = new SessionStore(join(dataDir, "sessions.sqlite"));
+  const redeemed: string[] = [];
+  const signedOut: string[] = [];
+  const registry = new ProviderRegistry([{
+    id: "studio", name: "Studio",
+    createLogin({loginId}) {
+      return {
+        id: "studio", name: "Studio",
+        async probe() { return {available:true}; },
+        async open() { throw new Error("Usage must not open a session"); },
+        async signOut() { signedOut.push(loginId); },
+        async auth() { return {status:signedOut.includes(loginId) ? "signed_out" : "signed_in"}; },
+        async readUsage() {
+          return {windows:[], offers:[{
+            groupKey:"account", count:1, label:"Full reset", description:"Account usage",
+            async redeem() { redeemed.push(loginId); return "reset"; },
+          }]};
+        },
+      };
+    },
+  }], store.logins);
+  t.after(async () => { await registry.shutdown(); store.close(); await rm(dataDir,{recursive:true,force:true}); });
+  const a = registry.add({providerId:"studio"});
+  const b = registry.add({providerId:"studio"});
+  const offers = new Map<string,string>();
+  for (const id of [a,b]) {
+    const usage = registry.usage(id);
+    const stop = usage.watch((_, report) => {
+      if (report.resets?.length) offers.set(id, report.resets[0]!.id);
+    });
+    t.after(stop);
+    await usage.refresh();
+  }
+  const first = offers.get(a)!;
+  const second = offers.get(b)!;
+  assert.ok(first && second && first !== second);
+  await assert.rejects(registry.usage(b).reset(first), /Usage changed/);
+  const stale = registry.usage(a);
+  const observe = stale.observer();
+  await registry.changeLogin(a, "signOut", async () => {});
+  assert.deepEqual(signedOut, [a]);
+  assert.equal((await registry.auth(b,{action:"status"})).status,"signed_in");
+  await assert.rejects(stale.reset(first), /Usage changed/);
+  await registry.changeLogin(a, "remove", async () => {});
+  observe({type:"refresh"});
+  assert.throws(() => registry.usage(a), /no longer/);
+  await registry.usage(b).reset(second);
+  assert.deepEqual(redeemed,[b]);
 });
