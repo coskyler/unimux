@@ -25,6 +25,7 @@ function useMutation() {
 export function ProviderChecklist() {
   const { entries, ready, listError } = useAccounts();
   return <>
+    <p className="settings-description">Each provider’s default login shares your CLI account. Added logins have their own settings and sign-in.</p>
     <SettingsGroup>
       {entries.filter(entry => entry.kind === "default").map(provider =>
         <ProviderRow key={provider.id} provider={provider}
@@ -80,8 +81,7 @@ function ProviderRow({provider, logins}: {provider: Catalog; logins: Catalog[]})
     </SettingsRow>
     <div id={listId} className="provider-logins" role="group" aria-label={providerName + " logins"} hidden={!expanded}>
       {expanded && <>
-        <p>{providerEnabled ? "The default login shares your CLI account. Added logins have their own settings and sign-in." :
-          "This provider is disabled. Your login choices will apply when you enable it."}</p>
+        {!providerEnabled && <p className="settings-description">This provider is disabled. Your login choices will apply when you enable it.</p>}
         {logins.map(login => <LoginRow key={login.id} login={login} disabled={disabled}
           edit={() => setAction({type:"edit", id:login.id})}
           remove={() => setAction({type:"remove", id:login.id})}

@@ -6125,7 +6125,12 @@ test("Settings keeps sign-in inside the selected login and restores the login li
   await page.setViewportSize({width:420, height:320});
   const manage = page.getByRole("button", {name:"Manage Claude Code logins"});
   await expect(page.getByRole("heading", {name:"Enabled providers and logins"})).toBeVisible();
+  const note = page.getByText(/default login shares your CLI account/);
+  await expect(note).toBeVisible();
   await expect(manage).toHaveAttribute("aria-expanded", "false");
+  const background = await manage.evaluate(el => getComputedStyle(el).backgroundColor);
+  await manage.hover();
+  await expect(manage).toHaveCSS("background-color", background);
   await manage.press("Enter");
   const list = page.getByRole("group", {name:"Claude Code logins"});
   await expect(list).toBeVisible();
@@ -6134,6 +6139,7 @@ test("Settings keeps sign-in inside the selected login and restores the login li
   await codex.click();
   await expect(list).toBeVisible();
   await expect(page.getByRole("group", {name:"Codex logins"})).toBeVisible();
+  await expect(note).toHaveCount(1);
   await list.getByRole("button",{name:"Sign out"}).click();
   const confirm = page.getByRole("dialog",{name:"Sign out Claude Code?"});
   await expect(confirm).toContainText("also signs out your CLI");

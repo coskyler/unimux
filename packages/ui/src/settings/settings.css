@@ -43,12 +43,10 @@
 label.settings-row { padding-inline: 8px; cursor: pointer; }
 .settings-provider { display: flex; gap: 10px; align-items: center; }
 
-.provider-disclosure { width: 100%; justify-content: start; gap: 8px; padding-inline: 0 6px; color: var(--text); }
-.provider-disclosure:hover { background: var(--surface-hover); }
+.provider-disclosure { width: 100%; justify-content: start; gap: 8px; padding-inline: 0 6px; }
 .provider-disclosure[aria-expanded="true"] > svg { transform: rotate(90deg); }
 .provider-login-count { margin-inline-start: auto; color: var(--text-muted); font-size: var(--font-size-small); }
 .provider-logins { container-type: inline-size; padding-inline-start: 22px; border-block-end: 1px solid var(--border); }
-.provider-logins > p { line-height: 1.45; }
 .provider-logins > .button { margin-block: 7px; }
 @container (max-width: 320px) {
   .provider-logins .settings-row { display: grid; grid-template-columns: auto auto 1fr auto; justify-items: start; }
