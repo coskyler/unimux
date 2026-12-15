@@ -4054,6 +4054,38 @@ test("an asynchronous question does not steal a normal message's caret", async (
   expect(daemon.calls.filter(call=>call.method==="session.respond")).toHaveLength(0);
 });
 
+test("Claude streams replies in the normal color and fades late commentary on completion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const daemon = await agentDaemon(page, { parity: true });
+  await page.goto("/");
+  await selectProvider(page, "Claude");
+  await composer(page).fill("Inspect");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+
+  const normal = await page.locator(".agent-window").evaluate(el => getComputedStyle(el).color);
+  const comment = { turnId: "turn-1", itemId: "comment" };
+  await daemon.emit({ type: "message.delta", ...comment, delta: "Checking options." });
+  const commentary = page.getByRole("article", { name: "Assistant" }).filter({ hasText: "Checking options." });
+  await expect(commentary.locator(".agent-markdown")).toHaveCSS("color", normal);
+  await commentary.evaluate(el => {
+    el.addEventListener("transitionend", event => {
+      if (event instanceof TransitionEvent && event.propertyName === "color") el.setAttribute("data-faded", "");
+    });
+  });
+  await daemon.emit({ type: "message.assistant", ...comment, phase: "commentary", startSequence: 3,
+    startedAt: startAt, text: "Checking options." });
+  await expect(commentary).toHaveAttribute("data-faded", "");
+  await expect(commentary.locator(".agent-markdown")).not.toHaveCSS("color", normal);
+
+  const answer = { turnId: "turn-1", itemId: "answer" };
+  await daemon.emit({ type: "message.delta", ...answer, delta: "Ready when" });
+  await expect(page.getByText("Ready when", { exact: true })).toHaveCSS("color", normal);
+  await daemon.emit({ type: "message.assistant", ...answer, phase: "final", startSequence: 5,
+    startedAt: startAt, text: "Ready when you are." });
+  await expect(page.getByText("Ready when you are.", { exact: true })).toHaveCSS("color", normal);
+});
+
 test("async question cards survive reload, commentary is muted live, and final answer folds work", async ({page})=>{
   const daemon=await agentDaemon(page,{parity:true});
   await page.goto("/");
@@ -4061,10 +4093,8 @@ test("async question cards survive reload, commentary is muted live, and final a
   await composer(page).fill("Inspect");
   await sendButton(page).click();
   await expect(page.getByRole("article",{name:"You"})).toBeVisible();
-  await daemon.emit({type:"message.delta",turnId:"turn-1",itemId:"comment",delta:"Checking "});
+  await daemon.emit({type:"message.delta",turnId:"turn-1",itemId:"comment",phase:"commentary",delta:"Checking options."});
   const commentary=page.locator(".agent-message--commentary");
-  await expect(commentary).toContainText("Checking");
-  await daemon.emit({type:"message.delta",turnId:"turn-1",itemId:"comment",phase:"commentary",delta:"options."});
   await expect(commentary).toContainText("Checking options.");
   await expect(commentary).not.toHaveAttribute("data-nested");
   await expect(commentary.locator(".agent-work-icon")).toHaveCount(0);

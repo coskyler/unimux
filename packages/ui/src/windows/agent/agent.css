@@ -53,6 +53,9 @@
 .agent-assistant-message > .agent-message-content { flex: 1; }
 .agent-message--assistant { padding-inline: 1px; }
 .agent-message--commentary { color: var(--text-muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .agent-message--commentary { transition: color 160ms ease-out; }
+}
 .agent-message--notice { color: var(--text-muted); font-size: var(--font-size-compact); }
 .agent-message--notice pre { white-space: pre-wrap; }
 

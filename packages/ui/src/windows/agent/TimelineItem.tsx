@@ -13,7 +13,7 @@ import { MessageStatus, SteeringStatus } from "./MessageStatus";
 
 function Message({item,online,nested,bodyStatus}: {item:MessageItem;online:boolean;nested?:boolean;bodyStatus?:ReactNode}) {
   const user = item.type === "message.user";
-  const commentary = !user && (item.superseded || item.phase === "commentary" || (item.streaming && !item.phase));
+  const commentary = !user && (item.superseded || item.phase === "commentary");
   return <article className={`agent-message agent-message--${user ? "user" : "assistant"}${commentary ? " agent-message--commentary" : ""}`}
     data-chat-row={item.id} data-nested={nested || undefined}
     aria-label={user ? "You" : "Assistant"}>
