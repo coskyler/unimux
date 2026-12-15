@@ -15,7 +15,7 @@ import { above, type PopupAnchor } from "../../design/PopupMenu";
 import { RecentSessions } from "./RecentSessions";
 import { SlashAutocomplete, useSlashCommands } from "./SlashAutocomplete";
 import { lookupCommand, searchCommands, type DraftIntent, type SlashCommand } from "./commandCatalog";
-import { directoryName, providerName, type useAgentChat } from "./useAgentChat";
+import { directoryName, type useAgentChat } from "./useAgentChat";
 
 type Chat = ReturnType<typeof useAgentChat>;
 
@@ -52,7 +52,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
   const live = chat.ready && chat.session?.phase === "ready";
   const hasModel = !!(chat.model || chat.settings.model);
   const folderName = chat.cwd === chat.homeDirectory ? "~" : chat.cwd ? directoryName(chat.cwd) : undefined;
-  const provider = chat.loginId ? providerName(chat.loginId) : "Provider";
+  const provider = chat.loginId ? chat.selectedProvider?.name ?? "Provider" : "Provider";
   const slash = chat.draftIntent && "literal" in chat.draftIntent ? undefined : parseSlash(chat.draft);
   const focus = () => input.current?.focus({ preventScroll: true });
   const controller = useComposerOptions(chat, visible, focus);

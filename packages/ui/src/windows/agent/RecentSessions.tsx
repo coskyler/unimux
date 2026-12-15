@@ -5,7 +5,8 @@ import { errorText } from "../../agentClient/client";
 import { useAgentClient } from "../../agentClient/context";
 import { Button } from "../../design/Button";
 import { PopupSurface, type PopupAnchor } from "../../design/PopupMenu";
-import { directoryName, providerName } from "./useAgentChat";
+import { useAccounts } from "../../providers/Providers";
+import { directoryName } from "./useAgentChat";
 
 const PAGE_SIZE = 20;
 
@@ -14,6 +15,7 @@ export function RecentSessions({ anchor, onClose, onSelect }: {
   onClose(): void;
   onSelect(session: SessionSummary): void;
 }) {
+  const { entries } = useAccounts();
   const client = useAgentClient();
   const [items, setItems] = useState<SessionSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -63,7 +65,7 @@ export function RecentSessions({ anchor, onClose, onSelect }: {
                 onClick={() => { onSelect(session); onClose(); }}>
                 <span>{directoryName(session.cwd)}</span>
                 <span className="agent-recent-meta">
-                  <span>{providerName(session.loginId)} · {session.status}</span>
+                  <span>{entries.find(entry => entry.id === session.loginId)?.name ?? "Unknown login"} · {session.status}</span>
                   <time dateTime={session.createdAt}>{new Date(session.createdAt).toLocaleDateString()}</time>
                 </span>
               </Button>

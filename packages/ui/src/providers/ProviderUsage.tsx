@@ -158,6 +158,7 @@ function UsagePanel({ loginId, name, report }: { loginId: string; name: string; 
           {pending ? "Refreshing…" : "Refresh"}
         </Button>
       </div>
+      {accounts?.entries.find(entry => entry.id === loginId)?.account}
       <QuotaDetails name={name} report={report} now={now} />
       {report?.issue === "auth" && accounts?.entries.find((p) => p.id === loginId)?.canSignIn && (
         <Button size="compact" onClick={() => {

@@ -4,6 +4,7 @@ import { AgentClientContext } from "../agentClient/context";
 import { getAgentTransport } from "../agentClient/transport";
 import { TooltipProvider } from "../design/Tooltip";
 import "../design/popup.css";
+import { Providers } from "../providers/Providers";
 import { Settings } from "./Settings";
 import "../design/tokens.css";
 import { initializeTheme } from "../design/theme";
@@ -14,5 +15,5 @@ import "./settings.css";
 
 initializeTheme();
 createRoot(document.getElementById("root")!).render(
-  <AgentClientContext value={new AgentClient(getAgentTransport())}><TooltipProvider><Settings /></TooltipProvider></AgentClientContext>,
+  <AgentClientContext value={new AgentClient(getAgentTransport())}><TooltipProvider><Providers><Settings /></Providers></TooltipProvider></AgentClientContext>,
 );

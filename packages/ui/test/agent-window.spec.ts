@@ -2,7 +2,7 @@ import { htmlPreviewPage, htmlPreviewPolicy } from "../../daemon/src/services/ag
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import type { AppCommand, ProviderCommand, SessionTelemetry } from "@unimux/daemon-protocol";
+import type { LoginStatus, AppCommand, ProviderCommand, SessionTelemetry } from "@unimux/daemon-protocol";
 import { expect, test, type Page } from "@playwright/test";
 import { parseSlash, projectConversation } from "@unimux/daemon-protocol";
 import type { Attachment, InteractionResponse, QueuedMessage, PendingRequest, UsageReport, QuotaWindow, ProviderAuthState, SessionEvent, SessionEventBody, SessionSummary } from "@unimux/daemon-protocol";
@@ -125,7 +125,12 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
   const openedSignInPages: string[] = [];
   const openedLinks: string[] = [];
   let connections = 0;
-  let activeConnection = "";
+  const clients = new Map<Page, string>();
+  const logins: LoginStatus[] = [
+    { id: "claude", name: "Claude Code", available: true, canSignIn: true, commandActions: fixtureActions },
+    { id: "codex", name: "Codex", available: true, commandActions: fixtureActions },
+    ...(options.customProvider ? [{ id: "studio", name: "Studio", available: true }] : []),
+  ].map(p => ({ ...p, providerId:p.id, providerName:p.name, kind:"default", enabled:true, providerEnabled:true }));
   let telemetryWatched = false;
   let telemetry: SessionTelemetry = options.telemetry ?? { revision: 0, context: { status: "unknown" } };
   type FixtureSession = { summary: SessionSummary; sequence: number; timeline: SessionEvent[]; pendingRequests: PendingRequest[]; queued: QueuedMessage[] };
@@ -141,11 +146,11 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
   const receipts = new Map<string, string>();
   const commandOverrides = new Map<string, ProviderCommand[]>();
 
-  function send(packet: unknown) {
-    return page.evaluate(({ id, packet }) => {
+  function send(packet: unknown, destination = page) {
+    return destination.evaluate(({ id, packet }) => {
       const dispatch = (window as Window & { deliverAgentPacket?: (id: string, packet: unknown) => void }).deliverAgentPacket;
       dispatch?.(id, packet);
-    }, { id: activeConnection, packet });
+    }, { id: clients.get(destination)!, packet });
   }
 
   function usage(loginId: string, windows: QuotaWindow[], details: Partial<UsageReport> = {}) {
@@ -177,7 +182,8 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
     observer: options.windowWorkspace ? workspace.id : "test-window",
     observedWindows: workspace.id === activeId || options.windowWorkspace ? undefined : boards.get(workspace.id)?.windows ?? {},
   }));
-  await page.exposeBinding("agentFixtureInvoke", async (_, command: string, args?: {
+  const host = options.desktop ? page : page.context();
+  await host.exposeBinding("agentFixtureInvoke", async ({page: sender}, command: string, args?: {
     frame?: string; url?: string; id?: string; revision?: number; value?: import("../src/windows/attentionLedger").NoticeState | null; patch?: { workspace?: { id: string; board: WorkspaceBoardState } };
   }) => {
     if (options.desktop && command.startsWith("desktop_")) {
@@ -204,7 +210,10 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
       return;
     }
     if (command === "agent_home_directory") return homeDirectory;
-    if (command === "agent_connect") return { connectionId: activeConnection = String(++connections) };
+    if (command === "agent_connect") {
+      clients.set(sender, String(++connections));
+      return {connectionId:clients.get(sender)};
+    }
     if (command === "agent_choose_attachments" && options.parity) return ["C:/diagram.png"];
     if (command === "agent_choose_directory") {
       folderPicks++;
@@ -221,7 +230,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
     if (command !== "agent_send" || !args?.frame) return;
     const { id, method, params } = JSON.parse(args.frame) as { id: number; method: string; params: Record<string, unknown> };
     calls.push({ method, params });
-    const respond = (result: unknown) => send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", id, result }) });
+    const respond = (result: unknown) => send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", id, result }) }, sender);
     const target = params.sessionId ? sessions.get(String(params.sessionId)) : latest;
     const session = target?.summary;
     const queued = target?.queued ?? [];
@@ -235,11 +244,35 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
         await options.sourceFileReady;
         return respond({kind:"patch", patch:"diff --git a/file.ts b/file.ts\n--- a/file.ts\n+++ b/file.ts\n@@ -1 +1 @@\n-before\n+after\n"});
 
-      case "providers.list":
+      case "logins.list":
         await options.providerListReady;
-        return respond([{ id: "claude", name: "Claude Code", available: true, canSignIn: true, commandActions: fixtureActions },
-          { id: "codex", name: "Codex", available: true, commandActions: fixtureActions },
-          ...(options.customProvider ? [{ id: "studio", name: "Studio", available: true }] : [])]);
+        return respond(logins);
+      case "providers.update":
+      case "logins.create":
+      case "logins.update":
+      case "logins.remove": {
+        const login = logins.find(p => p.id === (params.loginId ?? params.providerId))!;
+        let result: string | null = null;
+        if (method === "providers.update") {
+          for (const entry of logins) if (entry.providerId === login.id) entry.providerEnabled = Boolean(params.enabled);
+        } else if (method === "logins.remove") {
+          login.retired = true;
+          login.available = false;
+        } else {
+          const next = method === "logins.create" ? {...login, id:"managed-" + logins.length, kind:"managed" as const, enabled:true} : login;
+          if ("name" in params) {
+            next.customName = String(params.name ?? "") || undefined;
+            next.name = next.customName ?? login.providerName;
+            next.icon = String(params.icon ?? "") || undefined;
+          }
+          if ("enabled" in params) next.enabled = Boolean(params.enabled);
+          if (next !== login) { logins.push(next); result = next.id; }
+        }
+        await Promise.all([...clients.keys()].filter(p => !p.isClosed()).map(p => send({
+          type:"frame", frame:JSON.stringify({jsonrpc:"2.0", method:"logins.changed", params:{}}),
+        }, p).catch(() => {})));
+        return respond(result);
+      }
       case "login.titleModel": {
         if (options.rejectTitleModel?.(String(params.loginId), params.model as string | undefined)) {
           return send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "Unknown method" } }) });
@@ -444,7 +477,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
     }
   });
 
-  await page.addInitScript(({ desktop, label }) => {
+  await host.addInitScript(({ desktop, label }) => {
     class Channel {
       constructor(readonly receive: (packet: unknown) => void) {}
     }
@@ -967,7 +1000,7 @@ test("provider selection filters drafts, while an existing chat keeps its provid
   await page.getByRole("button", { name: "Plan mode", pressed: true }).click();
   await expect(page.getByRole("button", { name: "Plan mode", pressed: false })).toBeVisible();
   await page.getByRole("button", { name: "New tab in Agent pane" }).click();
-  await expect(page.getByRole("button", { name: "Model: Codex mini Low" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Model: Sonnet Low" })).toBeVisible();
   await page.getByRole("button", { name: "New workspace", exact: true }).click();
   await expect(page.getByRole("button", { name: "Model: Sonnet Low" })).toBeVisible();
   await page.reload();
@@ -1218,8 +1251,10 @@ test("the model picker shows only a message when no providers are selected", asy
   await agentDaemon(page);
   await page.goto("/");
   const settings = await providerSettings(page);
-  await settings.getByRole("checkbox", { name: "Claude Code" }).uncheck();
-  await settings.getByRole("checkbox", { name: "Codex" }).uncheck();
+  await settings.getByRole("checkbox", { name: "Claude Code" }).click();
+  await expect(settings.getByRole("checkbox", { name: "Claude Code" })).not.toBeChecked();
+  await settings.getByRole("checkbox", { name: "Codex" }).click();
+  await expect(settings.getByRole("checkbox", { name: "Codex" })).not.toBeChecked();
   await settings.close();
 
   const trigger = page.getByRole("button", { name: /^Model:/ });
@@ -1549,10 +1584,10 @@ test("draft launch settings override last use, and provider selection syncs acro
   await page.reload();
   await expect(page.getByRole("button", { name: "Model: Codex model Low" })).toBeVisible();
   const other = await context.newPage();
-  await agentDaemon(other);
   await other.goto("/");
   const settings = await providerSettings(page);
-  await settings.getByRole("checkbox", { name: "Claude Code" }).uncheck();
+  await settings.getByRole("checkbox", { name: "Claude Code" }).click();
+  await expect(settings.getByRole("checkbox", { name: "Claude Code" })).not.toBeChecked();
   await expect(other.getByRole("progressbar", { name: "Claude Code Weekly usage" })).toHaveCount(0);
   await expect(page.getByRole("progressbar", { name: "Claude Code Weekly usage" })).toHaveCount(0);
   await settings.close();
@@ -1767,7 +1802,7 @@ test("a draft over 2 MiB survives desktop save and restore before the first send
     typeof tab.state === "object" && tab.state !== null && "draft" in tab.state && tab.state.draft === draft)).toBe(true);
   await selectProvider(page, "Codex");
   await expect.poll(() => Object.values(daemon.boards.get("unimux")!.windows).some(tab =>
-    typeof tab.state === "object" && tab.state !== null && "provider" in tab.state && tab.state.loginId === "codex")).toBe(true);
+    typeof tab.state === "object" && tab.state !== null && "loginId" in tab.state && tab.state.loginId === "codex")).toBe(true);
   await page.reload();
   expect(await message.evaluate((el, expected) => (el as HTMLTextAreaElement).value === expected, draft)).toBe(true);
   await expect(page.getByRole("button", { name: "Model: Codex model Low" })).toBeVisible();
@@ -5520,7 +5555,8 @@ test("Agents settings isolates each provider’s title models and remembers the 
   await expect(claude).toHaveText("sonnet");
   await expect(codex).toHaveText("gpt-6-luna");
   await page.getByRole("button", { name: "Providers", exact: true }).click();
-  await page.getByRole("checkbox", { name: "Codex" }).uncheck();
+  await page.getByRole("checkbox", { name: "Codex" }).click();
+  await expect(page.getByRole("checkbox", { name: "Codex" })).not.toBeChecked();
   await page.getByRole("button", { name: "Agents", exact: true }).click();
   await expect(claude).toBeVisible();
   await expect(codex).toHaveCount(0);
@@ -5945,4 +5981,74 @@ test("editing a new draft pins its initial permissions while another pane change
   await page.reload();
   await expect(original.getByRole("textbox",{name:"Message"})).toHaveValue("Keep these permissions");
   await expect(original.getByRole("button",{name:"Permissions: Default permissions"})).toBeVisible();
+});
+
+test("two logins can share a model while drafts, permissions, usage and sessions stay isolated", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  const settings = await providerSettings(page);
+  const manage = settings.getByRole("button", {name:"Manage Codex logins"});
+  await manage.click();
+  await settings.getByRole("button", {name:"Add login"}).click();
+  const editor = settings.getByRole("dialog", {name:"Add login"});
+  await editor.getByRole("textbox").fill("Work");
+  await editor.getByRole("button", {name:"briefcase"}).click();
+  await editor.getByRole("button", {name:"Add login"}).click();
+  const work = settings.getByRole("checkbox", {name:"Enable Work"});
+  await expect(work).toBeChecked();
+  await expect(page.getByRole("progressbar", {name:"Work Weekly usage"})).toBeVisible();
+  await expect(page.getByRole("progressbar", {name:"Codex Weekly usage"})).toBeVisible();
+  const model = page.getByRole("button", {name:/^Model:/});
+  await model.click();
+  const picker = page.getByRole("dialog", {name:"Model", exact:true});
+  await expect(picker.locator(".choice-group")).toHaveText(["Claude Code","Codex","Work"]);
+  await expect(picker.getByRole("menuitemradio",{name:"Codex model"})).toHaveCount(2);
+  await page.keyboard.type("work");
+  await page.keyboard.press("Enter");
+  await page.getByRole("menuitemradio", {name:"High"}).click();
+  await expect(model.locator(".lucide-briefcase")).toBeVisible();
+  await page.getByRole("button", {name:/^Permissions:/}).click();
+  await page.getByRole("menuitemradio", {name:"Auto-review"}).click();
+  await composer(page).fill("Work only");
+  await work.click();
+  await expect(work).not.toBeChecked();
+  await expect(sendButton(page)).toBeDisabled();
+  await expect(page.getByText(/This login is disabled/)).toBeVisible();
+  await settings.keyboard.press("Escape");
+  const global = settings.getByRole("checkbox", {name:"Codex",exact:true});
+  await global.click();
+  await expect(global).not.toBeChecked();
+  await expect(page.getByRole("progressbar", {name:"Codex Weekly usage"})).toHaveCount(0);
+  await global.click();
+  await expect(global).toBeChecked();
+  await manage.click();
+  await expect(work).not.toBeChecked();
+  await work.click();
+  await expect(work).toBeChecked();
+  await model.click();
+  await picker.getByRole("menuitemradio",{name:"Codex model"}).first().click();
+  await page.getByRole("menuitemradio", {name:"Low", exact:true}).click();
+  await expect(page.getByRole("button",{name:"Permissions: Default permissions"})).toBeVisible();
+  await model.click();
+  await page.keyboard.type("work");
+  await page.keyboard.press("Enter");
+  await page.getByRole("menuitemradio", {name:"High"}).click();
+  await expect(page.getByRole("button",{name:"Permissions: Auto-review"})).toBeVisible();
+  await sendButton(page).click();
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  expect(daemon.calls.find(c => c.method === "session.create")?.params).toMatchObject({loginId:"managed-2",model:"codex-test"});
+  await model.click();
+  await expect(picker.locator(".choice-group")).toHaveText(["Work"]);
+  await page.keyboard.press("Escape");
+  await settings.getByRole("button",{name:"Edit Work"}).click();
+  await settings.getByRole("textbox").fill("Office");
+  await settings.getByRole("button",{name:"Save"}).click();
+  await expect(page.getByRole("progressbar", {name:"Office Weekly usage"})).toBeVisible();
+  await daemon.emit({type:"session.status",status:"idle",turnId:"turn-1"});
+  await settings.getByRole("button",{name:"Remove Office"}).click();
+  await settings.getByRole("button",{name:"Remove",exact:true}).click();
+  await expect(page.getByText(/login is no longer available/)).toBeVisible();
+  await composer(page).fill("Stay here");
+  await expect(page.getByRole("article",{name:"You"})).toBeVisible();
+  await expect(sendButton(page)).toBeDisabled();
 });

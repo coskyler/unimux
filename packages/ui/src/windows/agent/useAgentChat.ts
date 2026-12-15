@@ -9,13 +9,13 @@ import { useAgentClient, useAgentConnection } from "../../agentClient/context";
 import { isObject, type JsonValue, type WindowProps } from "../registry";
 import { useProviderCatalogs } from "../../providers/catalog";
 import { useAccounts } from "../../providers/Providers";
-import { builtInProviders } from "../../providers/icons";
 import { lastAgentConfiguration, rememberAgentConfiguration, rememberModel, rememberedModel, optionsForModel } from "../../providers/preferences";
 import { commandScope, providerCommandKey, type DraftIntent } from "./commandCatalog";
 
 export type AgentSetup = ChatSettings & { mode: "setup"; loginId?: string; cwd: string };
-export function newAgentSetup(home: string, config: Omit<AgentSetup, "mode"> | undefined = lastAgentConfiguration()): AgentSetup {
+export function newAgentSetup(home: string, enabled: string[] | undefined, config: Omit<AgentSetup, "mode"> | undefined = lastAgentConfiguration()): AgentSetup {
   const { cwd = home, loginId, model, options } = config ?? {};
+  if (loginId && enabled && !enabled.includes(loginId)) return { mode: "setup", cwd };
   return { mode: "setup", cwd, ...(loginId && { loginId }), ...(model && { model }), ...(options && { options }) };
 }
 
@@ -71,10 +71,6 @@ function checkpointPrompt(current: AgentState, pending: Prompt): AgentState {
   return { ...rest, pending, ...(draft !== pending.text && { draft }) };
 }
 
-export function providerName(id: string) {
-  return builtInProviders.find(p => p.id === id)?.name ?? id;
-}
-
 export function directoryName(path: string) {
   return path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || path;
 }
@@ -114,18 +110,19 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const summary = data?.session ?? (session?.phase === "syncing" && createdSession?.id === id ? createdSession : undefined);
   const fixedProvider = summary?.loginId;
   const cwd = setup?.cwd ?? summary?.cwd;
-  const setupProviders = setup?.loginId ? [...new Set([...accounts.selected, setup.loginId])] : accounts.selected;
+  const setupProviders = accounts.selected;
   const providers = useProviderCatalogs(accounts.entries, setup ? setupProviders : fixedProvider ? [fixedProvider] : [], cwd, ready);
   useEffect(() => fixedProvider ? accounts.watch(fixedProvider) : undefined, [accounts.watch, fixedProvider]);
   const eligible = providers.filter(p => setup ? setupProviders.includes(p.id) : p.id === fixedProvider);
   const models = eligible.flatMap(p => (p.details?.models ?? []).map(model => ({ ...model, loginId: p.id, group: p.name })));
   const wanted = setup ?? summary;
-  const wantedProvider = fixedProvider ?? (eligible.some(p => p.id === setup?.loginId && p.available && (!p.details || p.details.models.length) && !p.error) ? setup?.loginId : undefined);
+  // Never redirect a saved draft, explicit selection, or retry to another login.
+  const wantedProvider = fixedProvider ?? setup?.loginId;
   const pendingCatalog = eligible.some(p => (!wantedProvider || p.id === wantedProvider) && p.available && !p.details && p.error === undefined);
   const footerLoading = !connection.error && session?.phase !== "missing" && session?.phase !== "error" &&
     (!accounts.listSettled || (session?.phase === "syncing" && !summary) || pendingCatalog);
   const candidates = models.filter(m => !wantedProvider || m.loginId === wantedProvider);
-  const wantedModel = !setup?.loginId || wantedProvider ? wanted?.model : undefined;
+  const wantedModel = wanted?.model;
   const preferred = wantedModel ? candidates.find(m => m.id === wantedModel) ?? candidates.find(m => m.resolvedModel === wantedModel) : undefined;
   const fallback = candidates.find(m => m.isDefault) ?? candidates[0];
   const savedModel = setup && !preferred && fallback && rememberedModel(fallback.loginId);
@@ -152,7 +149,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const capabilities = selectedProvider?.details?.capabilities;
   const attachmentTypes = attachmentFileTypes(capabilities?.attachments);
   const canAttach = !!attachmentTypes.length && ready && !operation && !attaching && !unconfirmed && !withdrawal;
-  const canSend = !signedOut && ready && !operation && !attaching && !unconfirmed && !withdrawal && Boolean(draft.trim() || attachments.length) &&
+  const canSend = !!selectedProvider && !selectedProvider.retired && !signedOut && ready && !operation && !attaching && !unconfirmed && !withdrawal && Boolean(draft.trim() || attachments.length) &&
     attachments.every(file => acceptsFileType(attachmentTypes,file.mimeType)) &&
     (setup ? available && !!model : session?.phase === "ready" && data?.session.status !== "closed");
   const turnId = data?.session.turnId;
@@ -406,6 +403,8 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const notice = session?.phase === "missing" ? "This saved session could not be found." :
     !ready ? connection.error ?? "Connecting to the daemon…" :
     session?.phase === "error" ? session.error :
+    accounts.listSettled && loginId && (!selectedProvider || selectedProvider.retired) ? "This login is no longer available." :
+    setup && loginId && accounts.listSettled && !accounts.selected.includes(loginId) ? "This login is disabled. Choose another login or enable it in Settings." :
     setup && accounts.selected.length === 0 ? "Select a provider to start a chat." :
     setup && eligible.length && eligible.every(p => p.error) ? "Model catalog unavailable." :
     setup && detachedWork ? "Previous conversation was left active. Use /resume to return." : undefined;
@@ -445,7 +444,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
       return false;
     },
     resetMissing: () => {
-      setSavedState(current => ({ ...newAgentSetup(homeDirectory), draft: current.draft ?? current.pending?.text ?? "", attachments: current.attachments ?? [] }));
+      setSavedState(current => ({ ...newAgentSetup(homeDirectory, client.enabledLogins), draft: current.draft ?? current.pending?.text ?? "", attachments: current.attachments ?? [] }));
       setError(undefined);
     },
     sendDraft: (mode?: SendMode, delivery?: Delivery) => {

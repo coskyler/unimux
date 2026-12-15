@@ -94,7 +94,7 @@ export function ComposerOptions({ chat, controller, visible }: {
   const { settings, models } = chat;
   const options = settings.options ?? {};
   const selectedModel = modelKey(chat.loginId ?? "", chat.model?.id ?? settings.model ?? "");
-  const modelChoices = models.map(m => ({ id: modelKey(m.loginId, m.id), name: m.name, group: m.group, description: m.description }));
+  const modelChoices = models.map(m => ({ id: modelKey(m.loginId, m.id), name: m.name, group: m.group, groupId: m.loginId, groupIcon: <ProviderIcon loginId={m.loginId} size={13}/>, description: m.description }));
   const reasoning = chat.model?.options.find(o => o.role === "reasoning");
   const currentName = modelChoices.find(m => m.id === selectedModel)?.name ?? settings.model;
   const modelLabel = currentName ? `${currentName}${reasoning ? " " + optionLabel(reasoning, options) : ""}` : "Model";

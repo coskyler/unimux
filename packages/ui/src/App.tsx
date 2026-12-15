@@ -389,7 +389,7 @@ export function App({ windows, headerActions, desktop, agentClient }: {
           <WorkspaceIndicators working={workingCounts.get(activeId) ?? 0} notices={noticeCounts.get(activeId) ?? 0} />
           {headerActions}
           <div className="app-chrome-end">
-            <ProviderUsage />
+            <div className="login-meters scroll-x"><ProviderUsage /></div>
             <IconButton aria-label="Settings" onClick={showSettings}><Settings size={14} /></IconButton>
           </div>
         </header>

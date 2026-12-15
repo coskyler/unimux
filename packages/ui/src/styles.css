@@ -80,7 +80,9 @@ button, h1, h2, p { margin: 0; }
 
 .provider-icon { display: inline-grid; place-items: center; flex: none; color: var(--text-muted); mask-size: contain; mask-repeat: no-repeat; mask-position: center; }
 .provider-icon:empty { background: currentColor; }
+.login-meters { display: flex; min-width: 0; height: 100%; align-items: center; gap: 10px; }
 .provider-summary {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 5px;

@@ -1,41 +1,5 @@
 import { modelOptions, optionSelectionsSchema, validOption, type ChatSettings, type ProviderModel, type OptionSelections } from "@unimux/daemon-protocol";
-import { useSyncExternalStore } from "react";
-import { builtInProviders } from "./icons";
-
-const SELECTED = "unimux.selectedProviders";
 const LAST = "unimux.lastAgentConfiguration";
-const DEFAULT_PROVIDERS = builtInProviders.map(p => p.id);
-
-function subscribe(listener: () => void) {
-  window.addEventListener("storage", listener);
-  window.addEventListener("providerpreferences", listener);
-  return () => {
-    window.removeEventListener("storage", listener);
-    window.removeEventListener("providerpreferences", listener);
-  };
-}
-
-function write(key: string, value: unknown) {
-  localStorage.setItem(key, JSON.stringify(value));
-  window.dispatchEvent(new Event("providerpreferences"));
-}
-
-function selectedProviders(raw: string | null): string[] | undefined {
-  try {
-    const stored: unknown = JSON.parse(raw ?? "null");
-    if (Array.isArray(stored)) return stored.filter((id): id is string => typeof id === "string");
-  } catch {}
-}
-
-export function useSelectedProviders(defaults = DEFAULT_PROVIDERS) {
-  const raw = useSyncExternalStore(subscribe, () => localStorage.getItem(SELECTED));
-  return selectedProviders(raw) ?? defaults;
-}
-
-export function toggleProvider(id: string, defaults = DEFAULT_PROVIDERS) {
-  const selected = selectedProviders(localStorage.getItem(SELECTED)) ?? defaults;
-  write(SELECTED, selected.includes(id) ? selected.filter(value => value !== id) : [...selected, id]);
-}
 
 type AgentConfiguration = ChatSettings & { loginId: string; cwd: string };
 
@@ -45,8 +9,6 @@ export function lastAgentConfiguration(): (ChatSettings & { cwd: string; loginId
     if (!value || typeof value.loginId !== "string" || !value.loginId ||
         typeof value.cwd !== "string" || !value.cwd || value.cwd.length > 32768 ||
         (value.model !== undefined && typeof value.model !== "string")) return;
-    const enabled = selectedProviders(localStorage.getItem(SELECTED));
-    if (enabled && !enabled.includes(value.loginId)) return { cwd: value.cwd };
     const options = optionSelectionsSchema.optional().safeParse(value.options);
     if (options.success) return {
       loginId: value.loginId, cwd: value.cwd, ...(value.model && { model: value.model }),
@@ -56,7 +18,7 @@ export function lastAgentConfiguration(): (ChatSettings & { cwd: string; loginId
 }
 
 export function rememberAgentConfiguration({ loginId, cwd, model, options }: AgentConfiguration) {
-  write(LAST, { loginId, cwd, model, options });
+  localStorage.setItem(LAST, JSON.stringify({ loginId, cwd, model, options }));
 }
 
 type CatalogModel = ProviderModel & { loginId: string };

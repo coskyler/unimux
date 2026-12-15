@@ -1,5 +1,5 @@
 import type {
-  DesktopResults, DesktopRequest, DesktopReply, GitResults, Attachment, ConnectionGroup, SessionTelemetry, ProviderDetails, TitleModelSettings, UsageReport, ResetOutcome, MethodParameters, ProviderAuthState, ProviderCommand, ProviderStatus, SessionEvent, SessionSnapshot, SessionSummary,
+  DesktopResults, DesktopRequest, DesktopReply, GitResults, Attachment, ConnectionGroup, SessionTelemetry, ProviderDetails, TitleModelSettings, UsageReport, ResetOutcome, MethodParameters, ProviderAuthState, ProviderCommand, LoginStatus, SessionEvent, SessionSnapshot, SessionSummary,
 } from "@unimux/daemon-protocol";
 import { MessageFrames } from "@unimux/daemon-protocol";
 import { rpcError } from "@unimux/daemon-protocol/constants";
@@ -7,7 +7,12 @@ import { fromSnapshot, withEvent, type HistoryPage, type SessionState } from "./
 import type { AgentConnection, AgentTransport } from "./transport";
 
 interface Results extends GitResults, DesktopResults {
-  "providers.list": ProviderStatus[];
+  "logins.list": LoginStatus[];
+  "logins.create": string;
+  "logins.update": null;
+  "logins.remove": null;
+  "logins.signOut": null;
+  "providers.update": null;
   "login.titleModel": TitleModelSettings;
   "login.details": ProviderDetails;
   "login.usage.watch": null;
@@ -125,7 +130,7 @@ export class AgentClient {
     };
   }
 
-  private providerList?: Promise<ProviderStatus[]>;
+  private loginListeners = new Set<() => void>();
   private quotaWatches = new Map<string, { listeners: Set<(report: UsageReport) => void>; report?: UsageReport }>();
   private telemetryWatches = new Map<string, {
     listeners: Set<Listener>; state?: SessionTelemetry; attempt?: object; remote: boolean;
@@ -203,15 +208,23 @@ export class AgentClient {
     await this.transport.openSignInPage(url);
   }
 
-  providers() {
-    if (!this.providerList) {
-      const result = this.request("providers.list", {});
-      this.providerList = result;
-      void result.catch(() => {
-        if (this.providerList === result) this.providerList = undefined;
-      });
-    }
-    return this.providerList;
+  private loginCatalog?: LoginStatus[];
+  private catalogRequest?: Promise<LoginStatus[]>;
+
+  async loadLogins() {
+    const request = this.catalogRequest = this.request("logins.list", {});
+    const items = await request;
+    if (this.catalogRequest === request) this.loginCatalog = items;
+    return items;
+  }
+
+  get enabledLogins() {
+    return this.loginCatalog?.filter(p => p.enabled && p.providerEnabled && !p.retired).map(p => p.id);
+  }
+
+  onLoginsChanged(listener: () => void) {
+    this.loginListeners.add(listener);
+    return () => { this.loginListeners.delete(listener); };
   }
 
   watchUsage(loginId: string, listener: (report: UsageReport) => void) {
@@ -448,6 +461,9 @@ export class AgentClient {
     } else if ("method" in packet && packet.method === "session.telemetry.changed" && "params" in packet) {
       const { sessionId, state } = packet.params as { sessionId: string; state: SessionTelemetry };
       this.telemetryChanged(sessionId, state);
+    } else if ("method" in packet && packet.method === "logins.changed") {
+      this.commandLists.clear();
+      for (const listener of this.loginListeners) listener();
     } else if ("method" in packet && packet.method === "login.auth.changed" && "params" in packet) {
       const { loginId, state } = packet.params as { loginId: string; state: ProviderAuthState };
       for (const listener of this.authListeners) listener(loginId, state);
@@ -484,7 +500,7 @@ export class AgentClient {
     this.reconnect = undefined;
     this.connection?.close();
     this.connection = undefined;
-    this.providerList = undefined;
+    this.catalogRequest = undefined;
     this.commandLists.clear();
     this.quotaWatches.clear();
     for (const entry of this.telemetryWatches.values()) {

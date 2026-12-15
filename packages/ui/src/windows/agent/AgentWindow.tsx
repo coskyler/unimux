@@ -18,7 +18,7 @@ import { BackgroundWorkPanel } from "./BackgroundWork";
 import { QueuedFollowups } from "./QueuedFollowups";
 import { SignInCard } from "./ProviderSignIn";
 import { Transcript, type TranscriptHandle } from "./Transcript";
-import { newAgentSetup, providerName, readAttachments, readDraftIntent, readPending, readWithdrawal, useAgentChat, type AgentState } from "./useAgentChat";
+import { newAgentSetup, readAttachments, readDraftIntent, readPending, readWithdrawal, useAgentChat, type AgentState } from "./useAgentChat";
 import "./agent.css";
 
 function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, homeDirectory, sessionRecord }: WindowProps<AgentState> & {
@@ -133,7 +133,7 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
         return false;
       }}>
         {chat.loginId && (chat.signedOut || chat.authFailure) && (
-          <SignInCard name={providerName(chat.loginId)} signedIn={chat.authState === "signed_in"}
+          <SignInCard name={chat.selectedProvider?.name ?? "Provider"} signedIn={chat.authState === "signed_in"}
             disabled={!chat.ready} onSignIn={chat.signIn} onRetry={chat.canRetryPrompt ? chat.retryPrompt : undefined} />
         )}
         {chat.id && <BackgroundWorkPanel sessionId={chat.id} items={chat.data?.items} online={live} visible={isVisible} onError={chat.setError}/>}
@@ -197,15 +197,15 @@ export function createAgentWindow(homeDirectory: string, client: AgentClient) {
   });
   function newWindow(source?: WindowRecord): WindowRecord | Promise<WindowRecord> {
     const state = definition.read(source);
-    if (state?.mode !== "session") return definition.create(newAgentSetup(homeDirectory, state));
+    if (state?.mode !== "session") return definition.create(newAgentSetup(homeDirectory, client.enabledLogins, state));
     const session = () => client.getSession(state.sessionId).data?.session;
     const current = session();
-    if (current) return definition.create(newAgentSetup(homeDirectory, current));
+    if (current) return definition.create(newAgentSetup(homeDirectory, client.enabledLogins, current));
     // A restored tab can be split before its first session snapshot arrives.
     return client.waitUntilSubscribed(state.sessionId).then(release => {
-      try { return definition.create(newAgentSetup(homeDirectory, session())); }
+      try { return definition.create(newAgentSetup(homeDirectory, client.enabledLogins, session())); }
       finally { release(); }
-    }, () => definition.create(newAgentSetup(homeDirectory)));
+    }, () => definition.create(newAgentSetup(homeDirectory, client.enabledLogins)));
   }
 
   return { ...definition, newWindow };

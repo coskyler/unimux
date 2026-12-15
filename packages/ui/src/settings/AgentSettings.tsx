@@ -1,4 +1,5 @@
 import { SettingsSection, SettingsGroup, SettingsRow } from "./Layout";
+import { ProviderIcon } from "../providers/icons";
 import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { ProviderStatus, TitleModelSettings } from "@unimux/daemon-protocol";
@@ -6,7 +7,7 @@ import { useAgentClient } from "../agentClient/context";
 import { Button } from "../design/Button";
 import { ChoicePicker } from "../design/ChoicePicker";
 import type { PopupAnchor } from "../design/PopupMenu";
-import { useProviderList } from "../providers/useProviderList";
+import { useAccounts } from "../providers/Providers";
 
 function TitleModelRow({ provider, online }: { provider: ProviderStatus; online: boolean }) {
   const client = useAgentClient();
@@ -43,7 +44,7 @@ function TitleModelRow({ provider, online }: { provider: ProviderStatus; online:
   }
 
   return <>
-    <SettingsRow label={provider.name}>
+    <SettingsRow label={<span className="settings-provider"><ProviderIcon loginId={provider.id}/>{provider.name}</span>}>
       <Button variant="ghost" size="compact" disabled={!available || !settings?.models.length || saving}
         aria-label={`${provider.name} title model`} aria-haspopup="dialog" aria-expanded={!!anchor}
         onClick={event => {
@@ -61,7 +62,7 @@ function TitleModelRow({ provider, online }: { provider: ProviderStatus; online:
 }
 
 export function AgentSettings() {
-  const { entries, selected, ready } = useProviderList();
+  const { entries, selected, ready } = useAccounts();
   return <SettingsSection title="Session title model">
     <SettingsGroup>{entries.filter(provider => selected.includes(provider.id)).map(provider =>
       <TitleModelRow key={provider.id} provider={provider} online={ready}/>)}</SettingsGroup>

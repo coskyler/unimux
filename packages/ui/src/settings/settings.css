@@ -72,3 +72,7 @@ label.settings-row { padding-inline: 8px; cursor: pointer; }
   display: flex; align-items: center; justify-content: flex-end; margin-inline: 6px; padding-right: 3px;
   border: 1px solid var(--accent); border-radius: var(--radius-control); color: var(--text-muted);
 }
+
+.login-editor, .login-editor label { display: grid; gap: 8px; }
+.login-editor [role="group"] { display: flex; flex-wrap: wrap; gap: 6px; }
+.login-editor [aria-pressed="true"] { background: var(--surface-selected); }

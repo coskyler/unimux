@@ -5,7 +5,7 @@ import { Input } from "./Input";
 import { PopupRow } from "./PopupRow";
 import { Tooltip } from "./Tooltip";
 
-export type PopupItem = { id: string; name: string; leading?: ReactNode; group?: string; description?: string; caution?: true };
+export type PopupItem = { id: string; name: string; leading?: ReactNode; group?: string; groupId?: string; groupIcon?: ReactNode; description?: string; caution?: true };
 
 export function PopupList({ title, items, selected, multiple, onPick, onDismiss, empty }: {
   title?: string;
@@ -71,7 +71,7 @@ export function PopupList({ title, items, selected, multiple, onPick, onDismiss,
       onChange={event => { setQuery(event.currentTarget.value); setIndex(0); }} />}
     <div id={id} ref={list} role={title ? "menu" : undefined} aria-label={title}>
       {shown.map((item, i) => <div key={item.id}>
-        {item.group && item.group !== shown[i-1]?.group && <div className="choice-group">{item.group}</div>}
+        {item.group && (item.groupId ?? item.group) !== (shown[i-1]?.groupId ?? shown[i-1]?.group) && <div className="choice-group">{item.groupIcon}{item.group}</div>}
         <Tooltip content={item.description}>
           <Button variant="ghost" id={`${id}-${i}`} data-active={active === i || undefined}
             role={!selected ? "menuitem" : multiple ? "menuitemcheckbox" : "menuitemradio"}

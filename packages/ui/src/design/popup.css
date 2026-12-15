@@ -32,7 +32,7 @@
 }
 .popup-list:has(.popup-search:not(:placeholder-shown)) .popup-action { scroll-margin-top: var(--button-height); }
 .choice-back { display: flex; align-items: center; gap: 5px; max-width: 100%; color: var(--text-muted); }
-.choice-group { padding: 6px 8px 3px; color: var(--text-muted); }
+.choice-group { display: flex; align-items: center; gap: 6px; padding: 6px 8px 3px; color: var(--text-muted); }
 .popup-row {
   display: flex;
   align-items: center;

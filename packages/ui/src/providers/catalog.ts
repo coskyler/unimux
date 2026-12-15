@@ -7,7 +7,7 @@ import type { Catalog } from "./Providers";
 type Details = { details?: ProviderDetails; error?: string };
 type CatalogRead = { cwd: string; auth: string | null; value: Details };
 
-/** A catalog belongs to a provider and working directory, not to an account row. */
+/** A catalog belongs to one login and working directory. */
 export function useProviderCatalogs(entries: Catalog[], ids: string[], cwd: string | undefined, ready: boolean) {
   const client = useAgentClient();
   const scope = JSON.stringify(entries.filter(p => p.available && ids.includes(p.id)).map(p => [p.id, p.auth?.status]));
