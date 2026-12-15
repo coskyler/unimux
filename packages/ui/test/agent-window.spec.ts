@@ -129,7 +129,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
   const logins: LoginStatus[] = [
     { id: "claude", name: "Claude Code", available: true, canSignIn: true, commandActions: fixtureActions },
     { id: "codex", name: "Codex", available: true, commandActions: fixtureActions },
-    ...(options.customProvider ? [{ id: "studio", name: "Studio", available: true }] : []),
+    ...(options.customProvider ? [{ id: "studio", name: "Studio", available: true, account: "studio@example.test" }] : []),
   ].map(p => ({ ...p, providerId:p.id, providerName:p.name, kind:"default", enabled:true, providerEnabled:true }));
   let telemetryWatched = false;
   let telemetry: SessionTelemetry = options.telemetry ?? { revision: 0, context: { status: "unknown" } };
@@ -1512,6 +1512,25 @@ test("title-bar usage follows window visibility independently of the sidebar", a
   await expect(weekly).toHaveAttribute("value", "28");
   await expect(weekly).not.toHaveAttribute("data-warning");
   expect(watches().at(-1)?.params.enabled).toBe(true);
+});
+
+test("usage shows the email below the login name beside a centered icon", async ({ page }) => {
+  await agentDaemon(page, { customProvider: true });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Studio usage" }).hover();
+  const panel = page.getByRole("group", { name: "Studio usage" });
+  await expect(panel).toBeVisible();
+  const icon = (await panel.locator(".provider-icon").boundingBox())!;
+  const title = (await panel.getByText("Studio", { exact: true }).boundingBox())!;
+  const email = (await panel.getByText("studio@example.test").boundingBox())!;
+  expect(icon.x + icon.width).toBeLessThan(title.x);
+  expect(email.x).toBe(title.x);
+  expect(email.y).toBeGreaterThanOrEqual(title.y + title.height);
+  expect(icon.y + icon.height / 2).toBeCloseTo((title.y + email.y + email.height) / 2, 1);
+  await page.getByRole("button", { name: "Claude Code usage" }).hover();
+  const compact = page.getByRole("group", { name: "Claude Code usage" });
+  await expect(compact).toBeVisible();
+  expect((await compact.locator(".provider-icon").boundingBox())!.height).toBeLessThan(icon.height);
 });
 
 test("a new provider supplies its own usage periods and compact meter labels", async ({ page }) => {

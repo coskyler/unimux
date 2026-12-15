@@ -371,9 +371,10 @@ button, h1, h2, p { margin: 0; }
 .provider-trigger .provider-icon { color: inherit; }
 .usage-panel { width: 48ch; max-width: 100%; padding-block: var(--surface-padding); display: grid; gap: 8px; }
 .usage-panel > button { justify-self: start; }
+.usage-header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.usage-identity { display: grid; }
 .usage-heading { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.usage-heading .button { margin-inline-start: auto; }
-.usage-heading span, .usage-expiry { font-size: var(--font-size-small); color: var(--text-muted); }
+.usage-identity span, .usage-heading span, .usage-expiry { font-size: var(--font-size-small); color: var(--text-muted); }
 .usage-resets { container-type: inline-size; }
 .provider-limits section, .usage-resets { display: grid; gap: 8px; }
 .provider-limits section + section, .usage-resets { padding-top: 10px; border-top: 1px solid var(--border); }

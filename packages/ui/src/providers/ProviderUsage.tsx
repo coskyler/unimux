@@ -107,7 +107,9 @@ type ResetConfirmation = { id: string; ready: boolean };
 function UsagePanel({ loginId, name, report }: { loginId: string; name: string; report?: UsageReport }) {
   const client = useAgentClient();
   const accounts = useContext(AccountsContext);
-  const account = accounts?.entries.find(entry => entry.id === loginId);
+  const login = accounts?.entries.find(entry => entry.id === loginId);
+  const title = login?.account ? login.customName ?? login.providerName : name;
+  const email = login?.account === title ? undefined : login?.account;
   const panel = useRef<HTMLDivElement>(null);
   const [confirm, setConfirm] = useState<ResetConfirmation>();
   const [busy, setBusy] = useState(false);
@@ -150,18 +152,20 @@ function UsagePanel({ loginId, name, report }: { loginId: string; name: string; 
   }
   return (
     <div ref={panel} className="usage-panel" tabIndex={-1}>
-      <div className="usage-heading">
-        <ProviderIcon loginId={loginId} size={14} />
-        <strong>{name}</strong>
+      <div className="usage-header">
+        <ProviderIcon loginId={loginId} size={email ? 26 : 14} />
+        <div className="usage-identity">
+          <strong>{title}</strong>
+          {email && <span>{email}</span>}
+        </div>
         <Button size="compact" variant="ghost" aria-label="Refresh usage" disabled={pending || coolingDown}
           onClick={() => void update()}>
           <RefreshCw size={12} aria-hidden="true" />
           {pending ? "Refreshing…" : "Refresh"}
         </Button>
       </div>
-      {account?.account && !name.endsWith(account.account) && <span>{account.account}</span>}
       <QuotaDetails name={name} report={report} now={now} />
-      {report?.issue === "auth" && accounts && account?.canSignIn && (
+      {report?.issue === "auth" && accounts && login?.canSignIn && (
         <Button size="compact" onClick={() => {
           focusPanel();
           accounts.signIn(loginId);
