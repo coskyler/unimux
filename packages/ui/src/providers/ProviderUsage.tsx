@@ -108,7 +108,7 @@ function UsagePanel({ loginId, name, report }: { loginId: string; name: string; 
   const client = useAgentClient();
   const accounts = useContext(AccountsContext);
   const login = accounts?.entries.find(entry => entry.id === loginId);
-  const title = login?.account ? login.customName ?? login.providerName : name;
+  const title = login?.title ?? name;
   const email = login?.account === title ? undefined : login?.account;
   const panel = useRef<HTMLDivElement>(null);
   const [confirm, setConfirm] = useState<ResetConfirmation>();

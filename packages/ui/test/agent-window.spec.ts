@@ -1560,6 +1560,23 @@ test("usage shows the email below the login name beside a centered icon", async 
   expect((await compact.locator(".provider-icon").boundingBox())!.height).toBeLessThan(icon.height);
 });
 
+test("logins sharing both name and email stay distinct in Settings, usage and model selection", async ({ page }) => {
+  await agentDaemon(page, { customProvider: true });
+  await page.goto("/");
+  const settings = await providerSettings(page);
+  await settings.getByRole("button", { name: "Manage Studio logins" }).click();
+  await settings.getByRole("button", { name: "Add login" }).click();
+  await settings.getByRole("textbox", { name: "Login name" }).press("Escape");
+  const names = ["Studio · Default", "Studio · managed-"];
+  for (const name of names) await expect(settings.getByRole("checkbox", { name: "Enable " + name })).toBeChecked();
+  await settings.close();
+  await page.getByRole("button", { name: names[0] + " usage" }).hover();
+  await expect(page.locator(".usage-identity strong")).toHaveText(names[0]!);
+  await expect(page.locator(".usage-identity span")).toHaveText("studio@example.test");
+  await page.getByRole("button", { name: /^Model:/ }).click();
+  await expect(page.locator(".choice-group")).toContainText(["Claude Code", "Codex", ...names]);
+});
+
 test("a new provider supplies its own usage periods and compact meter labels", async ({ page }) => {
   const daemon = await agentDaemon(page, { customProvider: true });
   await page.goto("/");

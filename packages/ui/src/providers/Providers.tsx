@@ -4,7 +4,7 @@ import { useAgentClient, useAgentConnection } from "../agentClient/context";
 import { errorText } from "../agentClient/client";
 import { ProviderSignInDialog } from "./ProviderSignInDialog";
 
-export type Catalog = LoginStatus & { auth?: ProviderAuthState };
+export type Catalog = LoginStatus & { auth?: ProviderAuthState; title: string };
 type Accounts = {
   entries: Catalog[]; selected: string[]; ready: boolean; listError?: string; listSettled: boolean;
   signIn(id: string): void;
@@ -16,6 +16,27 @@ export function useAccounts() {
   const value = useContext(AccountsContext);
   if (!value) throw new Error("Missing provider catalog");
   return value;
+}
+
+function loginCatalog(logins: LoginStatus[], auth: Record<string, ProviderAuthState>): Catalog[] {
+  const groups = new Map<string, LoginStatus[]>();
+  for (const login of logins) {
+    if (login.retired) continue;
+    const group = groups.get(login.name);
+    if (group) group.push(login);
+    else groups.set(login.name, [login]);
+  }
+  return logins.map(login => {
+    const group = groups.get(login.name) ?? [];
+    const duplicate = !login.retired && group.length > 1;
+    const uniqueEmail = login.account && !group.some(other => other !== login && other.account === login.account);
+    const hint = login.kind === "managed" ? login.id.slice(0, 8) :
+      group.some(other => other.providerId !== login.providerId) ? login.providerName : "Default";
+    // The usage panel already shows the email on its own line.
+    const title = duplicate && !uniqueEmail ? login.name + " · " + hint : login.name;
+    const name = duplicate && uniqueEmail ? login.name + " · " + login.account : title;
+    return { ...login, name, title, auth: auth[login.id] };
+  });
 }
 
 function ProviderMonitor({ id, refreshAuth }: { id: string; refreshAuth: Accounts["refreshAuth"] }) {
@@ -36,13 +57,7 @@ export function Providers({ children }: { children: ReactNode }) {
   const selected = client.enabledLogins ?? [];
   const listSettled = !!logins || !!listError;
   const [auth, setAuth] = useState<Record<string, ProviderAuthState>>({});
-  const names = new Map<string, number>();
-  for (const login of logins ?? []) if (!login.retired) names.set(login.name, (names.get(login.name) ?? 0) + 1);
-  const entries = (logins ?? []).map(login => {
-    const hint = login.account ?? (login.kind === "default" ? "Default" : login.id.slice(0, 8));
-    const duplicate = (names.get(login.name) ?? 0) > 1;
-    return { ...login, name: duplicate ? login.name + " · " + hint : login.name, auth: auth[login.id] };
-  });
+  const entries = loginCatalog(logins ?? [], auth);
   const update = useCallback((id: string, state: ProviderAuthState) => {
     setAuth(previous => ({ ...previous, [id]: state }));
   }, []);
