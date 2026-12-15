@@ -62,7 +62,7 @@ export function SettingsDisclosure({label, triggerLabel, groupLabel, summary, co
     <div id={id} className="settings-disclosure-body" role="group" aria-label={groupLabel} hidden={!expanded}>
       {expanded && <>
         {children}
-        {action && <Button className="settings-disclosure-action" variant="ghost" size="compact"
+        {action && <Button className="settings-row-label settings-disclosure-action" variant="ghost"
           disabled={action.disabled} onClick={action.onClick}>{action.label}</Button>}
       </>}
     </div>

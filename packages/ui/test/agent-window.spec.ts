@@ -6140,6 +6140,12 @@ test("Settings keeps sign-in inside the selected login and restores the login li
   await expect(list).toBeVisible();
   await expect(page.getByRole("group", {name:"Codex logins"})).toBeVisible();
   await expect(note).toHaveCount(1);
+  const add = list.getByRole("button", {name:"Add login"});
+  const label = list.locator(".settings-row-label").first();
+  await expect(add).toHaveCSS("font-size", await label.evaluate(el => getComputedStyle(el).fontSize));
+  await expect(add).toHaveCSS("gap", await label.evaluate(el => getComputedStyle(el).gap));
+  expect((await add.boundingBox())?.x).toBe((await label.boundingBox())?.x);
+  expect((await add.boundingBox())?.width).toBe((await list.locator(".settings-row").first().boundingBox())?.width);
   await list.getByRole("button",{name:"Sign out"}).click();
   const confirm = page.getByRole("dialog",{name:"Sign out Claude Code?"});
   await expect(confirm).toContainText("also signs out your CLI");

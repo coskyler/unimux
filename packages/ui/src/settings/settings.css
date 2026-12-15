@@ -47,9 +47,10 @@ label.settings-row { padding-inline: 8px; cursor: pointer; }
 .settings-disclosure { width: 100%; justify-content: start; gap: 8px; padding-inline: 0 6px; }
 .settings-disclosure[aria-expanded="true"] > .settings-disclosure-chevron { transform: rotate(90deg); }
 .settings-disclosure-summary { margin-inline-start: auto; color: var(--text-muted); font-size: var(--font-size-small); }
-.settings-disclosure-body { container: disclosure / inline-size; padding-inline-start: 22px; border-block-end: 1px solid var(--border); }
+.settings-disclosure-body { container: disclosure / inline-size; padding-inline-start: 22px; }
+.settings-disclosure-body:has(> .settings-disclosure-action) { border-block-end: 1px solid var(--border); }
 .settings-disclosure-body > .settings-row { padding-block: 12px; }
-.settings-disclosure-action { margin-block: 10px 16px; padding-inline-start: 0; gap: 10px; }
+.settings-disclosure-action { width: 100%; justify-content: start; padding: 12px 0 16px; font: inherit; }
 @container disclosure (max-width: 320px) {
   .settings-row:has(> .settings-row-actions) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   .settings-row-actions { grid-row: 2; grid-column: 1 / -1; }
