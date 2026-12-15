@@ -73,7 +73,10 @@ test("login ownership survives simultaneous sessions, renames, disabled provider
     await client.event(e => e.sessionId === loginId && e.type === "session.status" && e.outcome === "completed");
     assert.equal(sent.get(loginId), loginId);
   }
-  await client.rpc("logins.update",{loginId:a,name:"Personal",icon:"home",enabled:false});
+  const icon = "data:image/svg+xml;base64," + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString("base64");
+  await assert.rejects(client.rpc("logins.update",{loginId:a,icon:"https://example.test/logo.svg"}));
+  await client.rpc("logins.update",{loginId:a,icon});
+  await client.rpc("logins.update",{loginId:a,name:"Personal",enabled:false});
   await client.rpc("providers.update",{providerId:"studio",enabled:false});
   await assert.rejects(create(b,"new"), /disabled/);
   client.close();
@@ -84,7 +87,7 @@ test("login ownership survives simultaneous sessions, renames, disabled provider
   await client.rpc("providers.update",{providerId:"studio",enabled:true});
   const login = (await list()).find(l => l.id === a)!;
   assert.equal(login.name,"Personal");
-  assert.equal(login.icon,"home");
+  assert.equal(login.icon,icon);
   assert.equal(login.account,a+"@example.test");
   assert.throws(() => contexts.get(a)!.verify("someone-else"), /Account changed/);
   contexts.get(a)!.verify(login.account, "studio-one");

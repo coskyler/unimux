@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { errorText } from "../agentClient/client";
 import { useAgentClient } from "../agentClient/context";
 import { Button, IconButton } from "../design/Button";
 import { Dialog } from "../design/Dialog";
-import { Input } from "../design/Input";
+import { InlineNameInput } from "../design/InlineNameInput";
+import { Tooltip } from "../design/Tooltip";
 import { SettingsDisclosure, SettingsGroup, SettingsRow } from "../settings/Layout";
-import { LoginIcon, loginIcons, ProviderIcon } from "./icons";
+import { LoginIcon, ProviderIcon, readLoginIcon } from "./icons";
 import { useAccounts, type Catalog } from "./Providers";
 
 function useMutation() {
@@ -34,36 +35,76 @@ export function ProviderChecklist() {
   </>;
 }
 
-function LoginRow({ login, edit, remove, signOut, toggle, disabled }: {
-  login: Catalog; edit(): void; remove(): void; signOut(): void; toggle(): void; disabled: boolean;
+function LoginRow({ login, editing, onEdit, remove, signOut, toggle, disabled }: {
+  login: Catalog; editing: boolean; onEdit(editing: boolean): void; remove(): void; signOut(): void; toggle(): void; disabled: boolean;
 }) {
   const { watch, signIn } = useAccounts();
+  const client = useAgentClient();
+  const profile = useMutation();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const restoreFocus = useRef(false);
   useEffect(() => watch(login.id), [watch, login.id]);
   const signedIn = login.auth?.status === "signed_in";
   const status = !login.available ? "Unavailable" : login.auth?.status === "failed" ? login.auth.message :
     signedIn ? login.account ?? "Signed in" : login.auth?.status === "signed_out" ? "Signed out" : login.account;
-  return <SettingsRow icon={<ProviderIcon loginId={login.id}/>} label={login.name}
-    description={[login.kind === "default" ? "Default" : "Managed", status].filter(Boolean).join(" · ")}
-    actions={<>
-      {login.canSignIn && login.available &&
-        <Button size="compact" disabled={disabled || !login.auth} onClick={signedIn ? signOut : () => signIn(login.id)}>
-          {signedIn ? "Sign out" : "Sign in"}
-        </Button>}
-      <IconButton aria-label={`Edit ${login.name}`} onClick={edit}><Pencil size={14}/></IconButton>
-      {login.kind === "managed" && <IconButton aria-label={`Remove ${login.name}`} onClick={remove}><Trash2 size={14}/></IconButton>}
-    </>}>
-    <input type="checkbox" aria-label={`Enable ${login.name}`} checked={login.enabled} disabled={disabled} onChange={toggle}/>
-  </SettingsRow>;
+  const icon = <>
+    <Tooltip content="Upload SVG">
+      <IconButton className="login-icon" aria-label={`Upload SVG for ${login.name}`} disabled={disabled}
+        onClick={() => fileInput.current?.click()}>
+        <ProviderIcon loginId={login.id}/>
+      </IconButton>
+    </Tooltip>
+    <input type="file" hidden ref={fileInput} accept=".svg,image/svg+xml" onChange={event => {
+      const file = event.currentTarget.files?.[0];
+      event.currentTarget.value = "";
+      if (file) void profile.run(async () => client.request("logins.update", {
+        loginId: login.id, icon: await readLoginIcon(file),
+      }));
+    }}/>
+  </>;
+  const title = editing ?
+    <InlineNameInput label="Login name" name={login.customName ?? login.providerName}
+      onFinish={(name, returnFocus) => {
+        restoreFocus.current = returnFocus;
+        onEdit(false);
+        if (name !== undefined) void profile.run(() => client.request("logins.update", {
+          loginId: login.id, name: name || null,
+        }));
+      }} /> :
+    <Button variant="ghost" className="login-name" aria-label={`Rename ${login.name}`}
+      disabled={disabled} onClick={() => onEdit(true)} ref={button => {
+        if (button && restoreFocus.current) {
+          restoreFocus.current = false;
+          button.focus({preventScroll:true});
+        }
+      }}>
+      <span>{login.name}</span><Pencil size={12} aria-hidden="true"/>
+    </Button>;
+  return <>
+    <SettingsRow icon={icon} label={title}
+      description={[login.kind === "default" ? "Default" : "Managed", status].filter(Boolean).join(" · ")}
+      actions={<>
+        {login.canSignIn && login.available &&
+          <Button size="compact" variant={signedIn ? "ghost" : "secondary"} disabled={disabled || !login.auth} onClick={signedIn ? signOut : () => signIn(login.id)}>
+            {signedIn ? "Sign out" : "Sign in"}
+          </Button>}
+        {login.kind === "managed" && <IconButton aria-label={`Remove ${login.name}`} onClick={remove}><Trash2 size={14}/></IconButton>}
+      </>}>
+      <input type="checkbox" aria-label={`Enable ${login.name}`} checked={login.enabled} disabled={disabled} onChange={toggle}/>
+    </SettingsRow>
+    {profile.alert}
+  </>;
 }
 
-type Action = { type: "add" } | { type: "edit" | "remove" | "signOut"; id: string };
+type Action = { type: "remove" | "signOut"; id: string };
 
 function ProviderRow({provider, logins}: {provider: Catalog; logins: Catalog[]}) {
   const {ready} = useAccounts();
   const client = useAgentClient();
   const mutation = useMutation();
   const [action, setAction] = useState<Action>();
-  const current = action && "id" in action ? logins.find(p => p.id === action.id) : undefined;
+  const [editingId, setEditingId] = useState<string>();
+  const current = action && logins.find(p => p.id === action.id);
   const {id, providerName, providerEnabled} = provider;
   const disabled = !ready || mutation.busy;
   return <>
@@ -76,57 +117,40 @@ function ProviderRow({provider, logins}: {provider: Catalog; logins: Catalog[]})
         onChange={() => mutation.run(() => client.request("providers.update", {providerId:id, enabled:!providerEnabled}))} />}
       action={{
         label: <><Plus size={16} aria-hidden="true" />Add login</>,
-        disabled: !ready,
-        onClick: () => setAction({type:"add"}),
+        disabled,
+        onClick: () => mutation.run(async () => {
+          setEditingId(await client.request("logins.create", {providerId:id}));
+        }),
       }}>
       {!providerEnabled && <p className="settings-description">This provider is disabled. Your login choices will apply when you enable it.</p>}
       {logins.map(login => <LoginRow key={login.id} login={login} disabled={disabled}
-        edit={() => setAction({type:"edit", id:login.id})}
+        editing={editingId === login.id} onEdit={editing => setEditingId(editing ? login.id : undefined)}
         remove={() => setAction({type:"remove", id:login.id})}
         signOut={() => setAction({type:"signOut", id:login.id})}
         toggle={() => mutation.run(() => client.request("logins.update", {loginId:login.id, enabled:!login.enabled}))}/>)}
     </SettingsDisclosure>
     {mutation.alert}
-    {action && (action.type === "add" || current) &&
-      <LoginAction action={action} login={current} provider={provider} close={() => setAction(undefined)} />}
+    {action && current &&
+      <LoginAction action={action} login={current} close={() => setAction(undefined)} />}
   </>;
 }
 
-function LoginAction({action, login, provider, close}: {action:Action; login?:Catalog; provider:Catalog; close():void}) {
+function LoginAction({action, login, close}: {action:Action; login:Catalog; close():void}) {
   const client = useAgentClient();
   const {ready} = useAccounts();
   const mutation = useMutation();
-  const [name, setName] = useState(login?.customName ?? "");
-  const [icon, setIcon] = useState(login?.icon);
-  const editing = action.type === "edit" || action.type === "add";
-  const label = {add:"Add login", edit:"Save", remove:"Remove", signOut:"Sign out"}[action.type];
+  const label = action.type === "remove" ? "Remove" : "Sign out";
   function submit() {
     void mutation.run(async () => {
-      const profile = {name:name.trim() || null, icon:icon ?? null};
-      switch (action.type) {
-        case "add": await client.request("logins.create", {providerId:provider.id, ...profile}); break;
-        case "edit": await client.request("logins.update", {loginId:action.id, ...profile}); break;
-        case "remove": await client.request("logins.remove", {loginId:action.id}); break;
-        case "signOut": await client.request("logins.signOut", {loginId:action.id}); break;
-      }
+      await client.request(action.type === "remove" ? "logins.remove" : "logins.signOut", {loginId:action.id});
       close();
     });
   }
-  return <Dialog title={editing ? (login ? "Edit login" : "Add login") : `${label} ${login?.name}?`} onDismiss={close}
+  return <Dialog title={`${label} ${login.name}?`} onDismiss={close}
     actions={<><Button onClick={close}>Cancel</Button><Button variant="primary" disabled={!ready || mutation.busy} onClick={submit}>{label}</Button></>}>
-    {editing ? <div className="login-editor">
-      <label>Name (optional)<Input autoFocus placeholder={provider.providerName} value={name}
-        onChange={e => setName(e.target.value)} onKeyDown={e => {
-          if (e.key === "Enter" && !e.nativeEvent.isComposing && ready && !mutation.busy) submit();
-        }}/></label>
-      <div role="group" aria-label="Login icon">
-        {[undefined, ...Object.keys(loginIcons)].map(id =>
-          <IconButton key={id ?? "default"} aria-label={id ?? "Provider icon"} aria-pressed={id === icon}
-            onClick={() => setIcon(id)}><LoginIcon providerId={provider.id} icon={id}/></IconButton>)}
-      </div>
-    </div> : action.type === "remove" ?
+    {action.type === "remove" ?
       <p>Past conversations will become read-only. Local profile files will remain. Sign out first to disconnect the account.</p> :
-      <p>{login?.kind === "default" && "This also signs out your CLI. "}Sign back in with the same account to continue your conversations.</p>}
+      <p>{login.kind === "default" && "This also signs out your CLI. "}Sign back in with the same account to continue your conversations.</p>}
     {mutation.alert}
   </Dialog>;
 }

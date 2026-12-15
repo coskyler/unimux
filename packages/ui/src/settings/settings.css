@@ -87,6 +87,16 @@ label.settings-row { padding-inline: 8px; cursor: pointer; }
   border: 1px solid var(--accent); border-radius: var(--radius-control); color: var(--text-muted);
 }
 
-.login-editor, .login-editor label { display: grid; gap: 8px; }
-.login-editor [role="group"] { display: flex; flex-wrap: wrap; gap: 6px; }
-.login-editor [aria-pressed="true"] { background: var(--surface-selected); }
+.login-icon { margin-inline: -2px; }
+.login-icon .provider-icon { color: inherit; }
+.login-name {
+  min-width: 0;
+  min-height: var(--field-height);
+  padding: 0;
+  font: inherit;
+  color: var(--text);
+}
+.login-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.login-name svg { flex: none; color: var(--text-muted); opacity: 0; }
+.settings-row:hover .login-name svg, .login-name:focus-visible svg { opacity: 1; }
+.login-name:hover svg { color: inherit; }

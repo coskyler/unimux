@@ -17,9 +17,10 @@ const response = z.union([
   z.object({ cancel: z.literal(true) }).strict(),
 ]);
 
+export const loginIconSchema = z.string().regex(/^data:image\/svg\+xml;base64,[A-Za-z0-9+/]+={0,2}$/);
 const profile = {
   name: z.string().trim().min(1).nullable().optional(),
-  icon: z.string().regex(/^[a-z][a-z0-9-]*$/).nullable().optional(),
+  icon: loginIconSchema.nullable().optional(),
   enabled: z.boolean().optional(),
 };
 

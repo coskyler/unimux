@@ -259,12 +259,15 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
           login.retired = true;
           login.available = false;
         } else {
-          const next = method === "logins.create" ? {...login, id:"managed-" + logins.length, kind:"managed" as const, enabled:true} : login;
+          const next = method === "logins.create" ? {
+            ...login, id:"managed-" + logins.length, kind:"managed" as const, enabled:true,
+            name:login.providerName, customName:undefined, icon:undefined,
+          } : login;
           if ("name" in params) {
             next.customName = String(params.name ?? "") || undefined;
             next.name = next.customName ?? login.providerName;
-            next.icon = String(params.icon ?? "") || undefined;
           }
+          if ("icon" in params) next.icon = String(params.icon ?? "") || undefined;
           if ("enabled" in params) next.enabled = Boolean(params.enabled);
           if (next !== login) { logins.push(next); result = next.id; }
         }
@@ -6050,6 +6053,58 @@ test("editing a new draft pins its initial permissions while another pane change
   await expect(original.getByRole("button",{name:"Permissions: Default permissions"})).toBeVisible();
 });
 
+test("login rows rename in place without shifting and reject invalid icon uploads", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.setViewportSize({width:680, height:480});
+  await page.goto("/settings.html#providers");
+  const manage = page.getByRole("button", {name:"Manage Claude Code logins"});
+  await manage.click();
+  const list = page.getByRole("group", {name:"Claude Code logins"});
+  const row = list.locator(".settings-row");
+  const rename = list.getByRole("button", {name:"Rename Claude Code"});
+  const title = rename.locator("span");
+  const pencil = rename.locator("svg");
+  const signOut = list.getByRole("button", {name:"Sign out"});
+  await expect(signOut).toBeVisible();
+  const summary = manage.locator(".settings-disclosure-summary");
+  for (const property of ["color", "font-size"]) {
+    await expect(signOut).toHaveCSS(property, await summary.evaluate((el, prop) => getComputedStyle(el).getPropertyValue(prop), property));
+  }
+  await expect(pencil).toHaveCSS("opacity","0");
+  const bounds = await row.boundingBox();
+  const textBounds = await title.boundingBox();
+  await signOut.hover();
+  await expect(pencil).toHaveCSS("opacity","1");
+  expect(await title.boundingBox()).toEqual(textBounds);
+  await pencil.click();
+  const editor = list.getByRole("textbox", {name:"Login name"});
+  await expect(editor).toBeFocused();
+  expect(await editor.evaluate(el => (el as HTMLInputElement).selectionEnd)).toBe("Claude Code".length);
+  await editor.fill("Discard");
+  expect(await row.boundingBox()).toEqual(bounds);
+  await editor.press("Escape");
+  await expect(rename).toBeFocused();
+  await title.click();
+  await editor.fill("Home");
+  await editor.press("Tab");
+  const upload = list.getByRole("button", {name:"Upload SVG for Home"});
+  const icon = upload.locator(".provider-icon");
+  const original = await icon.evaluate(el => getComputedStyle(el).maskImage);
+  await upload.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Upload SVG");
+  await expect(icon).toHaveCSS("color", await row.evaluate(el => getComputedStyle(el).color));
+  const chooser = page.waitForEvent("filechooser");
+  await upload.click();
+  await (await chooser).setFiles({name:"invalid.svg",mimeType:"image/svg+xml",buffer:Buffer.from("invalid")});
+  await expect(list.getByRole("alert")).toContainText("Choose a valid SVG");
+  await expect(icon).toHaveCSS("mask-image",original);
+  expect(daemon.calls.filter(c => c.method === "logins.update").map(c => c.params)).toEqual([{loginId:"claude",name:"Home"}]);
+  await list.getByRole("button", {name:"Rename Home"}).click();
+  await editor.fill("");
+  await editor.press("Enter");
+  await expect(rename).toBeVisible();
+});
+
 test("two logins can share a model while drafts, permissions, usage and sessions stay isolated", async ({page}) => {
   const daemon = await agentDaemon(page);
   await page.goto("/");
@@ -6057,10 +6112,17 @@ test("two logins can share a model while drafts, permissions, usage and sessions
   const manage = settings.getByRole("button", {name:"Manage Codex logins"});
   await manage.click();
   await settings.getByRole("button", {name:"Add login"}).click();
-  const editor = settings.getByRole("dialog", {name:"Add login"});
-  await editor.getByRole("textbox").fill("Work");
-  await editor.getByRole("button", {name:"briefcase"}).click();
-  await editor.getByRole("button", {name:"Add login"}).click();
+  const editor = settings.getByRole("textbox", {name:"Login name"});
+  await expect(editor).toBeFocused();
+  await expect(settings.getByRole("dialog")).toHaveCount(0);
+  await editor.fill("Work");
+  await editor.press("Enter");
+  const chooser = settings.waitForEvent("filechooser");
+  await settings.getByRole("button", {name:"Upload SVG for Work"}).click();
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>');
+  await (await chooser).setFiles({name:"work.svg", mimeType:"image/svg+xml", buffer:svg});
+  const mask = `url("data:image/svg+xml;base64,${svg.toString("base64")}")`;
+  await expect(settings.getByRole("button", {name:"Upload SVG for Work"}).locator(".provider-icon")).toHaveCSS("mask-image",mask);
   const work = settings.getByRole("checkbox", {name:"Enable Work"});
   await expect(work).toBeChecked();
   await expect(page.getByRole("progressbar", {name:"Work Weekly usage"})).toBeVisible();
@@ -6073,7 +6135,7 @@ test("two logins can share a model while drafts, permissions, usage and sessions
   await page.keyboard.type("work");
   await page.keyboard.press("Enter");
   await page.getByRole("menuitemradio", {name:"High"}).click();
-  await expect(model.locator(".lucide-briefcase")).toBeVisible();
+  await expect(model.locator(".provider-icon")).toHaveCSS("mask-image",mask);
   await page.getByRole("button", {name:/^Permissions:/}).click();
   await page.getByRole("menuitemradio", {name:"Auto-review"}).click();
   await composer(page).fill("Work only");
@@ -6106,9 +6168,10 @@ test("two logins can share a model while drafts, permissions, usage and sessions
   await model.click();
   await expect(picker.locator(".choice-group")).toHaveText(["Work"]);
   await page.keyboard.press("Escape");
-  await settings.getByRole("button",{name:"Edit Work"}).click();
-  await settings.getByRole("textbox").fill("Office");
-  await settings.getByRole("button",{name:"Save"}).click();
+  await settings.getByRole("button",{name:"Rename Work"}).click();
+  await editor.fill("Office");
+  await editor.press("Enter");
+  await expect(settings.getByRole("button", {name:"Upload SVG for Office"}).locator(".provider-icon")).toHaveCSS("mask-image",mask);
   await expect(page.getByRole("progressbar", {name:"Office Weekly usage"})).toBeVisible();
   await daemon.emit({type:"session.status",status:"idle",turnId:"turn-1"});
   await settings.getByRole("button",{name:"Remove Office"}).click();
