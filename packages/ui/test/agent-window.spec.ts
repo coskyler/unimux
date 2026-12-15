@@ -6080,6 +6080,11 @@ test("login rows rename in place without shifting and reject invalid icon upload
   const editor = list.getByRole("textbox", {name:"Login name"});
   await expect(editor).toBeFocused();
   expect(await editor.evaluate(el => (el as HTMLInputElement).selectionEnd)).toBe("Claude Code".length);
+  const textStart = () => editor.evaluate(el => {
+    const style = getComputedStyle(el);
+    return el.getBoundingClientRect().left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft) - el.scrollLeft;
+  });
+  expect(await textStart()).toBe(textBounds?.x);
   await editor.fill("Discard");
   expect(await row.boundingBox()).toEqual(bounds);
   await editor.press("Escape");
@@ -6103,6 +6108,16 @@ test("login rows rename in place without shifting and reject invalid icon upload
   await editor.fill("");
   await editor.press("Enter");
   await expect(rename).toBeVisible();
+
+  const longName = "Personal development account ".repeat(4).trim();
+  await rename.click();
+  await editor.fill(longName);
+  await editor.press("Enter");
+  await list.getByRole("button", {name: `Rename ${longName}`}).click();
+  await expect(editor).toBeFocused();
+  expect(await textStart()).toBe(textBounds?.x);
+  await page.keyboard.type("Work");
+  await expect(editor).toHaveValue("Work");
 });
 
 test("two logins can share a model while drafts, permissions, usage and sessions stay isolated", async ({page}) => {

@@ -16,7 +16,8 @@ export function InlineNameInput({ label, name, maxLength, canFocus = true, onFin
   useLayoutEffect(() => {
     if (!canFocus || !input.current) return;
     input.current.focus({ preventScroll: true });
-    input.current.select();
+    // Keep the caret at the start so WebKit doesn't scroll to the end on selection.
+    input.current.setSelectionRange(0, input.current.value.length, "backward");
   }, [canFocus]);
 
   function finish(save: boolean, returnFocus: boolean) {
