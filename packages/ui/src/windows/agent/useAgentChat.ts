@@ -121,7 +121,8 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const pendingCatalog = eligible.some(p => (!wantedProvider || p.id === wantedProvider) && p.available && !p.details && p.error === undefined);
   const footerLoading = !connection.error && session?.phase !== "missing" && session?.phase !== "error" &&
     (!accounts.listSettled || (session?.phase === "syncing" && !summary) || pendingCatalog);
-  const candidates = models.filter(m => !wantedProvider || m.loginId === wantedProvider);
+  // Until the initial list settles, the fastest login may not be the default.
+  const candidates = wantedProvider ? models.filter(m => m.loginId === wantedProvider) : pendingCatalog ? [] : models;
   const wantedModel = wanted?.model;
   const preferred = wantedModel ? candidates.find(m => m.id === wantedModel) ?? candidates.find(m => m.resolvedModel === wantedModel) : undefined;
   const fallback = candidates.find(m => m.isDefault) ?? candidates[0];

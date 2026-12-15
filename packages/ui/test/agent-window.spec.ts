@@ -119,7 +119,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -301,9 +301,15 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
           mode,
           ...(options.advanced && !small && params.loginId === "claude" ? [{ id: "ultracode", command: "boost", type: "toggle", name: "Ultracode", icon: "code-xml", defaultValue: false }] : []),
         ];
-        return respond({ ...(options.parity && { capabilities: { steer: true, attachments: {nativeMimeTypes:["image/png"],fileReferences:true} } }), models: [{
+        const details = { ...(options.parity && { capabilities: { steer: true, attachments: {nativeMimeTypes:["image/png"],fileReferences:true} } }), models: [{
           id: params.loginId === "claude" ? "sonnet" : "codex-test", name: params.loginId === "claude" ? "Sonnet" : "Codex model",
-          options: modelOptions(), isDefault: true }, ...(params.loginId === "codex" ? [{ id: "codex-mini", name: "Codex mini", options: modelOptions(true) }] : [])] });
+          options: modelOptions(), isDefault: true }, ...(params.loginId === "codex" ? [{ id: "codex-mini", name: "Codex mini", options: modelOptions(true) }] : [])] };
+        if (params.loginId === "claude" && options.claudeDetailsReady) {
+          // Hold the reply without blocking the transport from sending other requests.
+          void options.claudeDetailsReady.then(() => respond(details));
+          return;
+        }
+        return respond(details);
       case "login.usage.refresh":
         await usage(String(params.loginId), [{...weeklyQuota,used:80},{...weeklyQuota,used:93,bucket:{id:"opus",name:"Opus"}}], {
           resets:[{id:"all",label:"Full reset",description:"Refills your session and weekly limits.",count:2,expiresAt:new Date(Date.now() + 181_800_000).toISOString()},
@@ -1131,6 +1137,24 @@ test("the first send keeps the composer steady through subscription and catalog 
     await expect(model).toBeEnabled();
     expect(await monitor.evaluate(stop => stop())).toEqual([]);
   } finally { snapshot.resolve(); details.resolve(); receipt.resolve(); }
+});
+
+test("a fresh draft cannot send through whichever login finishes loading first", async ({page}) => {
+  const slow = Promise.withResolvers<void>();
+  const daemon = await agentDaemon(page, { claudeDetailsReady: slow.promise });
+  try {
+    await page.goto("/");
+    await expect.poll(() => daemon.calls.some(c => c.method === "login.details" && c.params.loginId === "codex")).toBe(true);
+    await composer(page).fill("Wait for my default");
+    await expect(page.locator(".agent-composer-tools")).toHaveCSS("visibility", "hidden");
+    await expect(page.locator(".agent-send-button")).toBeDisabled();
+    await composer(page).press("Enter");
+    expect(daemon.calls.some(c => c.method === "session.create")).toBe(false);
+  } finally { slow.resolve(); }
+  await expect(page.getByRole("button", { name: /^Model: Sonnet/ })).toBeVisible();
+  await expect(composer(page)).toHaveValue("Wait for my default");
+  await composer(page).press("Enter");
+  await expect.poll(() => daemon.calls.find(c => c.method === "session.create")?.params.loginId).toBe("claude");
 });
 
 test("the composer reserves its footer until the saved session controls are ready", async ({page}) => {
