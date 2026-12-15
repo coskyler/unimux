@@ -72,8 +72,15 @@ sessions started through unimux and can resume saved conversations.
   Adapters can implement `readUsage` for direct quota reads and use `ProviderConfig.onUsage` to report
   partial measurements or request a refresh. The daemon shares polling, retry and reset
   scheduling, merging, and subscriptions across windows.
-  Provider selection and last-used model/options are app preferences. The daemon owns each conversation’s
-  provider and settings. Adapters advertise typed option descriptors, expose native defaults, and validate
+  The [login registry](packages/daemon/src/services/agent/providers/registry.ts) binds one adapter
+  instance to each login. Provider IDs identify integrations. Use the immutable login ID for
+  conversation ownership, native launches, caches, subscriptions, commands and preferences.
+  The default login shares the CLI profile. Adapter factories isolate added logins and verify
+  native account evidence against the stored identity. Never reroute a draft, retry or saved
+  session to a different login. Provider and login switches govern new sessions.
+  The daemon owns the login catalog and each conversation’s login and settings. The UI
+  remembers composer choices by login, with model-specific options scoped to that model.
+  Adapters advertise typed option descriptors, expose native defaults, and validate
   selections. Permission choices and native mode application share adapter-owned definitions;
   honor provider-managed restrictions and restore the native baseline when leaving an overriding mode.
   A turn captures its settings at admission except for explicitly supported live changes.

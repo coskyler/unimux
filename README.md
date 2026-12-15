@@ -16,8 +16,16 @@
 ## Getting started
 
 1. Install the macOS disk image (Apple silicon) or Windows installer (x64) from the [latest release](https://github.com/coskyler/unimux/releases/latest).
-2. Create a workspace and choose a provider. **Claude Code** comes bundled and supports sign-in from the app. For **Codex**, install the [Codex CLI](https://github.com/openai/codex) and run `codex login`.
+2. Create a workspace and choose a login. **Claude Code** comes bundled. For **Codex**, install the [Codex CLI](https://github.com/openai/codex). Both support sign-in from the app.
 3. Pick a model and project folder, then send your first message. Drag a second tab to a pane edge to work side by side.
+
+### Multiple logins
+
+Open **Settings → Providers → Logins** to add a login, set an optional name or icon, and sign in. The default login shares the native CLI configuration. Signing out of that login also signs out the CLI. Added logins use separate native profiles under the daemon’s data directory, with their own account and settings.
+
+Each enabled login has a usage meter and a model group. Turning off a provider hides all its logins while preserving their individual switches. Disabling a login prevents new conversations. Existing chats stay bound to their original login, even after a restart. Sign back in with the same account to continue. To use another account, add a login and start a new chat.
+
+Removing a managed login leaves its chats readable and retains the native profile files. Sign out first if you want to disconnect the account. Finish active and queued work and close Connections before changing sign-in.
 
 ## Architecture
 
