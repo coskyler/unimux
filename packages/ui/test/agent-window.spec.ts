@@ -5233,6 +5233,39 @@ test("viewer arrows navigate videos during playback and pointer expansion preser
   await expect(expand).toBeFocused();
 });
 
+test("viewer chevrons stay centered in their controls and mirror each other on resize", async ({page}) => {
+  const daemon = await agentDaemon(page);
+  await page.route("**/fixture-media/*.png", route => route.fulfill({contentType:"image/png", body:previewImage}));
+  await page.goto("/");
+  await composer(page).fill("View images");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", {name:"You"})).toBeVisible();
+  await daemon.emit({type:"message.assistant", turnId:"turn-1", itemId:"gallery", startSequence:5, startedAt:startAt,
+    text:"![First](first.png)\n\n![Second](second.png)"});
+  await page.getByRole("img", {name:"Second"}).click();
+  const viewer = page.getByRole("dialog", {name:"Media viewer"});
+  const arrows = viewer.locator(".media-previous, .media-next");
+  await expect(arrows).toHaveCount(2);
+  for (const viewport of [{width:1280,height:800}, {width:785,height:577}, {width:640,height:480}]) {
+    await page.setViewportSize(viewport);
+    const centers = await arrows.evaluateAll(controls => controls.map(control => {
+      const box = control.getBoundingClientRect();
+      const glyph = control.querySelector("svg")!.getBoundingClientRect();
+      return {x: box.x + box.width / 2, y: box.y + box.height / 2,
+        insetX: glyph.x - box.x, insetY: glyph.y - box.y,
+        right: box.right - glyph.right, bottom: box.bottom - glyph.bottom};
+    }));
+    for (const center of centers) {
+      expect(center.y).toBe(viewport.height / 2);
+      expect(center.insetX).toBe(center.right);
+      expect(center.insetY).toBe(center.bottom);
+      expect(Number.isInteger(center.insetX)).toBe(true);
+      expect(Number.isInteger(center.insetY)).toBe(true);
+    }
+    expect(centers[0]!.x + centers[1]!.x).toBe(viewport.width);
+  }
+});
+
 test("the media viewer keeps one message in order, restores focus and survives virtual row removal", async ({page}) => {
   const daemon = await agentDaemon(page);
   await page.route("https://example.test/picture.png", route => route.fulfill({contentType:"image/png", body:previewImage}));
