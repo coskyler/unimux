@@ -25,7 +25,6 @@ function useMutation() {
 export function ProviderChecklist() {
   const { entries, ready, listError } = useAccounts();
   return <>
-    <p className="settings-description">Each provider’s default login shares your CLI account. Added logins have their own settings and sign-in.</p>
     <SettingsGroup>
       {entries.filter(entry => entry.kind === "default").map(provider =>
         <ProviderRow key={provider.id} provider={provider}
