@@ -96,9 +96,15 @@ export function ProviderSignInDialog({ name, state, online, onDismiss, onStart, 
             </label>
             <p>Enter the code if your browser shows one.</p>
           </form>
-          {!showDetails && online && (
-            <div className="agent-sign-in-wave" role="status" aria-label="Preparing sign-in">
-              <span /><span /><span /><span /><span />
+          {!showCode && online && (
+            <div className="agent-sign-in-status" role="status" aria-label={showBrowser ? undefined : "Preparing sign-in"}>
+              <div className="agent-sign-in-wave" aria-hidden="true">
+                <span /><span /><span /><span /><span />
+              </div>
+              {showBrowser && <div>
+                Complete sign-in in your browser.
+                <p>This window will close automatically.</p>
+              </div>}
             </div>
           )}
         </div>

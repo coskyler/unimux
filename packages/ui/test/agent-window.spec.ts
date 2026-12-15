@@ -581,6 +581,29 @@ test("the agent transcript and composer repaint when every color token changes",
   await expect(field).toHaveCSS("outline-color", text);
 });
 
+test("browser sign-in shows centered instructions until the login completes", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  daemon.setAuth({status: "signed_out"});
+  await page.goto("/");
+  await page.getByRole("banner").getByRole("button", {name: "Sign in to Claude Code"}).click();
+  const dialog = page.getByRole("dialog", {name: "Sign in to Claude Code"});
+  await expect(dialog.getByRole("status", {name: "Preparing sign-in"})).toBeVisible();
+  const bounds = await dialog.boundingBox();
+  const browserUrl = "https://example.test/sign-in";
+  daemon.setAuth({status: "signing_in", browserUrl});
+  const instructions = dialog.getByRole("status");
+  await expect(instructions).toContainText("Complete sign-in in your browser.");
+  await expect(instructions).toContainText("This window will close automatically.");
+  await expect(instructions).toHaveCSS("text-align", "center");
+  await expect(dialog.getByLabel("Verification code")).toBeHidden();
+  await expect(dialog.getByRole("button", {name: "Verify"})).toHaveCount(0);
+  expect(await dialog.boundingBox()).toEqual(bounds);
+  await dialog.getByRole("button", {name: "Open sign-in page"}).click();
+  await expect.poll(() => daemon.openedSignInPages).toEqual([browserUrl]);
+  daemon.setAuth({status: "signed_in"});
+  await expect(dialog).toHaveCount(0);
+});
+
 test("Claude sign-in from the first prompt keeps the draft until explicitly sent", async ({ page }) => {
   const daemon = await agentDaemon(page);
   daemon.setAuth({ status: "signed_out" });
@@ -618,7 +641,7 @@ test("Claude sign-in from the first prompt keeps the draft until explicitly sent
   await expect(heading).toBeFocused();
   await expect(heading).toHaveCSS("text-align", "center");
   await expect(loading).toBeVisible();
-  await expect(dialog.getByText("Finish signing in in your browser.")).toHaveCount(0);
+  await expect(dialog.getByText("Complete sign-in in your browser.")).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toHaveCount(0);
   await expect(dialog).toHaveCSS("border-radius", surfaceRadius);
   await page.keyboard.press("Tab");
@@ -656,6 +679,7 @@ test("Claude sign-in from the first prompt keeps the draft until explicitly sent
   await page.clock.resume();
   await expect(openPage).toBeVisible();
   await expect(loading).toHaveCount(0);
+  await expect(dialog.getByRole("status")).toHaveCount(0);
   expect(await dialog.boundingBox()).toEqual(pendingBounds);
   expect(await heading.boundingBox()).toEqual(headingBounds);
   expect(await footer.boundingBox()).toEqual(footerBounds);
