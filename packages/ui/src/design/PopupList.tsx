@@ -3,6 +3,7 @@ import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type Reac
 import { Button } from "./Button";
 import { Input } from "./Input";
 import { PopupRow } from "./PopupRow";
+import { searchPopupItems } from "./popupSearch";
 import { Tooltip } from "./Tooltip";
 
 export type PopupItem = { id: string; name: string; leading?: ReactNode; group?: string; groupId?: string; groupIcon?: ReactNode; description?: string; caution?: true };
@@ -21,8 +22,7 @@ export function PopupList({ title, items, selected, multiple, onPick, onDismiss,
   const list = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
-  const needle = query.trim().toLowerCase();
-  const shown = needle ? items.filter(item => (item.name + " " + (item.group ?? "")).toLowerCase().includes(needle)) : items;
+  const shown = searchPopupItems(items, query);
   const active = index < shown.length ? index : 0;
 
   useLayoutEffect(() => {
