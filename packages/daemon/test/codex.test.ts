@@ -26,6 +26,49 @@ function selectChoices(details: ProviderDetails, id: string) {
   return option?.type === "select" ? option.choices : [];
 }
 
+test("Codex separates retried response streams from independent partial and async messages", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-stream-retry-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", {loginId: "codex", cwd: dataDir});
+  await client.rpc("session.subscribe", {sessionId});
+  for (const text of ["silent stream retry", "announced stream retry", "unrelated stream retry", "late completion", "late delta"]) {
+    const { turnId } = await client.rpc<{turnId: string}>("session.send", {sessionId, text, clientMessageId: text});
+    await client.event(e => e.type === "session.status" && e.turnId === turnId && e.outcome === "completed");
+    const { timeline } = await client.rpc<SessionSnapshot>("session.subscribe", { sessionId });
+    const messages = timeline.filter(m => m.type === "message.assistant").filter(m => m.turnId === turnId);
+    if (text === "late completion") {
+      assert.deepEqual(messages.map(m => m.text), ["Final one", "Final two"]);
+      assert.ok(messages.every(m => !m.interrupted && !m.superseded));
+      continue;
+    }
+    if (text === "late delta") {
+      assert.deepEqual(messages.map(m => m.text), ["Opening words continued", "Final two"]);
+      assert.equal(messages[0]?.interrupted, true);
+      assert.ok(messages.every(m => !m.superseded));
+      continue;
+    }
+    if (text === "unrelated stream retry") {
+      assert.equal(messages[0]?.text, "Genuine unfinished reply continued");
+      assert.equal(messages[0]?.interrupted, true);
+      assert.ok(messages.every(m => !m.superseded));
+      continue;
+    }
+    assert.deepEqual(messages.map(m => [m.text, !!m.interrupted, !!m.superseded]), [
+      ["Independent reply", false, false],
+      ["A partial answer", true, false],
+      ["An async reply", true, false],
+      ["Abandoned text", true, true],
+      ["Recovered answer", false, false],
+    ]);
+    const replaced = messages[3]!;
+    assert.ok(replaced.revision < messages[4]!.sequence);
+    assert.ok(client.events.some(e => e.type === "message.assistant" && e.turnId === turnId &&
+      e.superseded && e.itemId === replaced.itemId && e.startSequence === replaced.sequence));
+  }
+});
+
 test("Codex discovers models signed out and applies shared conversation settings to the next turn", async t => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-provider-options-"));
   const start = () => startDaemon({ dataDir, port: 0 }, [{ ...codexProvider(process.execPath, [fixture]),

@@ -183,6 +183,7 @@ export class SessionStore {
   precedingMessages(sessionId: string, sequence: number, limit: number) {
     const rows = this.db.prepare(`SELECT item FROM conversation_items WHERE session_id=? AND sequence<?
       AND json_extract(item,'$.type') IN ('message.user','message.assistant')
+      AND json_extract(item,'$.superseded') IS NULL
       ORDER BY sequence DESC LIMIT ?`).all(sessionId, sequence, limit);
     return rows.reverse().map(row => JSON.parse(String(row.item)) as Extract<ConversationItem, {type: "message.user" | "message.assistant"}>);
   }

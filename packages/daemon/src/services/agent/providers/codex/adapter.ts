@@ -40,6 +40,7 @@ interface ActiveTurn {
   terminal?: true;
   interruption?: Promise<void>;
   messages: Set<string>;
+  answer?: { id: string; final: boolean; retry?: true };
   messageMetadata: Map<string, ReturnType<typeof messageMetadata>>;
   activityIds: Set<string>;
   steers: Map<string, SteeringInput["report"]>;
@@ -707,6 +708,8 @@ class CodexSession implements ProviderSession {
           ...(errorCode && { errorCode }),
         } : {}),
       });
+    } else if (method === "error") {
+      if (params.willRetry === true && active.answer) active.answer.retry = true;
     } else if (method === "turn/plan/updated") {
       const update = codexPlan(params, `plan:${active.remoteId}`);
       if (update) active.context.update(update);
@@ -736,6 +739,19 @@ class CodexSession implements ProviderSession {
     if (typeof itemId !== "string" || typeof delta !== "string" || !delta) return;
     const metadata = active.messageMetadata.get(itemId);
     if (metadata?.question) return;
+    if (active.answer?.id === itemId) {
+      // A retry can also resume the same item.
+      active.answer.retry = undefined;
+    } else if (!active.messages.has(itemId) && !metadata?.delivery && (!metadata?.phase || metadata.phase === "final")) {
+      const previous = active.answer;
+      const final = metadata?.phase === "final";
+      // Codex can silently retry its first WebSocket disconnect. A new synchronous
+      // final replacing an open final also identifies the abandoned attempt.
+      if (previous?.retry || (previous?.final && final)) {
+        active.context.update({ type: "message.completed", itemId: previous.id, superseded: true });
+      }
+      active.answer = { id: itemId, final };
+    }
     active.messages.add(itemId);
     active.context.update({ type: "message.delta", itemId, delta, phase: metadata?.phase, delivery: metadata?.delivery });
   }
@@ -759,6 +775,7 @@ class CodexSession implements ProviderSession {
         if (!active.messages.has(itemId) && typeof item.text === "string") this.delta(active, { itemId, delta: item.text });
         active.context.update({ type: "message.completed", itemId, phase: metadata.phase, delivery: metadata.delivery, text: typeof item.text === "string" ? item.text : undefined });
       }
+      if (active.answer?.id === itemId) active.answer = undefined;
       active.messages.delete(itemId);
       active.messageMetadata.delete(itemId);
       return;
@@ -923,7 +940,7 @@ class CodexSession implements ProviderSession {
 }
 
 const routedNotifications = new Set([
-  "turn/started", "turn/completed", "item/agentMessage/delta", "item/started", "item/completed", "serverRequest/resolved",
+  "error", "turn/started", "turn/completed", "item/agentMessage/delta", "item/started", "item/completed", "serverRequest/resolved",
   "turn/plan/updated", "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "item/plan/delta",
   "item/commandExecution/outputDelta", "item/fileChange/outputDelta",
 ]);

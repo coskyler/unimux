@@ -61,7 +61,8 @@ export function applyConversationEvent(previous: ConversationItem | undefined, e
     case "message.delivery":
       return previous?.type === "message.user" && previous.turnId === event.turnId ? { ...previous, steering: event.steering, revision } : previous;
     case "message.delta": {
-      if (previous && (previous.type !== "message.assistant" || !previous.streaming)) return previous;
+      // A resumed item disproves the earlier replacement, even if the turn ends before completion.
+      if (previous && (previous.type !== "message.assistant" || !(previous.streaming || previous.superseded))) return previous;
       const { sessionId, turnId, itemId } = event;
       return { type: "message.assistant", sessionId, turnId, itemId, ...stamp,
         startSequence: stamp.sequence, startedAt: stamp.at, text: (previous?.text ?? "") + event.delta, streaming: true,
