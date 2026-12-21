@@ -35,15 +35,21 @@ export async function startDaemon(config: DaemonConfig, providers: readonly (Pro
   const agent = await openAgentService(config.dataDir, providers, timing);
   startup.defer(() => agent.close());
   const desktop = createDesktopService(agent.cli);
-  const git = createGitService();
+  const git = createGitService((id, ticket) => hosts.source(id, ticket));
   startup.defer(() => git.close());
   const token = makeToken();
   const instanceId = randomUUID();
   const endpoint: Endpoint = {
-    instanceId, serve: agent.serve,
+    instanceId,
+    serve(request, response, peerId) {
+      if (peerId && request.method === "GET" && request.url?.startsWith("/source/")) {
+        return void git.transfers.serve(peerId, request.url.slice("/source/".length), response);
+      }
+      agent.serve(request, response);
+    },
     connect(send, origin, peerId) {
       const agentClient = agent.connect(send, origin, !!peerId);
-      const gitClient = git.connect(send, !!peerId);
+      const gitClient = git.connect(send, peerId);
       const hostClient = !peerId ? hosts.connect(send) : undefined;
       const desktopClient = desktop.connect(send, peerId ? agentClient.follows : undefined);
       const desktopMethods = !peerId ? {

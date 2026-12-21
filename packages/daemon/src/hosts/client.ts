@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { request, type RequestListener } from "node:http";
+import { get, request, type IncomingMessage, type RequestListener } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { WebSocket } from "ws";
 import { MAX_FRAME_BYTES, PROTOCOL_VERSION, rpcError } from "@unimux/daemon-protocol";
@@ -33,6 +33,17 @@ export async function connectPeer(peers: PeerDirectory, hostId: string, mediaPor
     socket.terminate();
     throw new RpcError(rpcError.unavailable, "Host is unavailable or its identity changed.");
   }
+}
+
+export async function* readPeerSource(peers: PeerDirectory, hostId: string, ticket: string) {
+  const { address, port, localAddress, signal } = await peers.resolve(hostId);
+  const response = await new Promise<IncomingMessage>((resolve, reject) => {
+    get({ host: address, port, localAddress, signal, agent: false, path: "/source/" + ticket }, resolve).on("error", reject);
+  });
+  try {
+    if (response.statusCode !== 200) throw new Error("Source transfer expired or unavailable.");
+    yield* response;
+  } finally { response.destroy(); }
 }
 
 const mediaHeaders = ["content-type", "content-length", "content-disposition", "content-range",

@@ -1,4 +1,4 @@
-import { createServer, type IncomingMessage, type RequestListener, type Server } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
 import { isIPv6, type Socket } from "node:net";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import {
@@ -15,7 +15,7 @@ type RpcId = string | number | null;
 
 export interface Endpoint {
   instanceId: string;
-  serve: RequestListener;
+  serve(request: IncomingMessage, response: ServerResponse, peerId?: string): void;
   connect(send: SendNotification, httpOrigin: string, peerId?: string): RpcClient;
 }
 
@@ -62,7 +62,7 @@ export async function openWebSocket(options: Endpoint & { port: number; access: 
       if (!approved) response.writeHead(403, { Connection: "close" }).end();
       else if (request.method === "GET" && request.url === "/host") {
         response.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(access.identity));
-      } else options.serve(request, response);
+      } else options.serve(request, response, verified.get(request.socket));
     });
   });
   server.on("connection", socket => {

@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import test from "node:test";
 import { PROTOCOL_VERSION, type DesktopCommand, type DesktopRequest, type HostCatalog, type SessionSnapshot, type SessionSummary } from "@unimux/daemon-protocol";
 import type { Provider } from "../src/services/agent/providers/types.js";
+import { SourceExports } from "../src/services/git/exports.js";
 import { paired } from "./fixtures/paired.js";
 
 function provider(name: string): Provider {
@@ -227,4 +229,39 @@ test("a headless agent can target only the desktop observing its own session", a
   await peer.rpc("session.unsubscribe", { sessionId });
   await assert.rejects(server.local.rpc("desktop.identify", { sessionId }), /desktop app first/);
   assert.equal(calls.filter(command => command.kind === "open").length, 2);
+});
+
+test("external source opens stream once to the requesting desktop and respect Git sides and handle lifetime", async t => {
+  const { desktop, server } = await paired(t, provider);
+  await desktop.refresh();
+  const peer = await desktop.dial(server.id);
+  const cwd = server.dataDir;
+  const path = "book.pdf";
+  execFileSync("git", ["init", "-q"], { cwd });
+  const before = Buffer.alloc(2 * 1024 * 1024, 0);
+  const after = Buffer.from("%PDF\0updated");
+  await writeFile(join(cwd, path), before);
+  execFileSync("git", ["add", path], { cwd });
+  await writeFile(join(cwd, path), after);
+  const opened: string[] = [];
+  const local = new SourceExports(async file => { opened.push(file); });
+  t.after(() => local.close());
+  const open = SourceExports.prototype.open;
+  t.mock.method(SourceExports.prototype, "open", open.bind(local));
+  const { handle } = await peer.rpc<{ handle: string }>("git.open", { cwd, diff: { from: "index", to: "workingTree" } });
+  const grant = (side: "from" | "to") => peer.rpc<{ ticket: string }>("git.export", { handle, path, side });
+  const redeem = (ticket: string, hostId = server.id) => desktop.local.rpc("git.external", { hostId, ticket, path });
+  const from = await grant("from");
+  assert.equal(opened.length, 0);
+  await assert.rejects(peer.rpc("git.external", { handle, path, side: "to" }), /Unknown method/);
+  await assert.rejects(redeem(from.ticket, randomUUID()), /unavailable|offline/i);
+  await redeem(from.ticket);
+  assert.deepEqual(await readFile(opened[0]!), before);
+  await assert.rejects(redeem(from.ticket), /expired|unavailable/i);
+  await redeem((await grant("to")).ticket);
+  assert.deepEqual(await readFile(opened[1]!), after);
+  const stale = await grant("to");
+  await peer.rpc("git.close", { handle });
+  await assert.rejects(redeem(stale.ticket), /expired|unavailable/i);
+  assert.equal(opened.length, 2);
 });

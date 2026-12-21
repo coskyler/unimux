@@ -20,6 +20,7 @@ export type SourceFile =
   | { kind: "image"; mime: string; data: string; size: number }
   | { kind: "binary"; mime: string; size: number };
 const handle = z.strictObject({ handle: name });
+const exportFile = handle.extend({ path: sourcePath, side: z.enum(["from", "to"]).optional() });
 export const gitMethods = {
   "git.resolve": sourceTarget,
   "git.open": sourceTarget,
@@ -27,7 +28,8 @@ export const gitMethods = {
   "git.changes": handle,
   "git.directory": handle.extend({ path: sourcePath.optional() }),
   "git.file": handle.extend({ path: sourcePath, previousPath: sourcePath.optional() }),
-  "git.external": handle.extend({ path: sourcePath, side: z.enum(["from", "to"]).optional() }),
+  "git.export": exportFile,
+  "git.external": z.union([exportFile, z.strictObject({ hostId: z.uuid(), ticket: z.uuid(), path: sourcePath })]),
 };
 export interface GitResults {
   "git.resolve": SourceTarget;
@@ -36,5 +38,6 @@ export interface GitResults {
   "git.changes": SourceChange[];
   "git.directory": SourceEntry[];
   "git.file": SourceFile;
+  "git.export": { ticket: string };
   "git.external": null;
 }

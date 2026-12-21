@@ -24,7 +24,7 @@ function fixture() {
           const { id, method, params } = JSON.parse(frame);
           calls.push({ host, method });
           if (method === "hosts.update") snapshot = { ...snapshot, sharing: params.sharing };
-          const result = method.startsWith("hosts.") ? snapshot : [{ id: "same", name: host }];
+          const result = method === "git.export" ? { ticket: "bbbbaaaa-bbbb-4bbb-bbbb-bbbbbbbbbbbb" } : method.startsWith("hosts.") ? snapshot : [{ id: "same", name: host }];
           if (method === "hosts.refresh") await delay;
           receive(JSON.stringify({ jsonrpc: "2.0", id, result }));
         },
@@ -102,4 +102,21 @@ test("desktop registration follows active channels without creating or retaining
     release();
     await expect.poll(() => closed).toEqual([id]);
   } finally { unbind(); stop(); }
+});
+
+test("external opens always run on the desktop, including a remote comparison", async () => {
+  const { hosts, stop, calls } = fixture();
+  const client = hosts.client(id);
+  const release = client.retain();
+  try {
+    await expect.poll(() => client.getConnection().phase).toBe("ready");
+    const file = { handle: "view", path: "book.pdf", side: "from" as const };
+    await hosts.openSource(LOCAL_HOST, file);
+    await hosts.openSource(id, file);
+    expect(calls.filter(c => c.method.startsWith("git."))).toEqual([
+      { host: LOCAL_HOST, method: "git.external" },
+      { host: id, method: "git.export" },
+      { host: LOCAL_HOST, method: "git.external" },
+    ]);
+  } finally { release(); stop(); }
 });

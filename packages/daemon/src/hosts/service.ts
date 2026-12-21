@@ -7,7 +7,7 @@ import { errorMessage } from "../errors.js";
 import { writePrivateJson } from "../transport/auth.js";
 import { notification, route, type SendNotification } from "../transport/rpc.js";
 import { openWebSocket, type Endpoint } from "../transport/websocket.js";
-import { connectPeer, servePeerMedia } from "./client.js";
+import { connectPeer, readPeerSource, servePeerMedia } from "./client.js";
 import { PeerDirectory } from "./peers.js";
 import type { Device, Tailnet } from "./tailscale.js";
 
@@ -137,6 +137,7 @@ export function createHostService(dataDir: string, tailnet: Tailnet | undefined,
   return {
     connect,
     serve: servePeerMedia(directory, endpoint.serve),
+    source: (id: string, ticket: string) => readPeerSource(directory, id, ticket),
     openPeer: (id: string, mediaPort: number) => connectPeer(directory, id, mediaPort),
     async close() {
       closed = true;

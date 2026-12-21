@@ -32,9 +32,12 @@ export function createSourceWindow(hosts: HostRegistry) {
       if (!target.success || (value.path !== undefined && !sourcePath.safeParse(value.path).success)) return;
       return value as SourceState;
     },
-    Component: props => <Suspense fallback={null}>
-      <Viewer {...props} client={hosts.client(props.savedState.hostId ?? LOCAL_HOST)} />
-    </Suspense>,
+    Component: props => {
+      const hostId = props.savedState.hostId ?? LOCAL_HOST;
+      return <Suspense fallback={null}>
+        <Viewer {...props} client={hosts.client(hostId)} openFile={file => hosts.openSource(hostId, file)} />
+      </Suspense>;
+    },
   });
   return {
     kind: definition.kind, resolve: definition.resolve, read: definition.read,

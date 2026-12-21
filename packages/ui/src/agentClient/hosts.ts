@@ -1,4 +1,4 @@
-import { hostIdentity, LOCAL_HOST, PROTOCOL_VERSION, type DesktopCommand, type DesktopReply, type HostCatalog, type PeerHost } from "@unimux/daemon-protocol";
+import { hostIdentity, LOCAL_HOST, PROTOCOL_VERSION, type DesktopCommand, type DesktopReply, type HostCatalog, type MethodParameters, type PeerHost } from "@unimux/daemon-protocol";
 import { AgentClient, errorText } from "./client";
 import type { AgentTransport } from "./transport";
 
@@ -50,6 +50,12 @@ export class HostRegistry {
       this.registerDesktop = undefined;
       for (const stop of stops) stop();
     };
+  }
+
+  async openSource(hostId: string, file: MethodParameters<"git.export">) {
+    if (hostId === LOCAL_HOST) return this.local.request("git.external", file);
+    const { ticket } = await this.client(hostId).request("git.export", file);
+    return this.local.request("git.external", { hostId, ticket, path: file.path });
   }
 
   peer(id: string) {
