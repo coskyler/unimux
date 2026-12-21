@@ -33,6 +33,7 @@ export async function claudeCatalog(models: ModelInfo[], settings: ResolvedSetti
       { id: "permissions", command: "permissions", role: "permissions", name: "Permissions", type: "select", choices: claudePermissionChoices(model, settings), defaultValue: "default", overriddenBy: { id: "agentMode", value: "plan", label: "Plan permissions" } },
       { id: "speed", command: "speed", role: "speed", name: "Speed", type: "select",
         choices: [{ id: "normal", name: "Normal", icon: "gauge" }, ...(model.supportsFastMode ? [{ id: "fast", name: "Fast", icon: "zap" as const }] : [])],
+        ...(settings?.effective.fastModePerSessionOptIn && { sessionOnly: true }),
         defaultValue: model.supportsFastMode && settings?.effective.fastMode && !settings.effective.fastModePerSessionOptIn ? "fast" : "normal", live: true },
       { id: "agentMode", command: "plan", role: "mode", name: "Plan mode", type: "select", toggleChoice: "plan", choices: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan", icon: "list-checks" }], defaultValue: "agent" },
     ];

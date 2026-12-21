@@ -119,7 +119,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean; sessionSpeed?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -306,7 +306,8 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
               { id: params.loginId === "claude" ? "bypassPermissions" : "fullAccess", name: "Full access", icon: "shield-alert", caution: true,
                 description: "Provider-managed restrictions still apply." }],
             ...(params.loginId === "claude" && { overriddenBy: { id: "agentMode", value: "plan", label: "Plan permissions" } }) },
-          { id: "speed", command: "speed", name: "Speed", role: "speed", type: "select", defaultValue: "normal", choices: [
+          { id: "speed", command: "speed", name: "Speed", role: "speed", type: "select", defaultValue: "normal",
+            sessionOnly: options.sessionSpeed && params.loginId === "claude", choices: [
             { id: "normal", name: "Normal", icon: "gauge" }, ...(!small ? [params.loginId === "codex" ? { id: "flex", name: "Flex", icon: "clock" } : { id: "fast", name: "Fast", icon: "zap" }] : [])] },
           mode,
           ...(options.advanced && !small && params.loginId === "claude" ? [{ id: "ultracode", command: "boost", type: "toggle", name: "Ultracode", icon: "code-xml", defaultValue: false }] : []),
@@ -1060,6 +1061,37 @@ test("provider selection filters drafts, while an existing chat keeps its provid
   await expect(page.getByRole("button", { name: "Model: Sonnet Low" })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("progressbar", { name: "Codex Weekly usage" })).toHaveCount(0);
+});
+
+test("session-only options stay in the draft and session but reset on new tabs and clear", async ({ page }) => {
+  const daemon = await agentDaemon(page, { sessionSpeed: true });
+  await page.goto("/");
+  await selectProvider(page, "Claude", "High");
+  const normal = page.getByRole("button", { name: "Speed: Normal" });
+  const fast = page.getByRole("button", { name: "Speed: Fast" });
+  await normal.click();
+  await page.getByRole("menuitemradio", { name: "Fast" }).click();
+  await composer(page).fill("isolated fixture");
+  await page.reload();
+  await expect(fast).toBeVisible();
+  await page.getByRole("button", { name: "New tab in Agent pane" }).click();
+  await expect(page.getByRole("button", { name: "Model: Sonnet High" })).toBeVisible();
+  await expect(normal).toBeVisible();
+  await page.getByRole("tab").first().click();
+  await expect(fast).toBeVisible();
+  await composer(page).press("Enter");
+  await expect(page.getByRole("article", { name: "You" })).toHaveText("isolated fixture");
+  expect(daemon.calls.find(c => c.method === "session.create")?.params.options).toMatchObject({ speed: "fast" });
+  await expect(fast).toBeVisible();
+  await composer(page).fill("/clear");
+  await composer(page).press("Enter");
+  await expect(normal).toBeVisible();
+  await expect(page.getByRole("button", { name: "Model: Sonnet High" })).toBeVisible();
+  await selectProvider(page, "Codex");
+  await selectProvider(page, "Claude");
+  await expect(normal).toBeVisible();
+  const remembered = await page.evaluate(() => JSON.parse(localStorage.getItem("unimux.lastAgentConfiguration")!));
+  expect(remembered.options).not.toHaveProperty("speed");
 });
 
 test("Claude Plan owns permissions and leaving it restores the draft's choice", async ({ page }) => {

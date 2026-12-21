@@ -18,6 +18,8 @@ interface OptionBase {
   overriddenBy?: { id: string; value: OptionValue; label: string };
   /** Whether the adapter can apply this option to an already running turn. */
   live?: boolean;
+  /** Never inherit this selection from a different draft or session. */
+  sessionOnly?: true;
 }
 export type ProviderOption = OptionBase & (
   | { type: "select"; choices: SettingChoice[]; toggleChoice?: string; defaultValue?: string }

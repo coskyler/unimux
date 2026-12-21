@@ -213,6 +213,7 @@ export function createAgentWindow(hosts: HostRegistry) {
           mode: "setup",
           ...composer,
           ...(typeof value.model === "string" && !!value.model ? { model: value.model } : {}),
+          ...(value.optionsInherited === true && { optionsInherited: true }),
           ...(optionSelectionsSchema.safeParse(value.options).success ? { options: optionSelectionsSchema.parse(value.options) } : {}),
           ...(value.loginId !== undefined ? { loginId: value.loginId } : {}),
           ...(typeof value.cwd === "string" && { cwd: value.cwd }),
