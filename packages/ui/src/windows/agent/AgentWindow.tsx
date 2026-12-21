@@ -128,16 +128,16 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
       <WidgetTextInput value={insertWidgetText}>
         <Transcript key={chat.id ?? "draft"} ref={transcript} messages={messages} data={chat.data} live={live} stopping={chat.stopping} sending={chat.operation === "sending"} visible={isVisible} stopTurn={()=>void chat.stop()}
           onError={chat.setError}
-          activeSignInFailure={chat.authFailure || undefined} />
+          activeSignInFailure={chat.selectedProvider && chat.loginId ? chat.authFailure : undefined} />
       </WidgetTextInput>
       <ChatComposer chat={chat} telemetry={telemetry} input={input} visible={isVisible} onSignIn={chat.signIn} onRecent={(session) => {
         if (chat.selectRecent(session)) return true;
         windowApi.open(sessionRecord(session.id));
         return false;
       }}>
-        {chat.loginId && chat.canSignIn && (chat.signedOut || chat.authFailure) && (
-          <SignInCard name={chat.selectedProvider?.name ?? "Provider"} signedIn={chat.authState === "signed_in"}
-            disabled={!chat.ready} onSignIn={chat.signIn} onRetry={chat.canRetryPrompt ? chat.retryPrompt : undefined} />
+        {chat.loginId && chat.selectedProvider && (chat.signedOut || chat.authFailure) && (
+          <SignInCard name={chat.selectedProvider.name} signedIn={chat.authState === "signed_in"}
+            disabled={!chat.ready} onSignIn={chat.canSignIn ? chat.signIn : undefined} onRetry={chat.canRetryPrompt ? chat.retryPrompt : undefined} />
         )}
         {chat.id && <BackgroundWorkPanel sessionId={chat.id} items={chat.data?.items} online={live} visible={isVisible} onError={chat.setError}/>}
         <QueuedFollowups chat={chat} live={live} onRestore={() => input.current?.focus({ preventScroll: true })}/>

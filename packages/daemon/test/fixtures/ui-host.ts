@@ -10,6 +10,7 @@ import { device, TestTailnet } from "./tailnet.js";
 const name = process.argv[2]!;
 if (!process.send || process.env.UNIMUX_DATA_DIR !== join(homedir(), ".unimux-test")) throw new Error("Expected an isolated UI fixture");
 const tailnet = new TestTailnet(await device(name), []);
+let expired = true;
 const daemon = await startDaemon({
   dataDir: process.env.UNIMUX_DATA_DIR, port: 0, origin: "http://127.0.0.1:1420", tailnet,
 }, [{
@@ -27,6 +28,10 @@ const daemon = await startDaemon({
     return {
       closed: false, async close() {}, async interrupt() {},
       async run(text, turn) {
+        if (text === "expired login" && expired) {
+          expired = false;
+          return { outcome: "failed", errorCode: "authentication_required", error: "Credentials expired" };
+        }
         if (text === "work") {
           if (!turn.signal.aborted) await new Promise<void>(resolve => turn.signal.addEventListener("abort", () => resolve(), { once: true }));
           return { outcome: "interrupted" };

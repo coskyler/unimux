@@ -112,6 +112,23 @@ test("the composer hides a solitary host, switches only before sending and keeps
   await expect(page.getByRole("article", { name: "You" })).toHaveCount(0);
 });
 
+test("expired credentials on a remote host prompt local sign-in there and allow a host-bound retry", async ({ page, hosts }) => {
+  await hosts.join();
+  await page.goto("/");
+  await page.getByRole("button", { name: /^Host:/ }).click();
+  await page.getByRole("menuitemradio", { name: "Server" }).click();
+  await expect(page.getByRole("button", { name: "Model: Server One" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Message" }).fill("expired login");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: /Sign in to Server login on the host/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0);
+  await page.reload();
+  await page.getByRole("button", { name: "Retry prompt" }).click();
+  await expect(page.getByText("Server received expired login")).toBeVisible();
+  expect(await hosts.laptop.rpc("sessions.list")).toEqual([]);
+  expect(await hosts.server.rpc("sessions.list")).toHaveLength(1);
+});
+
 test("a remote attachment stays bound to its host, including reload, loss and recovery", async ({ page, hosts }) => {
   await hosts.join();
   await page.goto("/");
