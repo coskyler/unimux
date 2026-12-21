@@ -13,6 +13,10 @@ import { claudeApiFixture } from "../packages/daemon/dist/test/fixtures/claude-a
 const [application, runtime] = await Promise.all(process.argv.slice(2).map(arg => realpath(arg)));
 const scratch = await mkdtemp(join(tmpdir(), "unimux-install-"));
 const windows = process.platform === "win32";
+const helper = join(runtime, "dist", "bin", windows ? "unimux-tailnet.exe" : "unimux-tailnet");
+const help = await promisify(execFile)(helper, ["--help"], { windowsHide: true });
+assert.match(help.stderr, /Tailnet service port/);
+await access(join(runtime, "dist", "bin", "TAILNET-LICENSES.txt"));
 const profile = JSON.parse(await readFile(new URL("../packages/ui/src-tauri/tauri.official.conf.json", import.meta.url))).identifier;
 const api = await claudeApiFixture();
 const devDir = join(scratch, "dev");

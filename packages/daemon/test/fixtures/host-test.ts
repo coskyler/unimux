@@ -54,7 +54,8 @@ async function remote(t: TestContext): Promise<Fixture> {
       const daemon = await startDaemon({ ...config, tailnet: new TestTailnet(there, [here]) }, providers, timing);
       try {
         const local = await connect(daemon.discovery);
-        const { local: identity } = await local.rpc<HostCatalog>("hosts.update", { enabled: true });
+        await local.rpc("hosts.update", { enabled: true });
+        const { local: identity } = await local.rpc<HostCatalog>("hosts.update", { sharing: true });
         local.close();
         const { peers } = await catalog.rpc<HostCatalog>("hosts.refresh");
         assert.ok(peers.some(peer => peer.online && peer.id === identity.id));

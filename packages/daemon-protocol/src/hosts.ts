@@ -16,9 +16,12 @@ export interface HostCatalog {
   local: HostIdentity & { name: string };
   available: boolean;
   enabled: boolean;
+  connection?: "connecting" | "signIn" | "approval" | "restricted" | "connected";
+  account?: string;
   sharing: boolean;
   listening: boolean;
   issue?: string;
+  sharingIssue?: string;
   peers: PeerHost[];
 }
 
@@ -27,6 +30,8 @@ const empty = z.strictObject({}).default({});
 export const hostMethods = {
   "hosts.list": empty,
   "hosts.refresh": empty,
+  "hosts.signIn": empty,
+  "hosts.signOut": empty,
   "hosts.update": z.union([z.strictObject({ enabled: z.boolean() }), z.strictObject({ sharing: z.boolean() })]),
 };
-export type HostResults = Record<keyof typeof hostMethods, HostCatalog>;
+export type HostResults = Record<Exclude<keyof typeof hostMethods, "hosts.signIn">, HostCatalog> & { "hosts.signIn": { url: string } };

@@ -336,7 +336,6 @@
   color: var(--accent);
 }
 .agent-control-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-folders { height: min(320px, 40vh); min-width: 0; font-size: var(--font-size-compact); }
 .agent-composer .agent-host { flex: 0 1 auto; max-width: min(22%, 130px); }
 .agent-composer .agent-folder { flex: 0 1 auto; max-width: min(30%, 170px); }
 .agent-composer :is(.agent-host, .agent-folder):disabled,

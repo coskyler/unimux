@@ -8,9 +8,9 @@ import { authority } from "../transport/websocket.js";
 import type { PeerDirectory } from "./peers.js";
 
 export async function connectPeer(peers: PeerDirectory, hostId: string, mediaPort: number) {
-  const { address, port, localAddress, signal } = await peers.resolve(hostId);
+  const { address, port, stream, signal } = await peers.resolve(hostId);
   const socket = new WebSocket("ws://" + authority(address, port) + "/rpc", {
-    localAddress, handshakeTimeout: 4000, maxPayload: MAX_FRAME_BYTES, perMessageDeflate: false,
+    createConnection: () => stream, handshakeTimeout: 4000, maxPayload: MAX_FRAME_BYTES, perMessageDeflate: false,
   });
   const close = () => socket.terminate();
   socket.on("error", close);
@@ -36,9 +36,9 @@ export async function connectPeer(peers: PeerDirectory, hostId: string, mediaPor
 }
 
 export async function* readPeerSource(peers: PeerDirectory, hostId: string, ticket: string) {
-  const { address, port, localAddress, signal } = await peers.resolve(hostId);
+  const { address, port, stream, signal } = await peers.resolve(hostId);
   const response = await new Promise<IncomingMessage>((resolve, reject) => {
-    get({ host: address, port, localAddress, signal, agent: false, path: "/source/" + ticket }, resolve).on("error", reject);
+    get({ host: address, port, createConnection: () => stream, signal, path: "/source/" + ticket }, resolve).on("error", reject);
   });
   try {
     if (response.statusCode !== 200) throw new Error("Source transfer expired or unavailable.");
@@ -67,10 +67,10 @@ export function servePeerMedia(peers: PeerDirectory, local: RequestListener): Re
       if (res.headersSent) res.destroy();
       else res.writeHead(502).end();
     };
-    void peers.resolve(match[1]!).then(({ address, port, localAddress, signal }) => {
-      if (res.destroyed) return;
+    void peers.resolve(match[1]!).then(({ address, port, stream, signal }) => {
+      if (res.destroyed) { stream.destroy(); return; }
       const upstream = request({
-        host: address, port, localAddress, signal, agent: false, path: match[2], method: req.method,
+        host: address, port, createConnection: () => stream, signal, path: match[2], method: req.method,
         headers: req.headers.range ? { Range: req.headers.range } : {},
       }, response => {
         res.setHeader("X-Content-Type-Options", "nosniff");

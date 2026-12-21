@@ -4,7 +4,7 @@
   "packageManager": "pnpm@11.25.0",
   "engines": { "node": ">=24.15.0" },
   "scripts": {
-    "build": "tsc --build",
+    "build": "tsc --build && node scripts/tailnet.mjs build",
     "unimux": "node packages/daemon/dist/src/cli/main.js",
     "start": "node packages/daemon/dist/src/main.js",
     "host": "pnpm build && node packages/daemon/dist/src/main.js --headless",
@@ -15,7 +15,7 @@
     "bench": "node packages/daemon/dist/test/benchmark.js",
     "smoke": "node packages/daemon/dist/test/smoke.js",
     "test": "pnpm build && node --test packages/daemon/dist/test/*.test.js",
-    "test:tailnet": "pnpm build && node scripts/tailnet/test.mjs"
+    "test:tailnet": "tsc --build && node scripts/tailnet.mjs test"
   },
   "devDependencies": {
     "@types/node": "24.19.4",

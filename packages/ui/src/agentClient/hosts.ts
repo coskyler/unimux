@@ -5,6 +5,7 @@ import type { AgentTransport } from "./transport";
 interface HostView {
   catalog?: HostCatalog;
   error?: string;
+  sharingError?: string;
 }
 
 export function peerIssue(peer?: PeerHost) {
@@ -86,7 +87,10 @@ export class HostRegistry {
       const catalog = await this.local.request(method, change ?? {});
       if (this.revision === revision) this.publish({ catalog });
     } catch (error) {
-      if (this.revision === revision) this.publish({ ...this.view, error: errorText(error) });
+      if (this.revision !== revision) return;
+      const catalog = this.view.catalog;
+      if (change && "sharing" in change) this.publish({ catalog, sharingError: errorText(error) });
+      else this.publish({ catalog, error: errorText(error) });
     }
   }
 
@@ -94,13 +98,23 @@ export class HostRegistry {
   setEnabled = (enabled: boolean) => this.read("hosts.update", { enabled });
   setSharing = (sharing: boolean) => this.read("hosts.update", { sharing });
 
+  async signIn() {
+    const { url } = await this.local.request("hosts.signIn", {});
+    if (this.view.catalog?.connection === "signIn") await this.local.openExternalLink(url);
+  }
+
+  async signOut() {
+    await this.local.request("hosts.signOut", {});
+    await this.read("hosts.list");
+  }
+
   start = () => {
     const sync = () => {
       const connection = this.local.getConnection();
       if (connection.phase === "ready") void this.read("hosts.list");
       else {
         this.revision++;
-        this.publish({ ...this.view, error: connection.error });
+        this.publish({ catalog: this.view.catalog, error: connection.error });
       }
     };
     const release = this.local.retain();

@@ -8,7 +8,7 @@ import type { HostCatalog } from "@unimux/daemon-protocol";
 import { workspaceStorage } from "./workspaceStorage";
 
 interface Ready {
-  device: object;
+  device: { port: number };
   discovery: { token: string; url: string };
 }
 
@@ -91,6 +91,10 @@ function installBridge({ token, url, home }: Ready["discovery"] & { home: string
           return;
         }
         if (command === "agent_home_directory") return home;
+        if (command === "agent_open_external_link") {
+          window.sessionStorage.setItem("openedLink", (args as { url?: string }).url ?? "");
+          return;
+        }
         if (command === "agent_disconnect") return sockets.get(args.connectionId)?.close();
         if (command === "agent_send") return sockets.get(args.connectionId)!.send(args.frame);
         if (command !== "agent_connect") throw new Error("Unexpected native call " + command);
@@ -139,6 +143,7 @@ export const test = base.extend<{
     await context.addInitScript(installBridge, { ...laptop.discovery, home: laptop.home });
     const joinNetwork = async () => {
       await server.rpc("hosts.update", { enabled: true }, [laptop.device]);
+      await server.rpc("hosts.update", { sharing: true });
       return laptop.rpc<HostCatalog>("hosts.update", { enabled: true }, [server.device]);
     };
     await use({

@@ -34,6 +34,7 @@ async function host(t: TestContext) {
   });
   const refresh = () => local.rpc<HostCatalog>("hosts.refresh");
   await local.rpc("hosts.update", { enabled: true });
+  await local.rpc("hosts.update", { sharing: true });
   const { local: { id: hostId }, listening, sharing } = await refresh();
   assert.equal(listening, true);
   assert.equal(sharing, true);
@@ -111,6 +112,28 @@ test("disabling sharing drops open sockets and survives restart with the same ho
   (await server.remote()).close();
 });
 
+test("global off sends a WebSocket close before tearing down the tailnet", async t => {
+  const server = await host(t);
+  const client = await server.remote();
+  const closed = once(client.socket, "close", { signal: AbortSignal.timeout(3000) });
+  await server.local.rpc("hosts.update", { enabled: false });
+  const [code] = await closed;
+  assert.equal(code, 1001);
+});
+
+test("a peer that ignores the close handshake cannot hold the network open", async t => {
+  const server = await host(t);
+  const client = await server.remote();
+  client.socket.pause();
+  try {
+    const state = await server.local.rpc<HostCatalog>("hosts.update", { enabled: false });
+    assert.equal(state.listening, false);
+    assert.ok(server.tailnet.closed);
+  } finally {
+    client.socket.terminate();
+  }
+});
+
 test("peer removal, reassignment and Tailscale outages retire access without interrupting local sessions", async t => {
   const server = await host(t);
   const first = await server.remote();
@@ -164,6 +187,32 @@ test("stalled discovery cannot block local work or the off switch", async t => {
   }
 });
 
+test("an incoming access grant does not wait for or repeat outgoing discovery", async t => {
+  const server = await host(t);
+  await server.local.rpc("hosts.update", { sharing: false });
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const dial = t.mock.method(server.tailnet, "dial", async () => {
+    started.resolve();
+    await resume.promise;
+    throw new Error("Peer unavailable");
+  });
+  const scan = server.refresh();
+  await started.promise;
+  const grant = server.local.rpc<HostCatalog>("hosts.update", { sharing: true });
+  const timeout = Promise.withResolvers<never>();
+  const timer = setTimeout(() => timeout.reject(new Error("Sharing waited for discovery")), 1500);
+  try {
+    assert.equal((await Promise.race([grant, timeout.promise])).listening, true);
+    (await server.remote()).close();
+  } finally {
+    clearTimeout(timer);
+    resume.resolve();
+    await Promise.all([scan, grant]);
+  }
+  assert.equal(dial.mock.callCount(), 1);
+});
+
 test("invalid sharing settings leave local access available and network access off", async t => {
   const server = await host(t);
   await writeFile(join(server.dataDir, "hosts.json"), "{");
@@ -193,7 +242,7 @@ test("storage failures cannot keep incoming access alive or enable a host withou
   assert.equal((await server.refresh()).listening, false);
   await rm(path, { recursive: true });
   assert.equal((await server.refresh()).issue, undefined);
-  assert.deepEqual(JSON.parse(await readFile(path, "utf8")), { id: server.hello.hostId, enabled: true, sharing: false });
+  assert.deepEqual(JSON.parse(await readFile(path, "utf8")), { id: server.hello.hostId, enabled: true, allowRemoteAccess: false });
   await server.restart();
   assert.equal((await server.refresh()).sharing, false);
 });
@@ -259,4 +308,65 @@ test("a global disable still stops discovery when the preference cannot be saved
   await server.restart();
   assert.partialDeepStrictEqual(await server.refresh(), { enabled: false, listening: false });
   assert.equal(status.mock.callCount(), 0);
+});
+
+test("incoming access requires an explicit grant and remembers it across restarts", async t => {
+  const server = await host(t);
+  const id = server.hello.hostId;
+  await writeFile(join(server.dataDir, "hosts.json"), JSON.stringify({ id, enabled: true, sharing: true }));
+  const local = await server.restart();
+  assert.partialDeepStrictEqual(await server.refresh(), { local: { id }, enabled: true, sharing: false, listening: false });
+  await assert.rejects(server.remote(), /ECONNREFUSED/);
+  await local.rpc("hosts.update", { sharing: true });
+  await local.rpc("hosts.update", { enabled: false });
+  const next = await server.restart();
+  assert.partialDeepStrictEqual(await server.refresh(), { enabled: false, sharing: true, listening: false });
+  await next.rpc("hosts.update", { enabled: true });
+  (await server.remote()).close();
+});
+
+test("a sharing grant belongs to the enrolled device and account", async t => {
+  const server = await host(t);
+  const remote = await server.remote();
+  const closed = once(remote.socket, "close", { signal: AbortSignal.timeout(3000) });
+  server.tailnet.self.id = "another-device";
+  assert.partialDeepStrictEqual(await server.refresh(), { sharing: false, listening: false });
+  await closed;
+  const local = await server.restart();
+  assert.equal((await server.refresh()).sharing, false);
+  await local.rpc("hosts.update", { sharing: true });
+  server.tailnet.self.userId = "another-user";
+  assert.partialDeepStrictEqual(await server.refresh(), { sharing: false, listening: false });
+});
+
+test("local sign-out drops live access, clears the grant and keeps device enrollment separate from the daemon ID", async t => {
+  const server = await host(t);
+  const remote = await server.remote();
+  for (const method of ["hosts.signIn", "hosts.signOut"]) await assert.rejects(remote.rpc(method), /Unknown method/);
+  const closed = once(remote.socket, "close", { signal: AbortSignal.timeout(3000) });
+  const off = await server.local.rpc<HostCatalog>("hosts.signOut");
+  await closed;
+  assert.partialDeepStrictEqual(off, { enabled: false, sharing: false, listening: false, peers: [] });
+  await assert.rejects(server.local.rpc("hosts.signIn"), /enable|turn on/i);
+  await assert.rejects(server.local.rpc("hosts.signOut"), /enable|turn on/i);
+  const local = await server.restart();
+  const catalog = await local.rpc<HostCatalog>("hosts.update", { enabled: true });
+  assert.partialDeepStrictEqual(catalog, { connection: "signIn", local: { id: server.hello.hostId } });
+  await assert.rejects(local.rpc("hosts.update", { sharing: true }), /sign in/i);
+  const { url } = await local.rpc<{url:string}>("hosts.signIn");
+  assert.equal(url, "https://login.tailscale.com/a/test");
+  assert.ok(!JSON.stringify(await server.refresh()).includes(url));
+  server.tailnet.state = "approval";
+  assert.partialDeepStrictEqual(await server.refresh(), { connection: "approval", listening: false });
+  server.tailnet.state = "connected";
+  assert.partialDeepStrictEqual(await server.refresh(), { connection: "connected", sharing: false, listening: false });
+});
+
+test("a restricted device loses its sharing grant and can still sign out", async t => {
+  const server = await host(t);
+  server.tailnet.state = "restricted";
+  const state = await server.refresh();
+  assert.partialDeepStrictEqual(state, { connection: "restricted", listening: false, sharing: false, peers: [] });
+  await assert.rejects(server.local.rpc("hosts.update", { sharing: true }), /Sign in/);
+  assert.equal((await server.local.rpc<HostCatalog>("hosts.signOut")).enabled, false);
 });

@@ -20,7 +20,7 @@
 
 .choice-picker { --popup-min-width: 180px; --popup-max-height: min(360px, 65vh); }
 .popup-search { position: sticky; top: 0; z-index: 1; }
-.popup-search:placeholder-shown:not([data-visible]) {
+.popup-search:placeholder-shown {
   position: absolute;
   width: 0;
   height: 0;
@@ -30,7 +30,7 @@
   outline: none;
   pointer-events: none;
 }
-.popup-list:has(.popup-search:is([data-visible], :not(:placeholder-shown))) .popup-action { scroll-margin-top: var(--button-height); }
+.popup-list:has(.popup-search:not(:placeholder-shown)) .popup-action { scroll-margin-top: var(--button-height); }
 .choice-back { display: flex; align-items: center; gap: 5px; max-width: 100%; color: var(--text-muted); }
 .choice-group { display: flex; align-items: center; gap: 6px; padding: 6px 8px 3px; color: var(--text-muted); }
 .popup-row {
