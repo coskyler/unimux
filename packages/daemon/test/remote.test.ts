@@ -165,6 +165,32 @@ test("stalled discovery cannot block local work or the off switch", async t => {
   }
 });
 
+test("an incoming access grant does not wait for or repeat outgoing discovery", async t => {
+  const server = await host(t);
+  await server.local.rpc("hosts.update", { sharing: false });
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const dial = t.mock.method(server.tailnet, "dial", async () => {
+    started.resolve();
+    await resume.promise;
+    throw new Error("Peer unavailable");
+  });
+  const scan = server.refresh();
+  await started.promise;
+  const grant = server.local.rpc<HostCatalog>("hosts.update", { sharing: true });
+  const timeout = Promise.withResolvers<never>();
+  const timer = setTimeout(() => timeout.reject(new Error("Sharing waited for discovery")), 1500);
+  try {
+    assert.equal((await Promise.race([grant, timeout.promise])).listening, true);
+    (await server.remote()).close();
+  } finally {
+    clearTimeout(timer);
+    resume.resolve();
+    await Promise.all([scan, grant]);
+  }
+  assert.equal(dial.mock.callCount(), 1);
+});
+
 test("invalid sharing settings leave local access available and network access off", async t => {
   const server = await host(t);
   await writeFile(join(server.dataDir, "hosts.json"), "{");

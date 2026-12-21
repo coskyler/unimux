@@ -20,6 +20,7 @@ type Network = {
   changed?: NodeJS.Timeout;
   node?: TailnetConnection;
   status?: NetworkStatus;
+  binding: Promise<void>;
   refreshing?: Promise<HostCatalog>;
 };
 
@@ -115,7 +116,14 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
     });
   }
 
-  async function syncListener(active: Network) {
+  // Status changes and local sharing requests serialize only the listener
+  // change. Neither has to start a second round of outgoing probes.
+  function syncListener(active: Network) {
+    const sync = () => network === active ? applyListener(active) : undefined;
+    return active.binding = active.binding.then(sync, sync);
+  }
+
+  async function applyListener(active: Network) {
     const { node, status, controller: { signal } } = active;
     const self = status?.self;
     const grant = settings.allowRemoteAccess;
@@ -196,7 +204,7 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
 
   function startNetwork() {
     if (!tailnet || network || closed || !settings.enabled) return;
-    network = { controller: new AbortController(), timer: setInterval(poll, 15_000) };
+    network = { controller: new AbortController(), timer: setInterval(poll, 15_000), binding: Promise.resolve() };
   }
 
   function stopNetwork(logout = false) {
@@ -237,8 +245,10 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
     }
     // The switch must remain reversible even if the first status check stalls.
     publish();
-    await network?.refreshing;
-    return refresh();
+    if ("enabled" in change) return refresh();
+    if (network) await syncListener(network);
+    await syncStartup();
+    return publish();
   }
 
   function requireNode() {

@@ -58,6 +58,9 @@ export class TestTailnet implements Tailnet, TailnetConnection {
   }
 
   async listen(self: Device, accept: Accept) {
+    if (this.closed || !this.connected || this.state !== "connected" || this.self.id !== self.id || this.self.userId !== self.userId) {
+      throw new Error("Unverified test device.");
+    }
     const address = self.addresses[0]!;
     const server = createServer(socket => {
       const peer = this.trusted && this.peers.find(p => p.online && p.addresses.includes(socket.remoteAddress ?? ""));
