@@ -2,7 +2,7 @@ import { htmlPreviewPage, htmlPreviewPolicy } from "../../daemon/src/services/ag
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import type { LoginStatus, AppCommand, ProviderCommand, SessionTelemetry } from "@unimux/daemon-protocol";
+import type { LoginStatus, AppCommand, PeerHost, ProviderCommand, SessionTelemetry } from "@unimux/daemon-protocol";
 import { expect, test, type Page } from "@playwright/test";
 import { parseSlash, projectConversation, PROTOCOL_VERSION } from "@unimux/daemon-protocol";
 import type { Attachment, InteractionResponse, QueuedMessage, PendingRequest, UsageReport, QuotaWindow, ProviderAuthState, SessionEvent, SessionEventBody, SessionSummary } from "@unimux/daemon-protocol";
@@ -124,6 +124,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
   const openedLinks: string[] = [];
+  const peers: PeerHost[] = [];
   let connections = 0;
   const clients = new Map<Page, string>();
   const logins: LoginStatus[] = [
@@ -234,7 +235,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
     switch (method) {
       case "hosts.list": return respond({
         local: { id: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa", name: "Desktop", version: PROTOCOL_VERSION, homeDirectory },
-        available: true, enabled: true, sharing: true, listening: false, peers: [],
+        available: true, enabled: true, sharing: true, listening: false, peers,
       });
       case "directory.list": {
         folderPicks++;
@@ -542,6 +543,10 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
       }
     },
     calls, emit, usage, boards, openedSignInPages, openedLinks, folderPicks: () => folderPicks,
+    discoverHost(peer: PeerHost) {
+      peers.push(peer);
+      return send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", method: "hosts.changed", params: {} }) });
+    },
     async telemetry(patch: Partial<SessionTelemetry>) {
       telemetry = { ...telemetry, ...patch, revision: telemetry.revision + 1 };
       if (telemetryWatched && latest) await send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", method: "session.telemetry.changed", params: { sessionId: latest.summary.id, state: telemetry } }) });
@@ -4435,7 +4440,14 @@ test("async question cards survive reload, commentary is muted live, and final a
   await expect(page.getByRole("button",{name:/^Worked for /})).toBeVisible();
   await page.reload();
   await expect(card).toBeVisible();
-  await card.getByText("Blue",{exact:true}).click();
+  // Discovery can refresh the composer between pointer down and pointer up.
+  await card.getByText("Blue",{exact:true}).hover();
+  await page.mouse.down();
+  try {
+    await daemon.discoverHost({ id: "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb", name: "Laptop",
+      version: PROTOCOL_VERSION, homeDirectory: "/home/user", online: true });
+    await expect(page.getByRole("button", { name: "Host: Desktop" })).toBeVisible();
+  } finally { await page.mouse.up(); }
   await expect(card).toHaveCount(0);
   const work=page.getByRole("button",{name:/^Worked for /});
   await work.click();
