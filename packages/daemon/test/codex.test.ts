@@ -146,6 +146,18 @@ test("Codex advertises model input formats and uses the schema default only for 
   ]);
 });
 
+test("Codex managed defaults override project preferences only where the model advertises the selection", async () => {
+  const provider = codexProvider(process.execPath, [fixture, "--managed-options", "--configured"]);
+  const { models } = await provider.details!();
+  const defaults = models.map(model => [model.id, model.isDefault, model.options.find(o => o.id === "effort")?.defaultValue,
+    model.options.find(o => o.id === "speed")?.defaultValue]);
+  assert.deepEqual(defaults, [["fixture", false, "high", "priority"], ["host/protected", true, "deep", "burst"]]);
+  const effort = models[1]!.options.find(o => o.id === "effort");
+  assert.ok(effort?.type === "select");
+  assert.deepEqual(effort.choices.map(c => c.id), ["high", "deep"]);
+  assert.equal(effort.choices[1]?.description, "Provider's deep reasoning");
+});
+
 test("Codex speed choices and defaults belong to each model, even with an unlisted configured tier", async () => {
   const provider = codexProvider(process.execPath, [fixture, "unimux/1.0.0", "--mixed-tiers"]);
   const { models } = await provider.details!();

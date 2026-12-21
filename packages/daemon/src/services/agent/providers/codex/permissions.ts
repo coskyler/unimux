@@ -1,3 +1,4 @@
+import { readCodexRequirements, type RequirementsResponse } from "./requirements.js";
 import type { SettingChoice } from "@unimux/daemon-protocol";
 import { codexPages } from "./pages.js";
 import type { CodexRpc } from "./rpc.js";
@@ -7,15 +8,6 @@ import type { TurnStartParams } from "./generated/v2/TurnStartParams.js";
 type NativePolicy = Pick<TurnStartParams, "approvalPolicy" | "approvalsReviewer" | "sandboxPolicy"> & { permissions?: string };
 type Reader = Pick<CodexRpc, "request">;
 type Profile = { id: string; allowed: boolean; description?: string };
-type Requirements = {
-  allowedApprovalPolicies?: unknown[] | null;
-  allowedApprovalsReviewers?: unknown[] | null;
-  allowedSandboxModes?: unknown[] | null;
-  allowedPermissionProfiles?: Record<string, boolean> | null;
-  defaultPermissions?: string | null;
-};
-type RequirementsResponse = { requirements: Requirements | null };
-
 const defaultChoice: SettingChoice = { id: "default", name: "Default permissions", icon: "shield" };
 const modes: { choice: SettingChoice; policy: NativePolicy; sandbox?: SandboxMode; autoReview?: true }[] = [
   {
@@ -101,14 +93,6 @@ export function codexPermissionChoices(response: RequirementsResponse | undefine
   return choices;
 }
 
-export async function readCodexPermissionRequirements(rpc: { request(method: string, params: unknown): Promise<unknown> }) {
-  const response = await rpc.request("configRequirements/read", {}).catch(() => undefined);
-  if (response && typeof response === "object" && "requirements" in response &&
-      (response.requirements === null || response.requirements && typeof response.requirements === "object" && !Array.isArray(response.requirements))) {
-    return response as RequirementsResponse;
-  }
-}
-
 function canRestoreProfile(id: unknown) {
   // Built-in profiles round-trip through the legacy SandboxPolicy API; a
   // custom permission profile may have additional restrictions it cannot express.
@@ -157,7 +141,7 @@ export class CodexPermissions {
     let sandboxPolicy: NativePolicy["sandboxPolicy"];
     if (mode || profile) {
       const [requirements, profiles, auto] = await Promise.all([
-        readCodexPermissionRequirements(rpc),
+        readCodexRequirements(rpc),
         mode?.sandbox || profile ? readProfiles(rpc, cwd) : undefined,
         mode?.autoReview ? readAutoReview(rpc, threadId) : undefined,
       ]);

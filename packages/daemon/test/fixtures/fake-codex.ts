@@ -97,7 +97,11 @@ lines.on("line", (line) => {
     else reply(id, { data: [{ id: ":danger-full-access", allowed: false }, { id: ":read-only", allowed: true }], nextCursor: "page2" });
   }
   if (method === "configRequirements/read") {
-    if (process.argv.includes("--unknown-requirements")) send({ id, error: { code: -32601, message: "Method not found" } });
+    if (process.argv.includes("--managed-options")) reply(id, { requirements: {
+      models: { newThread: { model: "host/protected", modelReasoningEffort: "deep", serviceTier: "burst" } },
+      autoReview: { requiredOnModels: ["protected"] },
+    } });
+    else if (process.argv.includes("--unknown-requirements")) send({ id, error: { code: -32601, message: "Method not found" } });
     else reply(id, { requirements: process.argv.includes("--restricted-permissions") ?
       { allowedApprovalPolicies: ["on-request"], allowedSandboxModes: ["read-only"], allowedApprovalsReviewers: ["user"] } : null });
   }
@@ -112,7 +116,16 @@ lines.on("line", (line) => {
     {name:"disabled", runtimeStatus:"disabled", authStatus:"notLoggedIn"},
   ] : [], nextCursor:null });
   if (method === "mcpServer/oauth/login") reply(id, { authorizationUrl:"https://example.test/sign-in", loginId:"fixture-mcp" });
-  if (method === "model/list" && process.argv.includes("--model-inputs")) {
+  if (method === "model/list" && process.argv.includes("--managed-options")) {
+    reply(id, { data: [
+      { model: "fixture", displayName: "Fixture", isDefault: true, serviceTiers: [{ id: "priority", name: "Fast" }],
+        supportedReasoningEfforts: [{ reasoningEffort: "high" }, { reasoningEffort: "deep" }] },
+      { model: "host/protected", displayName: "Protected", serviceTiers: [{ id: "burst", name: "Burst" }],
+        defaultReasoningEffort: "high", supportedReasoningEfforts: [
+          { reasoningEffort: "high" }, { reasoningEffort: "deep", description: "Provider's deep reasoning" },
+        ] },
+    ], nextCursor: null });
+  } else if (method === "model/list" && process.argv.includes("--model-inputs")) {
     reply(id, { data: [
       { model: "written", displayName: "Text", isDefault: true, inputModalities: ["text"] },
       { model: "media", displayName: "Media", inputModalities: ["text", "image", "audio", "unknown"] },
@@ -122,7 +135,7 @@ lines.on("line", (line) => {
     reply(id, { data: [
       { model: "one", displayName: "One", defaultServiceTier: "burst",
         serviceTiers: [{ id: "burst", name: "Burst", description: "Native tier" }], additionalSpeedTiers: ["fast"] },
-      { model: "two", displayName: "Two", serviceTiers: [], defaultServiceTier: "unavailable" },
+      { model: "two", displayName: "Two", serviceTiers: [], additionalSpeedTiers: ["flex"], defaultServiceTier: "unavailable" },
       { model: "three", displayName: "Three", additionalSpeedTiers: ["flex"] },
     ], nextCursor: null });
   } else if (method === "model/list") reply(id, { data: [{ model: "fixture", displayName: "Fixture", isDefault: true,

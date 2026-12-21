@@ -2,41 +2,9 @@ import { fields } from "../quota-http.js";
 import { codexResetCredits, codexUsageSnapshot, readCodexUsage } from "./usage.js";
 import type { LoginContext, ResetOffer, UsageRead } from "../types.js";
 import { homedir } from "node:os";
-import type { ProviderAuthAction, ProviderAuthState, ProviderDetails, ProviderModel, ProviderOption, SettingIcon, SettingChoice } from "@unimux/daemon-protocol";
-import { modelInputs } from "./inputs.js";
-import { codexPages } from "./pages.js";
+import type { ProviderAuthAction, ProviderAuthState } from "@unimux/daemon-protocol";
 import type { CodexRpc } from "./rpc.js";
-import { codexPermissionChoices, readAutoReview, readCodexPermissionRequirements, readProfiles } from "./permissions.js";
-
-const speedIcons = new Map<string, SettingIcon>([
-  ["priority", "zap"], ["fast", "zap"], ["flex", "clock"], ["ultrafast", "fast-forward"],
-]);
-
-type ModelRow = {
-  model: string; displayName: string; description?: string; defaultServiceTier?: string; hidden?: boolean; isDefault?: boolean;
-  inputModalities?: string[];
-  defaultReasoningEffort?: string; supportedReasoningEfforts?: { reasoningEffort: string }[];
-  serviceTiers?: { id: string; name: string; description?: string }[]; additionalSpeedTiers?: string[];
-};
-
-function speedOption(model: ModelRow, configured: unknown): ProviderOption {
-  const advertised: ModelRow["serviceTiers"] = model.serviceTiers?.length ? model.serviceTiers :
-    (model.additionalSpeedTiers ?? []).map(id => ({ id, name: id === "priority" ? "Fast" : effortName(id) }));
-  const tiers = new Map<string, SettingChoice>([["normal", { id: "normal", name: "Normal", icon: "gauge" }]]);
-  for (const { id, name, description } of advertised) {
-    if (!id || id === "default" || id === "normal") continue;
-    tiers.set(id, { id, name, description, icon: speedIcons.get(id) ?? "gauge" });
-  }
-  function listed(value: unknown) {
-    if (value === "default") return "normal";
-    if (typeof value === "string" && tiers.has(value)) return value;
-    if (value === "fast" && tiers.has("priority")) return "priority";
-  }
-  return {
-    id: "speed", command: "speed", role: "speed", name: "Speed", type: "select", choices: [...tiers.values()],
-    defaultValue: listed(configured) ?? listed(model.defaultServiceTier) ?? "normal",
-  };
-}
+import { codexCatalog } from "./catalog.js";
 
 export function codexAccount(connect: (cwd: string) => CodexRpc, initialize: (rpc: CodexRpc) => Promise<void>,
   env: NodeJS.ProcessEnv, context?: LoginContext) {
@@ -105,45 +73,8 @@ export function codexAccount(connect: (cwd: string) => CodexRpc, initialize: (rp
       return { status: "failed", message: "Could not start Codex sign-in." };
     }
   }
-  async function details(cwd?: string): Promise<ProviderDetails> {
-    return read(async rpc => {
-      const modes: SettingChoice[] = [];
-      const [requirements, profiles, auto, configResponse] = await Promise.all([
-        readCodexPermissionRequirements(rpc), readProfiles(rpc, cwd), readAutoReview(rpc),
-        rpc.request("config/read", { includeLayers: false, ...(cwd && { cwd }) }).catch(() => undefined) as Promise<{ config?: Record<string, unknown> } | undefined>,
-      ]);
-      const config = configResponse?.config ?? {};
-      const permissions = codexPermissionChoices(requirements, auto ?? config.approvals_reviewer === "auto_review", config.default_permissions, profiles);
-      const collaboration = await rpc.request("collaborationMode/list", {}).catch((error: unknown) => {
-        if ((error as { code?: number })?.code === -32601) return { data: [] };
-        throw error;
-      }) as { data: { mode: string }[] };
-      if (collaboration.data.some(m => m.mode === "default")) modes.push({ id: "agent", name: "Agent" });
-      if (collaboration.data.some(m => m.mode === "plan")) modes.push({ id: "plan", name: "Plan", icon: "list-checks" });
-      const models: ProviderModel[] = [];
-      for await (const page of codexPages<ModelRow>(rpc,"model/list",{},100)) {
-        for (const model of page.filter(row => !row.hidden)) {
-          const efforts = model.supportedReasoningEfforts?.map(e => ({ id: e.reasoningEffort, name: effortName(e.reasoningEffort) })) ?? [];
-          const configuredEffort = config.model_reasoning_effort;
-          const options: ProviderOption[] = [
-            ...(efforts.length ? [{ id: "effort", command: "effort", role: "reasoning", name: "Effort", type: "select", choices: efforts,
-              defaultValue: efforts.find(e => e.id === configuredEffort)?.id ?? model.defaultReasoningEffort } as const] : []),
-            { id: "permissions", command: "permissions", role: "permissions", name: "Permissions", type: "select", choices: permissions, defaultValue: "default" },
-            speedOption(model, config.service_tier),
-            ...(modes.length ? [{ id: "agentMode", command: "plan", role: "mode", name: "Plan mode", type: "select", toggleChoice: "plan", choices: modes, defaultValue: modes[0]?.id } as const] : []),
-          ];
-          models.push({ id: model.model, name: model.displayName, description: model.description, isDefault: model.isDefault, options,
-            attachments: modelInputs(model.inputModalities) });
-        }
-      }
-      if (typeof config.model === "string" && config.model.length > 0) {
-        if (!models.some(model => model.id === config.model)) models.unshift({ id: config.model, name: config.model,
-          description: "Provider-configured model; optional capabilities not advertised", options: [], attachments: modelInputs([]) });
-        for (const model of models) model.isDefault = model.id === config.model;
-      }
-      const configuredPolicy = [config.sandbox_mode, config.approval_policy].filter((v): v is string => typeof v === "string");
-      return { models, ...(configuredPolicy.length && { permissionSummary: configuredPolicy.join(" · ") }) };
-    }, cwd);
+  function details(cwd?: string) {
+    return read(rpc => codexCatalog(rpc, cwd), cwd);
   }
   async function readUsage(): Promise<UsageRead> {
     if (env.OPENAI_BASE_URL || env.CODEX_API_KEY || env.CODEX_ACCESS_TOKEN) return undefined;
@@ -188,8 +119,6 @@ export function codexAccount(connect: (cwd: string) => CodexRpc, initialize: (rp
   }
   return { auth, details, shutdown, readUsage, signOut };
 }
-
-function effortName(id: string) { return id === "xhigh" ? "Extra high" : id.charAt(0).toUpperCase() + id.slice(1); }
 
 function verifyAccount(context: LoginContext | undefined, value: unknown) {
   if (!context) return;
