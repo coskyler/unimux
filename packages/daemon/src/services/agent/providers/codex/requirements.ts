@@ -1,14 +1,16 @@
+import type { AutoReviewRequirements } from "./generated/v2/AutoReviewRequirements.js";
+import type { ModelsRequirements } from "./generated/v2/ModelsRequirements.js";
 import type { CodexRpc } from "./rpc.js";
 
 type Requirements = {
-  autoReview?: { requiredOnModels?: string[] | null } | null;
+  autoReview?: AutoReviewRequirements | null;
   featureRequirements?: Record<string, boolean> | null;
   allowedApprovalPolicies?: unknown[] | null;
   allowedApprovalsReviewers?: unknown[] | null;
   allowedSandboxModes?: unknown[] | null;
   allowedPermissionProfiles?: Record<string, boolean> | null;
   defaultPermissions?: string | null;
-  models?: { newThread?: { model?: string; modelReasoningEffort?: string; serviceTier?: string } | null } | null;
+  models?: ModelsRequirements | null;
 };
 export type RequirementsResponse = { requirements: Requirements | null };
 

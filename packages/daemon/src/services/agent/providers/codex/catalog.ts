@@ -1,4 +1,6 @@
 import type { ProviderDetails, ProviderModel, ProviderOption, SettingChoice, SettingIcon } from "@unimux/daemon-protocol";
+import type { CollaborationModeMask } from "./generated/v2/CollaborationModeMask.js";
+import type { Model } from "./generated/v2/Model.js";
 import { modelInputs } from "./inputs.js";
 import { codexPages } from "./pages.js";
 import { codexPermissionChoices, readAutoReview, readProfiles } from "./permissions.js";
@@ -6,13 +8,6 @@ import { readCodexRequirements } from "./requirements.js";
 import type { CodexRpc } from "./rpc.js";
 
 type Reader = Pick<CodexRpc, "request">;
-type ModelRow = {
-  model: string; displayName: string; description?: string; defaultServiceTier?: string; hidden?: boolean; isDefault?: boolean;
-  inputModalities?: string[];
-  defaultReasoningEffort?: string; supportedReasoningEfforts?: { reasoningEffort: string; description?: string }[];
-  serviceTiers?: { id: string; name: string; description?: string }[]; additionalSpeedTiers?: string[];
-};
-
 const speedIcons = new Map<string, SettingIcon>([
   ["priority", "zap"], ["fast", "zap"], ["flex", "clock"], ["ultrafast", "fast-forward"],
 ]);
@@ -20,7 +15,7 @@ const speedIcons = new Map<string, SettingIcon>([
 function text(value: unknown) { return typeof value === "string" && value.trim() ? value : undefined; }
 function label(id: string) { return id === "xhigh" ? "Extra high" : id.charAt(0).toUpperCase() + id.slice(1); }
 
-function speedOption(model: ModelRow, managed: unknown, configured: unknown): ProviderOption {
+function speedOption(model: Model, managed: unknown, configured: unknown): ProviderOption {
   // Only older servers omit serviceTiers. An empty list is authoritative.
   const tiers = new Map<string, SettingChoice>([["normal", { id: "normal", name: "Normal", icon: "gauge" }]]);
   const rows = model.serviceTiers === undefined && Array.isArray(model.additionalSpeedTiers) ?
@@ -45,7 +40,7 @@ async function collaborationModes(rpc: Reader) {
   const result = await rpc.request("collaborationMode/list", {}).catch((error: unknown) => {
     if ((error as { code?: number })?.code === -32601) return { data: [] };
     throw error;
-  }) as { data: { mode: string }[] };
+  }) as { data: CollaborationModeMask[] };
   const modes: SettingChoice[] = [];
   if (result.data.some(m => m.mode === "default")) modes.push({ id: "agent", name: "Agent" });
   if (result.data.some(m => m.mode === "plan")) modes.push({ id: "plan", name: "Plan", icon: "list-checks" });
@@ -62,7 +57,7 @@ export async function codexCatalog(rpc: Reader, cwd?: string): Promise<ProviderD
   const preferred = text(managed?.model) ?? text(config.model);
   const autoReview = auto ?? config.approvals_reviewer === "auto_review";
   const models: ProviderModel[] = [];
-  for await (const page of codexPages<ModelRow>(rpc, "model/list", {}, 100)) {
+  for await (const page of codexPages<Model>(rpc, "model/list", {}, 100)) {
     for (const model of page) {
       if (model.hidden) continue;
       const isDefault = preferred ? model.model === preferred : model.isDefault;

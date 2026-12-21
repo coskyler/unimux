@@ -2,12 +2,14 @@ import type { SettingChoice } from "@unimux/daemon-protocol";
 import { readCodexRequirements, type RequirementsResponse } from "./requirements.js";
 import { codexPages } from "./pages.js";
 import type { CodexRpc } from "./rpc.js";
+import type { ExperimentalFeature } from "./generated/v2/ExperimentalFeature.js";
+import type { PermissionProfileSummary } from "./generated/v2/PermissionProfileSummary.js";
 import type { SandboxMode } from "./generated/v2/SandboxMode.js";
 import type { TurnStartParams } from "./generated/v2/TurnStartParams.js";
 
 type NativePolicy = Pick<TurnStartParams, "approvalPolicy" | "approvalsReviewer" | "sandboxPolicy"> & { permissions?: string };
 type Reader = Pick<CodexRpc, "request">;
-type Profile = { id: string; allowed: boolean; description?: string };
+
 const defaultChoice: SettingChoice = { id: "default", name: "Default permissions", icon: "shield" };
 const modes: { choice: SettingChoice; policy: NativePolicy; sandbox?: SandboxMode; autoReview?: true }[] = [
   {
@@ -37,10 +39,10 @@ const profileSandboxes = new Map<string, SandboxMode>([
   [":read-only", "read-only"], [":workspace", "workspace-write"], [unrestricted, "danger-full-access"], [":unrestricted", "danger-full-access"],
 ]);
 
-export async function readProfiles(rpc: Reader, cwd?: string): Promise<Profile[] | undefined> {
-  const profiles = new Map<string, Profile>();
+export async function readProfiles(rpc: Reader, cwd?: string): Promise<PermissionProfileSummary[] | undefined> {
+  const profiles = new Map<string, PermissionProfileSummary>();
   try {
-    for await (const page of codexPages<Profile>(rpc, "permissionProfile/list", { cwd })) {
+    for await (const page of codexPages<PermissionProfileSummary>(rpc, "permissionProfile/list", { cwd })) {
       for (const profile of page) {
         if (!profile || typeof profile.id !== "string" || !profile.id || profiles.has(profile.id)) return [];
         profiles.set(profile.id, profile);
@@ -55,14 +57,14 @@ export async function readProfiles(rpc: Reader, cwd?: string): Promise<Profile[]
 
 export async function readAutoReview(rpc: Reader, threadId?: string) {
   try {
-    for await (const page of codexPages<{ name: string; enabled: boolean; stage: string }>(rpc, "experimentalFeature/list", { threadId })) {
+    for await (const page of codexPages<ExperimentalFeature>(rpc, "experimentalFeature/list", { threadId })) {
       const feature = page.find(row => row.name === "guardian_approval");
       if (feature) return feature.stage !== "removed" && feature.enabled === true;
     }
   } catch { /* An explicit native reviewer can also confirm availability. */ }
 }
 
-function profileAllowed(row: Profile, requirements: RequirementsResponse | undefined) {
+function profileAllowed(row: PermissionProfileSummary, requirements: RequirementsResponse | undefined) {
   const restriction = requirements?.requirements?.allowedPermissionProfiles;
   const sandbox = profileSandboxes.get(row.id);
   return !!requirements && row.allowed === true &&
@@ -77,7 +79,7 @@ function requiresReview(response: RequirementsResponse | undefined, model?: stri
 }
 
 export function codexPermissionChoices(response: RequirementsResponse | undefined, autoReview: boolean,
-  { configuredProfile, profiles, model }: { configuredProfile?: unknown; profiles?: Profile[]; model?: string } = {}): SettingChoice[] {
+  { configuredProfile, profiles, model }: { configuredProfile?: unknown; profiles?: PermissionProfileSummary[]; model?: string } = {}): SettingChoice[] {
   const policy = response?.requirements;
   const required = requiresReview(response, model);
   const permitted = profiles?.filter(row => profileAllowed(row, response) &&

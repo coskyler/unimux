@@ -676,7 +676,7 @@ test("Codex checks named profiles at dispatch and restores an inherited custom b
 
 test("an incomplete profile inventory or a managed sandbox denial cannot add unrestricted access", () => {
   const blocked = { requirements: { allowedSandboxModes: ["read-only"] } };
-  for (const profiles of [[], [{ id: ":danger-full-access", allowed: true }]]) {
+  for (const profiles of [[], [{ id: ":danger-full-access", allowed: true, description: null }]]) {
     const choices = codexPermissionChoices(blocked, true, { profiles });
     assert.ok(!choices.some(c => c.id === "fullAccess" || c.id === "profile::danger-full-access"));
   }
