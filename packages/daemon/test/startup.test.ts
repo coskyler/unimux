@@ -70,7 +70,8 @@ async function fixture(t: TestContext, startup: (enabled: boolean) => Promise<vo
   const tailnet = new TestTailnet(await device("laptop"), []);
   tailnet.connected = false;
   const { refresh, share, enable } = await controls(t, startup, tailnet);
-  const { local } = await enable(true);
+  await enable(true);
+  const { local } = await share(true);
   return { refresh, share, tailnet, local };
 }
 
@@ -166,6 +167,24 @@ test("Tailscale is opt-in and neither refresh, timers nor sharing preferences ca
   t.mock.timers.tick(60_000);
   assert.partialDeepStrictEqual(await refresh(), { enabled: false, sharing: true, listening: false, peers: [] });
   assert.equal(status.mock.callCount(), before);
+  assert.equal((await enable(true)).listening, true);
+  assert.deepEqual(calls, [true, false, true]);
+});
+
+test("discovery alone never opens a listener or enables startup until incoming access is granted", async t => {
+  const tailnet = new TestTailnet(await device("laptop"), [await device("server")]);
+  const calls: boolean[] = [];
+  const { refresh, share, enable } = await controls(t, async value => { calls.push(value); }, tailnet);
+  assert.partialDeepStrictEqual(await refresh(), { enabled: false, sharing: false, listening: false });
+  assert.partialDeepStrictEqual(await enable(true), { enabled: true, sharing: false, listening: false });
+  const { local } = await refresh();
+  const remote = () => connectTo("ws://127.0.0.1:" + tailnet.self.port + "/rpc", { hostId: local.id, version: local.version });
+  await assert.rejects(remote(), /ECONNREFUSED/);
+  assert.deepEqual(calls, []);
+  assert.equal((await share(true)).listening, true);
+  (await remote()).close();
+  assert.partialDeepStrictEqual(await enable(false), { enabled: false, sharing: true, listening: false });
+  await assert.rejects(remote(), /ECONNREFUSED/);
   assert.equal((await enable(true)).listening, true);
   assert.deepEqual(calls, [true, false, true]);
 });

@@ -14,8 +14,11 @@ export async function hostCommand(dataDir: string, args: string[]) {
     return console.log(action === "install" ? "Enabled unimux-host.service for this user." : "Removed unimux-host.service.");
   }
   if (action !== "status" && action !== "on" && action !== "off") throw new Error(usage);
-  const catalog = action === "status" ? await daemonRequest("hosts.refresh", {}, dataDir)
+  let catalog = action === "status" ? await daemonRequest("hosts.refresh", {}, dataDir)
     : await daemonRequest("hosts.update", { enabled: action === "on" }, dataDir);
+  if (action === "on" && !catalog.sharing) {
+    catalog = await daemonRequest("hosts.update", { sharing: true }, dataDir);
+  }
   const state = !catalog.enabled ? "Tailscale off" : !catalog.sharing ? "remote access off" : catalog.listening ? "sharing" : "waiting for Tailscale";
   console.log(catalog.local.name + " — " + state);
   if (catalog.issue) console.log(catalog.issue);

@@ -29,9 +29,9 @@ Removing a managed login leaves its chats readable and retains the native profil
 
 ### Remote hosts
 
-**Use Tailscale** is off by default. While it’s off, unimux never calls Tailscale, discovers peers or listens for remote connections. Switching it off disconnects both directions and keeps your incoming access preference.
+**Use Tailscale** and **Allow remote access** are both off by default. While Tailscale integration is off, unimux never calls Tailscale, discovers peers or listens for remote connections. Switching it off disconnects both directions and remembers your incoming access preference.
 
-Sign in to [Tailscale](https://tailscale.com/download) with the same personal account on each machine. In matching versions of unimux, open **Settings → Hosts**. If you only want to connect out, uncheck **Allow remote access** before turning on **Use Tailscale**. Otherwise, enabling Tailscale lets your other devices run agents and access files here. Devices appear automatically. Use **Refresh** to check immediately.
+Sign in to [Tailscale](https://tailscale.com/download) with the same personal account on each machine. In matching versions of unimux, open **Settings → Hosts** and turn on **Use Tailscale**. Enable **Allow remote access** only on machines where you want your other devices to run agents and access files. Devices appear automatically. Use **Refresh** to check immediately.
 
 When another host is available, choose it to the left of the folder button before starting a chat. The picker uses [Tailscale machine names](https://tailscale.com/docs/features/magicdns) when available. The folder picker browses that machine, attachments upload there and `/resume` shows its sessions. New tabs inherit the host. An attached file, pending send or existing session locks the host. Offline sessions reconnect to the same host when it returns. Workspaces stay on this desktop. Manage logins and check usage on the machine running each provider.
 
@@ -64,7 +64,7 @@ pnpm build
 pnpm start
 ```
 
-In a second terminal, run `pnpm ui:desktop` for the desktop app or `pnpm ui` for the browser preview. The development app has its own workspaces and conversations. To connect a second machine to this development build, run the same three daemon commands there and enable **Use Tailscale** on both devices. Once enabled, the development daemon can serve sessions without the UI. Reserve `pnpm host` for connections with installed builds.
+In a second terminal, run `pnpm ui:desktop` for the desktop app or `pnpm ui` for the browser preview. The development app has its own workspaces and conversations. To connect a second machine to this development build, run the same three daemon commands there and enable **Use Tailscale** on both devices. Turn on **Allow remote access** on the second machine. Once enabled, the development daemon can serve sessions without the UI. Reserve `pnpm host` for connections with installed builds.
 
 <details>
 <summary>Tests and configuration</summary>

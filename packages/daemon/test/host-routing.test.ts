@@ -157,7 +157,7 @@ test("two live devices advertising one daemon ID suspend existing and new connec
 test("a clone of the local data directory is never offered as a separate destination", async t => {
   const { desktop, server, open } = await paired(t, provider);
   await server.daemon.close();
-  await writeFile(join(server.dataDir, "hosts.json"), JSON.stringify({ id: desktop.id, enabled: true, sharing: true }));
+  await writeFile(join(server.dataDir, "hosts.json"), JSON.stringify({ id: desktop.id, enabled: true, allowRemoteAccess: true }));
   await open(server.tailnet);
   const catalog = await desktop.refresh();
   assert.match(catalog.issue ?? "", /same.*identity/i);

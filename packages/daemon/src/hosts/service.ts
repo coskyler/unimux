@@ -14,16 +14,19 @@ import type { Device } from "./tailscale.js";
 
 type Preferences = { id: string; enabled: boolean; sharing: boolean };
 
+function writePreferences(path: string, { id, enabled, sharing }: Preferences) {
+  writePrivateJson(path, { id, enabled, allowRemoteAccess: sharing });
+}
+
 function preferences(path: string): Preferences & { issue?: string } {
   if (!existsSync(path)) {
-    const initial = { id: randomUUID(), enabled: false, sharing: true };
-    writePrivateJson(path, initial);
+    const initial = { id: randomUUID(), enabled: false, sharing: false };
+    writePreferences(path, initial);
     return initial;
   }
   try {
     const saved = JSON.parse(readFileSync(path, "utf8"));
-    if (typeof saved.sharing !== "boolean") throw new Error("Invalid sharing preference");
-    return { id: hostIdentity.shape.id.parse(saved.id), enabled: saved.enabled === true, sharing: saved.sharing };
+    return { id: hostIdentity.shape.id.parse(saved.id), enabled: saved.enabled === true, sharing: saved.allowRemoteAccess === true };
   } catch {
     return { id: randomUUID(), enabled: false, sharing: false, issue: "Cannot read hosts.json. Sharing is off until you enable it again." };
   }
@@ -59,9 +62,9 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
     return state;
   }
 
-  function save({ enabled, sharing }: Preferences, disabling = false) {
+  function save(next: Preferences, disabling = false) {
     try {
-      writePrivateJson(path, { id: settings.id, enabled, sharing });
+      writePreferences(path, next);
       settings.issue = undefined;
       pendingDisable = false;
     } catch (error) {

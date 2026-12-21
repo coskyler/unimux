@@ -37,15 +37,14 @@ test("Hosts follows devices joining and leaving, and sharing only changes inboun
   const peers = page.getByRole("region", { name: "Other hosts" });
   await expect(page.getByRole("checkbox").first()).toHaveAccessibleName(/Use Tailscale/);
   await expect(enabled).not.toBeChecked();
-  await expect(sharing).toBeChecked();
+  await expect(sharing).not.toBeChecked();
   await expect(peers).toHaveCount(0);
   await expect(page.getByRole("region", { name: "This device" })).toContainText(/at login/);
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/host-off.png" });
-  await sharing.click();
-  await expect(sharing).not.toBeChecked();
   await expect.poll(() => hosts.laptop.rpc("hosts.list")).toMatchObject({ enabled: false, sharing: false, listening: false });
   await enabled.click();
   await expect(enabled).toBeChecked();
+  await expect(sharing).not.toBeChecked();
   await expect.poll(() => hosts.laptop.rpc("hosts.list")).toMatchObject({ enabled: true, sharing: false, listening: false });
   await sharing.click();
   await expect(sharing).toBeChecked();

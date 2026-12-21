@@ -34,6 +34,7 @@ async function host(t: TestContext) {
   });
   const refresh = () => local.rpc<HostCatalog>("hosts.refresh");
   await local.rpc("hosts.update", { enabled: true });
+  await local.rpc("hosts.update", { sharing: true });
   const { local: { id: hostId }, listening, sharing } = await refresh();
   assert.equal(listening, true);
   assert.equal(sharing, true);
@@ -193,7 +194,7 @@ test("storage failures cannot keep incoming access alive or enable a host withou
   assert.equal((await server.refresh()).listening, false);
   await rm(path, { recursive: true });
   assert.equal((await server.refresh()).issue, undefined);
-  assert.deepEqual(JSON.parse(await readFile(path, "utf8")), { id: server.hello.hostId, enabled: true, sharing: false });
+  assert.deepEqual(JSON.parse(await readFile(path, "utf8")), { id: server.hello.hostId, enabled: true, allowRemoteAccess: false });
   await server.restart();
   assert.equal((await server.refresh()).sharing, false);
 });
@@ -259,4 +260,19 @@ test("a global disable still stops discovery when the preference cannot be saved
   await server.restart();
   assert.partialDeepStrictEqual(await server.refresh(), { enabled: false, listening: false });
   assert.equal(status.mock.callCount(), 0);
+});
+
+test("incoming access requires an explicit grant and remembers it across restarts", async t => {
+  const server = await host(t);
+  const id = server.hello.hostId;
+  await writeFile(join(server.dataDir, "hosts.json"), JSON.stringify({ id, enabled: true, sharing: true }));
+  const local = await server.restart();
+  assert.partialDeepStrictEqual(await server.refresh(), { local: { id }, enabled: true, sharing: false, listening: false });
+  await assert.rejects(server.remote(), /ECONNREFUSED/);
+  await local.rpc("hosts.update", { sharing: true });
+  await local.rpc("hosts.update", { enabled: false });
+  const next = await server.restart();
+  assert.partialDeepStrictEqual(await server.refresh(), { enabled: false, sharing: true, listening: false });
+  await next.rpc("hosts.update", { enabled: true });
+  (await server.remote()).close();
 });

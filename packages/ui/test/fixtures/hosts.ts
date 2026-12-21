@@ -139,6 +139,7 @@ export const test = base.extend<{
     await context.addInitScript(installBridge, { ...laptop.discovery, home: laptop.home });
     const joinNetwork = async () => {
       await server.rpc("hosts.update", { enabled: true }, [laptop.device]);
+      await server.rpc("hosts.update", { sharing: true });
       return laptop.rpc<HostCatalog>("hosts.update", { enabled: true }, [server.device]);
     };
     await use({

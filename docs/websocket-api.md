@@ -31,7 +31,7 @@ The remote surface includes desktop registration and replies, account and model 
 | Method | Parameters |
 | --- | --- |
 | `hosts.list`, `hosts.refresh` | Local only. Returns the local host identity, whether integration is permitted (`available`), `enabled`, `sharing`, listener state, any issue and the peer list. Refresh checks Tailscale and peer endpoints only while enabled. A previously discovered offline peer can remain listed. Use only online hosts with an exact version match. Read again after `hosts.changed`. |
-| `hosts.update` | Local only. Set one boolean per request. `enabled` opts into Tailscale (default off). Disabling cancels discovery and closes incoming and outgoing connections. `sharing` controls incoming access only (default on) and can be set while disabled. Returns the updated catalog. |
+| `hosts.update` | Local only. Set one boolean per request. `enabled` opts into Tailscale (default off). Disabling cancels discovery and closes incoming and outgoing connections. `sharing` controls incoming access only (default off). Its value is remembered while Tailscale is disabled. Returns the updated catalog. |
 | `directory.list` | Optional absolute `path`, defaulting to the daemon user's home. Returns `path`, optional `parent`, and sorted `directories` with names and absolute paths. On Windows a null path denotes the drive list. |
 | `cli.help` | Optional caller `sessionId` and command `prefix`. Returns help for commands available in that context. |
 | `desktop.identify`, `desktop.tree` | Local only. Caller `sessionId` for identify, optional for tree. Tree also takes `all`. The desktop reports workspace-qualified pane handles, ordered split geometry and matching tabs. |
