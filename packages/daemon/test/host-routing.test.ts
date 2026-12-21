@@ -157,7 +157,7 @@ test("two live devices advertising one daemon ID suspend existing and new connec
 test("a clone of the local data directory is never offered as a separate destination", async t => {
   const { desktop, server, open } = await paired(t, provider);
   await server.daemon.close();
-  await writeFile(join(server.dataDir, "hosts.json"), JSON.stringify({ id: desktop.id, enabled: true, allowRemoteAccess: true }));
+  await writeFile(join(server.dataDir, "hosts.json"), JSON.stringify({ id: desktop.id, enabled: true }));
   await open(server.tailnet);
   const catalog = await desktop.refresh();
   assert.match(catalog.issue ?? "", /same.*identity/i);
@@ -312,10 +312,10 @@ test("global off disconnects both directions and clears routes without affecting
   const closed = [outgoing, incoming].map(c => once(c.socket, "close", { signal: AbortSignal.timeout(3000) }));
   await desktop.local.rpc("hosts.update", { enabled: false });
   await Promise.all(closed);
-  const verify = t.mock.method(desktop.tailnet, "verify");
+  const dial = t.mock.method(desktop.tailnet, "dial");
   assert.deepEqual((await desktop.refresh()).peers, []);
   await assert.rejects(desktop.dial(server.id), /offline|unavailable/i);
-  assert.equal(verify.mock.callCount(), 0);
+  assert.equal(dial.mock.callCount(), 0);
   assert.deepEqual(await desktop.local.rpc("sessions.list"), []);
   await desktop.local.rpc("hosts.update", { enabled: true });
   (await desktop.dial(server.id)).close();

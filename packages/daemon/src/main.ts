@@ -1,4 +1,4 @@
-import { tailscale } from "./hosts/tailscale.js";
+import { embedded } from "./hosts/embedded.js";
 import { desktopPath } from "./desktop-path.js";
 import { hostCommand } from "./hosts/command.js";
 import { desktopStartup } from "./hosts/startup.js";
@@ -17,7 +17,7 @@ async function main() {
   const network = process.env.UNIMUX_DISABLE_TAILSCALE !== "1";
   const daemon = await startDaemon({
     ...config,
-    tailnet: network ? tailscale(tailnetPort(isPackaged || headless)) : undefined,
+    tailnet: network ? embedded(config.dataDir, tailnetPort(isPackaged || headless)) : undefined,
     startup: network && isPackaged && !headless ? desktopStartup : undefined,
   }, [
     claudeDefinition, codexDefinition,

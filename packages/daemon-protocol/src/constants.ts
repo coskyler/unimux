@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 18;
+export const PROTOCOL_VERSION = 19;
 export const MAX_FRAME_BYTES = 512 * 1024;
 export const MAX_OUTPUT_BUFFER_BYTES = 4 * 1024 * 1024;
 

@@ -1,4 +1,5 @@
 import type { Socket } from "node:net";
+import type { HostCatalog } from "@unimux/daemon-protocol";
 
 export interface Device {
   id: string;
@@ -10,7 +11,7 @@ export interface Device {
 }
 
 export interface NetworkStatus {
-  state: "connecting" | "signIn" | "approval" | "connected";
+  state: NonNullable<HostCatalog["connection"]>;
   account?: string;
   self?: Device;
   peers: Device[];

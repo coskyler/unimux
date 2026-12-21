@@ -9,7 +9,7 @@ Read `discovery.json` from the daemon’s data directory as the current user. Th
 Connect to the loopback URL in the file. Send a JSON-RPC 2.0 `hello` as the first request, using the client’s supported protocol version and the per-process token from discovery.
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"version":18,"token":"<token from discovery.json>"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"version":19,"token":"<token from discovery.json>"}}
 ```
 
 Small requests fit in one text frame. For larger messages, use the shared [frame encoder and reassembler](../packages/daemon-protocol/src/frames.ts). The [protocol package](../packages/daemon-protocol/src/index.ts) defines the wire types.
@@ -18,7 +18,7 @@ To open a peer channel, send the same authenticated loopback `hello` with an add
 
 ### Tailscale access
 
-A sharing daemon binds only its own Tailscale addresses. A peer must be an untagged device of the same user in the current Tailscale network map and pass a WhoIs check. Browser origins are rejected. The authenticated network endpoint exposes `GET /host` with the persistent daemon ID, protocol version and home directory. The daemon ID belongs to its data directory. The `instanceId` changes on every process start.
+The daemon runs an embedded Tailscale device when enabled. Only the device listens for incoming tailnet connections. A peer must be an untagged device of the same user in the current Tailscale network map and pass a WhoIs check. Browser origins are rejected. The authenticated network endpoint exposes `GET /host` with the persistent daemon ID, protocol version and home directory. The daemon ID belongs to its data directory. The `instanceId` changes on every process start.
 
 A live advertisement replaces an offline record with the same ID after device re-enrollment. If multiple live devices claim one ID, the catalog reports an issue and closes affected routes until the conflict clears.
 
@@ -30,8 +30,10 @@ The remote surface includes desktop registration and replies, account and model 
 
 | Method | Parameters |
 | --- | --- |
-| `hosts.list`, `hosts.refresh` | Local only. Returns the local host identity, whether integration is permitted (`available`), `enabled`, `sharing`, listener state (`listening`) and the peer list. Optional `issue` describes discovery or configuration errors. Optional `sharingIssue` reports listener or login startup failures. Refresh checks Tailscale and peer endpoints only while enabled. A previously discovered offline peer can remain listed. Use only online hosts with an exact version match. Read again after `hosts.changed`. |
-| `hosts.update` | Local only. Set one boolean per request. `enabled` opts into Tailscale (default off). Disabling cancels discovery and closes incoming and outgoing connections. `sharing` controls incoming access only (default off). Its value is remembered while Tailscale is disabled. Returns the updated catalog. |
+| `hosts.list`, `hosts.refresh` | Local only. Returns the local host identity, whether integration is permitted (`available`), `enabled`, `sharing`, listener state (`listening`) and the peer list. While enabled, `connection` is `connecting`, `signIn`, `approval` or `connected`. The optional `account` names the signed-in account. Optional `issue` describes discovery or configuration errors. Optional `sharingIssue` reports listener or login startup failures. Refresh checks Tailscale and peer endpoints only while enabled. A previously discovered offline peer can remain listed. Use only online hosts with an exact version match. Read again after `hosts.changed`. |
+| `hosts.update` | Local only. Set one boolean per request. `enabled` opts into Tailscale (default off). Disabling cancels discovery and closes incoming and outgoing connections. `sharing` controls incoming access only (default off). A new grant requires a signed-in device. The grant survives disabling Tailscale and only applies to that same account and device. Returns the updated catalog. |
+| `hosts.signIn` | Local only. With Tailscale enabled, request an interactive sign-in link as `{url}`. Open it only at the user’s request. The URL is private and absent from catalogs. Observe `hosts.changed` to follow sign-in and device approval. |
+| `hosts.signOut` | Local only. Disconnect, turn off Tailscale, clear the sharing grant, log out the embedded device and remove its local credentials. Returns the updated catalog. |
 | `directory.list` | Optional absolute `path`, defaulting to the daemon user's home. Returns `path`, optional `parent`, and sorted `directories` with names and absolute paths. On Windows a null path denotes the drive list. |
 | `cli.help` | Optional caller `sessionId` and command `prefix`. Returns help for commands available in that context. |
 | `desktop.identify`, `desktop.tree` | Local only. Caller `sessionId` for identify, optional for tree. Tree also takes `all`. The desktop reports workspace-qualified pane handles, ordered split geometry and matching tabs. |

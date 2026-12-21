@@ -68,9 +68,10 @@ async function controls(t: TestContext, startup: (enabled: boolean) => Promise<v
 
 async function fixture(t: TestContext, startup: (enabled: boolean) => Promise<void>) {
   const tailnet = new TestTailnet(await device("laptop"), []);
-  tailnet.connected = false;
   const { refresh, share, enable } = await controls(t, startup, tailnet);
   await enable(true);
+  // Disconnect between granting access to a known device and opening the listener.
+  tailnet.connected = false;
   const { local } = await share(true);
   return { refresh, share, tailnet, local };
 }
@@ -140,11 +141,10 @@ test("a daemon started without Tailscale cannot register or expose network liste
   const calls: boolean[] = [];
   const { share, enable } = await controls(t, async value => { calls.push(value); });
   await assert.rejects(enable(true), /Tailscale.*disabled/);
-  for (const sharing of [false, true]) {
-    const catalog = await share(sharing);
-    assert.equal(catalog.listening, false);
-    assert.match(catalog.issue ?? "", /Tailscale.*disabled/);
-  }
+  await assert.rejects(share(true), /Sign in/);
+  const catalog = await share(false);
+  assert.equal(catalog.listening, false);
+  assert.match(catalog.issue ?? "", /Tailscale.*disabled/);
   assert.deepEqual(calls, []);
 });
 
@@ -152,17 +152,19 @@ test("Tailscale is opt-in and neither refresh, timers nor sharing preferences ca
   t.mock.timers.enable({ apis: ["setInterval"] });
   const tailnet = new TestTailnet(await device("laptop"), [await device("desktop")]);
   const status = t.mock.method(tailnet, "status");
-  const verify = t.mock.method(tailnet, "verify");
+  const dial = t.mock.method(tailnet, "dial");
+  const open = t.mock.method(tailnet, "open");
   const calls: boolean[] = [];
   const { refresh, share, enable } = await controls(t, async value => { calls.push(value); }, tailnet);
   t.mock.timers.tick(60_000);
   await refresh();
   await share(false);
-  await share(true);
+  await assert.rejects(share(true), /Sign in/);
+  assert.equal(open.mock.callCount(), 0);
   assert.equal(status.mock.callCount(), 0);
-  assert.equal(verify.mock.callCount(), 0);
+  assert.equal(dial.mock.callCount(), 0);
   assert.deepEqual(calls, []);
-  assert.partialDeepStrictEqual(await refresh(), { enabled: false, sharing: true, listening: false, peers: [] });
+  assert.partialDeepStrictEqual(await refresh(), { enabled: false, sharing: false, listening: false, peers: [] });
   await share(false);
   assert.partialDeepStrictEqual(await enable(true), { enabled: true, sharing: false, listening: false });
   assert.ok(status.mock.callCount() > 0);

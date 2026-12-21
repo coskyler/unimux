@@ -276,3 +276,40 @@ test("incoming access requires an explicit grant and remembers it across restart
   await next.rpc("hosts.update", { enabled: true });
   (await server.remote()).close();
 });
+
+test("a sharing grant belongs to the enrolled device and account", async t => {
+  const server = await host(t);
+  const remote = await server.remote();
+  const closed = once(remote.socket, "close", { signal: AbortSignal.timeout(3000) });
+  server.tailnet.self.id = "another-device";
+  assert.partialDeepStrictEqual(await server.refresh(), { sharing: false, listening: false });
+  await closed;
+  const local = await server.restart();
+  assert.equal((await server.refresh()).sharing, false);
+  await local.rpc("hosts.update", { sharing: true });
+  server.tailnet.self.userId = "another-user";
+  assert.partialDeepStrictEqual(await server.refresh(), { sharing: false, listening: false });
+});
+
+test("local sign-out drops live access, clears the grant and keeps device enrollment separate from the daemon ID", async t => {
+  const server = await host(t);
+  const remote = await server.remote();
+  for (const method of ["hosts.signIn", "hosts.signOut"]) await assert.rejects(remote.rpc(method), /Unknown method/);
+  const closed = once(remote.socket, "close", { signal: AbortSignal.timeout(3000) });
+  const off = await server.local.rpc<HostCatalog>("hosts.signOut");
+  await closed;
+  assert.partialDeepStrictEqual(off, { enabled: false, sharing: false, listening: false, peers: [] });
+  await assert.rejects(server.local.rpc("hosts.signIn"), /enable|turn on/i);
+  await assert.rejects(server.local.rpc("hosts.signOut"), /enable|turn on/i);
+  const local = await server.restart();
+  const catalog = await local.rpc<HostCatalog>("hosts.update", { enabled: true });
+  assert.partialDeepStrictEqual(catalog, { connection: "signIn", local: { id: server.hello.hostId } });
+  await assert.rejects(local.rpc("hosts.update", { sharing: true }), /sign in/i);
+  const { url } = await local.rpc<{url:string}>("hosts.signIn");
+  assert.equal(url, "https://login.tailscale.com/a/test");
+  assert.ok(!JSON.stringify(await server.refresh()).includes(url));
+  server.tailnet.state = "approval";
+  assert.partialDeepStrictEqual(await server.refresh(), { connection: "approval", listening: false });
+  server.tailnet.state = "connected";
+  assert.partialDeepStrictEqual(await server.refresh(), { connection: "connected", sharing: false, listening: false });
+});

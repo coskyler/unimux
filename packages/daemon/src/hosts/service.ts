@@ -7,28 +7,36 @@ import type { DaemonConfig } from "../config.js";
 import { errorMessage, RpcError } from "../errors.js";
 import { writePrivateJson } from "../transport/auth.js";
 import { notification, route, type SendNotification } from "../transport/rpc.js";
-import { openWebSocket, type Endpoint } from "../transport/websocket.js";
+import { peerEndpoint, type Endpoint } from "../transport/websocket.js";
 import { connectPeer, readPeerSource, servePeerMedia } from "./client.js";
+import type { NetworkStatus, TailnetConnection } from "./network.js";
 import { PeerDirectory } from "./peers.js";
-import type { Device } from "./tailscale.js";
 
-type Preferences = { id: string; enabled: boolean; sharing: boolean };
-
-function writePreferences(path: string, { id, enabled, sharing }: Preferences) {
-  writePrivateJson(path, { id, enabled, allowRemoteAccess: sharing });
-}
+type Grant = { userId: string; device: string };
+type Preferences = { id: string; enabled: boolean; allowRemoteAccess: Grant | false };
+type Network = {
+  controller: AbortController;
+  timer: NodeJS.Timeout;
+  changed?: NodeJS.Timeout;
+  node?: TailnetConnection;
+  status?: NetworkStatus;
+  refreshing?: Promise<HostCatalog>;
+};
 
 function preferences(path: string): Preferences & { issue?: string } {
+  const initial: Preferences = { id: randomUUID(), enabled: false, allowRemoteAccess: false };
   if (!existsSync(path)) {
-    const initial = { id: randomUUID(), enabled: false, sharing: false };
-    writePreferences(path, initial);
+    writePrivateJson(path, initial);
     return initial;
   }
   try {
     const saved = JSON.parse(readFileSync(path, "utf8"));
-    return { id: hostIdentity.shape.id.parse(saved.id), enabled: saved.enabled === true, sharing: saved.allowRemoteAccess === true };
+    const grant = saved.allowRemoteAccess;
+    return { id: hostIdentity.shape.id.parse(saved.id), enabled: saved.enabled === true,
+      allowRemoteAccess: typeof grant?.userId === "string" && typeof grant?.device === "string"
+        ? { userId: grant.userId, device: grant.device } : false };
   } catch {
-    return { id: randomUUID(), enabled: false, sharing: false, issue: "Cannot read hosts.json. Sharing is off until you enable it again." };
+    return { ...initial, issue: "Cannot read hosts.json. Sharing is off until you enable it again." };
   }
 }
 
@@ -36,24 +44,25 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
   const path = join(dataDir, "hosts.json");
   const settings = preferences(path);
   const identity = { id: settings.id, homeDirectory: homedir(), version: PROTOCOL_VERSION };
-  const directory = new PeerDirectory(identity.id, tailnet);
-  const listeners = new Map<string, Awaited<ReturnType<typeof openWebSocket>>>();
+  const directory = new PeerDirectory(identity.id);
   const observers = new Set<SendNotification>();
-  let self: Device | undefined;
-  let peers: Device[] = [];
   let discoveryIssue: string | undefined;
   let listenerIssue: string | undefined;
   let startupIssue: string | undefined;
   let pendingDisable = false;
   let closed = false;
-  let network: { controller: AbortController; timer: NodeJS.Timeout; refreshing?: Promise<HostCatalog> } | undefined;
+  let network: Network | undefined;
+  let stopping = Promise.resolve();
+  let listener: { node: TailnetConnection; close(): Promise<void>; unshare(): Promise<void> } | undefined;
   let state: HostCatalog;
 
   function publish() {
+    const status = network?.status;
     const next: HostCatalog = {
-      local: { ...identity, name: self?.name ?? hostname() },
-      available: !!tailnet, enabled: !!network, sharing: settings.sharing,
-      listening: listeners.size > 0, peers: directory.hosts,
+      local: { ...identity, name: status?.self?.name ?? hostname() },
+      available: !!tailnet, enabled: !!network, sharing: !!settings.allowRemoteAccess,
+      listening: !!listener, peers: directory.hosts,
+      connection: network ? status?.state ?? "connecting" : undefined, account: status?.account,
       issue: !tailnet ? "Tailscale is disabled for this daemon." : settings.issue ?? discoveryIssue ?? directory.issue,
       sharingIssue: listenerIssue ?? startupIssue,
     };
@@ -64,9 +73,10 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
     return state;
   }
 
-  function save(next: Preferences, disabling = false) {
+  function save(change: Partial<Preferences>, disabling = false) {
     try {
-      writePreferences(path, next);
+      const { id, enabled, allowRemoteAccess } = { ...settings, ...change };
+      writePrivateJson(path, { id, enabled, allowRemoteAccess });
       settings.issue = undefined;
       pendingDisable = false;
     } catch (error) {
@@ -75,23 +85,15 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
       pendingDisable = true;
       settings.issue = "Remote access is off but may resume after restart. " + message;
     }
+    Object.assign(settings, change);
   }
 
-  function owner(address: string) {
-    return peers.find(peer => peer.online && peer.addresses.includes(address));
-  }
-
-  async function verify(address: string) {
-    const signal = network?.controller.signal;
-    const peer = owner(address);
-    if (!signal || !settings.sharing || !peer || !tailnet || !await tailnet.verify(peer, address, signal)) return;
-    if (!signal.aborted && settings.sharing && owner(address)?.id === peer.id && self?.userId === peer.userId) return peer.id;
-  }
-
-  async function stopListening() {
-    const active = [...listeners.values()];
-    listeners.clear();
-    await Promise.all(active.map(listener => listener.close()));
+  async function stopListening(stoppingNode = false) {
+    const current = listener;
+    listener = undefined;
+    listenerIssue = undefined;
+    // Closing the node already removes its listener and cancels pending requests.
+    if (current) await Promise.all([current.close(), stoppingNode ? undefined : current.unshare()]);
   }
 
   let registered: boolean | undefined = settings.enabled ? undefined : false;
@@ -99,9 +101,9 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
   function syncStartup() {
     if (!tailnet || !startup) return;
     return registration = registration.then(async () => {
-      const enabled = settings.enabled && settings.sharing;
+      const enabled = settings.enabled && !!settings.allowRemoteAccess;
       // Keep a previous registration through outages. Start registering only after a successful bind.
-      if (enabled === registered || (enabled && !listeners.size)) return;
+      if (enabled === registered || (enabled && !listener)) return;
       try {
         await startup(enabled);
         registered = enabled;
@@ -113,55 +115,83 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
     });
   }
 
-  async function reconcile(signal: AbortSignal) {
-    discoveryIssue = undefined;
-    listenerIssue = undefined;
-    const previous = self;
+  async function syncListener(active: Network) {
+    const { node, status, controller: { signal } } = active;
+    const self = status?.self;
+    const grant = settings.allowRemoteAccess;
+    if (grant && (status?.state === "signIn" || (self && (grant.userId !== self.userId || grant.device !== self.id)))) {
+      save({ allowRemoteAccess: false }, true);
+    }
+    if (!settings.allowRemoteAccess || !self || !node || node.closed) return stopListening();
+    if (listener?.node === node) return;
+    await stopListening();
+    if (signal.aborted || !settings.allowRemoteAccess) return;
+    const rpc = peerEndpoint(endpoint, identity, self.port);
     try {
-      const snapshot = await tailnet?.status(signal);
+      const unshare = await node.listen(self, (socket, address, peerId) => {
+        if (signal.aborted || !settings.allowRemoteAccess || node.closed) socket.destroy();
+        else rpc.receive(socket, address, peerId);
+      });
+      if (signal.aborted || !settings.allowRemoteAccess || node.closed) await Promise.all([rpc.close(), unshare()]);
+      else listener = { node, close: rpc.close, unshare };
+    } catch (error) {
+      await rpc.close();
+      if (!signal.aborted && settings.allowRemoteAccess) listenerIssue = "Could not share this host. " + errorMessage(error);
+    }
+  }
+
+  // Coalesce map changes. Keep the periodic check for peers enabling sharing
+  // without a corresponding change in the Tailscale device inventory.
+  function changed(active: Network) {
+    if (network !== active || active.changed) return;
+    active.changed = setTimeout(async () => {
+      await active.refreshing?.catch(() => {});
+      active.changed = undefined;
+      if (network !== active) return;
+      if (active.node?.closed) {
+        active.status = undefined;
+        directory.clear();
+        if (!discoveryIssue) discoveryIssue = "Tailscale stopped. Retrying automatically.";
+        void stopListening().catch(console.error);
+        publish();
+      } else poll();
+    }, 150);
+  }
+
+  async function reconcile(active: Network) {
+    const { signal } = active.controller;
+    try {
+      if (!active.node || active.node.closed) {
+        await stopping;
+        await active.node?.close();
+        if (signal.aborted || !tailnet) return state;
+        active.node = tailnet.open(() => changed(active));
+      }
+      const status = await active.node.status(signal);
       if (signal.aborted) return state;
-      self = snapshot?.self;
-      peers = snapshot?.peers ?? [];
+      if (status.state === "signIn" || status.state === "approval") directory.clear();
+      active.status = status;
+      discoveryIssue = undefined;
     } catch (error) {
       if (signal.aborted) return state;
-      self = undefined;
-      peers = [];
+      active.status = undefined;
       discoveryIssue = errorMessage(error);
     }
-    const addresses = settings.sharing && self ? self.addresses : [];
-    for (const [address, listener] of listeners) {
-      if (signal.aborted) return state;
-      if (!addresses.includes(address) || previous?.id !== self?.id || previous?.userId !== self?.userId || previous?.port !== self?.port) {
-        listeners.delete(address);
-        await listener.close();
-      } else await listener.revalidate();
-    }
-    for (const address of addresses) {
-      if (signal.aborted) return state;
-      if (!self || !settings.sharing || listeners.has(address)) continue;
-      try {
-        const listener = await openWebSocket({ ...endpoint, port: self.port,
-          access: { kind: "tailnet", address, identity, verify } });
-        if (signal.aborted || !settings.sharing) await listener.close();
-        else listeners.set(address, listener);
-      } catch (error) {
-        if (signal.aborted) return state;
-        if (settings.sharing) listenerIssue = "Could not share this host. " + errorMessage(error);
-      }
-    }
+    await syncListener(active);
     if (signal.aborted) return state;
-    await Promise.all([directory.refresh(self, peers, signal), syncStartup()]);
+    publish();
+    await Promise.all([directory.refresh(active.node, active.status, signal), syncStartup()]);
     return publish();
   }
 
   async function refresh() {
-    if (pendingDisable) save(settings, true);
+    if (pendingDisable) save({}, true);
     const active = network;
     if (!active) {
       if (startupIssue) await syncStartup();
       return publish();
     }
-    return active.refreshing ??= reconcile(active.controller.signal).finally(() => { active.refreshing = undefined; });
+    return active.refreshing ??= reconcile(active).finally(() => { active.refreshing = undefined; });
   }
 
   function startNetwork() {
@@ -169,37 +199,68 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
     network = { controller: new AbortController(), timer: setInterval(poll, 15_000) };
   }
 
-  function stopNetwork() {
-    if (!network) return;
-    clearInterval(network.timer);
-    network.controller.abort();
+  function stopNetwork(logout = false) {
+    if (!network) return stopping;
+    const { node, timer, changed, controller } = network;
     network = undefined;
-    self = undefined;
-    peers = [];
+    clearInterval(timer);
+    clearTimeout(changed);
+    controller.abort();
     discoveryIssue = undefined;
     directory.clear();
+    const stopped = stopListening(true);
+    const shutdown = async () => {
+      try {
+        if (logout) await node?.logout();
+      } finally { await node?.close(); }
+    };
+    const done = Promise.all([stopping, stopped, shutdown()]).then(() => {});
+    stopping = done.catch(() => {});
+    return done;
   }
 
   async function update(change: MethodParameters<"hosts.update">) {
-    if ("enabled" in change && change.enabled && !tailnet) {
-      throw new RpcError(rpcError.unavailable, "Tailscale is disabled for this daemon.");
+    if ("enabled" in change) {
+      if (change.enabled && !tailnet) throw new RpcError(rpcError.unavailable, "Tailscale is disabled for this daemon.");
+      save(change, !change.enabled);
+      if (change.enabled) startNetwork();
+    } else {
+      const self = network?.status?.self;
+      if (change.sharing && !self) throw new RpcError(rpcError.unavailable, "Sign in to Tailscale before enabling remote access.");
+      save({ allowRemoteAccess: change.sharing && self ? { userId: self.userId, device: self.id } : false }, !change.sharing);
     }
-    const disabling = "enabled" in change ? !change.enabled : !change.sharing;
-    save({ ...settings, ...change }, disabling);
-    Object.assign(settings, change);
-    if (!settings.enabled) stopNetwork();
-    else startNetwork();
-    if (!network || disabling) {
-      listenerIssue = undefined;
-      const stopped = stopListening();
+    if (!settings.enabled || ("sharing" in change && !change.sharing)) {
+      const stopped = !settings.enabled ? stopNetwork() : stopListening();
       publish();
       await Promise.all([stopped, syncStartup()]);
       return publish();
     }
     // The switch must remain reversible even if the first status check stalls.
     publish();
-    await network.refreshing;
+    await network?.refreshing;
     return refresh();
+  }
+
+  function requireNode() {
+    if (!network?.node || network.node.closed) throw new RpcError(rpcError.unavailable, "Turn on Tailscale first.");
+    return network.node;
+  }
+
+  async function signIn() {
+    const node = requireNode();
+    const url = await node.login().catch(error => { throw new RpcError(rpcError.unavailable, errorMessage(error)); });
+    if (network?.node !== node) throw new RpcError(rpcError.unavailable, "Tailscale was disabled.");
+    return { url };
+  }
+
+  async function signOut() {
+    requireNode();
+    save({ enabled: false, allowRemoteAccess: false }, true);
+    const stopped = stopNetwork(true);
+    publish();
+    try { await Promise.all([stopped, syncStartup()]); }
+    catch (error) { throw new RpcError(rpcError.unavailable, errorMessage(error)); }
+    return publish();
   }
 
   function connect(send: SendNotification) {
@@ -209,6 +270,8 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
         "hosts.list": route(hostMethods["hosts.list"], () => state),
         "hosts.refresh": route(hostMethods["hosts.refresh"], refresh),
         "hosts.update": route(hostMethods["hosts.update"], update),
+        "hosts.signIn": route(hostMethods["hosts.signIn"], signIn),
+        "hosts.signOut": route(hostMethods["hosts.signOut"], signOut),
       },
       close() { observers.delete(send); },
     };
@@ -226,11 +289,10 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
     async close() {
       closed = true;
       const refreshing = network?.refreshing;
-      stopNetwork();
+      await stopNetwork();
       await refreshing;
       await registration;
-      await stopListening();
-      if (pendingDisable) save(settings, true);
+      if (pendingDisable) save({}, true);
     },
   };
 }

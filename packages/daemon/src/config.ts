@@ -1,4 +1,4 @@
-import type { Tailnet } from "./hosts/tailscale.js";
+import type { Tailnet } from "./hosts/network.js";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
