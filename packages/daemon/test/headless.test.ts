@@ -13,7 +13,6 @@ import { device, TestTailnet } from "./fixtures/tailnet.js";
 
 test("headless commands use the release network and never inherit desktop state or browser access", async t => {
   const root = await mkdtemp(join(tmpdir(), "unimux-headless-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
   const desktop = join(root, "desktop");
   const env = { ...process.env, XDG_STATE_HOME: root, LOCALAPPDATA: root, UNIMUX_DATA_DIR: desktop,
     UNIMUX_PORT: "12345", UNIMUX_ORIGIN: "https://example.com" };
@@ -24,7 +23,10 @@ test("headless commands use the release network and never inherit desktop state 
   assert.equal(tailnetPort(false), 46898);
   const network = new TestTailnet(await device("Build server"), []);
   const server = await startDaemon({ ...config, tailnet: network }, []);
-  t.after(() => server.close());
+  t.after(async () => {
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+  });
   const entry = fileURLToPath(new URL("../src/main.js", import.meta.url));
   const run = async (...args: string[]) => (await promisify(execFile)(process.execPath, [entry, "--headless", ...args], { env })).stdout;
   assert.match(await run("--help"), /start.*install.*status/);

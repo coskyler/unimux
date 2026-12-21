@@ -11,14 +11,9 @@ import { macStart, windowsStart } from "../src/hosts/startup.js";
 import { connect } from "./client.js";
 import { device, TestTailnet } from "./fixtures/tailnet.js";
 
-async function temporary(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), "unimux-startup-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  return root;
-}
-
 test("a macOS login agent starts the bundled daemon without the UI and only replaces its own file", async t => {
-  const home = await temporary(t);
+  const home = await mkdtemp(join(tmpdir(), "unimux-startup-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
   const path = join(home, "Library", "LaunchAgents", "app.unimux.release.daemon.plist");
   const options = { home, node: "/Apps & More/runtime/bin/node", entry: "/Apps & More/runtime/dist/src/main.js",
     stateHome: "/path/<A>" };
@@ -56,16 +51,24 @@ test("Windows login invokes only the installed background entry point for this u
   assert.equal(calls.length, 0);
 });
 
-async function fixture(t: TestContext, startup: (enabled: boolean) => Promise<void>) {
-  const dataDir = await temporary(t);
-  const tailnet = new TestTailnet(await device("laptop"), []);
-  tailnet.connected = false;
+async function controls(t: TestContext, startup: (enabled: boolean) => Promise<void>, tailnet?: TestTailnet) {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-startup-"));
   const daemon = await startDaemon({ dataDir, port: 0, tailnet, startup }, []);
-  t.after(() => daemon.close());
   const client = await connect(daemon.discovery);
-  t.after(() => client.close());
+  t.after(async () => {
+    client.close();
+    await daemon.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
   const refresh = () => client.rpc<HostCatalog>("hosts.refresh");
   const share = (sharing: boolean) => client.rpc<HostCatalog>("hosts.update", { sharing });
+  return { refresh, share, dataDir };
+}
+
+async function fixture(t: TestContext, startup: (enabled: boolean) => Promise<void>) {
+  const tailnet = new TestTailnet(await device("laptop"), []);
+  tailnet.connected = false;
+  const { refresh, share, dataDir } = await controls(t, startup, tailnet);
   await refresh();
   return { refresh, share, tailnet, dataDir };
 }
@@ -126,14 +129,10 @@ test("registration errors are visible without breaking sharing and retry on refr
 });
 
 test("a daemon started without Tailscale cannot register or expose network listeners", async t => {
-  const dataDir = await temporary(t);
   const calls: boolean[] = [];
-  const daemon = await startDaemon({ dataDir, port: 0, startup: async value => { calls.push(value); } }, []);
-  t.after(() => daemon.close());
-  const client = await connect(daemon.discovery);
-  t.after(() => client.close());
+  const { share } = await controls(t, async value => { calls.push(value); });
   for (const sharing of [false, true]) {
-    const catalog = await client.rpc<HostCatalog>("hosts.update", { sharing });
+    const catalog = await share(sharing);
     assert.equal(catalog.listening, false);
     assert.match(catalog.issue ?? "", /Tailscale.*disabled/);
   }
