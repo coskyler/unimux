@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { createConnection, createServer, type Socket } from "node:net";
+import { createConnection, createServer, isIPv6, type Socket } from "node:net";
 import type { Accept, Device, NetworkStatus, Tailnet, TailnetConnection } from "../../src/hosts/network.js";
 
 // Simulate the authenticated stream boundary, retaining actual HTTP and WebSockets.
@@ -52,7 +52,7 @@ export class TestTailnet implements Tailnet, TailnetConnection {
     if (this.closed || !this.trusted || !this.connected || !this.peers.some(p => p.id === peer.id && p.online && p.addresses.includes(address))) {
       throw new Error("Unverified test peer.");
     }
-    const socket = this.track(createConnection({ host: address, port: peer.port, localAddress: this.self.addresses[0], signal }), peer.id);
+    const socket = this.track(createConnection({ host: address, port: peer.port, localAddress: this.self.addresses.find(ip => isIPv6(address) === isIPv6(ip)), signal }), peer.id);
     await once(socket, "connect");
     return socket;
   }

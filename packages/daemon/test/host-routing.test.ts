@@ -171,6 +171,22 @@ test("IPv6-only peers use a matching source address and bracketed HTTP authoriti
   assert.equal((await remote.rpc<{ name: string }[]>("logins.list"))[0]?.name, "Server");
 });
 
+test("a second address coming online after restart keeps a verified peer channel alive", async t => {
+  const { desktop, server } = await paired(t, provider, "::1");
+  await desktop.refresh();
+  const remote = await desktop.dial(server.id);
+  const v4 = createServer((_request, response) => {
+    response.end(JSON.stringify({ id: server.id, version: PROTOCOL_VERSION, homeDirectory: server.dataDir }));
+  });
+  v4.listen(server.tailnet.self.port, "127.0.0.1");
+  await once(v4, "listening");
+  t.after(() => { v4.close(); });
+  desktop.tailnet.self.addresses.push("127.0.0.1");
+  server.tailnet.self.addresses.unshift("127.0.0.1");
+  assert.equal((await desktop.refresh()).peers[0]?.id, server.id);
+  assert.deepEqual(await remote.rpc("sessions.list"), []);
+});
+
 test("incompatible daemons are visible but cannot accept sessions", async t => {
   const { desktop, server } = await paired(t, provider);
   await server.daemon.close();

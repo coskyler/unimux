@@ -60,7 +60,12 @@ export class PeerDirectory {
   private async discover(node: TailnetConnection, self: Device, peer: Device, signal: AbortSignal): Promise<Entry | undefined> {
     const previous = this.entries.get(peer.id);
     if (peer.online) {
-      for (const address of peer.addresses) {
+      // A slower address family can become reachable after a restart. Keep
+      // the verified path while it still works so live sockets aren't retired.
+      const current = previous?.route?.address;
+      const addresses = current && peer.addresses.includes(current)
+        ? [current, ...peer.addresses.filter(ip => ip !== current)] : peer.addresses;
+      for (const address of addresses) {
         if (signal.aborted) return;
         if (!self.addresses.some(ip => isIPv6(ip) === isIPv6(address))) continue;
         try {
