@@ -194,7 +194,7 @@ hostTest("Codex sends advertised tier IDs and clears the tier when switching to 
   assert.deepEqual(await inspect("standard"), { model: "two", speed: "default" });
 });
 
-hostTest("Codex lists enabled project skills and dispatches skills and compaction through App Server", async (t, { startDaemon, connect, control }) => {
+hostTest("Codex shares project skills and compaction but keeps native account usage local", async (t, { startDaemon, connect, control, remote }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-commands-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [{ ...codexProvider(process.execPath, [fixture]), readUsage: async () => [] }]);
   t.after(async () => {
@@ -204,7 +204,7 @@ hostTest("Codex lists enabled project skills and dispatches skills and compactio
   const client = await connect(daemon.discovery);
   const local = await control(daemon.discovery);
   const commands = await client.rpc<ProviderCommand[]>("login.commands", { loginId: "codex", cwd: dataDir });
-  assert.deepEqual(commands.map(({ id }) => id), ["skill:fixture-skill", "skill:clear", "skill:compact", "skill:usage", "native:compact", "native:usage"]);
+  assert.deepEqual(commands.map(({ id }) => id), ["skill:fixture-skill", "skill:clear", "skill:compact", "skill:usage", "native:compact", ...(remote ? [] : ["native:usage"])]);
   assert.deepEqual(commands.filter(command => command.kind === "skill").map(command => command.name), ["fixture-skill", "clear", "compact", "usage"]);
   assert.ok(commands.every((entry) => !("path" in entry)));
   assert.deepEqual(await client.rpc("sessions.list"), []);
@@ -219,8 +219,11 @@ hostTest("Codex lists enabled project skills and dispatches skills and compactio
   assert.ok(skill.type === "session.status" && skill.outcome === "completed");
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "skill received"));
   assert.deepEqual(await client.rpc("login.commands", { sessionId }), commands);
+  if (remote) await assert.rejects(command("native:usage", "/usage"), /on the host/);
   await local.rpc("login.usage.watch", { loginId: "codex", enabled: true });
-  const usage = await settled((await command("native:usage", "/usage")).turnId);
+  const usage = await settled((await local.rpc<{ turnId: string }>("session.command", {
+    sessionId, clientMessageId: "local-usage", commandId: "native:usage", text: "/usage",
+  })).turnId);
   assert.ok(usage.type === "session.status" && usage.outcome === "completed");
   await t.waitFor(() => assert.deepEqual(local.quotas.get("codex"), [{ id: "primary", label: "Session", shortLabel: "sess", order: 0, used: 42 },
     { id: "primary", label: "Session", shortLabel: "sess", order: 0, bucket: { id: "special", name: "Special model" }, used: 15 }]));

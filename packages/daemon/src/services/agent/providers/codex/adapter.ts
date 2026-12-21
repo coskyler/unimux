@@ -80,6 +80,7 @@ export function codexProvider(
   return {
     id: "codex",
     name: "Codex",
+    accountCommands: [USAGE.id],
     commandActions: [commandAction("freshChat"), commandAction("login"),
       commandAction("model"), commandAction("connections")],
     capabilities: { steer: true, attachments: defaultInputs },

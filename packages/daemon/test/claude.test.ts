@@ -29,6 +29,9 @@ function claudeFixture(observed: Options[], inputs?: SDKUserMessage[]) {
           { name: "clear", description: "Clear native context", argumentHint: "", builtin: true },
           { name: "login", description: "Sign in natively", argumentHint: "", builtin: true },
           { name: "logout", description: "Sign out", argumentHint: "", builtin: true },
+          { name: "usage", description: "Usage", argumentHint: "", builtin: true },
+          { name: "usage-credits", description: "Usage credits", argumentHint: "", builtin: true },
+          { name: "extra-usage", description: "Extra usage", argumentHint: "", builtin: true },
         ];
       },
       async *[Symbol.asyncIterator]() {
@@ -497,8 +500,10 @@ hostTest("Claude command discovery starts no conversation and sign-in failures p
   });
   const client = await connect(daemon.discovery);
   const local = await control(daemon.discovery);
+  const accountCommands = ["native:logout", "native:usage", "native:usage-credits", "native:extra-usage"];
   assert.deepEqual((await client.rpc<ProviderCommand[]>("login.commands", { loginId: "claude", cwd: dataDir }))
-    .map(({ id, requiresSession }) => [id, requiresSession]), [["native:compact", true], ["skill:project-check", undefined], ...(remote ? [] : [["native:logout", undefined]])]);
+    .map(({ id, requiresSession }) => [id, requiresSession]), [["native:compact", true], ["skill:project-check", undefined],
+      ...(remote ? [] : accountCommands.map(id => [id, undefined]))]);
   const [status] = await local.rpc<import("@unimux/daemon-protocol").ProviderStatus[]>("providers.list");
   assert.deepEqual(status?.commandActions?.map(({ name, action }) => [name, action]), [["clear", "freshChat"], ["login", "login"], ["model", "model"], ["connections", "connections"]]);
   assert.equal(options[0]?.persistSession, false);
@@ -515,7 +520,7 @@ hostTest("Claude command discovery starts no conversation and sign-in failures p
   assert.deepEqual(await client.rpc("session.command", request), { turnId: command });
   await assert.rejects(client.rpc("session.send", { sessionId, clientMessageId: "command", text: request.text }),
     /already belongs/);
-  await assert.rejects(client.rpc("session.command", { ...request, commandId: "native:logout" }),
+  for (const commandId of accountCommands) await assert.rejects(client.rpc("session.command", { ...request, commandId }),
     remote ? /on the host/ : /already belongs/);
   await settled(command);
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "/project-check file.txt"));
