@@ -20,11 +20,35 @@ const IO_TIMEOUT: Duration = Duration::from_secs(6);
 pub struct AgentConnections(Mutex<HashMap<String, Connection>>);
 
 struct Connection {
-    id: String,
+    label: String,
+    host_id: Option<String>,
     send: mpsc::Sender<String>,
 }
 
 impl AgentConnections {
+    fn register(
+        &self,
+        label: &str,
+        host_id: Option<&str>,
+        id: &str,
+        send: mpsc::Sender<String>,
+    ) -> Result<(), String> {
+        let mut active = self
+            .0
+            .lock()
+            .map_err(|_| "Agent connection is unavailable")?;
+        active.retain(|_, channel| channel.label != label || channel.host_id.as_deref() != host_id);
+        active.insert(
+            id.to_owned(),
+            Connection {
+                label: label.to_owned(),
+                host_id: host_id.map(str::to_owned),
+                send,
+            },
+        );
+        Ok(())
+    }
+
     async fn send(&self, label: &str, connection_id: &str, frame: String) -> Result<(), String> {
         if frame.len() > MAX_REQUEST_BYTES {
             return Err("Agent request is too large".into());
@@ -35,8 +59,8 @@ impl AgentConnections {
                 .lock()
                 .map_err(|_| "Agent connection is unavailable")?;
             active
-                .get(label)
-                .filter(|connection| connection.id == connection_id)
+                .get(connection_id)
+                .filter(|connection| connection.label == label)
                 .ok_or("Agent connection is unavailable")?
                 .send
                 .clone()
@@ -48,13 +72,7 @@ impl AgentConnections {
 
     fn remove(&self, label: &str, id: Option<&str>) {
         if let Ok(mut active) = self.0.lock() {
-            if id.is_none()
-                || active
-                    .get(label)
-                    .is_some_and(|connection| Some(connection.id.as_str()) == id)
-            {
-                active.remove(label);
-            }
+            active.retain(|key, channel| channel.label != label || id.is_some_and(|id| key != id));
         }
     }
 
@@ -114,9 +132,15 @@ fn read_discovery(path: &std::path::Path, version: Option<u32>) -> Result<Discov
     Ok(discovery)
 }
 
+type AgentSocket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+
 async fn open_socket(
     discovery: &Discovery,
-) -> Result<WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>, String> {
+    host_id: Option<&str>,
+) -> Result<(String, AgentSocket), String> {
+    if host_id.is_some_and(|id| Uuid::try_parse(id).is_err()) {
+        return Err("Invalid host ID".into());
+    }
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_RESPONSE_BYTES))
         .max_frame_size(Some(MAX_RESPONSE_BYTES));
@@ -128,42 +152,49 @@ async fn open_socket(
     .map_err(|_| "Daemon connection timed out")?
     .map_err(|_| "Unable to connect to the daemon")?;
 
-    tokio::time::timeout(IO_TIMEOUT, async {
-        let hello = json!({
+    let instance_id = tokio::time::timeout(IO_TIMEOUT, async {
+        let mut hello = json!({
             "jsonrpc": "2.0", "id": 0, "method": "hello",
             "params": { "version": discovery.version, "token": discovery.token },
         });
+        if let Some(host_id) = host_id {
+            hello["params"]["hostId"] = json!(host_id);
+        }
         socket
             .send(Message::Text(hello.to_string().into()))
             .await
             .ok()?;
         let reply = socket.next().await?.ok()?.into_text().ok()?;
         let envelope: Value = serde_json::from_str(&reply).ok()?;
+        let result = &envelope["result"];
+        let instance = result["instanceId"].as_str()?;
+        let expected = match host_id {
+            Some(host) => result["hostId"] == host && Uuid::try_parse(instance).is_ok(),
+            None => instance == discovery.instance_id && result.get("hostId").is_none(),
+        };
         (envelope["jsonrpc"] == "2.0"
             && envelope["id"] == 0
-            && envelope["result"]["version"] == discovery.version
-            && envelope["result"]["instanceId"] == discovery.instance_id)
-            .then_some(())
+            && result["version"] == discovery.version
+            && expected)
+            .then(|| instance.to_owned())
     })
     .await
     .map_err(|_| "Daemon authentication timed out")?
-    .ok_or("Unable to authenticate with the daemon")?;
-    Ok(socket)
+    .ok_or(if host_id.is_some() {
+        "Host is offline, incompatible or unavailable."
+    } else {
+        "Unable to authenticate with the daemon"
+    })?;
+    Ok((instance_id, socket))
 }
 
 async fn connect_discovered(
     daemon: &crate::daemon::Daemon,
     version: u32,
-) -> Result<
-    (
-        Discovery,
-        WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
-    ),
-    String,
-> {
+    host_id: Option<&str>,
+) -> Result<(String, AgentSocket), String> {
     let discovery = read_discovery(&daemon.discovery, Some(version))?;
-    let socket = open_socket(&discovery).await?;
-    Ok((discovery, socket))
+    open_socket(&discovery, host_id).await
 }
 
 pub async fn stop_for_update(daemon: &crate::daemon::Daemon) -> Result<(), String> {
@@ -171,7 +202,7 @@ pub async fn stop_for_update(daemon: &crate::daemon::Daemon) -> Result<(), Strin
         return Ok(());
     }
     let discovery = read_discovery(&daemon.discovery, None)?;
-    let mut socket = open_socket(&discovery).await?;
+    let (_, mut socket) = open_socket(&discovery, None).await?;
     let request = json!({"jsonrpc":"2.0","id":1,"method":"daemon.shutdownForUpdate","params":{}});
     socket
         .send(Message::Text(request.to_string().into()))
@@ -201,25 +232,21 @@ pub async fn stop_for_update(daemon: &crate::daemon::Daemon) -> Result<(), Strin
 async fn connect_daemon(
     daemon: &crate::daemon::Daemon,
     version: u32,
-) -> Result<
-    (
-        Discovery,
-        WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
-    ),
-    String,
-> {
-    if !daemon.is_packaged() {
-        return connect_discovered(daemon, version).await;
+    host_id: Option<&str>,
+) -> Result<(String, AgentSocket), String> {
+    // The local catalog connection owns bundled startup. A missing peer must never relaunch it.
+    if host_id.is_some() || !daemon.is_packaged() {
+        return connect_discovered(daemon, version, host_id).await;
     }
     let _guard = daemon.startup.lock().await;
-    if let Ok(connection) = connect_discovered(daemon, version).await {
+    if let Ok(connection) = connect_discovered(daemon, version, None).await {
         return Ok(connection);
     }
     let mut child = daemon.launch()?;
     let deadline = tokio::time::Instant::now() + IO_TIMEOUT;
     let result = loop {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        match connect_discovered(daemon, version).await {
+        match connect_discovered(daemon, version, None).await {
             Ok(connection) => break Ok(connection),
             Err(error) => {
                 if child.try_wait().map_err(|e| e.to_string())?.is_some()
@@ -241,30 +268,23 @@ pub async fn agent_connect(
     window: WebviewWindow,
     connections: State<'_, AgentConnections>,
     version: u32,
+    host_id: Option<String>,
     messages: Channel<AgentMessage>,
 ) -> Result<Connected, String> {
     let daemon = window.state::<crate::daemon::Daemon>();
-    let (discovery, mut socket) = connect_daemon(&daemon, version).await?;
     let label = window.label().to_owned();
     let connection_id = Uuid::new_v4().to_string();
     let id = connection_id.clone();
     let (send, mut outbound) = mpsc::channel::<String>(32);
-    {
-        let mut active = connections
-            .0
-            .lock()
-            .map_err(|_| "Agent connection is unavailable")?;
-        if window.get_webview_window(&label).is_none() {
-            return Err("The desktop window closed".into());
-        }
-        active.insert(
-            label.clone(),
-            Connection {
-                id: id.clone(),
-                send,
-            },
-        );
+    // Claim before awaiting the handshake so a slower, stale connection cannot replace a retry.
+    connections.register(&label, host_id.as_deref(), &id, send)?;
+    let opened = connect_daemon(&daemon, version, host_id.as_deref()).await;
+    if outbound.is_closed() || window.get_webview_window(&label).is_none() {
+        connections.remove(&label, Some(&id));
+        return Err("The desktop connection was closed".into());
     }
+    let (instance_id, mut socket) =
+        opened.inspect_err(|_| connections.remove(&label, Some(&id)))?;
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn(async move {
         loop {
@@ -293,7 +313,7 @@ pub async fn agent_connect(
 
     Ok(Connected {
         connection_id,
-        instance_id: discovery.instance_id,
+        instance_id,
     })
 }
 
@@ -455,16 +475,89 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn channels_are_isolated_by_host_window_and_connection_generation() {
+        let connections = AgentConnections::default();
+        let register = |label: &str, host: Option<&str>, id: &str| {
+            let (send, recv) = mpsc::channel(2);
+            connections.register(label, host, id, send).unwrap();
+            recv
+        };
+        let mut local = register("a", None, "local");
+        let mut remote = register("a", Some("server"), "remote");
+        let mut other = register("b", Some("server"), "other");
+        connections.send("a", "local", "one".into()).await.unwrap();
+        connections.send("a", "remote", "two".into()).await.unwrap();
+        assert!(connections
+            .send("b", "remote", "wrong".into())
+            .await
+            .is_err());
+        assert_eq!(local.try_recv().as_deref(), Ok("one"));
+        assert_eq!(remote.try_recv().as_deref(), Ok("two"));
+
+        let mut fresh = register("a", Some("server"), "fresh");
+        assert!(remote.recv().await.is_none());
+        connections.remove("a", Some("remote"));
+        connections.remove("b", Some("local"));
+        connections
+            .send("a", "fresh", "three".into())
+            .await
+            .unwrap();
+        assert_eq!(fresh.try_recv().as_deref(), Ok("three"));
+        connections.forget_window("a");
+        assert!(fresh.recv().await.is_none());
+        assert!(local.recv().await.is_none());
+        connections.send("b", "other", "four".into()).await.unwrap();
+        assert_eq!(other.try_recv().as_deref(), Ok("four"));
+    }
+
+    #[tokio::test]
+    async fn peer_hello_is_bound_to_the_requested_host_and_its_own_instance() {
+        let host_id = Uuid::new_v4().to_string();
+        let instance = Uuid::new_v4().to_string();
+        let token = "a".repeat(64);
+        for target in [
+            Some(host_id.clone()),
+            Some(Uuid::new_v4().to_string()),
+            None,
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let discovery = Discovery {
+                url: format!("ws://{}/rpc", listener.local_addr().unwrap()),
+                token: token.clone(),
+                version: 1,
+                instance_id: Uuid::new_v4().to_string(),
+            };
+            let accepted = target.as_deref() == Some(host_id.as_str());
+            let reply = json!({"jsonrpc":"2.0", "id":0, "result":{"hostId":target, "version":1, "instanceId":instance}});
+            let server = tokio::spawn(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                let request = socket.next().await.unwrap().unwrap().into_text().unwrap();
+                socket
+                    .send(Message::Text(reply.to_string().into()))
+                    .await
+                    .unwrap();
+                serde_json::from_str::<Value>(&request).unwrap()
+            });
+            let result = open_socket(&discovery, Some(&host_id)).await;
+            let request = server.await.unwrap();
+            assert_eq!(
+                request["params"],
+                json!({"version":1, "token":token, "hostId":host_id})
+            );
+            if accepted {
+                assert_eq!(result.unwrap().0, instance);
+            } else {
+                assert!(result.is_err());
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn send_waits_for_capacity_and_reports_receiver_closure() {
         let connections = AgentConnections::default();
         let (send, mut receive) = mpsc::channel(1);
-        connections.0.lock().unwrap().insert(
-            "window".into(),
-            Connection {
-                id: "id".into(),
-                send,
-            },
-        );
+        connections.register("window", None, "id", send).unwrap();
         connections
             .send("window", "id", "first".into())
             .await
@@ -508,7 +601,7 @@ mod tests {
                 .await
                 .unwrap();
         });
-        assert!(open_socket(&discovery).await.is_ok());
+        assert!(open_socket(&discovery, None).await.is_ok());
         server.await.unwrap();
     }
 }
