@@ -241,32 +241,37 @@ export function claudeQuotaWindows(usage: Record<string, unknown>) {
     const window = fields(raw);
     return period ? quotaWindow(period, window.utilization, window.resets_at, bucket) : [];
   });
-  const normalized = (name: string) =>
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "_")
-      .replace(/^_+|_+$/g, "");
-  for (const raw of Array.isArray(usage.limits) ? usage.limits : []) {
-    const limit = fields(raw);
-    if (limit.kind !== "weekly_scoped") continue;
-    const model = fields(fields(limit.scope).model);
-    const id = typeof model.id === "string" ? model.id.trim() : "";
-    const name = typeof model.display_name === "string" ? model.display_name.trim() : id;
-    if (!name) continue;
-    const twin = windows.findIndex(
-      (w) => w.bucket && (w.bucket.id === "seven_day_" + normalized(name) || w.bucket.id === id),
-    );
-    const previous = twin >= 0 ? windows[twin] : undefined;
-    const bucket = { id: previous?.bucket?.id ?? (id ? "model:" + id : "seven_day_" + normalized(name)), name };
-    const [window] = quotaWindow(
-      weekly,
-      limit.percent ?? previous?.used,
-      limit.resets_at ?? previous?.resetsAt,
-      bucket,
-    );
-    if (!window) continue;
-    if (twin >= 0) windows[twin] = window;
+  function merge(period: typeof weekly, used: unknown, reset: unknown, bucket?: { id: string; name: string }) {
+    const index = windows.findIndex(w => w.id === period.id && w.bucket?.id === bucket?.id);
+    const previous = windows[index];
+    const [window] = quotaWindow(period, used ?? previous?.used, reset ?? previous?.resetsAt, bucket);
+    if (!window) return;
+    if (previous) windows[index] = window;
     else windows.push(window);
+  }
+  function scoped(raw: unknown, kind: "model" | "surface", used: unknown, reset: unknown) {
+    const scope = fields(raw);
+    const id = typeof scope.id === "string" ? scope.id.trim() : "";
+    const name = (typeof scope.display_name === "string" && scope.display_name.trim()) || id;
+    if (!name) return;
+    const key = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_|_$/g, "") || name;
+    if (kind === "surface") return merge(weekly, used, reset, { id: "surface:" + (id || key), name });
+    // Retain the same ID when the SDK and live limit events identify the same model.
+    const known = windows.find(w => w.bucket && (w.bucket.id === "seven_day_" + key || w.bucket.id === id))?.bucket;
+    merge(weekly, used, reset, { id: known?.id ?? (id ? "model:" + id : "seven_day_" + key), name });
+  }
+  for (const raw of Array.isArray(usage.model_scoped) ? usage.model_scoped : []) {
+    const row = fields(raw);
+    scoped(row, "model", row.utilization, row.resets_at);
+  }
+  for (const raw of Array.isArray(usage.limits) ? usage.limits : []) {
+    const row = fields(raw);
+    if (row.kind === "session") merge(session, row.percent, row.resets_at);
+    else if (row.kind === "weekly_all") merge(weekly, row.percent, row.resets_at);
+    else if (row.kind === "weekly_scoped") {
+      const scope = fields(row.scope);
+      scoped(scope.model ?? scope.surface, scope.model == null ? "surface" : "model", row.percent, row.resets_at);
+    }
   }
   return windows;
 }

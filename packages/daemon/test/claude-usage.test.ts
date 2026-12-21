@@ -61,6 +61,30 @@ test("Claude honors explicit native unavailability and skips subscription probes
   assert.equal(state.http.mock.callCount(), 0);
 });
 
+test("Claude reads model_scoped SDK windows and merges matching server rows without losing distinct surfaces", async t => {
+  const state = await fixture(t);
+  const usage = await state.reader(() => ({ rate_limits_available: true, rate_limits: {
+    cedar_ember: null,
+    seven_day_opus: { utilization: 1 },
+    model_scoped: [
+      { display_name: "Opus", utilization: 2, resets_at: "2031-01-01T00:00:00Z" },
+      { display_name: "New family", utilization: 3 },
+      { display_name: "", utilization: 66 },
+    ],
+    limits: [
+      { kind: "weekly_scoped", percent: 4, scope: { model: { display_name: "Opus" } } },
+      { kind: "weekly_scoped", percent: 5, scope: { surface: { display_name: "Opus" } } },
+    ],
+  } }));
+  assert.ok(Array.isArray(usage));
+  assert.deepEqual(usage.map(w => [w.bucket?.id, w.bucket?.name, w.used, w.resetsAt]), [
+    ["seven_day_opus", "Opus", 4, "2031-01-01T00:00:00.000Z"],
+    ["seven_day_new_family", "New family", 3, undefined],
+    ["surface:opus", "Opus", 5, undefined],
+  ]);
+  assert.equal(state.http.mock.callCount(), 0);
+});
+
 test("Claude falls back on an absent, rejected or malformed usage control and preserves quota backoff", async t => {
   const state = await fixture(t);
   for (const result of [undefined, () => { throw new Error("unsupported"); }, () => ({ rate_limits_available: true, rate_limits: "bad" })]) {

@@ -119,6 +119,11 @@ function claudeFixture(observed: Options[], inputs?: SDKUserMessage[]) {
             yield stream({ type: "message_start", message: { id: "message" } });
             yield stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: reply.slice(0, 2) } });
             yield { type: "assistant", parent_tool_use_id: null,
+              ...(text === "/usage" && { usage_report: { rate_limits: { limits: [
+                { kind: "session", group: "session", percent: 48 },
+                { kind: "weekly_all", group: "weekly", percent: 33 },
+                { kind: "weekly_scoped", group: "weekly", percent: 16, scope: { model: { display_name: "Test model" } } },
+              ] } } }),
               message: { id: "message", content: [{ type: "text", text: reply, ...(text === "sources" && { citations: [
                 { type: "web_search_result_location", url: "https://example.com/a", title: "Source A" },
                 { type: "search_result_location", source: "https://example.com/b", title: "Source B" },
@@ -340,6 +345,22 @@ hostTest("Claude keeps autonomous results separate, and background permissions w
   assert.ok(replies.some(item => item.text === "background answer" && item.turnId === awake.session.turnId));
   assert.ok(replies.some(item => item.text === "racing background answer" && item.turnId !== next));
   assert.equal(nativeInterrupts, 0);
+});
+
+test("a structured Claude usage reply updates the account without parsing assistant text", async t => {
+  const updates: unknown[] = [];
+  const provider = claudeProvider({ executable: process.execPath, loadQuery: async () => claudeFixture([]) });
+  const runtime = await provider.open({ cwd: process.cwd(), onUsage(update) {
+    if (update.type === "update") updates.push(update.windows.map(w => [w.id, w.bucket?.name, w.used]));
+  } });
+  t.after(() => runtime.close());
+  const result = await runtime.runCommand!("native:usage", "", {
+    signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+  });
+  assert.equal(result.outcome, "completed");
+  assert.deepEqual(updates.at(-1), [
+    ["five_hour", undefined, 48], ["seven_day", undefined, 33], ["seven_day", "Test model", 16],
+  ]);
 });
 
 test("Claude rejection and diagnostic refresh stale usage once without a manual read", async t => {

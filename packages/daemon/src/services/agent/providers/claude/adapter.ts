@@ -19,7 +19,7 @@ import type {
 import type { ApprovalChoice, ApprovalDetail, ChatSettings, ProviderDetails, ProviderCommand, Question, TurnResult, WebCitation, ToolUpdate } from "@unimux/daemon-protocol";
 import { errorMessage } from "../../../../errors.js";
 import type { LoginContext, ProviderDefinition, Provider, ProviderConfig, ProviderSession, ProviderTurn } from "../types.js";
-import { claudeUsageEvent, readClaudeUsage } from "./usage.js";
+import { claudeQuotaWindows, claudeUsageEvent, readClaudeUsage } from "./usage.js";
 import { claudeAuth } from "./auth.js";
 import { claudeExecutable } from "./executable.js";
 import { claudeFlagChanges, DISCOVERY_TIMEOUT_MS, readApplied, readClaudeSettings, type ClaudeFlags, type ClaudeSettingsQuery } from "./settings.js";
@@ -758,6 +758,10 @@ class ClaudeSession implements ProviderSession {
           text: content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n"),
         };
         return;
+      }
+      if (message.usage_report?.rate_limits) {
+        const windows = claudeQuotaWindows(message.usage_report.rate_limits);
+        if (windows.length) this.config.onUsage?.({ type: "update", windows });
       }
       const native = this.nativeMessage(active, id);
       // The SDK emits a one-block assistant snapshot before the matching stream block stops.
