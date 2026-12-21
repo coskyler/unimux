@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:net";
@@ -67,4 +71,15 @@ test("a missing helper fails closed", async t => {
   const node = embedded("unused", 46898, ["missing-unimux-test-helper"]).open(() => {});
   await assert.rejects(node.status(t.signal), /Tailscale/);
   await node.close();
+});
+
+test("the built daemon includes its platform helper and notices", async () => {
+  const bin = new URL("../bin/", import.meta.url);
+  const helper = new URL(process.platform === "win32" ? "unimux-tailnet.exe" : "unimux-tailnet", bin);
+  const { stderr } = await promisify(execFile)(fileURLToPath(helper), ["--help"]);
+  assert.match(stderr, /Tailnet service port/);
+  assert.doesNotMatch(stderr, /control-url|authkey|embedded-test/);
+  const notices = await readFile(new URL("TAILNET-LICENSES.txt", bin), "utf8");
+  assert.match(notices, /tailscale[.]com/);
+  assert.match(notices, /github[.]com\/zalando\/go-keyring/);
 });

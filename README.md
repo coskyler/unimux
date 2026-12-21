@@ -58,7 +58,7 @@ With the daemon running, use `pnpm host on` in a second terminal to enable Tails
 
 ## Development
 
-Install Node.js 24.15 or later, the pnpm version pinned in [package.json](package.json), and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. Start the local daemon from the repository root.
+Install Node.js 24.15 or later, [Go](https://go.dev/dl/) at the version in [go.mod](packages/tailnet/go.mod) or later, the pnpm version pinned in [package.json](package.json), and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. Start the local daemon from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
