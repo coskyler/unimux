@@ -1,5 +1,5 @@
 import { getOverflowAncestors, useFloating } from "@floating-ui/react";
-import { useLayoutEffect, type ReactNode } from "react";
+import { useLayoutEffect, type KeyboardEventHandler, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { PopupActions } from "./PopupActions";
 import { useOverlayLayout } from "./overlay";
@@ -13,10 +13,11 @@ export function above(element: HTMLElement): PopupAnchor {
   return { element, placement: "above" };
 }
 
-export function PopupSurface({ anchor, children, onClose, className, label }: {
+export function PopupSurface({ anchor, children, onClose, onKeyDown, className, label }: {
   anchor: PopupAnchor;
   children: ReactNode;
   onClose(): void;
+  onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
   className?: string;
   label?: string;
 }) {
@@ -93,7 +94,7 @@ export function PopupSurface({ anchor, children, onClose, className, label }: {
   return createPortal(
     <div className={`popup-surface popup-menu scroll-y scroll-isolated${className ? ` ${className}` : ""}`} ref={refs.setFloating}
       style={{ ...floatingStyles, opacity: isPositioned ? undefined : 0 }}
-      role={label ? "dialog" : "menu"} aria-label={label} tabIndex={label ? -1 : undefined}
+      role={label ? "dialog" : "menu"} aria-label={label} tabIndex={label ? -1 : undefined} onKeyDown={onKeyDown}
       onBlur={(event) => {
         const next = event.relatedTarget;
         if (label && next && !event.currentTarget.contains(next) && !anchor.element.contains(next)) onClose();

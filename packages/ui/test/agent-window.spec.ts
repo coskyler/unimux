@@ -2027,10 +2027,7 @@ async function selectCheckout(page: Page) {
   await dialog.getByRole("menuitem", { name: "..", exact: true }).click();
   await expect(dialog.getByText("C:/Users", { exact: true })).toBeVisible();
   await dialog.getByRole("menuitem", { name: "..", exact: true }).click();
-  await expect(dialog.getByRole("menuitem", { name: "checkout" })).toBeVisible();
-  await page.keyboard.type("chec");
-  await expect(dialog.getByRole("menuitem")).toHaveCount(1);
-  await page.keyboard.press("Enter");
+  await dialog.getByRole("menuitem", { name: "checkout" }).click();
   await expect(dialog.getByText(directory)).toBeVisible();
   await expect(dialog.getByRole("menuitem", { name: "Select folder" })).toBeFocused();
   await page.keyboard.press("Enter");
@@ -2076,6 +2073,74 @@ test("the folder button opens a picker above its icon and /folder opens it above
   await expect(picker).toHaveCount(0);
 });
 
+test("folder arrows browse from the focused row and Enter selects without opening the folder", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  await page.getByRole("button", { name: "Folder: ~" }).click();
+  const picker = page.getByRole("dialog", { name: "Choose folder" });
+  const select = picker.getByRole("menuitem", { name: "Select folder" });
+  await expect(select).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(picker.getByText("C:/Users", { exact: true })).toBeVisible();
+  await expect(select).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(picker.getByRole("menuitem", { name: "denied" })).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(picker.getByText("C:/", { exact: true })).toBeVisible();
+  await expect(select).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  await expect(picker.getByRole("menuitem", { name: "..", exact: true })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  await expect(picker.getByRole("menuitem", { name: "checkout" })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(picker.getByText(directory)).toBeVisible();
+  await expect(select).toBeFocused();
+  await picker.getByRole("button", { name: "Home" }).focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(picker.getByText("C:/", { exact: true })).toBeVisible();
+  await expect(select).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(picker.getByRole("menuitem", { name: "Users" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(picker).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Folder: Users" })).toBeVisible();
+  await expect(composer(page)).toBeFocused();
+  expect(daemon.folderPicks()).toBe(5);
+});
+
+test("folder search keeps horizontal arrows for the caret and Enter selects the match", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  await composer(page).fill("/folder");
+  await composer(page).press("Enter");
+  const picker = page.getByRole("dialog", { name: "Choose folder" });
+  const up = picker.getByRole("menuitem", { name: "..", exact: true });
+  await up.click();
+  await expect(picker.getByRole("menuitem", { name: "denied" })).toBeVisible();
+  await page.keyboard.type("d");
+  await page.keyboard.press("Backspace");
+  await expect(picker.getByRole("menuitem", { name: "Select folder" })).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(picker.getByRole("menuitem", { name: "checkout" })).toBeVisible();
+  await page.keyboard.type("chec");
+  const search = picker.getByRole("textbox");
+  await expect(search).toBeFocused();
+  await expect(picker.getByRole("menuitem")).toHaveText("checkout");
+  await page.keyboard.press("ArrowLeft");
+  await expect(search).toHaveJSProperty("selectionStart", 3);
+  await page.keyboard.press("ArrowRight");
+  await expect(search).toHaveJSProperty("selectionStart", 4);
+  await page.keyboard.press("Enter");
+  await expect(picker).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Folder: checkout" })).toBeVisible();
+  await expect(composer(page)).toBeFocused();
+  expect(daemon.folderPicks()).toBe(3);
+});
+
 test("folder navigation lists Windows drives without offering the drive list as a working folder", async ({ page }) => {
   await agentDaemon(page);
   await page.goto("/");
@@ -2087,7 +2152,9 @@ test("folder navigation lists Windows drives without offering the drive list as 
     await expect(picker.getByText(location, { exact: true })).toBeVisible();
   }
   await expect(picker.getByRole("menuitem", { name: "Select folder" })).toHaveCount(0);
-  await picker.getByRole("menuitem", { name: "C:/" }).click();
+  await expect(picker.getByRole("menuitem", { name: "C:/" })).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowRight");
   await expect(picker.getByRole("menuitem", { name: "checkout" })).toBeVisible();
   await picker.getByRole("button", { name: "Home" }).click();
   await expect(picker.getByText(homeDirectory)).toBeVisible();
@@ -2105,6 +2172,10 @@ test("folder navigation can recover from an inaccessible directory and cancel", 
   await dialog.getByRole("menuitem", { name: "..", exact: true }).click();
   await dialog.getByRole("menuitem", { name: "denied" }).click();
   await expect(dialog.getByRole("alert")).toContainText("Access denied");
+  await page.keyboard.press("ArrowLeft");
+  await expect(dialog.getByText("C:/Users", { exact: true })).toBeVisible();
+  await expect(dialog.getByRole("menuitem", { name: "Select folder" })).toBeFocused();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Home" }).click();
   await expect(dialog.getByText(homeDirectory)).toBeVisible();
   await page.keyboard.press("Escape");

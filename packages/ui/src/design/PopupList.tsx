@@ -6,7 +6,11 @@ import { PopupRow } from "./PopupRow";
 import { searchPopupItems } from "./popupSearch";
 import { Tooltip } from "./Tooltip";
 
-export type PopupItem = { id: string; name: string; leading?: ReactNode; group?: string; groupId?: string; groupIcon?: ReactNode; description?: string; caution?: true };
+export type PopupItem = {
+  id: string; name: string; leading?: ReactNode; group?: string; groupId?: string; groupIcon?: ReactNode; description?: string; caution?: true;
+  /** Click or Right opens a child list. Enter still picks this item. */
+  open?(): void;
+};
 
 export function PopupList({ title, items, selected, multiple, onPick, onDismiss, empty }: {
   title?: string;
@@ -41,11 +45,22 @@ export function PopupList({ title, items, selected, multiple, onPick, onDismiss,
       onDismiss();
       return;
     }
+    const item = shown[active];
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      if (editing || query) {
+        event.stopPropagation();
+      } else if (event.key === "ArrowRight" && item?.open) {
+        event.preventDefault();
+        event.stopPropagation();
+        item.open();
+      }
+      return;
+    }
     if (event.key === "Enter") {
       event.stopPropagation();
-      if (editing) {
+      if (editing || item?.open) {
         event.preventDefault();
-        if (shown[active]) onPick(shown[active].id);
+        if (item) onPick(item.id);
       }
       return;
     }
@@ -76,7 +91,7 @@ export function PopupList({ title, items, selected, multiple, onPick, onDismiss,
           <Button variant="ghost" id={`${id}-${i}`} data-active={active === i || undefined}
             role={!selected ? "menuitem" : multiple ? "menuitemcheckbox" : "menuitemradio"}
             aria-checked={selected?.includes(item.id)} tabIndex={title && active === i ? 0 : -1}
-            className="popup-action" onFocus={() => setIndex(i)} onClick={() => onPick(item.id)}>
+            className="popup-action" onFocus={() => setIndex(i)} onClick={item.open ?? (() => onPick(item.id))}>
             <PopupRow leading={item.leading} label={item.name} trailing={<>
               {item.caution && <TriangleAlert size={13} aria-hidden="true" />}
               {selected?.includes(item.id) && <Check size={13} aria-hidden="true" />}

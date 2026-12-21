@@ -19,6 +19,8 @@
 2. Create a workspace and choose a login. **Claude Code** comes bundled. For **Codex**, install the [Codex CLI](https://github.com/openai/codex). Both support sign-in from the app.
 3. Pick a model and project folder, then send your first message. Drag a second tab to a pane edge to work side by side.
 
+Open the folder picker with the folder button or `/folder`. Press **←** to go up, **→** to open the highlighted folder, or **Enter** to select it and close the picker. Type to search. While searching, **←** and **→** move the text cursor.
+
 ### Multiple logins
 
 Open **Settings → Providers** and expand a provider to add a login or sign in. Click a login name to rename it, or its icon to upload an SVG. Icons inherit the theme color. The default login shares the native CLI configuration. Signing out of that login also signs out the CLI. Added logins use separate native profiles under the daemon’s data directory, with their own account and settings.

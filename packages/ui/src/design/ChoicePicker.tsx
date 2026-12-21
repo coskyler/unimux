@@ -6,16 +6,24 @@ import { PopupSurface, type PopupAnchor } from "./PopupMenu";
 
 export type Choice = PopupItem;
 
-export function ChoicePicker({ title, anchor, choices, selected, multiple, onPick, onClose, empty, back, status }: {
+export function ChoicePicker({ title, anchor, choices, selected, multiple, onPick, onParent, onClose, empty, back, status }: {
   title: string; anchor: PopupAnchor; choices: Choice[]; selected?: string[];
   multiple?: boolean; empty?: string; status?: ReactNode;
   back?: { label: string; current: ReactNode; icon?: ReactNode; run(): void };
-  onPick(id: string): void; onClose(): void;
+  onPick(id: string): void; onParent?(): void; onClose(): void;
 }) {
-  return <PopupSurface anchor={anchor} label={title} onClose={onClose} className="choice-picker">
+  return <PopupSurface anchor={anchor} label={title} onClose={onClose} className="choice-picker"
+    onKeyDown={event => {
+      if (!onParent || event.key !== "ArrowLeft" || event.nativeEvent.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onParent();
+    }}>
     {back && <Button className="choice-back" variant="ghost" aria-label={back.label} onClick={back.run}>
       {back.icon ?? <ArrowLeft size={13} aria-hidden="true" />} {back.current}
     </Button>}
-    {status ?? <PopupList title={title} items={choices} selected={selected} multiple={multiple} onPick={onPick} empty={empty}/>}
+    {status}
+    {(!status || choices.length > 0) &&
+      <PopupList title={title} items={choices} selected={selected} multiple={multiple} onPick={onPick} empty={empty}/>}
   </PopupSurface>;
 }
