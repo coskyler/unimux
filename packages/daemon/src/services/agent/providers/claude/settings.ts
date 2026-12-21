@@ -1,4 +1,20 @@
-import type { Query } from "@anthropic-ai/claude-agent-sdk";
+import type { EffortLevel, Query } from "@anthropic-ai/claude-agent-sdk";
+import type { ChatSettings } from "@unimux/daemon-protocol";
+
+export type ClaudeFlags = Parameters<Query["applyFlagSettings"]>[0];
+
+export function claudeFlagChanges(previous: ChatSettings, next: ChatSettings): ClaudeFlags {
+  const { model, options = {} } = next;
+  const { effort, speed, ultracode } = options;
+  const flags: ClaudeFlags = {};
+  if (model && model !== previous.model) flags.model = model === "default" ? null : model;
+  if (effort !== previous.options?.effort) flags.effortLevel = !effort || effort === "default" ? null : effort as EffortLevel;
+  if (speed !== previous.options?.speed) flags.fastMode = speed === "fast";
+  // Claude can change workflow mode when changing effort. Send the pair together.
+  if (typeof ultracode === "boolean" && (ultracode !== previous.options?.ultracode || flags.effortLevel !== undefined)) flags.ultracode = ultracode;
+  else if (ultracode === undefined && previous.options?.ultracode === true) flags.ultracode = false;
+  return flags;
+}
 
 // The bundled CLI exposes this control before the public Query type does.
 // Only return allowlisted observations. The rest can contain private settings.

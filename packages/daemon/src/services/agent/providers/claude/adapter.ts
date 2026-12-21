@@ -15,7 +15,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter, on } from "node:events";
 import { promisify } from "node:util";
 import type {
-  EffortLevel, CanUseTool, Options, Query, ResolvedSettings, SDKMessage, SDKUserMessage,
+  CanUseTool, Options, Query, ResolvedSettings, SDKMessage, SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ApprovalChoice, ApprovalDetail, ChatSettings, ProviderDetails, ProviderCommand, Question, TurnResult, WebCitation, ToolUpdate } from "@unimux/daemon-protocol";
 import { errorMessage } from "../../../../errors.js";
@@ -23,7 +23,7 @@ import type { LoginContext, ProviderDefinition, Provider, ProviderConfig, Provid
 import { claudeUsageEvent, readClaudeUsage } from "./usage.js";
 import { claudeAuth } from "./auth.js";
 import { claudeExecutable } from "./executable.js";
-import { readApplied, type ClaudeSettingsQuery } from "./settings.js";
+import { claudeFlagChanges, readApplied, type ClaudeFlags, type ClaudeSettingsQuery } from "./settings.js";
 import { claudeCatalog } from "./catalog.js";
 import { claudeFullAccessAvailable, claudePermissionMode } from "./permissions.js";
 import { ClaudeConnections } from "./connections.js";
@@ -339,13 +339,7 @@ class ClaudeSession implements ProviderSession {
 
   private async configure(settings: ChatSettings) {
     const { model, options = {} } = settings;
-    const { effort, speed, permissions, agentMode, ultracode } = options;
-    const flags: Parameters<Query["applyFlagSettings"]>[0] = {};
-    if (model && model !== this.sent.model) flags.model = model === "default" ? null : model;
-    if (effort !== this.sent.options?.effort) flags.effortLevel = !effort || effort === "default" ? null : effort as EffortLevel;
-    if (speed !== this.sent.options?.speed) flags.fastMode = speed === "fast";
-    if (typeof ultracode === "boolean" && (ultracode !== this.sent.options?.ultracode || flags.effortLevel !== undefined)) flags.ultracode = ultracode;
-    else if (ultracode === undefined && this.sent.options?.ultracode === true) flags.ultracode = false;
+    const { permissions, agentMode } = options;
     const mode = claudePermissionMode(options);
     if (mode === "bypassPermissions" && (!this.fullAccessAvailable || !claudeFullAccessAvailable(await this.readSettings()))) {
       throw new Error("Claude does not currently allow Full access.");
@@ -357,24 +351,21 @@ class ClaudeSession implements ProviderSession {
       this.config.onTelemetryChanged?.("metadata");
       if (this.permissionMode !== undefined && this.permissionMode !== mode) throw new Error("Claude refused to apply the selected permission mode.");
     }
-    if (Object.keys(flags).length) await this.query!.applyFlagSettings!(flags);
-    this.sent = { model, options: { ...options } };
-    this.observeSettings(flags.model !== undefined || flags.fastMode !== undefined);
+    await this.applyFlags(this.query!, { model, options: { ...options } });
   }
 
   async configureLive(settings: ChatSettings) {
     const query = this.query;
     const active = this.active ?? this.wake;
     if (!query?.applyFlagSettings || !active?.prepared || this.owner !== active || active.context.signal.aborted) throw new Error("Native turn is not ready for live settings");
-    const options = settings.options ?? {};
-    const flags: Parameters<Query["applyFlagSettings"]>[0] = {};
-    if (typeof options.effort === "string") flags.effortLevel = options.effort === "default" ? null : options.effort as EffortLevel;
-    if (typeof options.speed === "string") flags.fastMode = options.speed === "fast";
-    const ultracode = options.ultracode ?? this.sent.options?.ultracode;
-    if (typeof ultracode === "boolean" && (options.ultracode !== undefined || flags.effortLevel !== undefined)) flags.ultracode = ultracode;
-    if (Object.keys(flags).length) await query.applyFlagSettings(flags);
-    this.sent = { ...this.sent, options: { ...this.sent.options, ...options } };
-    this.observeSettings(flags.fastMode !== undefined);
+    await this.applyFlags(query, { ...this.sent, options: { ...this.sent.options, ...settings.options } });
+  }
+
+  private async applyFlags(query: ClaudeQuery, settings: ChatSettings) {
+    const flags = claudeFlagChanges(this.sent, settings);
+    if (Object.keys(flags).length) await query.applyFlagSettings!(flags);
+    this.sent = settings;
+    this.observeSettings(flags);
   }
 
   appliedSettings(): ChatSettings | undefined {
@@ -396,7 +387,7 @@ class ClaudeSession implements ProviderSession {
           this.observed = { model: message.model };
         }
       } else {
-        this.observeSettings(false);
+        this.observeSettings();
       }
       const speed = message.fast_mode_state;
       if (speed) {
@@ -407,11 +398,17 @@ class ClaudeSession implements ProviderSession {
     this.config.onTelemetryChanged?.("metadata");
   }
 
-  private observeSettings(resetSpeed: boolean) {
+  private observeSettings(flags: ClaudeFlags = {}) {
     const query = this.query;
     const revision = ++this.settingsRevision;
-    if (resetSpeed) {
-      this.observed = undefined;
+    if (this.observed && Object.keys(flags).length) {
+      const options = { ...this.observed.options };
+      if (flags.fastMode !== undefined) delete options.speed;
+      if (flags.effortLevel !== undefined || flags.ultracode !== undefined) {
+        delete options.effort;
+        delete options.ultracode;
+      }
+      this.observed = flags.model !== undefined ? undefined : { ...this.observed, options };
       this.config.onTelemetryChanged?.("metadata");
     }
     if (!query?.getSettings) return;

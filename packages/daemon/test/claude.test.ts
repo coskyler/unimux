@@ -809,3 +809,39 @@ test("Claude reports model, speed and permission events even without a settings 
   });
   assert.equal(runtime.permissionSummary?.(), "plan");
 });
+
+test("Claude keeps live and next-turn flags consistent and drops superseded observations", async t => {
+  const flags: unknown[] = [];
+  const started = Promise.withResolvers<void>();
+  const provider = claudeProvider({ loadQuery: async () => input => ({
+    ...claudeFixture([])(input),
+    async applyFlagSettings(update) { flags.push(update); },
+    async getSettings() {
+      if (flags.length === 1) return { applied: { model: "large", effort: "high", ultracode: true } };
+      throw new Error("Settings temporarily unavailable");
+    },
+  }) });
+  const runtime = await provider.open({ cwd: process.cwd() });
+  t.after(() => runtime.close());
+  const context = {
+    signal: new AbortController().signal, saveSessionId() {}, update() { started.resolve(); }, async request() { throw new Error(); },
+  };
+  const turn = runtime.run("hold", { ...context,
+    settings: { model: "large", options: { speed: "fast", effort: "high", ultracode: true } },
+  });
+  await started.promise;
+  assert.equal(runtime.appliedSettings?.()?.options?.effort, "high");
+  await runtime.configureLive!({ options: { effort: "low" } });
+  await runtime.configureLive!({ options: { effort: "low" } });
+  assert.equal(runtime.appliedSettings?.()?.model, "large");
+  assert.equal(runtime.appliedSettings?.()?.options?.effort, undefined);
+  assert.equal(runtime.appliedSettings?.()?.options?.ultracode, undefined);
+  await runtime.interrupt();
+  await turn;
+  await runtime.run("next", { ...context, settings: { model: "small" } });
+  assert.deepEqual(flags, [
+    { model: "large", fastMode: true, effortLevel: "high", ultracode: true },
+    { effortLevel: "low", ultracode: true },
+    { model: "small", fastMode: false, effortLevel: null, ultracode: false },
+  ]);
+});
