@@ -39,6 +39,11 @@ async function machine(root: string, name: string) {
   }
   return {
     home, rpc, ...await response<Ready>(0),
+    async crash() {
+      const exited = once(child, "exit");
+      if (!child.kill("SIGKILL")) throw new Error("Failed to stop " + name);
+      await exited;
+    },
     async close() {
       if (!child.connected) return;
       const exited = once(child, "exit");
@@ -120,7 +125,7 @@ function installBridge({ token, url, home }: Ready["discovery"] & { home: string
 
 type Machine = Awaited<ReturnType<typeof machine>>;
 export const test = base.extend<{
-  hosts: { laptop: Machine; server: Machine; join(): Promise<HostCatalog>; refresh(): Promise<HostCatalog> };
+  hosts: { laptop: Machine; server: Machine; join(): Promise<HostCatalog>; refresh(): Promise<HostCatalog>; restartServer(): Promise<HostCatalog> };
 }>({
   hosts: async ({ context }, use) => {
     const root = await realpath(await mkdtemp(join(tmpdir(), "unimux-ui-hosts-")));
@@ -128,14 +133,19 @@ export const test = base.extend<{
     resources.defer(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
     const laptop = await machine(root, "Laptop");
     resources.defer(() => laptop.close());
-    const server = await machine(root, "Server");
+    let server = await machine(root, "Server");
     resources.defer(() => server.close());
     await context.addInitScript(installBridge, { ...laptop.discovery, home: laptop.home });
+    const joinNetwork = async () => {
+      await server.rpc("hosts.refresh", {}, [laptop.device]);
+      return laptop.rpc<HostCatalog>("hosts.refresh", {}, [server.device]);
+    };
     await use({
-      laptop, server,
-      async join() {
-        await server.rpc("hosts.refresh", {}, [laptop.device]);
-        return laptop.rpc<HostCatalog>("hosts.refresh", {}, [server.device]);
+      laptop, get server() { return server; }, join: joinNetwork,
+      async restartServer() {
+        await server.close();
+        server = await machine(root, "Server");
+        return joinNetwork();
       },
       refresh: () => laptop.rpc<HostCatalog>("hosts.refresh"),
     });
