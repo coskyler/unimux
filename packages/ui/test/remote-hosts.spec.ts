@@ -13,6 +13,7 @@ test("Hosts follows devices joining and leaving, and sharing only changes inboun
   const sharing = page.getByRole("checkbox", { name: /Allow remote access/ });
   const peers = page.getByRole("region", { name: "Other hosts" });
   await expect(sharing).toBeChecked();
+  await expect(page.getByRole("region", { name: "This device" })).toHaveAccessibleDescription(/at login/);
   await expect(page.getByText("Laptop", { exact: true })).toBeVisible();
   await expect(peers).toContainText("No other hosts");
   await hosts.join();

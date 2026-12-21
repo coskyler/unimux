@@ -66,7 +66,7 @@ export async function startDaemon(config: DaemonConfig, providers: readonly (Pro
       };
     },
   };
-  const hosts = createHostService(config.dataDir, config.tailnet, endpoint);
+  const hosts = createHostService(config, endpoint);
   startup.defer(() => hosts.close());
   const socket = await openWebSocket({
     ...endpoint, serve: hosts.serve, port: config.port,

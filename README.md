@@ -35,6 +35,8 @@ When another host is available, choose it to the left of the folder button befor
 
 Use untagged devices on the same personal account and allow connections between them on TCP port 46897. The daemon listens on Tailscale addresses for remote connections. [Tailscale encrypts the traffic](https://tailscale.com/docs/concepts/tailscale-encryption), so there's no Unimux relay, certificate or pairing code to configure. Development daemons discover each other separately on TCP port 46898.
 
+Once the installed macOS or Windows app starts sharing, it registers its background daemon to start at user login. You can close the desktop app and keep using that host. Turning off remote access also removes its login entry. Development builds skip login registration.
+
 ### Headless hosts
 
 On a machine without the desktop app, check out the matching release, install Node.js 24.15 or later and the pinned pnpm version, and sign in to the provider CLIs as the user who will run the daemon. From the repository root run `pnpm install --frozen-lockfile`, then `pnpm host start` for a foreground host. This uses its own `app.unimux.host` state directory and the installed app's network port. Run only one of them on a given machine.
@@ -81,7 +83,7 @@ The daemon suite runs the same session scenarios locally and through a second da
 
 Before the first UI test run, install the browsers with `pnpm --filter @unimux/ui exec playwright install chromium webkit`.
 
-Set `UNIMUX_DATA_DIR` to the same absolute path for the development daemon and desktop app to override their data location. Use `UNIMUX_PORT` for a fixed port, `UNIMUX_ORIGIN` for a browser origin, or `UNIMUX_CODEX_PATH` and `UNIMUX_CLAUDE_PATH` to select provider executables.
+Set `UNIMUX_DATA_DIR` to the same absolute path for the development daemon and desktop app to override their data location. Use `UNIMUX_PORT` for a fixed port, `UNIMUX_ORIGIN` for a browser origin, or `UNIMUX_CODEX_PATH` and `UNIMUX_CLAUDE_PATH` to select provider executables. Set `UNIMUX_DISABLE_TAILSCALE=1` to run an isolated daemon without discovery, network sharing or login registration.
 
 </details>
 

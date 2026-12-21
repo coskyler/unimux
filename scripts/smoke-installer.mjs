@@ -17,7 +17,7 @@ const profile = JSON.parse(await readFile(new URL("../packages/ui/src-tauri/taur
 const api = await claudeApiFixture();
 const devDir = join(scratch, "dev");
 const env = { ...process.env, [windows ? "LOCALAPPDATA" : "XDG_STATE_HOME"]: scratch,
-  UNIMUX_DATA_DIR: devDir, CLAUDE_CONFIG_DIR: join(scratch, "claude"), CODEX_HOME: join(scratch, "codex"),
+  UNIMUX_DATA_DIR: devDir, UNIMUX_DISABLE_TAILSCALE: "1", CLAUDE_CONFIG_DIR: join(scratch, "claude"), CODEX_HOME: join(scratch, "codex"),
   ANTHROPIC_BASE_URL: api.url, ANTHROPIC_API_KEY: "unimux-local-fixture",
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1", NO_PROXY: "127.0.0.1,localhost" };
 for (const key of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "UNIMUX_CLAUDE_PATH", "UNIMUX_CODEX_PATH", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]) delete env[key];

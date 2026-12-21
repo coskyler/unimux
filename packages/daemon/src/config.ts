@@ -12,6 +12,7 @@ export interface DaemonConfig {
   port: number;
   origin?: string;
   tailnet?: Tailnet;
+  startup?: (enabled: boolean) => Promise<void>;
 }
 
 function stateRoot(env: NodeJS.ProcessEnv) {

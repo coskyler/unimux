@@ -19,7 +19,7 @@ export function Hosts() {
     finally { setBusy(false); }
   }
   return <>
-    <SettingsSection title="This device" description="Your other devices on the same personal Tailscale account can run agents and access files here when remote access is on.">
+    <SettingsSection title="This device" description="Sharing lets other devices on your personal Tailscale account run agents and access files here. The installed app starts the daemon at login while sharing is on.">
       <SettingsGroup>
         {catalog && <SettingsRow label={catalog.local.name}>
           {!connected ? "Disconnected" : catalog.listening ? "Sharing" : "Local only"}

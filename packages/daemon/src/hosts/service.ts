@@ -3,13 +3,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { hostIdentity, hostMethods, PROTOCOL_VERSION, type HostCatalog } from "@unimux/daemon-protocol";
+import type { DaemonConfig } from "../config.js";
 import { errorMessage } from "../errors.js";
 import { writePrivateJson } from "../transport/auth.js";
 import { notification, route, type SendNotification } from "../transport/rpc.js";
 import { openWebSocket, type Endpoint } from "../transport/websocket.js";
 import { connectPeer, readPeerSource, servePeerMedia } from "./client.js";
 import { PeerDirectory } from "./peers.js";
-import type { Device, Tailnet } from "./tailscale.js";
+import type { Device } from "./tailscale.js";
 
 function preferences(path: string): { id: string; sharing: boolean; issue?: string } {
   if (!existsSync(path)) {
@@ -26,7 +27,7 @@ function preferences(path: string): { id: string; sharing: boolean; issue?: stri
   }
 }
 
-export function createHostService(dataDir: string, tailnet: Tailnet | undefined, endpoint: Endpoint) {
+export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, endpoint: Endpoint) {
   const path = join(dataDir, "hosts.json");
   const settings = preferences(path);
   const identity = { id: settings.id, homeDirectory: homedir(), version: PROTOCOL_VERSION };
@@ -36,13 +37,15 @@ export function createHostService(dataDir: string, tailnet: Tailnet | undefined,
   let self: Device | undefined;
   let peers: Device[] = [];
   let issue: string | undefined;
+  let startupIssue: string | undefined;
   let closed = false;
   let state: HostCatalog;
 
   function publish() {
     const next: HostCatalog = {
       local: { ...identity, name: self?.name ?? hostname() }, sharing: settings.sharing,
-      listening: listeners.size > 0, issue: settings.issue ?? issue, peers: directory.hosts,
+      listening: listeners.size > 0, peers: directory.hosts,
+      issue: !tailnet ? "Tailscale is disabled for this daemon." : settings.issue ?? startupIssue ?? issue,
     };
     if (JSON.stringify(next) !== JSON.stringify(state)) {
       state = next;
@@ -65,6 +68,25 @@ export function createHostService(dataDir: string, tailnet: Tailnet | undefined,
     const active = [...listeners.values()];
     listeners.clear();
     await Promise.all(active.map(listener => listener.close()));
+  }
+
+  let registered: boolean | undefined;
+  let registration = Promise.resolve();
+  function syncStartup() {
+    if (!tailnet || !startup) return;
+    return registration = registration.then(async () => {
+      const enabled = settings.sharing;
+      // Keep a previous registration through outages. Start registering only after a successful bind.
+      if (enabled === registered || (enabled && !listeners.size)) return;
+      try {
+        await startup(enabled);
+        registered = enabled;
+        startupIssue = undefined;
+      } catch (error) {
+        registered = undefined;
+        startupIssue = "Could not update login startup. " + errorMessage(error);
+      }
+    });
   }
 
   async function reconcile() {
@@ -97,7 +119,7 @@ export function createHostService(dataDir: string, tailnet: Tailnet | undefined,
         issue = "Could not share this host. " + errorMessage(error);
       }
     }
-    await directory.refresh(self, peers);
+    await Promise.all([directory.refresh(self, peers), syncStartup()]);
     return publish();
   }
 
@@ -111,7 +133,8 @@ export function createHostService(dataDir: string, tailnet: Tailnet | undefined,
     settings.issue = undefined;
     settings.sharing = sharing;
     if (!sharing) {
-      await stopListening();
+      if (self) issue = undefined;
+      await Promise.all([stopListening(), syncStartup()]);
       return publish();
     }
     await refreshing;
@@ -144,6 +167,7 @@ export function createHostService(dataDir: string, tailnet: Tailnet | undefined,
       directory.close();
       clearInterval(timer);
       await refreshing;
+      await registration;
       await stopListening();
     },
   };
