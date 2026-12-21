@@ -81,7 +81,8 @@ lines.on("line", (line) => {
         requestedSchema: { type: "object", properties: {} },
       } });
     }
-    reply(id, { thread: { id: threadId }, ...nativeDefaults });
+    reply(id, { thread: { id: threadId }, ...nativeDefaults,
+      ...(process.argv.includes("--observations") && { model: "opened", reasoningEffort: "low", serviceTier: "default" }) });
   }
   if (method === "experimentalFeature/list") {
     reply(id, { data: [{ name: "guardian_approval", stage: "stable", enabled: !process.argv.includes("--manual") }], nextCursor: null });
@@ -191,6 +192,11 @@ lines.on("line", (line) => {
   }
   if (method === "turn/start") {
     turnId = `fixture-turn-${++turn}`;
+    if (process.argv.includes("--observations")) {
+      notify("thread/settings/updated", { threadSettings: { model: "observed", effort: "medium", serviceTier: "new-tier",
+        collaborationMode: { mode: "plan" }, activePermissionProfile: { id: "project" }, private: "unrelated" } });
+      notify("thread/settings/updated", { threadId: "child", threadSettings: { model: "wrong" } });
+    }
     batchedSteers = false;
     pendingSteers = [];
     send({ method: "account/rateLimits/updated", params: { rateLimits: { limitId: "codex",

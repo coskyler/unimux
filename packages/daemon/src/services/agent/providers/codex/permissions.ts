@@ -39,6 +39,7 @@ function allowed(values: unknown[] | null | undefined, value: unknown) {
 }
 
 const profilePrefix = "profile:";
+export function profileChoiceId(id: string) { return profilePrefix + id; }
 const unrestricted = ":danger-full-access";
 const profileSandboxes = new Map<string, SandboxMode>([
   [":read-only", "read-only"], [":workspace", "workspace-write"], [unrestricted, "danger-full-access"],
@@ -92,7 +93,7 @@ export function codexPermissionChoices(response: RequirementsResponse | undefine
   const choices = [defaultChoice, ...shortcuts];
   for (const row of permitted ?? []) {
     choices.push({
-      id: profilePrefix + row.id, name: "Profile · " + row.id,
+      id: profileChoiceId(row.id), name: "Profile · " + row.id,
       description: typeof row.description === "string" ? row.description : undefined,
       icon: "shield", ...(row.id === unrestricted && { caution: true }),
     });

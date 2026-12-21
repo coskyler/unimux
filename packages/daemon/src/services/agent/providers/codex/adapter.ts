@@ -11,7 +11,7 @@ import { SteeringRejected, type ResolvedAttachment, type SteeringInput } from ".
 import { codexApprovalChoices, codexApprovalDescription, codexApprovalItem, type ApprovalItem } from "./approval.js";
 import { codexElicitation } from "./elicitation.js";
 import { codexActivity, codexImageData, codexPlan } from "./activity.js";
-import type { Interaction, InteractionResponse, ProviderCommand, Question, TurnResult } from "@unimux/daemon-protocol";
+import type { ChatSettings, OptionSelections, Interaction, InteractionResponse, ProviderCommand, Question, TurnResult } from "@unimux/daemon-protocol";
 import { errorMessage } from "../../../../errors.js";
 import type { LoginContext, ProviderDefinition, Provider, ProviderConfig, ProviderSession, ProviderTurn, TitleRequest } from "../types.js";
 import type { InitializeParams } from "./generated/InitializeParams.js";
@@ -27,7 +27,7 @@ import { codexPages } from "./pages.js";
 import { CodexConnections } from "./connections.js";
 import { CodexRpc } from "./rpc.js";
 import { CodexBackgroundWork } from "./background.js";
-import { codexPermissionBaseline, CodexPermissions } from "./permissions.js";
+import { codexPermissionBaseline, CodexPermissions, profileChoiceId } from "./permissions.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -217,6 +217,7 @@ class CodexSession implements ProviderSession {
       if (typeof threadId !== "string" || (nativeSessionId && threadId !== nativeSessionId)) throw new Error("Codex App Server did not return the requested thread");
       const session = new CodexSession(rpc, threadId, cwd, !!nativeSessionId, config.onUsage, config.request, config.onBackgroundWork,
         new CodexPermissions(codexPermissionBaseline(result)), record(result)?.model as string | undefined, config, login);
+      session.observeSettings(record(result));
       for (const { method, params, chars } of early) session.notify(method, params, chars);
       ready.resolve(session);
       if (nativeSessionId) void session.restoreBackgroundWork();
@@ -524,6 +525,24 @@ class CodexSession implements ProviderSession {
 
   async readContext() { return this.context; }
 
+  private observed?: ChatSettings;
+  appliedSettings() { return this.observed; }
+
+  private observeSettings(settings: Record<string, unknown> | undefined) {
+    if (!settings) return;
+    const model = nonempty(settings.model);
+    const options: OptionSelections = {};
+    const effort = nonempty(settings.effort ?? settings.reasoningEffort);
+    if (effort) options.effort = effort;
+    const tier = nonempty(settings.serviceTier);
+    if (tier) options.speed = tier === "default" ? "normal" : tier;
+    const mode = record(settings.collaborationMode)?.mode;
+    if (mode === "default" || mode === "plan") options.agentMode = mode === "default" ? "agent" : mode;
+    const profile = nonempty(record(settings.activePermissionProfile)?.id);
+    if (profile) options.permissions = profileChoiceId(profile);
+    this.observed = model || Object.keys(options).length ? { model, options } : undefined;
+  }
+
   permissionSummary() { return this.currentPolicy ?? this.permissionPolicy.summary; }
 
   async connections() { await verifyCodexLogin(this.rpc, this.login); return this.inventory; }
@@ -561,10 +580,9 @@ class CodexSession implements ProviderSession {
     if (method === "thread/settings/updated" && threadId === this.threadId) {
       const settings = record(params.threadSettings);
       const values = [record(settings?.sandboxPolicy)?.type, settings?.approvalPolicy, settings?.approvalsReviewer].filter((value): value is string => typeof value === "string");
-      if (values.length) {
-        this.currentPolicy = values.join(" · ");
-        this.telemetry.onTelemetryChanged?.("metadata");
-      }
+      this.observeSettings(settings);
+      if (values.length) this.currentPolicy = values.join(" · ");
+      this.telemetry.onTelemetryChanged?.("metadata");
       return;
     }
     if (method === "thread/tokenUsage/updated" && threadId === this.threadId) {

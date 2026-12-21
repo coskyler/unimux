@@ -38,7 +38,8 @@ function claudeFixture(observed: Options[], inputs?: SDKUserMessage[]) {
             yield { type: "command_lifecycle", command_uuid: input.uuid, state: input.message.content } as unknown as SDKMessage;
             continue;
           }
-          yield { type: "system", subtype: "init", session_id: nativeId, claude_code_version: "2.1.400" } as SDKMessage;
+          yield { type: "system", subtype: "init", session_id: nativeId, claude_code_version: "2.1.400",
+            ...(input.message.content === "observations" && { fast_mode_state: "off" }) } as SDKMessage;
           const text = input.message.content;
           if (text === "exit") return;
           if (text === "limit") {
@@ -740,4 +741,47 @@ hostTest("Claude keeps supported image/PDF blocks native and adds other files as
   assert.ok(user?.type==="message.user");
   assert.equal(user.text,text);
   assert.deepEqual(user.attachments,files.map(({draftKey:_,...file})=>file));
+});
+
+test("Claude distinguishes applied settings from successful flag writes and native speed reports", async t => {
+  const provider = claudeProvider({ loadQuery: async () => input => ({
+    ...claudeFixture([])(input),
+    async applyFlagSettings() {},
+    async getSettings() { return { effective: { fastMode: true }, applied: {
+      model: "resolved", effort: "medium", ultracodeRequested: true, ultracode: false, private: "hidden",
+    } }; },
+  }) });
+  const runtime = await provider.open({ cwd: process.cwd() });
+  t.after(() => runtime.close());
+  const result = await runtime.run("observations", {
+    settings: { model: "alias", options: { effort: "high", speed: "fast", ultracode: true } },
+    signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+  });
+  assert.equal(result.outcome, "completed");
+  assert.deepEqual(runtime.appliedSettings?.(), {
+    model: "resolved", options: { effort: "medium", speed: "normal", ultracode: false },
+  });
+});
+
+test("Claude late model observations cannot overwrite newer settings or manufacture permission confirmation", async t => {
+  const first = Promise.withResolvers<unknown>();
+  let pending = true;
+  const provider = claudeProvider({ loadQuery: async () => input => ({
+    ...claudeFixture([])(input),
+    async applyFlagSettings() {}, async setPermissionMode() {},
+    async getSettings() { return pending ? first.promise : { applied: { model: "second" } }; },
+  }) });
+  const runtime = await provider.open({ cwd: process.cwd() });
+  t.after(() => runtime.close());
+  for (const model of ["first", "second"]) {
+    await runtime.run("hello", {
+      settings: { model, options: { permissions: "acceptEdits" } },
+      signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+    });
+    pending = false;
+  }
+  first.resolve({ applied: { model: "first" } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(runtime.appliedSettings?.()?.model, "second");
+  assert.equal(runtime.permissionSummary?.(), undefined);
 });

@@ -637,3 +637,17 @@ hostTest("Codex sends the selected profile alone and restores sandbox settings o
       ? { sandbox: { type: "readOnly", networkAccess: false } } : { profile: "review" }) });
   }
 });
+
+test("Codex reports sanitized settings from the attached thread and ignores child overrides", async t => {
+  const provider = codexProvider(process.execPath, [fixture, "--observations"]);
+  const session = await provider.open({ cwd: process.cwd() });
+  t.after(() => session.close());
+  assert.deepEqual(session.appliedSettings?.(), { model: "opened", options: { effort: "low", speed: "normal" } });
+  await session.run("inspect settings", {
+    settings: { model: "selected", options: { speed: "priority" } },
+    signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+  });
+  assert.deepEqual(session.appliedSettings?.(), {
+    model: "observed", options: { effort: "medium", speed: "new-tier", agentMode: "plan", permissions: "profile:project" },
+  });
+});
