@@ -1,6 +1,5 @@
 import { loginEnvironment } from "../environment.js";
 import { claudeTitle } from "./title.js";
-import { Worker } from "node:worker_threads";
 import { readFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { mcpInteraction, mcpResponse } from "../elicitation.js";
@@ -23,9 +22,9 @@ import type { LoginContext, ProviderDefinition, Provider, ProviderConfig, Provid
 import { claudeUsageEvent, readClaudeUsage } from "./usage.js";
 import { claudeAuth } from "./auth.js";
 import { claudeExecutable } from "./executable.js";
-import { claudeFlagChanges, readApplied, type ClaudeFlags, type ClaudeSettingsQuery } from "./settings.js";
+import { claudeFlagChanges, DISCOVERY_TIMEOUT_MS, readApplied, readClaudeSettings, type ClaudeFlags, type ClaudeSettingsQuery } from "./settings.js";
 import { addClaudeWorkflows, claudeCatalog } from "./catalog.js";
-import { claudeAutoDisabled, claudeFullAccessAvailable, claudePermissionMode } from "./permissions.js";
+import { claudeAutoAllowed, claudeFullAccessAvailable, claudePermissionMode } from "./permissions.js";
 import { ClaudeConnections } from "./connections.js";
 import { ClaudeBackgroundWork } from "./background.js";
 import { ClaudeRuntimeSafety } from "./runtime-safety.js";
@@ -98,16 +97,6 @@ export const claudeDefinition: ProviderDefinition = {
   createLogin: context => claudeProvider({ context }),
 };
 
-// resolveSettings reads process.env and has no environment argument.
-function profileSettings(cwd: string, env: NodeJS.ProcessEnv) {
-  return new Promise<ResolvedSettings | undefined>((resolve, reject) => {
-    const worker = new Worker(new URL("./settings-worker.js", import.meta.url), {env, workerData:cwd});
-    worker.once("message", resolve);
-    worker.once("error", reject);
-    worker.once("exit", () => resolve(undefined));
-  });
-}
-
 export function claudeProvider(options: {
   context?: LoginContext;
   executable?: string;
@@ -131,7 +120,7 @@ export function claudeProvider(options: {
     const timer = setTimeout(() => {
       if (partial === undefined) deadline.reject(new Error("Claude discovery timed out."));
       else deadline.resolve(partial);
-    }, 12_000);
+    }, DISCOVERY_TIMEOUT_MS);
     let query: ClaudeQuery | undefined;
     try {
       query = launch({ prompt: emptyInput(controller.signal), options: {
@@ -162,9 +151,8 @@ export function claudeProvider(options: {
     if (!version) await readVersion().catch(() => undefined);
     return version;
   }
-  const readSettings = options.resolveSettings ?? (async (cwd: string) => options.loadQuery ? undefined :
-    context?.directory ? profileSettings(cwd, env) :
-    import("@anthropic-ai/claude-agent-sdk").then(sdk => sdk.resolveSettings({ cwd })).catch(() => undefined));
+  const readSettings = (cwd: string) => options.loadQuery && !options.resolveSettings ? Promise.resolve(undefined) :
+    readClaudeSettings(cwd, context?.directory ? env : undefined, options.resolveSettings);
   return {
     id: "claude",
     name: "Claude Code",
@@ -191,8 +179,13 @@ export function claudeProvider(options: {
     },
     details(cwd = homedir()): Promise<ProviderDetails> {
       return discover(cwd, async (query, signal, keepPartial) => {
-        const [models, resolved] = await Promise.all([query.supportedModels?.() ?? [], readSettings(cwd)]);
-        const details = claudeCatalog(models, resolved);
+        const settings = readSettings(cwd);
+        const models = await query.supportedModels?.() ?? [];
+        const fallback = claudeCatalog(models, undefined);
+        keepPartial(fallback);
+        const resolved = await settings;
+        if (signal.aborted) return fallback;
+        const details = resolved ? claudeCatalog(models, resolved) : fallback;
         keepPartial(details);
         await addClaudeWorkflows(details, query, signal);
         return details;
@@ -348,7 +341,7 @@ class ClaudeSession implements ProviderSession {
     const { model, options = {} } = settings;
     const { permissions, agentMode } = options;
     const mode = claudePermissionMode(options);
-    if (mode === "auto" && claudeAutoDisabled(await this.readSettings())) {
+    if (mode === "auto" && !claudeAutoAllowed(await this.readSettings())) {
       throw new Error("Claude does not currently allow Auto-review.");
     }
     if (mode === "bypassPermissions" && (!this.fullAccessAvailable || !claudeFullAccessAvailable(await this.readSettings()))) {

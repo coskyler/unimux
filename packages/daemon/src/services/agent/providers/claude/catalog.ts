@@ -1,7 +1,7 @@
 import type { ModelInfo, ResolvedSettings } from "@anthropic-ai/claude-agent-sdk";
 import type { ProviderDetails, ProviderOption } from "@unimux/daemon-protocol";
 import { discoverUltracode } from "./settings.js";
-import { claudePermissionChoices } from "./permissions.js";
+import { claudePermissionChoices, claudePolicyAvailable } from "./permissions.js";
 
 function effortName(id: string) { return id === "xhigh" ? "Extra high" : id.charAt(0).toUpperCase() + id.slice(1); }
 
@@ -24,6 +24,7 @@ export function claudeCatalog(models: ModelInfo[], settings: ResolvedSettings | 
     const efforts = model.supportsEffort === false || !Array.isArray(levels) ? [] :
       [...new Set(levels.filter(id => typeof id === "string" && id.length))];
     const fast = model.supportsFastMode === true;
+    const sessionOnly = !claudePolicyAvailable(settings) || effective?.fastModePerSessionOptIn;
     const defaultEffort = configuredEffort && efforts.includes(configuredEffort) ? configuredEffort : "default";
     const options: ProviderOption[] = [
       ...(efforts.length ? [{ id: "effort", command: "effort", name: "Effort", role: "reasoning", type: "select", live: true,
@@ -31,8 +32,8 @@ export function claudeCatalog(models: ModelInfo[], settings: ResolvedSettings | 
       { id: "permissions", command: "permissions", role: "permissions", name: "Permissions", type: "select", choices: claudePermissionChoices(model, settings), defaultValue: "default", overriddenBy: { id: "agentMode", value: "plan", label: "Plan permissions" } },
       { id: "speed", command: "speed", role: "speed", name: "Speed", type: "select",
         choices: [{ id: "normal", name: "Normal", icon: "gauge" }, ...(fast ? [{ id: "fast", name: "Fast", icon: "zap" as const }] : [])],
-        ...(effective?.fastModePerSessionOptIn && { sessionOnly: true }),
-        defaultValue: fast && effective?.fastMode === true && !effective.fastModePerSessionOptIn ? "fast" : "normal", live: true },
+        ...(sessionOnly && { sessionOnly: true }),
+        defaultValue: fast && effective?.fastMode === true && !sessionOnly ? "fast" : "normal", live: true },
       { id: "agentMode", command: "plan", role: "mode", name: "Plan mode", type: "select", toggleChoice: "plan", choices: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan", icon: "list-checks" }], defaultValue: "agent" },
     ];
     return { id: model.value, name: model.displayName, description: model.description, resolvedModel: model.resolvedModel, isDefault: model.value === preferred?.value, options };

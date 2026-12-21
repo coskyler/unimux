@@ -225,7 +225,7 @@ hostTest("Claude validates per-model controls and restores the selected permissi
   const flags: unknown[] = [];
   const modes: string[] = [];
   const fixture = claudeFixture([]);
-  const provider = claudeProvider({ loadQuery: async () => input => ({
+  const provider = claudeProvider({ resolveSettings: async () => ({ effective: {}, sources: [], provenance: {} }), loadQuery: async () => input => ({
     ...fixture(input),
     async supportedModels() { return [
       { value: "large", displayName: "Large", description: "", supportsFastMode: true, supportsAutoMode: true },
@@ -851,11 +851,30 @@ test("Claude keeps live and next-turn flags consistent and drops superseded obse
   ]);
 });
 
+test("a stalled Claude settings reader cannot hang a regular prompt or unlock Full access", { timeout: 5000 }, async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const started = Promise.withResolvers<void>();
+  const launches: Options[] = [];
+  const provider = claudeProvider({
+    resolveSettings() { started.resolve(); return new Promise<never>(() => {}); },
+    loadQuery: async () => claudeFixture(launches),
+  });
+  const runtime = await provider.open({ cwd: process.cwd() });
+  t.after(() => runtime.close());
+  const result = runtime.run("hello", {
+    signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+  });
+  await started.promise;
+  t.mock.timers.tick(12_000);
+  assert.equal((await result).outcome, "completed");
+  assert.equal(launches[0]?.allowDangerouslySkipPermissions, undefined);
+});
+
 test("Claude rechecks Auto-review restrictions before using a previously selected mode", async t => {
-  let effective: ResolvedSettings["effective"] = {};
+  let settings: ResolvedSettings | undefined = { effective: {}, sources: [], provenance: {} };
   const inputs: SDKUserMessage[] = [];
   const provider = claudeProvider({
-    resolveSettings: async () => ({ effective, sources: [], provenance: {} }),
+    resolveSettings: async () => settings,
     loadQuery: async () => input => ({
       ...claudeFixture([], inputs)(input),
       async setPermissionMode(mode) { return { mode }; },
@@ -868,8 +887,8 @@ test("Claude rechecks Auto-review restrictions before using a previously selecte
     signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
   });
   assert.equal((await run()).outcome, "completed");
-  for (const restricted of [{ disableAutoMode: "disable" }, { permissions: { disableAutoMode: "disable" } }] as const) {
-    effective = restricted;
+  for (const restricted of [{ disableAutoMode: "disable" }, { permissions: { disableAutoMode: "disable" } }, undefined] as const) {
+    settings = restricted && { effective: restricted, sources: [], provenance: {} };
     const result = await run();
     assert.equal(result.outcome, "failed");
     assert.match(result.error ?? "", /Auto-review/);

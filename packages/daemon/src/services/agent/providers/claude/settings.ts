@@ -1,5 +1,33 @@
-import type { EffortLevel, Query } from "@anthropic-ai/claude-agent-sdk";
+import { Worker } from "node:worker_threads";
+import type { EffortLevel, Query, ResolvedSettings } from "@anthropic-ai/claude-agent-sdk";
 import type { ChatSettings, ProviderModel } from "@unimux/daemon-protocol";
+
+export const DISCOVERY_TIMEOUT_MS = 12_000;
+
+export async function readClaudeSettings(cwd: string, profile?: NodeJS.ProcessEnv,
+  resolve?: (cwd: string) => Promise<ResolvedSettings | undefined>) {
+  const result = Promise.withResolvers<ResolvedSettings | undefined>();
+  const timer = setTimeout(result.resolve, DISCOVERY_TIMEOUT_MS, undefined);
+  let worker: Worker | undefined;
+  try {
+    if (resolve) void resolve(cwd).then(result.resolve, result.reject);
+    else if (profile) {
+      // resolveSettings reads process.env and has no environment argument.
+      worker = new Worker(new URL("./settings-worker.js", import.meta.url), { env: profile, workerData: cwd });
+      worker.once("message", result.resolve);
+      worker.once("error", result.reject);
+      worker.once("exit", () => result.resolve(undefined));
+    } else {
+      void import("@anthropic-ai/claude-agent-sdk").then(sdk => sdk.resolveSettings({ cwd })).then(result.resolve, result.reject);
+    }
+    return await result.promise;
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+    void worker?.terminate();
+  }
+}
 
 export type ClaudeFlags = Parameters<Query["applyFlagSettings"]>[0];
 

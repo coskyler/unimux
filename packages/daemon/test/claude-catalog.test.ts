@@ -90,6 +90,43 @@ test("a stalled Claude control cannot hold discovery or its process open", async
   await failed;
 });
 
+test("verified Claude models survive a missing, rejected, incomplete or stalled policy read", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const failure of ["missing", "rejected", "incomplete", "stalled"]) {
+    let closed = false;
+    const ready = Promise.withResolvers<void>();
+    const provider = claudeProvider({
+      executable: process.execPath,
+      async resolveSettings() {
+        if (failure === "stalled") return new Promise<never>(() => {});
+        if (failure === "rejected") throw new Error("Policy unavailable");
+        if (failure === "missing") return;
+        return { effective: {}, sources: [], provenance: {}, machinePolicy: { didNotLoad: ["file"] } };
+      },
+      loadQuery: async () => () => ({
+        async *[Symbol.asyncIterator]() {}, async interrupt() {}, close() { closed = true; },
+        async supportedModels() {
+          ready.resolve();
+          return [model("verified", { supportsAutoMode: true, supportsFastMode: true })];
+        },
+      }),
+    });
+    const result = provider.details!();
+    await ready.promise;
+    if (failure === "stalled") {
+      await new Promise(resolve => setImmediate(resolve));
+      t.mock.timers.tick(12_000);
+    }
+    const { models } = await result;
+    assert.equal(closed, true);
+    assert.equal(models[0]?.id, "verified");
+    const choices = models[0]!.options.flatMap(o => o.type === "select" ? o.choices.map(c => c.id) : []);
+    assert.ok(!choices.includes("auto") && !choices.includes("bypassPermissions"), failure);
+    assert.ok(choices.includes("fast"));
+    assert.equal(models[0]!.options.find(o => o.id === "speed")?.sessionOnly, true);
+  }
+});
+
 test("Claude respects the native list after canonical model overrides and effort caps are resolved", async () => {
   const settings: ResolvedSettings["effective"] = { maxEffortLevel: "medium", modelSettings: { "named": { maxEffortLevel: "max" } } };
   const provider = claudeProvider({
