@@ -154,7 +154,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const authState = selectedProvider?.auth?.status;
   const signedOut = authState === "signed_out" || authState === "signing_in" || authState === "failed";
   const capabilities = selectedProvider?.details?.capabilities;
-  const attachmentTypes = attachmentFileTypes(capabilities?.attachments);
+  const attachmentTypes = attachmentFileTypes(model?.attachments ?? capabilities?.attachments);
   const canChangeHost = !!setup && !operation && !attaching && !unconfirmed && !attachments.length;
   const canAttach = !!attachmentTypes.length && ready && !operation && !attaching && !unconfirmed && !withdrawal;
   const canSend = !!selectedProvider && !selectedProvider.retired && !signedOut && ready && !operation && !attaching && !unconfirmed && !withdrawal && Boolean(draft.trim() || attachments.length) &&

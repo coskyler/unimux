@@ -733,6 +733,34 @@ test("cancelling an asynchronous question during attachment preflight cannot sen
   assert.equal(manager.snapshot(id).timeline.filter(item=>item.type==="message.user").length,1);
 });
 
+hostTest("Codex steers with the active model's input formats and dispatches queued files with the next model", async (t, { startDaemon, connect, stage }) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-model-inputs-"));
+  const provider = codexProvider(process.execPath, [fixture, "--model-inputs"]);
+  const daemon = await startDaemon({ dataDir, port: 0 }, [provider]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dataDir, model: "written" });
+  await client.rpc("session.subscribe", { sessionId });
+  const files: Attachment[] = [];
+  const wav = Buffer.from("RIFF    WAVEfmt fixture");
+  for (const [name, bytes] of [["diagram.png", png], ["voice.wav", wav], ["voice.bin", wav]] as const) {
+    const path = join(dataDir, name);
+    await writeFile(path, bytes);
+    files.push(await stage(client, path));
+  }
+  assert.deepEqual(files.map(file => file.mimeType), ["image/png", "audio/wav", "audio/wav"]);
+  const send = (clientMessageId: string, text: string, extra = {}) =>
+    client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId, text, ...extra });
+  const first = await send("first", "hold for steer");
+  await client.event(e => e.type === "message.delta" && e.turnId === first.turnId);
+  const queued = await send("second", "inspect modalities", { delivery: "queue", attachments: files });
+  await client.rpc("session.configure", { sessionId, settings: { model: "media", options: {} } });
+  await send("follow", "inspect modalities", { delivery: "steer", expectedTurnId: first.turnId, attachments: files });
+  await client.event(e => e.type === "session.status" && e.turnId === queued.turnId && e.outcome === "completed");
+  const replies = client.events.flatMap(e => e.type === "message.assistant" && e.text.startsWith("ref=") ? [e.text] : []);
+  assert.deepEqual(replies, ["ref=diagram.png,ref=voice.wav,ref=voice.bin", "ref=voice.bin,localImage=diagram.png,localAudio=voice.wav"]);
+});
+
 hostTest("mixed Codex attachments use native images and managed references through queued and steered turns without rewriting history",async (t, { startDaemon, connect, stage }) => {
   const dataDir=await mkdtemp(join(tmpdir(),"unimux-mixed-attachments-"));
   const daemon=await startDaemon({dataDir,port:0},[codexProvider(process.execPath,[fixture])]);

@@ -9,7 +9,7 @@ import { readFile } from "node:fs/promises";
 import { contextWindow, type ContextWindow, IMAGE_ATTACHMENT_MIME_TYPES } from "@unimux/daemon-protocol";
 import { attachmentPrompt } from "../attachment-prompt.js";
 import { commandAction } from "../commands.js";
-import { SteeringRejected, type ResolvedAttachment, type SteeringInput } from "../types.js";
+import { SteeringRejected, type PromptInput, type SteeringInput } from "../types.js";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { EventEmitter, on } from "node:events";
@@ -167,7 +167,7 @@ export function claudeProvider(options: {
         pathToClaudeCodeExecutable: executable(), abortController: controller, tools: [] } });
       try {
         const [models, resolved] = await Promise.all([
-          query.supportedModels!(),
+          query.supportedModels?.() ?? [],
           readSettings(cwd),
         ]);
         return await claudeCatalog(models, resolved, query, controller.signal);
@@ -285,7 +285,7 @@ class ClaudeSession implements ProviderSession {
       context, done: Promise.withResolvers(), tools: new Map(), hasAnswer: false, text, steers: new Map(), startedSteers: new Set(),
       submitted: false,
       prompt: {
-        type: "user", uuid: randomUUID(), message: { role: "user", content: await claudeContent(text, context.attachments) }, parent_tool_use_id: null,
+        type: "user", uuid: randomUUID(), message: { role: "user", content: await claudeContent(text, context) }, parent_tool_use_id: null,
       },
     };
     this.active = active;
@@ -314,7 +314,7 @@ class ClaudeSession implements ProviderSession {
     if (!active || this.owner !== active || !this.query || active.context.signal.aborted) throw new SteeringRejected("Claude is not accepting steering input yet; queue the message instead");
     try { await this.verify?.(this.query); }
     catch (error) { throw new SteeringRejected(errorMessage(error)); }
-    const content = await claudeContent(input.literal ? text.replace(/^(\s*)\//, "$1\\/") : text, input.attachments)
+    const content = await claudeContent(input.literal ? text.replace(/^(\s*)\//, "$1\\/") : text, input)
       .catch(error => { throw new SteeringRejected(errorMessage(error)); });
     if ((this.active ?? this.wake) !== active || this.owner !== active || active.context.signal.aborted) throw new SteeringRejected("The Claude turn finished before steering");
     const uuid = randomUUID();
@@ -992,8 +992,8 @@ function questionsFrom(input: unknown): Question[] {
   });
 }
 
-async function claudeContent(text: string, files: readonly ResolvedAttachment[] = []): Promise<SDKUserMessage["message"]["content"]> {
-  const prompt = attachmentPrompt(text, files, ATTACHMENT_INPUTS);
+async function claudeContent(text: string, input: PromptInput): Promise<SDKUserMessage["message"]["content"]> {
+  const prompt = attachmentPrompt(text, input, ATTACHMENT_INPUTS);
   if (!prompt.native.length) return prompt.text;
   const blocks: Array<{ type: "text"; text: string } |
     { type: "document"; source: { type: "base64"; media_type: "application/pdf"; data: string }; title: string } |

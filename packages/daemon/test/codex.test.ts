@@ -137,6 +137,15 @@ test("Codex discovery respects older servers, unknown versions and explicitly ad
   }
 });
 
+test("Codex advertises model input formats and uses the schema default only for an omitted list", async () => {
+  const provider = codexProvider(process.execPath, [fixture, "--model-inputs"]);
+  const { models } = await provider.details!();
+  assert.deepEqual(models.map(m => [m.id, m.attachments?.fileReferences, m.attachments?.nativeMimeTypes.includes("image/png"),
+    m.attachments?.nativeMimeTypes.includes("audio/wav")]), [
+    ["written", true, false, false], ["media", true, true, true], ["legacy", true, true, false],
+  ]);
+});
+
 test("Codex speed choices and defaults belong to each model, even with an unlisted configured tier", async () => {
   const provider = codexProvider(process.execPath, [fixture, "unimux/1.0.0", "--mixed-tiers"]);
   const { models } = await provider.details!();

@@ -35,6 +35,10 @@ const notify = (method: string, params: Record<string, unknown>) =>
 
 function inspectMixedAttachments(input: {type?:string;text?:string;path?:string}[]) {
   try {
+    if (input[0]?.text?.startsWith("inspect modalities")) {
+      const paths = input[0].text.split("Attached file: ").slice(1).map(path => basename(path.trim()));
+      return [...paths.map(name => "ref=" + name), ...input.slice(1).map(item => item.type + "=" + basename(item.path!))].join(",");
+    }
     const prefix = "inspect mixed files\n\n";
     const text = input[0]?.text ?? "";
     if (!text.startsWith(prefix)) return;
@@ -108,7 +112,13 @@ lines.on("line", (line) => {
     {name:"disabled", runtimeStatus:"disabled", authStatus:"notLoggedIn"},
   ] : [], nextCursor:null });
   if (method === "mcpServer/oauth/login") reply(id, { authorizationUrl:"https://example.test/sign-in", loginId:"fixture-mcp" });
-  if (method === "model/list" && process.argv.includes("--mixed-tiers")) {
+  if (method === "model/list" && process.argv.includes("--model-inputs")) {
+    reply(id, { data: [
+      { model: "written", displayName: "Text", isDefault: true, inputModalities: ["text"] },
+      { model: "media", displayName: "Media", inputModalities: ["text", "image", "audio", "unknown"] },
+      { model: "legacy", displayName: "Legacy" },
+    ], nextCursor: null });
+  } else if (method === "model/list" && process.argv.includes("--mixed-tiers")) {
     reply(id, { data: [
       { model: "one", displayName: "One", defaultServiceTier: "burst",
         serviceTiers: [{ id: "burst", name: "Burst", description: "Native tier" }], additionalSpeedTiers: ["fast"] },

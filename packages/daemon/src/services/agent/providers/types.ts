@@ -1,6 +1,6 @@
 import type { CliOverrides } from "../../../cli/catalog.js";
 import type {
-  AppCommand, Attachment, BackgroundWork, ChatSettings, ContextWindow, ConnectionGroup, ConnectionAction, QuotaWindow, UsageReset, ResetOutcome, ProviderDetails, Interaction, InteractionResponse, ProviderAuthAction, ProviderAuthState, ProviderCommand, ProviderStatus, ProviderUpdate, ToolUpdate, TurnResult, ProviderCapabilities, SteeringDelivery,
+  AppCommand, Attachment, AttachmentInputs, BackgroundWork, ChatSettings, ContextWindow, ConnectionGroup, ConnectionAction, QuotaWindow, UsageReset, ResetOutcome, ProviderDetails, Interaction, InteractionResponse, ProviderAuthAction, ProviderAuthState, ProviderCommand, ProviderStatus, ProviderUpdate, ToolUpdate, TurnResult, ProviderCapabilities, SteeringDelivery,
 } from "@unimux/daemon-protocol";
 
 export type ResetOffer = Omit<UsageReset, "id" | "blockedReason" | "availableAt"> & {
@@ -17,10 +17,13 @@ export type UsageObservation =
 export type UsageRead = QuotaWindow[] | {windows: QuotaWindow[]; offers: ResetOffer[]} | undefined;
 
 export interface ResolvedAttachment extends Attachment { path: string }
-export interface SteeringInput {
-  clientMessageId: string;
+export interface PromptInput {
   literal?: true;
   attachments?: readonly ResolvedAttachment[];
+  attachmentInputs?: AttachmentInputs;
+}
+export interface SteeringInput extends PromptInput {
+  clientMessageId: string;
   report(delivery: SteeringDelivery): void;
 }
 
@@ -51,12 +54,10 @@ export function toolResult(tool: ToolUpdate, files: ToolFile[]): ToolResult | To
   return files.length ? { type: "tool.result", tool, files } : tool;
 }
 
-export interface ProviderTurn {
+export interface ProviderTurn extends PromptInput {
   turnId?: string;
   settings?: ChatSettings;
   signal: AbortSignal;
-  literal?: true;
-  attachments?: readonly ResolvedAttachment[];
   saveSessionId(id: string): void;
   update(event: ProviderUpdate | ToolResult): void;
   request(interaction: Interaction, signal?: AbortSignal): Promise<InteractionResponse>;

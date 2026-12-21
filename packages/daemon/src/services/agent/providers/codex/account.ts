@@ -3,6 +3,7 @@ import { codexResetCredits, codexUsageSnapshot, readCodexUsage } from "./usage.j
 import type { LoginContext, ResetOffer, UsageRead } from "../types.js";
 import { homedir } from "node:os";
 import type { ProviderAuthAction, ProviderAuthState, ProviderDetails, ProviderModel, ProviderOption, SettingIcon, SettingChoice } from "@unimux/daemon-protocol";
+import { modelInputs } from "./inputs.js";
 import { codexPages } from "./pages.js";
 import type { CodexRpc } from "./rpc.js";
 import { codexPermissionChoices, readAutoReview, readCodexPermissionRequirements, readProfiles } from "./permissions.js";
@@ -13,6 +14,7 @@ const speedIcons = new Map<string, SettingIcon>([
 
 type ModelRow = {
   model: string; displayName: string; description?: string; defaultServiceTier?: string; hidden?: boolean; isDefault?: boolean;
+  inputModalities?: string[];
   defaultReasoningEffort?: string; supportedReasoningEfforts?: { reasoningEffort: string }[];
   serviceTiers?: { id: string; name: string; description?: string }[]; additionalSpeedTiers?: string[];
 };
@@ -130,12 +132,13 @@ export function codexAccount(connect: (cwd: string) => CodexRpc, initialize: (rp
             speedOption(model, config.service_tier),
             ...(modes.length ? [{ id: "agentMode", command: "plan", role: "mode", name: "Plan mode", type: "select", toggleChoice: "plan", choices: modes, defaultValue: modes[0]?.id } as const] : []),
           ];
-          models.push({ id: model.model, name: model.displayName, description: model.description, isDefault: model.isDefault, options });
+          models.push({ id: model.model, name: model.displayName, description: model.description, isDefault: model.isDefault, options,
+            attachments: modelInputs(model.inputModalities) });
         }
       }
       if (typeof config.model === "string" && config.model.length > 0) {
         if (!models.some(model => model.id === config.model)) models.unshift({ id: config.model, name: config.model,
-          description: "Provider-configured model; optional capabilities not advertised", options: [] });
+          description: "Provider-configured model; optional capabilities not advertised", options: [], attachments: modelInputs([]) });
         for (const model of models) model.isDefault = model.id === config.model;
       }
       const configuredPolicy = [config.sandbox_mode, config.approval_policy].filter((v): v is string => typeof v === "string");

@@ -4,10 +4,10 @@ import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { JSONRPCErrorException } from "json-rpc-2.0";
-import { contextWindow, type ContextWindow, IMAGE_ATTACHMENT_MIME_TYPES } from "@unimux/daemon-protocol";
-import { attachmentPrompt } from "../attachment-prompt.js";
+import { contextWindow, type ContextWindow } from "@unimux/daemon-protocol";
+import { codexInput, defaultInputs } from "./inputs.js";
 import { commandAction } from "../commands.js";
-import { SteeringRejected, type ResolvedAttachment, type SteeringInput } from "../types.js";
+import { SteeringRejected, type SteeringInput } from "../types.js";
 import { codexApprovalChoices, codexApprovalDescription, codexApprovalItem, type ApprovalItem } from "./approval.js";
 import { codexElicitation } from "./elicitation.js";
 import { codexActivity, codexImageData, codexPlan } from "./activity.js";
@@ -62,7 +62,6 @@ const COMPACT: ProviderCommand = {
   kind: "native", id: "native:compact", name: "compact", description: "Reduce the conversation’s context usage.", requiresSession: true,
 };
 
-const ATTACHMENT_INPUTS = { nativeMimeTypes: [...IMAGE_ATTACHMENT_MIME_TYPES], fileReferences: true } as const;
 
 export const codexDefinition: ProviderDefinition = {
   id: "codex", name: "Codex",
@@ -83,7 +82,7 @@ export function codexProvider(
     name: "Codex",
     commandActions: [commandAction("freshChat"), commandAction("login"),
       commandAction("model"), commandAction("connections")],
-    capabilities: { steer: true, attachments: ATTACHMENT_INPUTS },
+    capabilities: { steer: true, attachments: defaultInputs },
     ...codexAccount(connect, initialize, env, context),
     ...(context && { titles: { defaultModel: "gpt-6-luna",
       generate: (request: TitleRequest) => generateCodexTitle(request, connect(request.cwd), env, context) } }),
@@ -374,13 +373,13 @@ class CodexSession implements ProviderSession {
     const nativeName = skill.name;
     const text = args ? `$${nativeName} ${args}` : `$${nativeName}`;
     return this.runTurn(context, [
-      ...codexInput(text, context.attachments),
+      ...codexInput(text, context),
       { type: "skill", name: nativeName, path: skill.path },
     ]);
   }
 
   run(text: string, context: ProviderTurn): Promise<TurnResult> {
-    return this.runTurn(context, codexInput(text, context.attachments));
+    return this.runTurn(context, codexInput(text, context));
   }
 
   async steer(text: string, input: SteeringInput) {
@@ -392,7 +391,7 @@ class CodexSession implements ProviderSession {
     if (!expectedTurnId || this.controlledTurn() !== active || active.terminal || active.context.signal.aborted) throw new SteeringRejected("The Codex turn finished before steering");
     active.steers.set(input.clientMessageId, input.report);
     const response = record(await this.rpc.request("turn/steer", { threadId: this.threadId, expectedTurnId,
-      input: codexInput(text, input.attachments), clientUserMessageId: input.clientMessageId }).catch(error => {
+      input: codexInput(text, input), clientUserMessageId: input.clientMessageId }).catch(error => {
       if (definitiveSteerRejection(error)) {
         active.steers.delete(input.clientMessageId);
         throw new SteeringRejected(errorMessage(error));
@@ -996,14 +995,6 @@ function codexQuestion(value: unknown): Question[] {
     header: typeof item.header === "string" ? item.header : undefined,
     options, allowOther: item.isOther === true, secret: item.isSecret === true,
   }];
-}
-
-function codexInput(text: string, attachments: readonly ResolvedAttachment[] = []): TurnStartParams["input"] {
-  const prompt = attachmentPrompt(text, attachments, ATTACHMENT_INPUTS);
-  return [
-    ...(prompt.text ? [{ type: "text" as const, text: prompt.text, text_elements: [] }] : []),
-    ...prompt.native.map(file => ({ type: "localImage" as const, path: file.path })),
-  ];
 }
 
 function messageMetadata(item: Record<string,unknown>): {phase?: "commentary"|"final"|"partial";delivery?: "async";question?: boolean} {

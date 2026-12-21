@@ -314,7 +314,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
         ];
         const details = { ...(options.parity && { capabilities: { steer: true, attachments: {nativeMimeTypes:["image/png"],fileReferences:true} } }), models: [{
           id: params.loginId === "claude" ? "sonnet" : "codex-test", name: params.loginId === "claude" ? "Sonnet" : "Codex model",
-          options: modelOptions(), isDefault: true }, ...(params.loginId === "codex" ? [{ id: "codex-mini", name: "Codex mini", options: modelOptions(true) }] : [])] };
+          options: modelOptions(), isDefault: true }, ...(params.loginId === "codex" ? [{ id: "codex-mini", name: "Codex mini", options: modelOptions(true), attachments: { nativeMimeTypes: [] } }] : [])] };
         if (params.loginId === "claude" && options.claudeDetailsReady) {
           // Hold the reply without blocking the transport from sending other requests.
           void options.claudeDetailsReady.then(() => respond(details));
@@ -5966,6 +5966,20 @@ for (const scenario of histories) {
     expect(stats.drift[3]).toBeLessThanOrEqual(1);
   });
 }
+
+test("model attachment formats override the login defaults and restore on switch", async ({ page }) => {
+  await agentDaemon(page, { parity: true });
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  const attach = page.getByRole("button", { name: "Attach files" });
+  await expect(attach).toBeEnabled();
+  await page.getByRole("button", { name: /^Model:/ }).click();
+  await page.getByRole("menuitemradio", { name: "Codex mini" }).click();
+  await page.getByRole("menuitemradio", { name: "Low" }).click();
+  await expect(attach).toHaveCount(0);
+  await selectProvider(page, "Codex");
+  await expect(attach).toBeEnabled();
+});
 
 test("switching providers and restricted models preserves explicit choices", async ({page}) => {
   await agentDaemon(page);
