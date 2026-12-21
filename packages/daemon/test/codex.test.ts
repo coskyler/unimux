@@ -168,6 +168,32 @@ test("Codex speed choices and defaults belong to each model, even with an unlist
   assert.deepEqual(selectChoices({ models }, "speed")[1], { id: "burst", name: "Burst", description: "Native tier", icon: "gauge" });
 });
 
+hostTest("Codex sends advertised tier IDs and clears the tier when switching to a standard-only model", async (t, { startDaemon, connect }) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-tiers-"));
+  const provider = codexProvider(process.execPath, [fixture, "unimux/1.0.0", "--mixed-tiers"]);
+  const daemon = await startDaemon({ dataDir, port: 0 }, [provider]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", {
+    loginId: "codex", cwd: dataDir, model: "one", options: { speed: "burst" },
+  });
+  await client.rpc("session.subscribe", { sessionId });
+  const configure = (speed: string) => client.rpc("session.configure", { sessionId, settings: { model: "two", options: { speed } } });
+  async function inspect(clientMessageId: string) {
+    const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "inspect settings", clientMessageId });
+    const reply = await client.event(event => event.type === "message.assistant" && event.turnId === turnId);
+    await client.event(event => event.type === "session.status" && event.turnId === turnId && event.outcome === "completed");
+    assert.ok(reply.type === "message.assistant");
+    const { model, speed } = JSON.parse(reply.text);
+    return { model, speed };
+  }
+  assert.deepEqual(await inspect("custom"), { model: "one", speed: "burst" });
+  await assert.rejects(configure("burst"), /Unsupported speed/);
+  await assert.rejects(configure("flex"), /Unsupported speed/);
+  await configure("normal");
+  assert.deepEqual(await inspect("standard"), { model: "two", speed: "default" });
+});
+
 hostTest("Codex lists enabled project skills and dispatches skills and compaction through App Server", async (t, { startDaemon, connect, control }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-commands-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [{ ...codexProvider(process.execPath, [fixture]), readUsage: async () => [] }]);
