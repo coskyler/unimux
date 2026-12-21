@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coskyler/unimux/packages/tailnet/internal/identity"
+	"github.com/zalando/go-keyring"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
 	"tailscale.com/tstest/integration"
@@ -19,6 +21,8 @@ import (
 
 func coordinator(t *testing.T, same, login bool) *testcontrol.Server {
 	t.Helper()
+	keyring.MockInit()
+	t.Cleanup(keyring.MockRestore)
 	c := &testcontrol.Server{AllNodesSameUser: same, AllOnline: true, RequireAuth: login, DERPMap: integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1"), MagicDNSDomain: "test.test", Logf: logger.Discard}
 	c.HTTPTestServer = httptest.NewUnstartedServer(c)
 	c.HTTPTestServer.Start()
@@ -28,7 +32,11 @@ func coordinator(t *testing.T, same, login bool) *testcontrol.Server {
 
 func startTest(t *testing.T, c *testcontrol.Server, name, dir string) *Node {
 	t.Helper()
-	n, err := Start(&tsnet.Server{Dir: dir, Hostname: name, ControlURL: c.HTTPTestServer.URL, UserLogf: logger.Discard, Logf: logger.Discard}, 46897)
+	store, err := identity.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := Start(&tsnet.Server{Dir: dir, Store: store, Hostname: name, ControlURL: c.HTTPTestServer.URL, UserLogf: logger.Discard, Logf: logger.Discard}, 46897)
 	if err != nil {
 		t.Fatal(err)
 	}
