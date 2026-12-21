@@ -42,6 +42,10 @@ test("Settings headings use primary text and Refresh sits beside Other hosts out
   await hosts.join();
   await expect(peers).toContainText("Server");
   await expect(peers.locator(".settings-row")).toHaveCount(1);
+  await page.setViewportSize({ width: 420, height: 320 });
+  await device.getByText("Laptop").evaluate(el => { el.textContent = "workstation-" + "long-hostname-".repeat(3) + "01"; });
+  expect((await device.getByRole("heading").boundingBox())!.height).toBe((await heading.boundingBox())!.height);
+  expect(await device.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
   await page.getByRole("button", { name: "Appearance" }).click();
   await expect(page.getByRole("heading", { name: "Themes" })).toHaveCSS("color", primary);
 });
