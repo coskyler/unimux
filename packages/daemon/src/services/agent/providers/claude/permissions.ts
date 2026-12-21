@@ -16,10 +16,12 @@ export function claudeFullAccessAvailable(settings: ResolvedSettings | undefined
     source => source.permissions?.disableBypassPermissionsMode === "disable");
 }
 
+export function claudeAutoDisabled(settings: ResolvedSettings | undefined) {
+  return settings?.effective.disableAutoMode === "disable" || settings?.effective.permissions?.disableAutoMode === "disable";
+}
+
 export function claudePermissionChoices(model: ModelInfo, settings: ResolvedSettings | undefined): SettingChoice[] {
-  const disabled = settings?.effective.disableAutoMode === "disable" ||
-    settings?.effective.permissions?.disableAutoMode === "disable";
-  return choices.filter(choice => choice.id === "auto" ? model.supportsAutoMode === true && !disabled :
+  return choices.filter(choice => choice.id === "auto" ? model.supportsAutoMode === true && !claudeAutoDisabled(settings) :
     choice.id === "bypassPermissions" ? claudeFullAccessAvailable(settings) : true);
 }
 

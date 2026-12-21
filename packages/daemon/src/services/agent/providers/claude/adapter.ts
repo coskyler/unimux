@@ -25,7 +25,7 @@ import { claudeAuth } from "./auth.js";
 import { claudeExecutable } from "./executable.js";
 import { claudeFlagChanges, readApplied, type ClaudeFlags, type ClaudeSettingsQuery } from "./settings.js";
 import { addClaudeWorkflows, claudeCatalog } from "./catalog.js";
-import { claudeFullAccessAvailable, claudePermissionMode } from "./permissions.js";
+import { claudeAutoDisabled, claudeFullAccessAvailable, claudePermissionMode } from "./permissions.js";
 import { ClaudeConnections } from "./connections.js";
 import { ClaudeBackgroundWork } from "./background.js";
 import { ClaudeRuntimeSafety } from "./runtime-safety.js";
@@ -348,6 +348,9 @@ class ClaudeSession implements ProviderSession {
     const { model, options = {} } = settings;
     const { permissions, agentMode } = options;
     const mode = claudePermissionMode(options);
+    if (mode === "auto" && claudeAutoDisabled(await this.readSettings())) {
+      throw new Error("Claude does not currently allow Auto-review.");
+    }
     if (mode === "bypassPermissions" && (!this.fullAccessAvailable || !claudeFullAccessAvailable(await this.readSettings()))) {
       throw new Error("Claude does not currently allow Full access.");
     }

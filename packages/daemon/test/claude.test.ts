@@ -845,3 +845,29 @@ test("Claude keeps live and next-turn flags consistent and drops superseded obse
     { model: "small", fastMode: false, effortLevel: null, ultracode: false },
   ]);
 });
+
+test("Claude rechecks Auto-review restrictions before using a previously selected mode", async t => {
+  let effective: ResolvedSettings["effective"] = {};
+  const inputs: SDKUserMessage[] = [];
+  const provider = claudeProvider({
+    resolveSettings: async () => ({ effective, sources: [], provenance: {} }),
+    loadQuery: async () => input => ({
+      ...claudeFixture([], inputs)(input),
+      async setPermissionMode(mode) { return { mode }; },
+    }),
+  });
+  const runtime = await provider.open({ cwd: process.cwd() });
+  t.after(() => runtime.close());
+  const run = () => runtime.run("auto", {
+    settings: { options: { permissions: "auto" } },
+    signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+  });
+  assert.equal((await run()).outcome, "completed");
+  for (const restricted of [{ disableAutoMode: "disable" }, { permissions: { disableAutoMode: "disable" } }] as const) {
+    effective = restricted;
+    const result = await run();
+    assert.equal(result.outcome, "failed");
+    assert.match(result.error ?? "", /Auto-review/);
+  }
+  assert.equal(inputs.length, 1);
+});
