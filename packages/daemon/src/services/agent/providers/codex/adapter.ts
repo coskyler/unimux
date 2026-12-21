@@ -132,9 +132,8 @@ async function initialize(rpc: CodexRpc) {
       optOutNotificationMethods: ["turn/diff/updated"],
     },
   };
-  const userAgent = record(await rpc.request("initialize", init))?.userAgent;
+  await rpc.request("initialize", init);
   rpc.notify("initialized");
-  return typeof userAgent === "string" ? userAgent : "";
 }
 
 async function listSkills(rpc: CodexRpc, cwd: string): Promise<(ProviderCommand & { path: string })[]> {
@@ -407,7 +406,7 @@ class CodexSession implements ProviderSession {
     if (context.signal.aborted) return { outcome: "interrupted" };
     let policy: Awaited<ReturnType<CodexPermissions["forTurn"]>> | undefined;
     if (input) {
-      try { policy = await this.permissionPolicy.forTurn(context.settings?.options?.permissions, this.rpc); }
+      try { policy = await this.permissionPolicy.forTurn(context.settings?.options?.permissions, this.rpc, this.cwd, this.threadId); }
       catch (error) { return { outcome: "failed", error: errorMessage(error) }; }
     }
     // A provider-owned wake-up may outlive the foreground message. A new

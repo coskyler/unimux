@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import type { ProviderAuthAction, ProviderAuthState, ProviderDetails, ProviderModel, ProviderOption, SettingIcon, SettingChoice } from "@unimux/daemon-protocol";
 import { codexPages } from "./pages.js";
 import type { CodexRpc } from "./rpc.js";
-import { codexPermissionChoices, readCodexPermissionRequirements } from "./permissions.js";
+import { codexPermissionChoices, readAutoReview, readCodexPermissionRequirements, readProfiles } from "./permissions.js";
 
 const speedIcons = new Map<string, SettingIcon>([
   ["priority", "zap"], ["fast", "zap"], ["flex", "clock"], ["ultrafast", "fast-forward"],
@@ -36,14 +36,15 @@ function speedOption(model: ModelRow, configured: unknown): ProviderOption {
   };
 }
 
-export function codexAccount(connect: (cwd: string) => CodexRpc, initialize: (rpc: CodexRpc) => Promise<string>,
+export function codexAccount(connect: (cwd: string) => CodexRpc, initialize: (rpc: CodexRpc) => Promise<void>,
   env: NodeJS.ProcessEnv, context?: LoginContext) {
   let login: { rpc: CodexRpc; id?: string; url?: string; timeout: NodeJS.Timeout } | undefined;
   let failure: string | undefined;
-  async function read<T>(fn: (rpc: CodexRpc, userAgent: string) => Promise<T>, cwd?: string) {
+  async function read<T>(fn: (rpc: CodexRpc) => Promise<T>, cwd?: string) {
     const rpc = connect(cwd ?? homedir());
     try {
-      return await fn(rpc, await initialize(rpc));
+      await initialize(rpc);
+      return await fn(rpc);
     } finally {
       await rpc.close();
     }
@@ -103,17 +104,14 @@ export function codexAccount(connect: (cwd: string) => CodexRpc, initialize: (rp
     }
   }
   async function details(cwd?: string): Promise<ProviderDetails> {
-    return read(async (rpc, userAgent) => {
-      // The handshake reports the server version before the OS and client versions.
-      const version = /^[^/]+\/(\d+)\.(\d+)\.\d+\b/.exec(userAgent);
-      const atLeast = (minor: number) => !!version && (Number(version[1]) > 0 || Number(version[2]) >= minor);
+    return read(async rpc => {
       const modes: SettingChoice[] = [];
-      const [requirements, configResponse] = await Promise.all([
-        readCodexPermissionRequirements(rpc),
+      const [requirements, profiles, auto, configResponse] = await Promise.all([
+        readCodexPermissionRequirements(rpc), readProfiles(rpc, cwd), readAutoReview(rpc),
         rpc.request("config/read", { includeLayers: false, ...(cwd && { cwd }) }).catch(() => undefined) as Promise<{ config?: Record<string, unknown> } | undefined>,
       ]);
       const config = configResponse?.config ?? {};
-      const permissions = codexPermissionChoices(requirements, atLeast(115), config.default_permissions);
+      const permissions = codexPermissionChoices(requirements, auto ?? config.approvals_reviewer === "auto_review", config.default_permissions, profiles);
       const collaboration = await rpc.request("collaborationMode/list", {}).catch((error: unknown) => {
         if ((error as { code?: number })?.code === -32601) return { data: [] };
         throw error;

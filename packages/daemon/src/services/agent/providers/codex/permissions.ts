@@ -1,8 +1,12 @@
 import type { SettingChoice } from "@unimux/daemon-protocol";
+import { codexPages } from "./pages.js";
+import type { CodexRpc } from "./rpc.js";
 import type { SandboxMode } from "./generated/v2/SandboxMode.js";
 import type { TurnStartParams } from "./generated/v2/TurnStartParams.js";
 
-type NativePolicy = Pick<TurnStartParams, "approvalPolicy" | "approvalsReviewer" | "sandboxPolicy">;
+type NativePolicy = Pick<TurnStartParams, "approvalPolicy" | "approvalsReviewer" | "sandboxPolicy"> & { permissions?: string };
+type Reader = Pick<CodexRpc, "request">;
+type Profile = { id: string; allowed: boolean; description?: string };
 type Requirements = {
   allowedApprovalPolicies?: unknown[] | null;
   allowedApprovalsReviewers?: unknown[] | null;
@@ -34,17 +38,66 @@ function allowed(values: unknown[] | null | undefined, value: unknown) {
   return values == null || Array.isArray(values) && values.includes(value);
 }
 
-export function codexPermissionChoices(response: RequirementsResponse | undefined, autoReview: boolean, configuredProfile?: unknown): SettingChoice[] {
+const profilePrefix = "profile:";
+const unrestricted = ":danger-full-access";
+const profileSandboxes = new Map<string, SandboxMode>([
+  [":read-only", "read-only"], [":workspace", "workspace-write"], [unrestricted, "danger-full-access"],
+]);
+
+export async function readProfiles(rpc: Reader, cwd?: string): Promise<Profile[] | undefined> {
+  const profiles = new Map<string, Profile>();
+  try {
+    for await (const page of codexPages<Profile>(rpc, "permissionProfile/list", { cwd })) {
+      for (const profile of page) {
+        if (!profile || typeof profile.id !== "string" || !profile.id || profiles.has(profile.id)) return [];
+        profiles.set(profile.id, profile);
+      }
+    }
+    return [...profiles.values()];
+  } catch (error) {
+    // Only a missing RPC means there is no profile policy to consult.
+    return (error as { code?: number })?.code === -32601 && !profiles.size ? undefined : [];
+  }
+}
+
+export async function readAutoReview(rpc: Reader, threadId?: string) {
+  try {
+    for await (const page of codexPages<{ name: string; enabled: boolean; stage: string }>(rpc, "experimentalFeature/list", { threadId })) {
+      const feature = page.find(row => row.name === "guardian_approval");
+      if (feature && feature.stage !== "removed") return feature.enabled === true;
+    }
+  } catch { /* An explicit native reviewer can also confirm availability. */ }
+}
+
+function profileAllowed(row: Profile, requirements: RequirementsResponse | undefined) {
+  const restriction = requirements?.requirements?.allowedPermissionProfiles;
+  const sandbox = profileSandboxes.get(row.id);
+  return !!requirements && row.allowed === true &&
+    (!sandbox || allowed(requirements.requirements?.allowedSandboxModes, sandbox)) &&
+    (restriction == null || Object.hasOwn(restriction, row.id) && restriction[row.id] === true);
+}
+
+export function codexPermissionChoices(response: RequirementsResponse | undefined, autoReview: boolean,
+  configuredProfile?: unknown, profiles?: Profile[]): SettingChoice[] {
   const policy = response?.requirements;
-  return [defaultChoice, ...modes.filter(mode =>
+  const permitted = profiles?.filter(row => profileAllowed(row, response));
+  const shortcuts = modes.filter(mode =>
     (!mode.autoReview || autoReview) &&
     allowed(policy?.allowedApprovalPolicies, mode.policy.approvalPolicy) &&
     allowed(policy?.allowedApprovalsReviewers, mode.policy.approvalsReviewer) &&
-    // A profile-managed deployment remains with its native policy. Do not
-    // synthesize a legacy sandbox override when those requirements are unknown.
-    (!mode.sandbox || canRestoreProfile(configuredProfile) && response && (policy === null || policy && !policy.allowedPermissionProfiles && !policy.defaultPermissions &&
-      allowed(policy.allowedSandboxModes, mode.sandbox))),
-  ).map(mode => mode.choice)];
+    (!mode.sandbox || (allowed(policy?.allowedSandboxModes, mode.sandbox) &&
+      (permitted ? permitted.some(row => row.id === unrestricted) :
+        canRestoreProfile(configuredProfile) && response && !policy?.allowedPermissionProfiles && !policy?.defaultPermissions)))
+  ).map(mode => mode.choice);
+  const choices = [defaultChoice, ...shortcuts];
+  for (const row of permitted ?? []) {
+    choices.push({
+      id: profilePrefix + row.id, name: "Profile · " + row.id,
+      description: typeof row.description === "string" ? row.description : undefined,
+      icon: "shield", ...(row.id === unrestricted && { caution: true }),
+    });
+  }
+  return choices;
 }
 
 export async function readCodexPermissionRequirements(rpc: { request(method: string, params: unknown): Promise<unknown> }) {
@@ -78,40 +131,58 @@ export function codexPermissionBaseline(response: unknown): NativePolicy {
       type === "dangerFullAccess" || type === "externalSandbox" && ["restricted", "enabled"].includes(String(sandbox.networkAccess)))) {
     sandboxPolicy = sandbox as NativePolicy["sandboxPolicy"];
   }
-  return { approvalPolicy: result?.approvalPolicy as NativePolicy["approvalPolicy"],
+  const permissions = typeof profile?.id === "string" && profile.id ? profile.id : undefined;
+  return { ...(permissions && { permissions }), approvalPolicy: result?.approvalPolicy as NativePolicy["approvalPolicy"],
     approvalsReviewer: (result?.approvalsReviewer ?? "user") as NativePolicy["approvalsReviewer"], sandboxPolicy };
 }
 
 /** The same native preset definitions drive discovery and turn application. */
 export class CodexPermissions {
-  private restoreSandbox = false;
+  private restoreSandbox: "profile" | "sandbox" | undefined;
   constructor(private readonly baseline: NativePolicy) {}
 
   get summary() {
     return [this.baseline.sandboxPolicy?.type, typeof this.baseline.approvalPolicy === "string" && this.baseline.approvalPolicy].filter(Boolean).join(" · ") || undefined;
   }
 
-  async forTurn(value: unknown, rpc: Parameters<typeof readCodexPermissionRequirements>[0]): Promise<NativePolicy> {
+  async forTurn(value: unknown, rpc: Reader, cwd?: string, threadId?: string): Promise<NativePolicy> {
     const choice = value ?? defaultChoice.id;
     const mode = modes.find(mode => mode.choice.id === choice);
-    if (!mode && choice !== defaultChoice.id) throw new Error("Unsupported Codex permission mode");
-    if (mode?.sandbox) {
-      const requirements = await readCodexPermissionRequirements(rpc);
-      if (!codexPermissionChoices(requirements, true).some(option => option.id === choice)) {
-        throw new Error("Codex does not currently allow Full access.");
+    const profile = typeof choice === "string" && choice.startsWith(profilePrefix) ? choice.slice(profilePrefix.length) : undefined;
+    if (!mode && !profile && choice !== defaultChoice.id) throw new Error("Unsupported Codex permission mode");
+
+    const baseline = this.baseline;
+    let permissions: string | undefined;
+    let sandboxPolicy: NativePolicy["sandboxPolicy"];
+    if (mode || profile) {
+      const [requirements, profiles, auto] = await Promise.all([
+        readCodexPermissionRequirements(rpc),
+        mode?.sandbox || profile ? readProfiles(rpc, cwd) : undefined,
+        mode?.autoReview ? readAutoReview(rpc, threadId) : undefined,
+      ]);
+      const choices = codexPermissionChoices(requirements, auto ?? baseline.approvalsReviewer === "auto_review", undefined, profiles);
+      if (!choices.some(option => option.id === choice)) {
+        throw new Error("Codex does not currently allow " + (mode?.choice.name ?? "this permission profile") + ".");
       }
-      if (!this.baseline.sandboxPolicy || this.baseline.sandboxPolicy.type === "externalSandbox" || !this.baseline.approvalPolicy) {
-        throw new Error("Codex did not report a restorable default permission policy.");
+      if (profile || mode?.sandbox) {
+        permissions = profile ?? (profiles && unrestricted);
+        sandboxPolicy = permissions ? undefined : mode?.policy.sandboxPolicy;
+        if (!baseline.approvalPolicy || baseline.sandboxPolicy?.type === "externalSandbox" ||
+            (!baseline.sandboxPolicy && !(permissions && baseline.permissions))) {
+          throw new Error("Codex did not report a restorable default permission policy.");
+        }
+        // A failed start may already have changed the native thread.
+        this.restoreSandbox = permissions && baseline.permissions ? "profile" : "sandbox";
       }
-      // The turn override persists in this native thread. Restore the exact
-      // preceding policy on every subsequent restricted turn, even after a
-      // failed start that might have applied settings.
-      this.restoreSandbox = true;
+    }
+    if (this.restoreSandbox && !permissions && !sandboxPolicy) {
+      if (this.restoreSandbox === "profile") permissions = baseline.permissions;
+      else sandboxPolicy = baseline.sandboxPolicy;
     }
     return {
-      approvalPolicy: mode?.policy.approvalPolicy ?? this.baseline.approvalPolicy,
-      approvalsReviewer: mode?.policy.approvalsReviewer ?? this.baseline.approvalsReviewer,
-      sandboxPolicy: mode?.policy.sandboxPolicy ?? (this.restoreSandbox ? this.baseline.sandboxPolicy : undefined),
+      approvalPolicy: mode?.policy.approvalPolicy ?? baseline.approvalPolicy,
+      approvalsReviewer: mode?.policy.approvalsReviewer ?? baseline.approvalsReviewer,
+      ...(permissions ? { permissions } : { sandboxPolicy }),
     };
   }
 }

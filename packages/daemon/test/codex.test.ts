@@ -482,7 +482,11 @@ test("Codex permission catalog and application share the same native policy cons
   const requirements = { requirements: { allowedApprovalPolicies: ["on-request"], allowedSandboxModes: ["workspace-write"] } };
   assert.ok(!codexPermissionChoices(requirements, true).some(choice => choice.id === "fullAccess"));
   await assert.rejects(mode.forTurn("fullAccess", { async request() { return requirements; } }), /does not currently allow/);
-  const rpc = { async request() { return { requirements: null }; } };
+  const rpc = { async request(method: string) {
+    if (method === "permissionProfile/list") throw { code: -32601 };
+    if (method === "experimentalFeature/list") return { data: [{ name: "guardian_approval", enabled: true }], nextCursor: null };
+    return { requirements: null };
+  } };
   assert.ok(codexPermissionChoices({ requirements: null }, true).some(choice => choice.id === "fullAccess"));
   await mode.forTurn("fullAccess", rpc);
   assert.deepEqual(await mode.forTurn("default", rpc), baseline);
@@ -579,4 +583,57 @@ test("managed Codex launches bind auth, usage, open and every subsequent send to
       assert.equal(await adapter.readUsage!(), undefined);
     } finally { await session.close(); }
   }));
+});
+
+test("Codex uses current reviewer support and allowed profile pages, independently of the CLI version", async () => {
+  const provider = codexProvider(process.execPath, [fixture, "unknown", "--profiles"]);
+  const choices = selectChoices(await provider.details!(process.cwd()), "permissions");
+  assert.deepEqual(choices.map(c => c.id), ["default", "askUntrusted", "autoReview", "profile::read-only", "profile:review"]);
+  assert.equal(choices.at(-1)?.description, "Workspace review");
+  const manual = codexProvider(process.execPath, [fixture, "unimux/1.0.0", "--manual"]);
+  assert.ok(!selectChoices(await manual.details!(), "permissions").some(c => c.id === "autoReview"));
+});
+
+test("Codex checks named profiles at dispatch and restores an inherited custom baseline exactly", async () => {
+  const policy = new CodexPermissions(codexPermissionBaseline({
+    approvalPolicy: "on-request", approvalsReviewer: "auto_review", activePermissionProfile: { id: "project", extends: ":workspace" },
+  }));
+  let allowed = true;
+  const rpc = { async request(method: string) {
+    if (method === "configRequirements/read") return { requirements: null };
+    return { data: [{ id: "review", allowed }, { id: "project", allowed: true }], nextCursor: null };
+  } };
+  const selected = await policy.forTurn("profile:review", rpc);
+  assert.deepEqual(JSON.parse(JSON.stringify(selected)), { permissions: "review", approvalPolicy: "on-request", approvalsReviewer: "auto_review" });
+  allowed = false;
+  await assert.rejects(policy.forTurn("profile:review", rpc), /allow|unavailable/);
+  await assert.rejects(policy.forTurn("profile:missing", rpc), /allow|unavailable/);
+  assert.deepEqual(JSON.parse(JSON.stringify(await policy.forTurn("default", rpc))),
+    { permissions: "project", approvalPolicy: "on-request", approvalsReviewer: "auto_review" });
+});
+
+test("an incomplete profile inventory or a managed sandbox denial cannot add unrestricted access", () => {
+  const blocked = { requirements: { allowedSandboxModes: ["read-only"] } };
+  for (const profiles of [[], [{ id: ":danger-full-access", allowed: true }]]) {
+    const choices = codexPermissionChoices(blocked, true, undefined, profiles);
+    assert.ok(!choices.some(c => c.id === "fullAccess" || c.id === "profile::danger-full-access"));
+  }
+});
+
+hostTest("Codex sends the selected profile alone and restores sandbox settings on exit", async (t, { startDaemon, connect }) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-profiles-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture, "--profiles"])]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  for (const permissions of ["profile:review", "default"]) {
+    await client.rpc("session.configure", { sessionId, settings: { options: { permissions } } });
+    const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "inspect permissions", clientMessageId: permissions });
+    await client.event(e => e.type === "session.status" && e.turnId === turnId && e.outcome === "completed");
+    const result = client.events.find(e => e.type === "message.assistant" && e.turnId === turnId);
+    assert.ok(result?.type === "message.assistant");
+    assert.deepEqual(JSON.parse(result.text), { approval: "on-request", reviewer: "user", ...(permissions === "default"
+      ? { sandbox: { type: "readOnly", networkAccess: false } } : { profile: "review" }) });
+  }
 });
