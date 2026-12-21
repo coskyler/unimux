@@ -377,7 +377,35 @@ class ClaudeSession implements ProviderSession {
     this.observeSettings(flags.fastMode !== undefined);
   }
 
-  appliedSettings() { return this.observed; }
+  appliedSettings(): ChatSettings | undefined {
+    if (!this.permissionMode) return this.observed;
+    const options = { ...this.observed?.options };
+    if (this.permissionMode === "plan") options.agentMode = "plan";
+    else options.permissions = this.permissionMode;
+    return { ...this.observed, options };
+  }
+
+  private observeNativeSettings(message: SDKMessage) {
+    if (message.type === "system" && message.subtype === "status" && message.permissionMode) {
+      this.permissionMode = message.permissionMode;
+    } else if (message.type === "result" || (message.type === "system" && message.subtype === "init")) {
+      if (message.type === "system") {
+        if (message.permissionMode) this.permissionMode = message.permissionMode;
+        if (message.model && message.model !== this.observed?.model) {
+          ++this.settingsRevision;
+          this.observed = { model: message.model };
+        }
+      } else {
+        this.observeSettings(false);
+      }
+      const speed = message.fast_mode_state;
+      if (speed) {
+        const options = { ...this.observed?.options, speed: speed === "on" ? "fast" : speed === "off" ? "normal" : speed };
+        this.observed = { ...this.observed, options };
+      }
+    } else return;
+    this.config.onTelemetryChanged?.("metadata");
+  }
 
   private observeSettings(resetSpeed: boolean) {
     const query = this.query;
@@ -517,16 +545,7 @@ class ClaudeSession implements ProviderSession {
         if (report) this.notifications.add(report);
         // Establish the continuation before releasing the last background wait.
         this.route(message);
-        if ((message.type === "system" && message.subtype === "init") || message.type === "result") {
-      if (message.type === "result") this.observeSettings(false);
-      const speed = message.fast_mode_state;
-      if (speed) {
-        const options = { ...this.observed?.options, speed: speed === "on" ? "fast" : speed === "off" ? "normal" : speed };
-        this.observed = { ...this.observed, options };
-        this.config.onTelemetryChanged?.("metadata");
-      }
-    }
-    if (message.type === "system" && (message.subtype === "init" ||
+        if (message.type === "system" && (message.subtype === "init" ||
             message.subtype === "session_state_changed" && message.state === "idle")) {
           for (const id of this.notifications) this.config.backgroundReported?.(id);
           this.notifications.clear();
@@ -608,10 +627,7 @@ class ClaudeSession implements ProviderSession {
       return;
     }
 
-    if (message.type === "system" && (message.subtype === "init" || message.subtype === "status") && message.permissionMode) {
-      this.permissionMode = message.permissionMode;
-      this.config.onTelemetryChanged?.("metadata");
-    }
+    if (message.type === "system") this.observeNativeSettings(message);
     if (message.type === "system" && message.subtype === "init") {
       this.inventory?.changed();
       // Claude emits a main-stream init/result pair for autonomous work too.
@@ -629,6 +645,7 @@ class ClaudeSession implements ProviderSession {
     if (message.type === "result") {
       const owned = active && this.owner === active;
       if (owned && active.prompt && promptIds && !matches) return;
+      this.observeNativeSettings(message);
       this.owner = undefined;
       this.mainTurnInFlight = false;
       if (!active) return;

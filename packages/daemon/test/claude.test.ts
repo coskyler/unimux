@@ -39,7 +39,12 @@ function claudeFixture(observed: Options[], inputs?: SDKUserMessage[]) {
             continue;
           }
           yield { type: "system", subtype: "init", session_id: nativeId, claude_code_version: "2.1.400",
-            ...(input.message.content === "observations" && { fast_mode_state: "off" }) } as SDKMessage;
+            ...(input.message.content === "observations" && { fast_mode_state: "off" }),
+            ...(input.message.content === "native settings" && { model: "native", permissionMode: "acceptEdits", fast_mode_state: "on" }),
+          } as SDKMessage;
+          if (input.message.content === "native plan") {
+            yield { type: "system", subtype: "status", permissionMode: "plan" } as SDKMessage;
+          }
           const text = input.message.content;
           if (text === "exit") return;
           if (text === "limit") {
@@ -784,4 +789,23 @@ test("Claude late model observations cannot overwrite newer settings or manufact
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(runtime.appliedSettings?.()?.model, "second");
   assert.equal(runtime.permissionSummary?.(), undefined);
+});
+
+test("Claude reports model, speed and permission events even without a settings reader", async t => {
+  const provider = claudeProvider({ loadQuery: async () => claudeFixture([]) });
+  const runtime = await provider.open({ cwd: process.cwd() });
+  t.after(() => runtime.close());
+  const run = (text: string) => runtime.run(text, {
+    signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+  });
+  await run("native settings");
+  assert.deepEqual(runtime.appliedSettings?.(), {
+    model: "native", options: { speed: "fast", permissions: "acceptEdits" },
+  });
+  assert.equal(runtime.permissionSummary?.(), "acceptEdits");
+  await run("native plan");
+  assert.deepEqual(runtime.appliedSettings?.(), {
+    model: "native", options: { speed: "fast", agentMode: "plan" },
+  });
+  assert.equal(runtime.permissionSummary?.(), "plan");
 });
