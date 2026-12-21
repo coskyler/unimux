@@ -8,9 +8,8 @@ import { Tooltip } from "./Tooltip";
 
 export type PopupItem = { id: string; name: string; leading?: ReactNode; group?: string; groupId?: string; groupIcon?: ReactNode; description?: string; caution?: true };
 
-export function PopupList({ title, showSearch, items, selected, multiple, onPick, onDismiss, empty }: {
+export function PopupList({ title, items, selected, multiple, onPick, onDismiss, empty }: {
   title?: string;
-  showSearch?: boolean;
   items: readonly PopupItem[];
   selected?: readonly string[];
   multiple?: boolean;
@@ -67,7 +66,7 @@ export function PopupList({ title, showSearch, items, selected, multiple, onPick
   }
 
   return <div className="popup-list" onKeyDown={navigate}>
-    {items.length > 0 && <Input ref={field} tabIndex={showSearch ? 0 : -1} className="popup-search" data-visible={showSearch || undefined} aria-label={title ? `Search ${title.toLowerCase()}` : "Search actions"}
+    {items.length > 0 && <Input ref={field} tabIndex={-1} className="popup-search" aria-label={title ? `Search ${title.toLowerCase()}` : "Search actions"}
       placeholder="Search…" value={query} aria-controls={id} aria-activedescendant={shown.length ? `${id}-${active}` : undefined}
       onChange={event => { setQuery(event.currentTarget.value); setIndex(0); }} />}
     <div id={id} ref={list} role={title ? "menu" : undefined} aria-label={title}>

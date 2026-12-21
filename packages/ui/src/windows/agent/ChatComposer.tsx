@@ -2,7 +2,7 @@ import { Tooltip } from "../../design/Tooltip";
 import { AttachmentStrip } from "./AttachmentPreview";
 import { parseSlash, type AppCommandAction, type Delivery, type SessionSummary } from "@unimux/daemon-protocol";
 import { ArrowUp, ArrowUpRight, Folder, Paperclip, Play, Square } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useAgentClient } from "../../agentClient/context";
 import { agentShortcuts as shortcuts } from "./shortcuts";
 import { bindingLabel } from "../../shortcuts/commands";
@@ -13,7 +13,7 @@ import { ContextMeter, type useSessionTelemetry } from "./ContextMeter";
 import { ComposerOptions, useComposerOptions } from "./ComposerOptions";
 import { above, type PopupAnchor } from "../../design/PopupMenu";
 import { HostPicker } from "./HostPicker";
-import { FolderDialog } from "./FolderDialog";
+import { FolderPicker } from "./FolderPicker";
 import { RecentSessions } from "./RecentSessions";
 import { SlashAutocomplete, useSlashCommands } from "./SlashAutocomplete";
 import { lookupCommand, searchCommands, type DraftIntent, type SlashCommand } from "./commandCatalog";
@@ -43,8 +43,8 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
   children?: ReactNode;
 }) {
   const client = useAgentClient();
-  const [choosingFolder, setChoosingFolder] = useState(false);
-  const [popup, setPopup] = useState<PopupAnchor>();
+  const folder = useRef<HTMLButtonElement>(null);
+  const [popup, setPopup] = useState<{ kind: "folder" | "resume"; anchor: PopupAnchor }>();
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState<string>();
   const [selected, setSelected] = useState<string>();
@@ -77,6 +77,11 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
   const selectedIndex = options.findIndex(option => option.key === selected);
   const active = selectedIndex < 0 ? undefined : selectedIndex;
   const localReady = chat.ready && !chat.operation && !chat.attaching && !chat.withdrawal;
+  const canChooseFolder = localReady && !chat.unconfirmed && !!chat.setup && !!chat.cwd;
+  function openFolder() {
+    const trigger = folder.current?.getClientRects().length ? folder.current : input.current;
+    if (trigger) setPopup({ kind: "folder", anchor: above(trigger) });
+  }
   const showRetry = !chat.operation && (chat.unconfirmed || chat.withdrawal);
   type Action = { enabled: boolean; run(): void; runOnPick?: boolean };
   function controlAction(activate: (element: HTMLElement) => void): Action {
@@ -94,8 +99,8 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
     model: controlAction(controller.model),
     connections: controlAction(controller.connections),
     help: { enabled: !chat.operation, run: () => { edit("/"); focus(); } },
-    resume: { enabled: localReady && !chat.unconfirmed, run: () => { edit(""); if (input.current) setPopup(above(input.current)); } },
-    folder: { enabled: localReady && !chat.unconfirmed && !!chat.setup, run: () => { edit(""); setChoosingFolder(true); } },
+    resume: { enabled: localReady && !chat.unconfirmed, run: () => { edit(""); if (input.current) setPopup({ kind: "resume", anchor: above(input.current) }); } },
+    folder: { enabled: canChooseFolder, run: () => { edit(""); openFolder(); } },
     login: { enabled: localReady && chat.canSignIn, run: () => { edit(""); onSignIn(); } },
     freshChat: { enabled: chat.canFreshChat, run: () => {
       if (chat.attachments.length) { setCommandError("Remove attachments before clearing the conversation."); return; }
@@ -121,16 +126,8 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
     catalog.unavailable ? "Provider commands are unavailable." : "No matching commands.";
 
   useEffect(() => {
-    if (!visible) {
-      closePopup();
-      setChoosingFolder(false);
-    }
-  }, [closePopup, visible]);
-
-  useLayoutEffect(() => {
-    // A modal can restore focus during React's commit, before focus events resume.
-    setFocused(document.activeElement === input.current);
-  }, [choosingFolder, input]);
+    if (!visible || (popup?.kind === "folder" && !canChooseFolder)) closePopup();
+  }, [closePopup, visible, popup, canChooseFolder]);
 
   useLayoutEffect(() => {
     const field = input.current;
@@ -268,10 +265,9 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
               onClick={() => void chat.chooseAttachments()}><Paperclip size={16} /></IconButton>}
             <ComposerOptions chat={chat} visible={visible} controller={controller}/>
             <HostPicker chat={chat} visible={visible} />
-            {folderName && <Button variant="ghost" size="compact" className="agent-control agent-folder"
-              aria-label={`Folder: ${folderName}`}
-              disabled={!chat.setup || !chat.ready || !!chat.operation || chat.attaching || !!chat.unconfirmed}
-              onClick={event => { event.currentTarget.focus(); setChoosingFolder(true); }}>
+            {folderName && <Button ref={folder} variant="ghost" size="compact" className="agent-control agent-folder"
+              aria-label={`Folder: ${folderName}`} aria-haspopup="dialog" aria-expanded={popup?.kind === "folder"}
+              disabled={!canChooseFolder} onClick={popup?.kind === "folder" ? closePopup : openFolder}>
               <Folder size={14} aria-hidden="true" />
               <span className="agent-control-label">{folderName}</span>
             </Button>}
@@ -303,10 +299,11 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
             )}
           </div>
         </form>
-        {choosingFolder && visible && chat.setup && chat.cwd && <FolderDialog current={chat.cwd} onDismiss={() => setChoosingFolder(false)}
-          onSelect={cwd => { setChoosingFolder(false); chat.selectFolder(cwd); }} />}
-        {popup && (
-          <RecentSessions anchor={popup} onClose={closePopup} onSelect={(session) => {
+        {popup?.kind === "folder" && visible && canChooseFolder && chat.cwd &&
+          <FolderPicker anchor={popup.anchor} current={chat.cwd} onClose={closePopup}
+            onSelect={cwd => { closePopup(); chat.selectFolder(cwd); focus(); }} />}
+        {popup?.kind === "resume" && (
+          <RecentSessions anchor={popup.anchor} onClose={closePopup} onSelect={(session) => {
             if (onRecent(session)) input.current?.focus({ preventScroll: true });
           }} />
         )}

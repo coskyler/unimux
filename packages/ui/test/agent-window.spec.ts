@@ -238,6 +238,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
       });
       case "directory.list": {
         folderPicks++;
+        if (params.path === null) return respond({ path: null, directories: [{ name: "C:/", path: "C:/" }] });
         const path = params.path ?? homeDirectory;
         if (path === "C:/Users/denied") {
           return send({ type:"frame", frame:JSON.stringify({jsonrpc:"2.0", id, error:{code:-32603, message:"Access denied"}}) }, sender);
@@ -2018,7 +2019,11 @@ test("clicking the model button again closes the picker and keeps focus on the t
 
 async function selectCheckout(page: Page) {
   const dialog = page.getByRole("dialog", { name: "Choose folder" });
+  const folder = page.getByRole("button", { name: "Folder: ~" });
+  await expect(dialog).toHaveClass(/choice-picker/);
+  await expect(folder).toHaveAttribute("aria-expanded", "true");
   await expect(dialog.getByText(homeDirectory)).toBeVisible();
+  await expect(dialog.getByRole("menuitem", { name: "Select folder" })).toBeFocused();
   await dialog.getByRole("menuitem", { name: "..", exact: true }).click();
   await expect(dialog.getByText("C:/Users", { exact: true })).toBeVisible();
   await dialog.getByRole("menuitem", { name: "..", exact: true }).click();
@@ -2027,9 +2032,62 @@ async function selectCheckout(page: Page) {
   await expect(dialog.getByRole("menuitem")).toHaveCount(1);
   await page.keyboard.press("Enter");
   await expect(dialog.getByText(directory)).toBeVisible();
-  await dialog.getByRole("button", { name: "Select folder" }).click();
+  await expect(dialog.getByRole("menuitem", { name: "Select folder" })).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(dialog).toHaveCount(0);
+  await expect(composer(page)).toBeFocused();
 }
+
+test("the folder button and /folder use the composer picker above the icon with no modal backdrop", async ({ page }) => {
+  await agentDaemon(page);
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  const folder = page.getByRole("button", { name: "Folder: ~" });
+  const picker = page.getByRole("dialog", { name: "Choose folder" });
+  await expect(folder).toHaveAttribute("aria-haspopup", "dialog");
+  for (const mode of ["button", "command"]) {
+    if (mode === "button") await folder.click();
+    else {
+      await composer(page).fill("/folder");
+      await composer(page).press("Enter");
+    }
+    await expect(picker).toHaveClass(/popup-menu.*choice-picker/);
+    await expect(picker.getByRole("menuitem", { name: "..", exact: true })).toBeVisible();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    await expect(picker.getByRole("textbox")).toBeHidden();
+    await expect.poll(async () => {
+      const button = (await folder.boundingBox())!;
+      const box = (await picker.boundingBox())!;
+      return Math.abs(button.y - (box.y + box.height) - 4) < 2 &&
+        box.x <= button.x + 1 && box.x + box.width >= button.x + button.width - 1;
+    }).toBe(true);
+    if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/folder-picker.png" });
+    if (mode === "button") await folder.click();
+    else await composer(page).click();
+    await expect(picker).toHaveCount(0);
+    await expect(folder).toHaveAttribute("aria-expanded", "false");
+  }
+  await expect(composer(page)).toBeFocused();
+});
+
+test("folder navigation lists Windows drives without offering the drive list as a working folder", async ({ page }) => {
+  await agentDaemon(page);
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  await page.getByRole("button", { name: "Folder: ~" }).click();
+  const picker = page.getByRole("dialog", { name: "Choose folder" });
+  for (const location of ["C:/Users", "C:/", "Drives"]) {
+    await picker.getByRole("menuitem", { name: "..", exact: true }).click();
+    await expect(picker.getByText(location, { exact: true })).toBeVisible();
+  }
+  await expect(picker.getByRole("menuitem", { name: "Select folder" })).toHaveCount(0);
+  await picker.getByRole("menuitem", { name: "C:/" }).click();
+  await expect(picker.getByRole("menuitem", { name: "checkout" })).toBeVisible();
+  await picker.getByRole("button", { name: "Home" }).click();
+  await expect(picker.getByText(homeDirectory)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+});
 
 test("folder navigation can recover from an inaccessible directory and cancel", async ({page}) => {
   await agentDaemon(page);
@@ -2056,7 +2114,9 @@ test("the composer folder selector shows the selected project and stays fixed af
   await expect(folder).toBeEnabled();
   await expect(folder).toHaveText("~");
   await folder.click();
-  await page.getByRole("dialog", { name: "Choose folder" }).getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("menuitem", { name: "..", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(folder).toBeFocused();
   await expect(folder).toBeEnabled();
   await expect(folder).toHaveText("~");
   await folder.click();
