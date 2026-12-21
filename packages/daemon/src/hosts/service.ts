@@ -216,13 +216,15 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
     controller.abort();
     discoveryIssue = undefined;
     directory.clear();
-    const stopped = stopListening(true);
     const shutdown = async () => {
       try {
+        // A relay may lose the last TCP packet when the node goes away.
+        // Allow the bounded WebSocket close handshake to finish first.
+        await stopListening(true);
         if (logout) await node?.logout();
       } finally { await node?.close(); }
     };
-    const done = Promise.all([stopping, stopped, shutdown()]).then(() => {});
+    const done = Promise.all([stopping, shutdown()]).then(() => {});
     stopping = done.catch(() => {});
     return done;
   }

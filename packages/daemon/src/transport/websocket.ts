@@ -62,7 +62,10 @@ function rpcServer(options: Endpoint, access: Access) {
     connections.add(socket);
     socket.once("close", () => connections.delete(socket));
   });
-  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES, perMessageDeflate: false });
+  const wss = new WebSocketServer({
+    noServer: true, maxPayload: MAX_FRAME_BYTES, perMessageDeflate: false,
+    ...(access.kind === "tailnet" && { closeTimeout: 1000 }),
+  });
   server.on("upgrade", (request, socket, head) => {
     const origin = request.headers.origin;
     socket.on("error", () => socket.destroy());
@@ -71,7 +74,10 @@ function rpcServer(options: Endpoint, access: Access) {
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       return;
     }
-    wss.handleUpgrade(request, socket, head, ws => accept(ws, request));
+    wss.handleUpgrade(request, socket, head, ws => {
+      connections.delete(request.socket);
+      accept(ws, request);
+    });
   });
 
   function accept(socket: WebSocket, request: IncomingMessage) {
@@ -89,6 +95,7 @@ function rpcServer(options: Endpoint, access: Access) {
     });
     socket.on("message", receive);
     function receive(data: RawData, isBinary: boolean) {
+      if (closing) return;
       let id: RpcId = null;
       try {
         if (isBinary) throw new RpcError(rpcError.invalidRequest, "Expected a JSON text frame");
@@ -174,7 +181,10 @@ function rpcServer(options: Endpoint, access: Access) {
     async close() {
       closing = true;
       for (const socket of connections) socket.destroy();
-      for (const socket of wss.clients) socket.terminate();
+      for (const socket of wss.clients) {
+        if (access.kind === "tailnet") socket.close(1001);
+        else socket.terminate();
+      }
       await new Promise<void>(resolve => wss.close(() => resolve()));
       if (server.listening) await new Promise<void>((resolve, reject) => {
         server.close(error => error ? reject(error) : resolve());

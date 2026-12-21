@@ -112,6 +112,28 @@ test("disabling sharing drops open sockets and survives restart with the same ho
   (await server.remote()).close();
 });
 
+test("global off sends a WebSocket close before tearing down the tailnet", async t => {
+  const server = await host(t);
+  const client = await server.remote();
+  const closed = once(client.socket, "close", { signal: AbortSignal.timeout(3000) });
+  await server.local.rpc("hosts.update", { enabled: false });
+  const [code] = await closed;
+  assert.equal(code, 1001);
+});
+
+test("a peer that ignores the close handshake cannot hold the network open", async t => {
+  const server = await host(t);
+  const client = await server.remote();
+  client.socket.pause();
+  try {
+    const state = await server.local.rpc<HostCatalog>("hosts.update", { enabled: false });
+    assert.equal(state.listening, false);
+    assert.ok(server.tailnet.closed);
+  } finally {
+    client.socket.terminate();
+  }
+});
+
 test("peer removal, reassignment and Tailscale outages retire access without interrupting local sessions", async t => {
   const server = await host(t);
   const first = await server.remote();
