@@ -6,6 +6,28 @@ import { promisify } from "node:util";
 import { expect } from "@playwright/test";
 import { test } from "./fixtures/hosts";
 
+test("Settings headings use primary text and Refresh sits beside Other hosts outside the list", async ({ page, hosts }) => {
+  await page.setViewportSize({ width: 680, height: 480 });
+  await page.goto("/settings.html#hosts");
+  const enable = page.getByRole("checkbox", { name: /Use Tailscale/ });
+  await enable.click();
+  const peers = page.getByRole("region", { name: "Other hosts" });
+  await expect(peers).toContainText("No other hosts");
+  const refresh = peers.getByRole("button", { name: "Refresh" });
+  const heading = peers.getByRole("heading");
+  const primary = await page.getByRole("heading", { level: 1 }).evaluate(el => getComputedStyle(el).color);
+  await expect(heading).toHaveCSS("color", primary);
+  await expect(peers.locator(".settings-row")).toHaveCount(0);
+  const center = (box: { y: number; height: number } | null) => box!.y + box!.height / 2;
+  expect(Math.abs(center(await refresh.boundingBox()) - center(await heading.boundingBox()))).toBeLessThan(2);
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/host-empty.png" });
+  await hosts.join();
+  await expect(peers).toContainText("Server");
+  await expect(peers.locator(".settings-row")).toHaveCount(1);
+  await page.getByRole("button", { name: "Appearance" }).click();
+  await expect(page.getByRole("heading", { name: "Themes" })).toHaveCSS("color", primary);
+});
+
 test("Hosts follows devices joining and leaving, and sharing only changes inbound access", async ({ page, hosts }) => {
   await page.setViewportSize({ width: 680, height: 480 });
   await page.goto("/settings.html");

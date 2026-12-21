@@ -21,12 +21,12 @@ export function Hosts() {
   return <>
     <SettingsSection title="This device">
       <SettingsGroup>
-        <SettingsRow field label="Use Tailscale" description="Discover and connect to other devices on your personal Tailscale account.">
+        <SettingsRow field label="Use Tailscale" description="Find and connect to devices on your personal Tailscale account.">
           <input type="checkbox" disabled={disabled} checked={!!catalog?.enabled}
             onChange={event => void hosts.setEnabled(event.currentTarget.checked)} />
         </SettingsRow>
         <SettingsRow field label="Allow remote access"
-          description="When Tailscale is on, let your devices run agents and access files here. The installed app starts the daemon at login while sharing.">
+          description="With Tailscale on, your devices can run agents and access files here. The installed app starts sharing at login.">
           <input type="checkbox" disabled={disabled || busy} checked={!!catalog?.sharing}
             onChange={event => { const on = event.currentTarget.checked; void run(() => hosts.setSharing(on)); }} />
         </SettingsRow>
@@ -37,19 +37,19 @@ export function Hosts() {
       {error && <p role="alert">{error}</p>}
       {catalog?.issue && <p role="status">{catalog.issue}</p>}
     </SettingsSection>
-    {catalog?.enabled && <SettingsSection title="Other hosts">
-      <SettingsGroup>
-        <SettingsRow label="Unimux discovers hosts automatically over Tailscale.">
-          <Button size="compact" disabled={disabled || busy} onClick={() => void run(hosts.refresh)}>
-            <RefreshCw size={13} aria-hidden="true" />Refresh
-          </Button>
-        </SettingsRow>
-        {catalog.peers.map(peer =>
-          <SettingsRow key={peer.id} label={peer.name} description={connected && peer.online && peerIssue(peer)}>
-            {!connected ? "Unknown" : !peer.online ? "Offline" : peerIssue(peer) ? "Incompatible" : "Online"}
-          </SettingsRow>)}
-      </SettingsGroup>
-      {catalog.peers.length === 0 && <p>No other hosts found. Start Unimux on another device and allow remote access there.</p>}
+    {catalog?.enabled && <SettingsSection title="Other hosts" action={
+      <Button size="compact" disabled={disabled || busy} onClick={() => void run(hosts.refresh)}>
+        <RefreshCw size={13} aria-hidden="true" />Refresh
+      </Button>
+    }>
+      {catalog.peers.length === 0
+        ? <p>No other hosts found. Enable Tailscale and allow remote access in Unimux on another device.</p>
+        : <SettingsGroup>
+          {catalog.peers.map(peer =>
+            <SettingsRow key={peer.id} label={peer.name} description={connected && peer.online && peerIssue(peer)}>
+              {!connected ? "Unknown" : !peer.online ? "Offline" : peerIssue(peer) ? "Incompatible" : "Online"}
+            </SettingsRow>)}
+        </SettingsGroup>}
     </SettingsSection>}
   </>;
 }
