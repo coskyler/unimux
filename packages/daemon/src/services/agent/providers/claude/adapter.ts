@@ -37,10 +37,12 @@ const APPROVALS: ApprovalChoice[] = [
   { id: "deny", label: "Deny", effect: "deny" },
 ];
 const CORRELATION_GRACE_MS = 5000;
+const usageControl = "usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET" satisfies keyof Query;
 
 type ClaudeQuery = ClaudeSettingsQuery & Pick<Query, typeof Symbol.asyncIterator | "interrupt" | "close"> & {
   cancelAsyncMessage?(uuid: string): Promise<boolean>;
   supportedCommands?: Query["supportedCommands"];
+  [usageControl]?(options: { skipBehaviors: true }): Promise<unknown>;
 } & Partial<Pick<Query, "accountInfo" | "applyFlagSettings" | "setPermissionMode" | "supportedModels" | "getContextUsage" | "mcpServerStatus" | "reconnectMcpServer" | "stopTask">>;
 type QueryFactory = (options: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => ClaudeQuery;
 
@@ -121,6 +123,24 @@ export function claudeProvider(options: {
     const query = await loadQuery();
     return input => query({ ...input, options: { ...input.options, env: { ...env, ...input.options.env } } });
   };
+  async function discover<T>(cwd: string, read: (query: ClaudeQuery, signal: AbortSignal) => Promise<T>): Promise<T> {
+    const launch = await load();
+    const controller = new AbortController();
+    const deadline = Promise.withResolvers<never>();
+    const timer = setTimeout(() => deadline.reject(new Error("Claude discovery timed out.")), 12_000);
+    let query: ClaudeQuery | undefined;
+    try {
+      query = launch({ prompt: emptyInput(controller.signal), options: {
+        cwd, persistSession: false, tools: [], strictMcpConfig: true, settings: { disableAllHooks: true },
+        pathToClaudeCodeExecutable: executable(), abortController: controller,
+      } });
+      return await Promise.race([read(query, controller.signal), deadline.promise]);
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+      query?.close();
+    }
+  }
   async function verifyRuntime(query: ClaudeQuery) {
     const info = await query.accountInfo?.();
     if (context?.directory && (!info?.email || (info.apiProvider && info.apiProvider !== "firstParty"))) {
@@ -155,27 +175,21 @@ export function claudeProvider(options: {
       await auth.verify();
       return claudeTitle(request, executable(), env);
     } } }),
-    async readUsage() {
-      if (context) await auth.verify();
-      return readClaudeUsage(await cliVersion(), env, context && auth.verify);
+    readUsage() {
+      return readClaudeUsage({ env, version: cliVersion, verify: context && auth.verify,
+        native: () => discover(homedir(), async query => {
+          if (!query[usageControl]) return;
+          if (context) await verifyRuntime(query);
+          try { return await query[usageControl]({ skipBehaviors: true }); }
+          catch { return; } // Older CLIs can reject the SDK control.
+        }),
+      });
     },
-    async details(cwd = homedir()): Promise<ProviderDetails> {
-      const launch = await load();
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12_000);
-      const query = launch({ prompt: emptyInput(controller.signal), options: { cwd, persistSession: false,
-        pathToClaudeCodeExecutable: executable(), abortController: controller, tools: [] } });
-      try {
-        const [models, resolved] = await Promise.all([
-          query.supportedModels?.() ?? [],
-          readSettings(cwd),
-        ]);
-        return await claudeCatalog(models, resolved, query, controller.signal);
-      } finally {
-        clearTimeout(timer);
-        controller.abort();
-        query.close();
-      }
+    details(cwd = homedir()): Promise<ProviderDetails> {
+      return discover(cwd, async (query, signal) => {
+        const [models, resolved] = await Promise.all([query.supportedModels?.() ?? [], readSettings(cwd)]);
+        return claudeCatalog(models, resolved, query, signal);
+      });
     },
     async commands(cwd) {
       return discoverClaudeCommands(await load(), executable(), cwd);

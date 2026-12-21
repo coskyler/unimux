@@ -73,3 +73,19 @@ test("Claude keeps discovery input open for settings probes and closes it withou
   assert.ok(models[0]?.options.some(o => o.id === "ultracode"));
   assert.deepEqual(await reading, { value: undefined, done: true });
 });
+
+test("a stalled Claude control cannot hold discovery or its process open", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pending = Promise.withResolvers<void>();
+  let closed = false;
+  const provider = claudeProvider({ executable: process.execPath, loadQuery: async () => () => ({
+    async *[Symbol.asyncIterator]() {}, async interrupt() {}, close() { closed = true; },
+    supportedModels() { pending.resolve(); return new Promise(() => {}); },
+  }) });
+  const failed = assert.rejects(provider.details!(), /discovery timed out/);
+  await pending.promise;
+  t.mock.timers.tick(12_000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(closed, true);
+  await failed;
+});

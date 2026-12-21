@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
 import type { ResetOutcome } from "@unimux/daemon-protocol";
-import type { ResetOffer, UsageObservation } from "../types.js";
-import { fields, loginFile, quotaJson, quotaWindow } from "../quota-http.js";
+import type { ResetOffer, UsageObservation, UsageRead } from "../types.js";
+import { fields, loginFile, QuotaAuth, quotaJson, QuotaRetry, quotaWindow } from "../quota-http.js";
 
 async function claudeLogin(env: NodeJS.ProcessEnv) {
   if (process.platform === "darwin") {
@@ -29,16 +29,19 @@ async function claudeLogin(env: NodeJS.ProcessEnv) {
   return loginFile(join(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), ".credentials.json"));
 }
 
-async function claudeToken(env: NodeJS.ProcessEnv) {
-  if (
+function usesExternalAccount(env: NodeJS.ProcessEnv) {
+  return !!(
     env.ANTHROPIC_API_KEY ||
     env.ANTHROPIC_AUTH_TOKEN ||
     (env.ANTHROPIC_BASE_URL && env.ANTHROPIC_BASE_URL.replace(/\/+$/, "") !== "https://api.anthropic.com") ||
     [env.CLAUDE_CODE_USE_BEDROCK, env.CLAUDE_CODE_USE_VERTEX, env.CLAUDE_CODE_USE_FOUNDRY].some((v) =>
       /^(1|true|yes)$/i.test(v ?? ""),
     )
-  )
-    return undefined;
+  );
+}
+
+async function claudeToken(env: NodeJS.ProcessEnv) {
+  if (usesExternalAccount(env)) return;
   const token = env.CLAUDE_CODE_OAUTH_TOKEN || fields((await claudeLogin(env)).claudeAiOauth).accessToken;
   if (typeof token !== "string" || !token) return undefined;
   return token;
@@ -50,9 +53,42 @@ async function organization(env: NodeJS.ProcessEnv) {
   return typeof id === "string" && /^[a-z0-9-]+$/i.test(id) ? id : undefined;
 }
 
-export async function readClaudeUsage(version?: string, env = process.env, verify?: () => Promise<void>) {
+interface UsageOptions {
+  env?: NodeJS.ProcessEnv;
+  version?: () => Promise<string | undefined>;
+  verify?: () => Promise<void>;
+  native?: () => Promise<unknown>;
+}
+
+export async function readClaudeUsage({ env = process.env, version, verify, native }: UsageOptions = {}): Promise<UsageRead> {
+  if (usesExternalAccount(env)) return;
+  const response = fields(await native?.());
+  if (response.rate_limits_available === false) return;
+  const limits = fields(response.rate_limits);
+  const windows = response.rate_limits_available === true ? claudeQuotaWindows(limits) : [];
+  const program = fields(limits.cedar_ember);
+  if (windows.length) {
+    if (limits.cedar_ember === null) return windows;
+    if (Array.isArray(program.grants) && !program.grants.length)
+      return program.eligible === true ? { windows, offers: [] } : windows;
+  }
+
+  // The SDK cannot redeem grants. Bind offers to the same account credentials
+  // that returned them, including when an older SDK omits reset metadata.
+  await verify?.();
   const token = await claudeToken(env);
-  if (!token) return undefined;
+  if (!token) return windows.length ? windows : undefined;
+  try {
+    const result = await readAccountUsage(token, env, await version?.(), verify);
+    if (!windows.length) return result;
+    return Array.isArray(result) ? windows : { windows, offers: result.offers };
+  } catch (error) {
+    if (!windows.length || error instanceof QuotaRetry || error instanceof QuotaAuth) throw error;
+    return windows;
+  }
+}
+
+async function readAccountUsage(token: string, env: NodeJS.ProcessEnv, version?: string, verify?: () => Promise<void>) {
   // Claude selects reset availability by client surface. Identify the configured CLI and host on both requests.
   const headers = {
     "anthropic-beta": "oauth-2025-04-20",
