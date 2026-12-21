@@ -66,16 +66,14 @@ export async function readApplied(query: ClaudeSettingsQuery) {
 }
 
 /** Only ever switch models on the disposable catalog query. */
-export async function discoverUltracode(query: ClaudeSettingsQuery & Partial<Pick<Query, "applyFlagSettings">>,
-  model: ProviderModel, signal: AbortSignal) {
+export async function probeClaudeModel(query: ClaudeSettingsQuery & Partial<Pick<Query, "applyFlagSettings">>,
+  model: ProviderModel, signal: AbortSignal, flags: ClaudeFlags = {}) {
   if (signal.aborted || typeof query.getSettings !== "function" || !query.applyFlagSettings) return;
   try {
-    await query.applyFlagSettings({ model: model.id === "default" ? null : model.id });
+    await query.applyFlagSettings({ ...flags, model: model.id === "default" ? null : model.id });
     if (signal.aborted) return;
     const applied = await readApplied(query);
-    if (applied?.ultracodeAvailable && (applied.model === model.id || applied.model === model.resolvedModel)) {
-      return applied.ultracode ?? false;
-    }
+    if (applied && !signal.aborted && (applied.model === model.id || applied.model === model.resolvedModel)) return applied;
   } catch {
     // A single unavailable model must not hide the other model rows.
   }

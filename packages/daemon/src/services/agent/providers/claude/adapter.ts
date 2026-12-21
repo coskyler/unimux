@@ -23,7 +23,7 @@ import { claudeUsageEvent, readClaudeUsage } from "./usage.js";
 import { claudeAuth } from "./auth.js";
 import { claudeExecutable } from "./executable.js";
 import { claudeFlagChanges, DISCOVERY_TIMEOUT_MS, readApplied, readClaudeSettings, type ClaudeFlags, type ClaudeSettingsQuery } from "./settings.js";
-import { addClaudeWorkflows, claudeCatalog } from "./catalog.js";
+import { claudeCatalog, enrichClaudeCatalog } from "./catalog.js";
 import { claudeAutoAllowed, claudeFullAccessAvailable, claudePermissionMode } from "./permissions.js";
 import { ClaudeConnections } from "./connections.js";
 import { ClaudeBackgroundWork } from "./background.js";
@@ -187,7 +187,7 @@ export function claudeProvider(options: {
         if (signal.aborted) return fallback;
         const details = resolved ? claudeCatalog(models, resolved) : fallback;
         keepPartial(details);
-        await addClaudeWorkflows(details, query, signal);
+        await enrichClaudeCatalog(details, query, signal);
         return details;
       });
     },

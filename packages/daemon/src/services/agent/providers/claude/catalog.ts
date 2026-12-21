@@ -1,6 +1,6 @@
 import type { ModelInfo, ResolvedSettings } from "@anthropic-ai/claude-agent-sdk";
 import type { ProviderDetails, ProviderOption } from "@unimux/daemon-protocol";
-import { discoverUltracode } from "./settings.js";
+import { probeClaudeModel } from "./settings.js";
 import { claudePermissionChoices, claudePolicyAvailable } from "./permissions.js";
 
 function effortName(id: string) { return id === "xhigh" ? "Extra high" : id.charAt(0).toUpperCase() + id.slice(1); }
@@ -40,12 +40,23 @@ export function claudeCatalog(models: ModelInfo[], settings: ResolvedSettings | 
   }) };
 }
 
-export async function addClaudeWorkflows(details: ProviderDetails, discovery: Parameters<typeof discoverUltracode>[0], signal: AbortSignal) {
+export async function enrichClaudeCatalog(details: ProviderDetails, discovery: Parameters<typeof probeClaudeModel>[0], signal: AbortSignal) {
+  // Resetting effort can turn off Ultracode for later probes on the same query.
+  // Capture each model's workflow state before resetting any flags.
   for (const model of details.models) {
-    const value = await discoverUltracode(discovery, model, signal);
-    if (signal.aborted) break;
-    if (value !== undefined) model.options.push({
-      id: "ultracode", command: "ultracode", type: "toggle", name: "Ultracode", icon: "code-xml", description: "Native Claude workflow mode", defaultValue: value, live: true,
+    const applied = await probeClaudeModel(discovery, model, signal);
+    if (signal.aborted) return;
+    if (applied?.ultracodeAvailable) model.options.push({
+      id: "ultracode", command: "ultracode", type: "toggle", name: "Ultracode", icon: "code-xml", description: "Native Claude workflow mode", defaultValue: applied.ultracode ?? false, live: true,
     });
+  }
+  for (const model of details.models) {
+    const option = model.options.find(o => o.id === "effort");
+    if (option?.type !== "select") continue;
+    const applied = await probeClaudeModel(discovery, model, signal, { effortLevel: null });
+    if (signal.aborted) return;
+    const level = option.choices.find(c => c.id === applied?.effort && c.id !== "default");
+    const fallback = option.choices.find(c => c.id === "default");
+    if (fallback && level) fallback.name = `Default (${level.name})`;
   }
 }

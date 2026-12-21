@@ -42,6 +42,43 @@ test("Claude discovers Ultracode per resolved model, independently of effort and
   assert.ok(!JSON.stringify(models).includes("never expose"));
 });
 
+test("Claude distinguishes the model default effort from configured effort without changing the saved choice", async () => {
+  let selected = "";
+  let reset = false;
+  const rows = ["configured", "automatic", "mismatch", "unknown"].map(value =>
+    model(value, { resolvedModel: value + "-id", supportedEffortLevels: ["low", "high"] }));
+  const provider = claudeProvider({
+    executable: process.execPath,
+    resolveSettings: async () => ({
+      effective: { modelSettings: { "configured-id": { effortLevel: "high" } } }, sources: [], provenance: {},
+    }),
+    loadQuery: async () => () => ({
+      async *[Symbol.asyncIterator]() {}, async interrupt() {}, close() {},
+      async supportedModels() { return rows; },
+      async applyFlagSettings(flags) {
+        selected = flags.model!;
+        if (flags.effortLevel === null) reset = true;
+      },
+      async getSettings() {
+        return { applied: {
+          model: selected === "mismatch" ? "some-other-model" : selected + "-id",
+          effort: selected === "unknown" ? "unsupported" : reset ? "low" : "high",
+          ultracodeAvailable: true, ultracode: !reset,
+        } };
+      },
+    }),
+  });
+  const { models } = await provider.details!();
+  assert.deepEqual(models.map(row => {
+    const effort = row.options.find(o => o.id === "effort");
+    const workflow = row.options.find(o => o.id === "ultracode");
+    return [effort?.defaultValue, effort?.type === "select" && effort.choices.find(c => c.id === "default")?.name, workflow?.defaultValue];
+  }), [
+    ["high", "Default (Low)", true], ["default", "Default (Low)", true],
+    ["default", "Default", undefined], ["default", "Default", true],
+  ]);
+});
+
 test("Claude omits unverifiable controls, respects both Auto restrictions and explicit effort opt-out", async () => {
   for (const policy of [{ disableAutoMode: "disable" }, { permissions: { disableAutoMode: "disable" } }] as const) {
     const { models } = await discover([model("test", { supportsFastMode: true, supportsAutoMode: true,
