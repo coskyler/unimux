@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
-import { hostIdentity, hostMethods, PROTOCOL_VERSION, type HostCatalog } from "@unimux/daemon-protocol";
+import { hostIdentity, hostMethods, PROTOCOL_VERSION, rpcError, type HostCatalog } from "@unimux/daemon-protocol";
 import type { DaemonConfig } from "../config.js";
-import { errorMessage } from "../errors.js";
+import { errorMessage, RpcError } from "../errors.js";
 import { writePrivateJson } from "../transport/auth.js";
 import { notification, route, type SendNotification } from "../transport/rpc.js";
 import { openWebSocket, type Endpoint } from "../transport/websocket.js";
@@ -38,6 +38,7 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
   let peers: Device[] = [];
   let issue: string | undefined;
   let startupIssue: string | undefined;
+  let pendingDisable = false;
   let closed = false;
   let state: HostCatalog;
 
@@ -52,6 +53,19 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
       for (const send of observers) send(notification("hosts.changed", {}));
     }
     return state;
+  }
+
+  function save(sharing: boolean) {
+    try {
+      writePrivateJson(path, { id: settings.id, sharing });
+      settings.issue = undefined;
+      pendingDisable = false;
+    } catch (error) {
+      const message = "Could not save hosts.json. " + errorMessage(error);
+      if (sharing) throw new RpcError(rpcError.unavailable, message);
+      pendingDisable = true;
+      settings.issue = "Remote access is off but may resume after restart. " + message;
+    }
   }
 
   function owner(address: string) {
@@ -90,6 +104,7 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
   }
 
   async function reconcile() {
+    if (pendingDisable) save(false);
     issue = undefined;
     const previous = self;
     try {
@@ -129,8 +144,7 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
   }
 
   async function update({ sharing }: { sharing: boolean }) {
-    writePrivateJson(path, { id: settings.id, sharing });
-    settings.issue = undefined;
+    save(sharing);
     settings.sharing = sharing;
     if (!sharing) {
       if (self) issue = undefined;
@@ -169,6 +183,7 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
       await refreshing;
       await registration;
       await stopListening();
+      if (pendingDisable) save(false);
     },
   };
 }

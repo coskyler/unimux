@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -174,4 +174,25 @@ test("invalid sharing settings leave local access available and network access o
   assert.deepEqual(await local.rpc("sessions.list"), []);
   await local.rpc("hosts.update", { sharing: true });
   assert.equal((await server.refresh()).issue, undefined);
+});
+
+test("storage failures cannot keep incoming access alive or enable a host without saving", async t => {
+  const server = await host(t);
+  const remote = await server.remote();
+  const path = join(server.dataDir, "hosts.json");
+  await rm(path);
+  await mkdir(path);
+  const closed = once(remote.socket, "close");
+  const state = await server.local.rpc<{ issue: string; sharing: boolean; listening: boolean }>("hosts.update", { sharing: false });
+  assert.equal(state.sharing, false);
+  assert.equal(state.listening, false);
+  assert.match(state.issue, /save hosts.json/);
+  await closed;
+  await assert.rejects(server.local.rpc("hosts.update", { sharing: true }), /save hosts.json/);
+  assert.equal((await server.refresh()).listening, false);
+  await rm(path, { recursive: true });
+  assert.equal((await server.refresh()).issue, undefined);
+  assert.deepEqual(JSON.parse(await readFile(path, "utf8")), { id: server.hello.hostId, sharing: false });
+  await server.restart();
+  assert.equal((await server.refresh()).sharing, false);
 });
