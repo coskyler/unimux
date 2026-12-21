@@ -1,0 +1,93 @@
+import { LOCAL_HOST, PROTOCOL_VERSION, type HostCatalog, type PeerHost } from "@unimux/daemon-protocol";
+import { AgentClient, errorText } from "./client";
+import type { AgentTransport } from "./transport";
+
+interface HostView {
+  catalog?: HostCatalog;
+  error?: string;
+}
+
+export function peerIssue(peer?: PeerHost) {
+  if (!peer?.online) return "Host is offline. Waiting to reconnect…";
+  if (peer.version !== PROTOCOL_VERSION) return "Different protocol version. Update Unimux on both devices.";
+}
+
+/** One registry per webview. A client never changes its target, even across disconnects. */
+export class HostRegistry {
+  readonly local: AgentClient;
+  private readonly clients = new Map<string, AgentClient>();
+  private readonly listeners = new Set<() => void>();
+  private view: HostView = {};
+  private revision = 0;
+
+  constructor(private readonly transport?: AgentTransport, private readonly localHome = "~") {
+    this.local = new AgentClient(transport);
+  }
+
+  client(id: string) {
+    if (id === LOCAL_HOST) return this.local;
+    let client = this.clients.get(id);
+    if (!client) {
+      client = new AgentClient(this.transport, id);
+      client.setUnavailable(peerIssue(this.peer(id)));
+      this.clients.set(id, client);
+    }
+    return client;
+  }
+
+  peer(id: string) {
+    return this.view.catalog?.peers.find(peer => peer.id === id);
+  }
+
+  home(id: string) {
+    if (id === LOCAL_HOST) return this.view.catalog?.local.homeDirectory ?? this.localHome;
+    return this.peer(id)?.homeDirectory;
+  }
+
+  getSnapshot = () => this.view;
+
+  listen = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+
+  private publish(view: HostView) {
+    this.view = view;
+    for (const [id, client] of this.clients) client.setUnavailable(peerIssue(this.peer(id)));
+    for (const listener of this.listeners) listener();
+  }
+
+  private async read(method: "hosts.list" | "hosts.refresh" | "hosts.update", sharing?: boolean) {
+    const revision = ++this.revision;
+    try {
+      const catalog = await this.local.request(method, sharing === undefined ? {} : { sharing });
+      if (this.revision === revision) this.publish({ catalog });
+    } catch (error) {
+      if (this.revision === revision) this.publish({ ...this.view, error: errorText(error) });
+    }
+  }
+
+  refresh = () => this.read("hosts.refresh");
+  setSharing = (sharing: boolean) => this.read("hosts.update", sharing);
+
+  start = () => {
+    const sync = () => {
+      const connection = this.local.getConnection();
+      if (connection.phase === "ready") void this.read("hosts.list");
+      else {
+        this.revision++;
+        this.publish({ ...this.view, error: connection.error });
+      }
+    };
+    const release = this.local.retain();
+    const stop = this.local.listen(sync);
+    const unsubscribe = this.local.onHostsChanged(sync);
+    sync();
+    return () => {
+      this.revision++;
+      stop();
+      unsubscribe();
+      release();
+    };
+  };
+}
