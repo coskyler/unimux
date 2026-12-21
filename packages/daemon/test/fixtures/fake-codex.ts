@@ -88,7 +88,7 @@ lines.on("line", (line) => {
     else reply(id, { requirements: process.argv.includes("--restricted-permissions") ?
       { allowedApprovalPolicies: ["on-request"], allowedSandboxModes: ["read-only"], allowedApprovalsReviewers: ["user"] } : null });
   }
-  if (method === "config/read") reply(id, { config: process.argv.includes("--configured") ? { model: "fixture", model_reasoning_effort: "high", service_tier: "priority" } : {} });
+  if (method === "config/read") reply(id, { config: process.argv.includes("--mixed-tiers") ? { service_tier: "flex" } : process.argv.includes("--configured") ? { model: "fixture", model_reasoning_effort: "high", service_tier: "priority" } : {} });
   if (method === "thread/settings/update") reply(id, {});
   if (method === "app/installed") reply(id, { apps: [{ id: "notion-app", runtimeName: "Notion", enabled: true, callable: true }] });
   if (method === "app/read") reply(id, { apps: [{ id: "notion-app", name: "Notion" }] });
@@ -99,7 +99,14 @@ lines.on("line", (line) => {
     {name:"disabled", runtimeStatus:"disabled", authStatus:"notLoggedIn"},
   ] : [], nextCursor:null });
   if (method === "mcpServer/oauth/login") reply(id, { authorizationUrl:"https://example.test/sign-in", loginId:"fixture-mcp" });
-  if (method === "model/list") reply(id, { data: [{ model: "fixture", displayName: "Fixture", isDefault: true,
+  if (method === "model/list" && process.argv.includes("--mixed-tiers")) {
+    reply(id, { data: [
+      { model: "one", displayName: "One", defaultServiceTier: "burst",
+        serviceTiers: [{ id: "burst", name: "Burst", description: "Native tier" }], additionalSpeedTiers: ["fast"] },
+      { model: "two", displayName: "Two", serviceTiers: [], defaultServiceTier: "unavailable" },
+      { model: "three", displayName: "Three", additionalSpeedTiers: ["flex"] },
+    ], nextCursor: null });
+  } else if (method === "model/list") reply(id, { data: [{ model: "fixture", displayName: "Fixture", isDefault: true,
     supportedReasoningEfforts: [{ reasoningEffort: "high" }], serviceTiers: [{ id: "priority", name: "Fast" },
       ...(process.argv.includes("--flex") ? [{ id: "flex", name: "Catalog Flex" }] : [])] }], nextCursor: null });
   if (method === "account/rateLimitResetCredit/consume") {

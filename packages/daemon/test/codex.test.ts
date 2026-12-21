@@ -70,7 +70,7 @@ hostTest("Codex separates retried response streams from independent partial and 
 
 hostTest("Codex discovers models signed out and applies shared conversation settings to the next turn", async (t, { startDaemon, connect, control }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-provider-options-"));
-  const start = () => startDaemon({ dataDir, port: 0 }, [{ ...codexProvider(process.execPath, [fixture]),
+  const start = () => startDaemon({ dataDir, port: 0 }, [{ ...codexProvider(process.execPath, [fixture, "unimux/0.177.1", "--flex"]),
     readUsage: async () => [{ id: "secondary", label: "Weekly", shortLabel: "wk", order: 1, used: 23 }] }]);
   let daemon = await start();
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
@@ -127,7 +127,7 @@ hostTest("Codex discovers models signed out and applies shared conversation sett
 
 test("Codex discovery respects older servers, unknown versions and explicitly advertised tiers", async () => {
   for (const [version, advertised, expected] of [
-    ["unimux/0.155.9", false, []], ["unknown", false, []],
+    ["unimux/0.177.1", false, []], ["unimux/0.155.9", false, []], ["unknown", false, []],
     ["unimux/0.155.9", true, ["Catalog Flex"]], ["unimux/1.0.0", true, ["Catalog Flex"]],
   ] as const) {
     const args = [fixture, version, "--no-modes", ...(advertised ? ["--flex"] : [])];
@@ -135,6 +135,16 @@ test("Codex discovery respects older servers, unknown versions and explicitly ad
     assert.deepEqual(selectChoices(catalog, "agentMode"), []);
     assert.deepEqual(selectChoices(catalog, "speed").filter(t => t.id === "flex").map(t => t.name), expected);
   }
+});
+
+test("Codex speed choices and defaults belong to each model, even with an unlisted configured tier", async () => {
+  const provider = codexProvider(process.execPath, [fixture, "unimux/1.0.0", "--mixed-tiers"]);
+  const { models } = await provider.details!();
+  const speeds = models.map(model => model.options.find(o => o.id === "speed"));
+  assert.deepEqual(speeds.map(o => o?.type === "select" && [o.defaultValue, o.choices.map(c => c.id)]), [
+    ["burst", ["normal", "burst"]], ["normal", ["normal"]], ["flex", ["normal", "flex"]],
+  ]);
+  assert.deepEqual(selectChoices({ models }, "speed")[1], { id: "burst", name: "Burst", description: "Native tier", icon: "gauge" });
 });
 
 hostTest("Codex lists enabled project skills and dispatches skills and compaction through App Server", async (t, { startDaemon, connect, control }) => {

@@ -16,6 +16,26 @@ type ModelRow = {
   defaultReasoningEffort?: string; supportedReasoningEfforts?: { reasoningEffort: string }[];
   serviceTiers?: { id: string; name: string; description?: string }[]; additionalSpeedTiers?: string[];
 };
+
+function speedOption(model: ModelRow, configured: unknown): ProviderOption {
+  const advertised: ModelRow["serviceTiers"] = model.serviceTiers?.length ? model.serviceTiers :
+    (model.additionalSpeedTiers ?? []).map(id => ({ id, name: id === "priority" ? "Fast" : effortName(id) }));
+  const tiers = new Map<string, SettingChoice>([["normal", { id: "normal", name: "Normal", icon: "gauge" }]]);
+  for (const { id, name, description } of advertised) {
+    if (!id || id === "default" || id === "normal") continue;
+    tiers.set(id, { id, name, description, icon: speedIcons.get(id) ?? "gauge" });
+  }
+  function listed(value: unknown) {
+    if (value === "default") return "normal";
+    if (typeof value === "string" && tiers.has(value)) return value;
+    if (value === "fast" && tiers.has("priority")) return "priority";
+  }
+  return {
+    id: "speed", command: "speed", role: "speed", name: "Speed", type: "select", choices: [...tiers.values()],
+    defaultValue: listed(configured) ?? listed(model.defaultServiceTier) ?? "normal",
+  };
+}
+
 export function codexAccount(connect: (cwd: string) => CodexRpc, initialize: (rpc: CodexRpc) => Promise<string>,
   env: NodeJS.ProcessEnv, context?: LoginContext) {
   let login: { rpc: CodexRpc; id?: string; url?: string; timeout: NodeJS.Timeout } | undefined;
@@ -103,23 +123,13 @@ export function codexAccount(connect: (cwd: string) => CodexRpc, initialize: (rp
       const models: ProviderModel[] = [];
       for await (const page of codexPages<ModelRow>(rpc,"model/list",{},100)) {
         for (const model of page.filter(row => !row.hidden)) {
-          const tiers = new Map((model.serviceTiers?.length ? model.serviceTiers : (model.additionalSpeedTiers ?? []).map(id => ({ id, name: id === "priority" ? "Fast" : effortName(id) }))).map(tier => [tier.id, tier]));
-          tiers.delete("default");
-          tiers.delete("normal");
-          // Like Paseo, include Flex from 0.156.0 when the runtime accepts it but model/list omits it.
-          if (atLeast(156) && !tiers.has("flex")) tiers.set("flex", { id: "flex", name: "Flex" });
           const efforts = model.supportedReasoningEfforts?.map(e => ({ id: e.reasoningEffort, name: effortName(e.reasoningEffort) })) ?? [];
-          const speeds: SettingChoice[] = [{ id: "normal", name: "Normal", icon: "gauge" },
-            ...Array.from(tiers.values(), (tier): SettingChoice => ({ ...tier, icon: speedIcons.get(tier.id) ?? "gauge" }))];
           const configuredEffort = config.model_reasoning_effort;
-          const configuredTier = config.service_tier === "default" ? "normal" : config.service_tier;
-          const defaultTier = model.defaultServiceTier === "default" ? "normal" : model.defaultServiceTier;
           const options: ProviderOption[] = [
             ...(efforts.length ? [{ id: "effort", command: "effort", role: "reasoning", name: "Effort", type: "select", choices: efforts,
               defaultValue: efforts.find(e => e.id === configuredEffort)?.id ?? model.defaultReasoningEffort } as const] : []),
             { id: "permissions", command: "permissions", role: "permissions", name: "Permissions", type: "select", choices: permissions, defaultValue: "default" },
-            { id: "speed", command: "speed", role: "speed", name: "Speed", type: "select", choices: speeds,
-              defaultValue: speeds.find(t => t.id === configuredTier)?.id ?? speeds.find(t => t.id === defaultTier)?.id ?? "normal" },
+            speedOption(model, config.service_tier),
             ...(modes.length ? [{ id: "agentMode", command: "plan", role: "mode", name: "Plan mode", type: "select", toggleChoice: "plan", choices: modes, defaultValue: modes[0]?.id } as const] : []),
           ];
           models.push({ id: model.model, name: model.displayName, description: model.description, isDefault: model.isDefault, options });
