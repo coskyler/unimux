@@ -22,7 +22,7 @@ export function lastAgentConfiguration(hostId: string): (ChatSettings & { cwd: s
 export function reusableOptions(model: ProviderModel | undefined, options?: OptionSelections): OptionSelections {
   return Object.fromEntries((model?.options ?? []).flatMap(option => {
     const value = options?.[option.id];
-    return !option.sessionOnly && validOption(option, value) ? [[option.id, value]] : [];
+    return option.preferenceScope !== "session" && validOption(option, value) ? [[option.id, value]] : [];
   }));
 }
 
@@ -48,16 +48,18 @@ export function rememberedModel(hostId: string, loginId: string) {
 export function optionsForModel(hostId: string, next: CatalogModel, current?: CatalogModel, options: OptionSelections = {}) {
   const shared = readOptions(preferenceKey(hostId, next.loginId));
   const specific = readOptions(preferenceKey(hostId, next.loginId, next.id));
-  const same = current?.loginId === next.loginId;
-  const preferred: OptionSelections = same ? {...options} : {};
+  const sameLogin = current?.loginId === next.loginId;
+  const preferred: OptionSelections = {};
   for (const option of next.options) {
-    if (option.sessionOnly) continue;
-    const global = option.role === "permissions" || option.role === "mode";
-    const remembered = (global ? shared : specific)[option.id];
-    const source = same && current?.options.find(o => o.id === option.id);
-    // A restricted model can show its default without replacing the provider choice.
-    if (same && (current?.id === next.id || (global && source && validOption(source, remembered)))) continue;
-    if (validOption(option, remembered)) preferred[option.id] = remembered;
+    const scope = option.preferenceScope ?? "model";
+    const remembered = scope === "session" ? undefined : (scope === "login" ? shared : specific)[option.id];
+    const source = sameLogin && current?.options.find(o => o.id === option.id);
+    // A restricted model can show its default without replacing the login's choice.
+    const restore = source && scope === "login" && validOption(option, remembered) && !validOption(source, remembered);
+    const keep = source && (source.preferenceScope ?? "model") === scope &&
+      (current?.id === next.id || (scope !== "model" && !restore));
+    const value = keep ? options[option.id] ?? remembered : remembered;
+    if (validOption(option, value)) preferred[option.id] = value;
   }
   return modelOptions(next, preferred);
 }
@@ -66,10 +68,10 @@ export function rememberModel(hostId: string, model: CatalogModel, options: Opti
   const shared = readOptions(preferenceKey(hostId, model.loginId));
   const specific: OptionSelections = {};
   for (const option of model.options) {
-    if (option.sessionOnly) { delete shared[option.id]; continue; }
+    if (option.preferenceScope === "session") { delete shared[option.id]; continue; }
     const value = options[option.id];
     if (!validOption(option, value)) continue;
-    if (option.role === "permissions" || option.role === "mode") {
+    if (option.preferenceScope === "login") {
       if (Object.hasOwn(explicit ?? {}, option.id) || !Object.hasOwn(shared, option.id)) shared[option.id] = value;
     } else specific[option.id] = value;
   }

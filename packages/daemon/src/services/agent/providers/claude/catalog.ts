@@ -29,12 +29,12 @@ export function claudeCatalog(models: ModelInfo[], settings: ResolvedSettings | 
     const options: ProviderOption[] = [
       ...(efforts.length ? [{ id: "effort", command: "effort", name: "Effort", role: "reasoning", type: "select", live: true,
         choices: [{ id: "default", name: "Default" }, ...efforts.map(id => ({id, name: effortName(id)}))], defaultValue: defaultEffort } satisfies ProviderOption] : []),
-      { id: "permissions", command: "permissions", role: "permissions", name: "Permissions", type: "select", choices: claudePermissionChoices(model, settings), defaultValue: "default", overriddenBy: { id: "agentMode", value: "plan", label: "Plan permissions" } },
+      { id: "permissions", command: "permissions", role: "permissions", preferenceScope: "login", name: "Permissions", type: "select", choices: claudePermissionChoices(model, settings), defaultValue: "default", overriddenBy: { id: "agentMode", value: "plan", label: "Plan permissions" } },
       { id: "speed", command: "speed", role: "speed", name: "Speed", type: "select",
         choices: [{ id: "normal", name: "Normal", icon: "gauge" }, ...(fast ? [{ id: "fast", name: "Fast", icon: "zap" as const }] : [])],
-        ...(sessionOnly && { sessionOnly: true }),
+        preferenceScope: sessionOnly ? "session" : "model",
         defaultValue: fast && effective?.fastMode === true && !sessionOnly ? "fast" : "normal", live: true },
-      { id: "agentMode", command: "plan", role: "mode", name: "Plan mode", type: "select", toggleChoice: "plan", choices: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan", icon: "list-checks" }], defaultValue: "agent" },
+      { id: "agentMode", command: "plan", role: "mode", preferenceScope: "login", name: "Plan mode", type: "select", toggleChoice: "plan", choices: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan", icon: "list-checks" }], defaultValue: "agent" },
     ];
     return { id: model.value, name: model.displayName, description: model.description, resolvedModel: model.resolvedModel, isDefault: model.value === preferred?.value, options };
   }) };

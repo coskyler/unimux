@@ -94,9 +94,9 @@ sessions started through unimux and can resume saved conversations.
   The daemon owns the login catalog and each conversation’s login and saved settings.
   The registry caches [model catalogs](packages/daemon-protocol/src/agent/settings.ts)
   by login and working directory. Adapters translate native evidence into options,
-  defaults and input formats for each model. The UI remembers choices by host and
-  login, with model-specific options scoped to each model. Session-only choices stay
-  with their draft or conversation.
+  defaults and input formats for each model. Each option declares how the UI remembers
+  the choice within a host and login. The default scope is per model. Session-only
+  choices stay with their draft or conversation. Roles govern presentation.
   The session manager validates settings against the catalog at admission, including
   when dispatching queued turns. Steering uses the active turn’s input formats.
   Permission choices and native application share adapter-owned definitions. Honor provider

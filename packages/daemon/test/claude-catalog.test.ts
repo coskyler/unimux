@@ -85,7 +85,7 @@ test("Claude omits unverifiable controls, respects both Auto restrictions and ex
       supportsEffort: false, supportedEffortLevels: ["xhigh"] })], { ...policy, fastMode: true, fastModePerSessionOptIn: true });
     const options = models[0]!.options;
     assert.equal(options.find(o => o.id === "speed")?.defaultValue, "normal");
-    assert.equal(options.find(o => o.id === "speed")?.sessionOnly, true);
+    assert.equal(options.find(o => o.id === "speed")?.preferenceScope, "session");
     assert.ok(!options.some(o => ["ultracode", "effort"].includes(o.id)));
     assert.ok(!options.some(o => o.type === "select" && o.choices.some(c => c.id === "auto")));
   }
@@ -160,7 +160,7 @@ test("verified Claude models survive a missing, rejected, incomplete or stalled 
     const choices = models[0]!.options.flatMap(o => o.type === "select" ? o.choices.map(c => c.id) : []);
     assert.ok(!choices.includes("auto") && !choices.includes("bypassPermissions"), failure);
     assert.ok(choices.includes("fast"));
-    assert.equal(models[0]!.options.find(o => o.id === "speed")?.sessionOnly, true);
+    assert.equal(models[0]!.options.find(o => o.id === "speed")?.preferenceScope, "session");
   }
 });
 

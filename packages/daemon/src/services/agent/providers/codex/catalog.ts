@@ -79,9 +79,9 @@ export async function codexCatalog(rpc: Reader, cwd?: string): Promise<ProviderD
         const defaultValue = defaults.find((id): id is string => efforts.some(choice => choice.id === id));
         options.push({ id: "effort", command: "effort", role: "reasoning", name: "Effort", type: "select", choices: efforts, defaultValue });
       }
-      options.push({ id: "permissions", command: "permissions", role: "permissions", name: "Permissions", type: "select", choices: permissions, defaultValue: "default" },
+      options.push({ id: "permissions", command: "permissions", role: "permissions", preferenceScope: "login", name: "Permissions", type: "select", choices: permissions, defaultValue: "default" },
         speedOption(model, managed?.serviceTier, config.service_tier));
-      if (modes.length) options.push({ id: "agentMode", command: "plan", role: "mode", name: "Plan mode", type: "select",
+      if (modes.length) options.push({ id: "agentMode", command: "plan", role: "mode", preferenceScope: "login", name: "Plan mode", type: "select",
         toggleChoice: "plan", choices: modes, defaultValue: modes[0]?.id });
       models.push({ id: model.model, name: model.displayName, description: model.description, isDefault, options,
         attachments: modelInputs(model.inputModalities) });

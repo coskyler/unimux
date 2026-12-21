@@ -298,18 +298,18 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
       }
       case "login.details":
         await options.detailsReady;
-        const mode = { id: "agentMode", command: "plan", name: "Plan mode", role: "mode", type: "select", toggleChoice: "plan", defaultValue: "agent",
+        const mode = { id: "agentMode", command: "plan", name: "Plan mode", role: "mode", preferenceScope: "login", type: "select", toggleChoice: "plan", defaultValue: "agent",
           choices: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan", icon: "list-checks" }] };
         const modelOptions = (small = false) => [
           { id: "effort", command: "effort", name: "Effort", role: "reasoning", type: "select", defaultValue: "low",
             choices: [{ id: "low", name: "Low" }, ...(!small ? [{ id: "high", name: "High" }] : [])] },
-          { id: "permissions", command: "permissions", name: "Permissions", role: "permissions", type: "select", defaultValue: "default",
+          { id: "permissions", command: "permissions", name: "Permissions", role: "permissions", preferenceScope: "login", type: "select", defaultValue: "default",
             choices: [{ id: "default", name: "Default permissions", icon: "shield" }, ...(!small ? [{ id: "auto", name: "Auto-review", icon: "shield-check" }] : []),
               { id: params.loginId === "claude" ? "bypassPermissions" : "fullAccess", name: "Full access", icon: "shield-alert", caution: true,
                 description: "Provider-managed restrictions still apply." }],
             ...(params.loginId === "claude" && { overriddenBy: { id: "agentMode", value: "plan", label: "Plan permissions" } }) },
           { id: "speed", command: "speed", name: "Speed", role: "speed", type: "select", defaultValue: "normal",
-            sessionOnly: options.sessionSpeed && params.loginId === "claude", choices: [
+            preferenceScope: options.sessionSpeed && params.loginId === "claude" ? "session" : "model", choices: [
             { id: "normal", name: "Normal", icon: "gauge" }, ...(!small ? [params.loginId === "codex" ? { id: "flex", name: "Flex", icon: "clock" } : { id: "fast", name: "Fast", icon: "zap" }] : [])] },
           mode,
           ...(options.advanced && !small && params.loginId === "claude" ? [{ id: "ultracode", command: "boost", type: "toggle", name: "Ultracode", icon: "code-xml", defaultValue: false }] : []),
