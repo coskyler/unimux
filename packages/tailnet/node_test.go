@@ -21,6 +21,9 @@ import (
 
 func coordinator(t *testing.T, same, login bool) *testcontrol.Server {
 	t.Helper()
+	for _, name := range []string{"TS_AUTHKEY", "TS_AUTH_KEY", "TSNET_FORCE_LOGIN", "TS_CLIENT_ID", "TS_CLIENT_SECRET", "TS_ID_TOKEN", "TS_AUDIENCE"} {
+		t.Setenv(name, "")
+	}
 	keyring.MockInit()
 	t.Cleanup(keyring.MockRestore)
 	c := &testcontrol.Server{AllNodesSameUser: same, AllOnline: true, RequireAuth: login, DERPMap: integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1"), MagicDNSDomain: "test.test", Logf: logger.Discard}
@@ -32,7 +35,7 @@ func coordinator(t *testing.T, same, login bool) *testcontrol.Server {
 
 func startTest(t *testing.T, c *testcontrol.Server, name, dir string) *Node {
 	t.Helper()
-	store, err := identity.Open(dir)
+	store, err := identity.Open(dir, false)
 	if err != nil {
 		t.Fatal(err)
 	}

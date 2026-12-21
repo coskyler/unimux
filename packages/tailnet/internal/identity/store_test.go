@@ -16,7 +16,7 @@ func TestStore(t *testing.T) {
 	keyring.MockInit()
 	defer keyring.MockRestore()
 	dir := t.TempDir()
-	s, err := open(dir, false)
+	s, err := Open(dir, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestStore(t *testing.T) {
 	if err != nil || bytes.Contains(data, []byte("device")) || bytes.Contains(data, []byte("private material")) {
 		t.Fatal("identity not encrypted", err)
 	}
-	s, err = open(dir, true)
+	s, err = Open(dir, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestStore(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "identity"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := open(dir, false); err == nil {
+	if _, err := Open(dir, false); err == nil {
 		t.Fatal("corrupt state accepted")
 	}
 	if err := s.Forget(); err != nil {
@@ -74,18 +74,18 @@ func TestNoDowngrade(t *testing.T) {
 	keyring.MockInit()
 	defer keyring.MockRestore()
 	dir := t.TempDir()
-	if _, err := open(dir, false); err != nil {
+	if _, err := Open(dir, false); err != nil {
 		t.Fatal(err)
 	}
 	keyring.MockInitWithError(errors.New("unavailable"))
-	if _, err := open(dir, true); err == nil {
+	if _, err := Open(dir, true); err == nil {
 		t.Fatal("downgraded enrolled keyring")
 	}
-	if _, err := open(t.TempDir(), false); err == nil {
+	if _, err := Open(t.TempDir(), false); err == nil {
 		t.Fatal("desktop without keyring")
 	}
 	dir = t.TempDir()
-	s, err := open(dir, true)
+	s, err := Open(dir, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,10 +100,10 @@ func TestNoDowngrade(t *testing.T) {
 			}
 		}
 	}
-	if _, err := open(dir, true); err != nil {
+	if _, err := Open(dir, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := open(dir, false); err == nil {
+	if _, err := Open(dir, false); err == nil {
 		t.Fatal("unapproved file fallback")
 	}
 	if err := s.Forget(); err != nil {

@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -21,15 +22,27 @@ import (
 	"tailscale.com/util/dnsname"
 )
 
-func main() {
-	dir := flag.String("dir", "", "Private Unimux profile directory")
-	name := flag.String("name", "", "Device name")
-	port := flag.Uint("port", 0, "Tailnet service port")
-	flag.Parse()
-	if !filepath.IsAbs(*dir) || *name == "" || *port == 0 || *port > 65535 {
+type profile struct {
+	dir, name, controlURL string
+	port                  uint
+	allowFile             bool
+}
+
+func (p *profile) parse(args []string) {
+	flags := flag.NewFlagSet("unimux-tailnet", flag.ExitOnError)
+	flags.StringVar(&p.dir, "dir", "", "Private Unimux profile directory")
+	flags.StringVar(&p.name, "name", "", "Device name")
+	flags.UintVar(&p.port, "port", 0, "Tailnet service port")
+	flags.Parse(args)
+	if !filepath.IsAbs(p.dir) || p.name == "" || p.port == 0 || p.port > 65535 {
 		os.Exit(2)
 	}
-	run(*dir, *name, uint16(*port), "", os.Stdin, os.Stdout)
+}
+
+func main() {
+	p := profile{allowFile: runtime.GOOS == "linux"}
+	p.parse(os.Args[1:])
+	p.run(os.Stdin, os.Stdout)
 }
 
 type command struct {
@@ -52,7 +65,7 @@ type incoming struct {
 	Address string `json:"address"`
 }
 
-func run(dir, name string, port uint16, controlURL string, in io.Reader, out io.Writer) {
+func (p profile) run(in io.Reader, out io.Writer) {
 	enc := json.NewEncoder(out)
 	var mu sync.Mutex
 	send := func(m message) {
@@ -60,12 +73,13 @@ func run(dir, name string, port uint16, controlURL string, in io.Reader, out io.
 		defer mu.Unlock()
 		enc.Encode(m)
 	}
-	store, err := identity.Open(dir)
+	store, err := identity.Open(p.dir, p.allowFile)
 	if err != nil {
 		send(message{Event: "fatal", Error: "Cannot open the Tailscale identity. Check access to your credential store and profile directory."})
 		return
 	}
-	node, err := tailnet.Start(&tsnet.Server{Dir: dir, Store: store, Hostname: dnsname.SanitizeHostname(name), ControlURL: controlURL, Logf: logger.Discard, UserLogf: logger.Discard}, port)
+	node, err := tailnet.Start(&tsnet.Server{Dir: p.dir, Store: store, Hostname: dnsname.SanitizeHostname(p.name),
+		ControlURL: p.controlURL, Logf: logger.Discard, UserLogf: logger.Discard}, uint16(p.port))
 	if err != nil {
 		send(message{Event: "fatal", Error: "Cannot start embedded Tailscale."})
 		return

@@ -14,6 +14,9 @@ import (
 )
 
 func TestControl(t *testing.T) {
+	for _, name := range []string{"TS_AUTHKEY", "TS_AUTH_KEY", "TSNET_FORCE_LOGIN", "TS_CLIENT_ID", "TS_CLIENT_SECRET", "TS_ID_TOKEN", "TS_AUDIENCE"} {
+		t.Setenv(name, "")
+	}
 	keyring.MockInit()
 	defer keyring.MockRestore()
 	control := &testcontrol.Server{RequireAuth: true, AllNodesSameUser: true, AllOnline: true, MagicDNSDomain: "test.test", Logf: logger.Discard, DERPMap: integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1")}
@@ -27,7 +30,7 @@ func TestControl(t *testing.T) {
 	defer send.Close()
 	done := make(chan struct{})
 	go func() {
-		run(dir, "test", 46897, control.HTTPTestServer.URL, input, output)
+		profile{dir: dir, name: "test", port: 46897, controlURL: control.HTTPTestServer.URL}.run(input, output)
 		output.Close()
 		close(done)
 	}()

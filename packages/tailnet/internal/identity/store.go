@@ -13,7 +13,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 
@@ -32,9 +31,7 @@ type Store struct {
 	state  map[ipn.StateKey][]byte
 }
 
-func Open(dir string) (*Store, error) { return open(dir, runtime.GOOS == "linux") }
-
-func open(dir string, allowFile bool) (*Store, error) {
+func Open(dir string, allowFile bool) (*Store, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}

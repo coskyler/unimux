@@ -81,9 +81,9 @@ In a second terminal, run `pnpm ui:desktop` for the desktop app or `pnpm ui` for
 | Large transcript benchmark (after building daemon and UI) | `node packages/ui/scripts/bench-transcript.mjs` |
 | Desktop shell | `cargo test --locked --manifest-path packages/ui/src-tauri/Cargo.toml` |
 
-The daemon suite runs the same session scenarios locally and through a second daemon. The remote fixture substitutes the Tailscale device inventory and identity lookup. It uses real HTTP, WebSockets, provider fixtures and storage. No tailnet account or second machine is required.
+The daemon suite runs the same session scenarios locally and through a second daemon. The remote fixture substitutes verified TCP streams and device inventory. Both paths use real HTTP, WebSockets, provider fixtures and storage.
 
-`pnpm test:tailnet` runs three real Tailscale clients with a private Headscale coordinator on an internal Docker network. It needs Docker with Linux containers, `/dev/net/tun` and the `NET_ADMIN` capability inside each client container. It checks cross-account denial, IPv4 and IPv6, a streamed provider fixture, prompt retries, file ranges and restart recovery. It uses temporary identities and publishes no host ports.
+`pnpm test:tailnet` runs real embedded devices, a private Tailscale coordinator and a local DERP relay. It checks separate users, IPv4 and IPv6, re-enrollment, revocation, restart recovery and two-daemon session and media traffic with normal routing and forced relay. Tests use temporary identities and a test-only helper entry point. No account, second machine or VPN is required.
 
 Before the first UI test run, install the browsers with `pnpm --filter @unimux/ui exec playwright install chromium webkit`.
 
