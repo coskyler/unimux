@@ -98,6 +98,7 @@ try {
   await server.local.rpc("hosts.update", { enabled: true });
   await server.wait(s => s.local.id === serverId && s.listening);
   await discover();
+  console.log("Restarted the original host and rediscovered its identity.");
   const again = await desktop.dial(serverId);
   const snapshot = await again.rpc("session.subscribe", { sessionId });
   assert.equal(snapshot.timeline.filter(i => i.type === "message.user").length, 1);

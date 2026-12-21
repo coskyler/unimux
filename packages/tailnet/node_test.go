@@ -210,14 +210,35 @@ func TestDifferentUsers(t *testing.T) {
 	ready := func(s Snapshot) bool { return s.Self != nil }
 	x := waitState(t, a, ready)
 	y := waitState(t, b, ready)
-	if len(x.Peers) > 0 || len(y.Peers) > 0 {
+	// Personal discovery intentionally hides the other account. Before
+	// simulating a foreign client, wait for the underlying maps on both nodes.
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	sees := func(n *Node, id string) bool {
+		status, err := n.client.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range status.Peer {
+			if string(p.ID) == id && p.Online {
+				return true
+			}
+		}
+		return false
+	}
+	for !sees(a, y.Self.ID) || !sees(b, x.Self.ID) {
+		select {
+		case <-ctx.Done():
+			t.Fatal("both devices did not reach the control server")
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	if len(waitState(t, a, ready).Peers) > 0 || len(waitState(t, b, ready).Peers) > 0 {
 		t.Fatal("leaked another user")
 	}
-	if _, err := a.Dial(t.Context(), y.Self.Identity, y.Self.Addresses[0]); err == nil {
+	if _, err := a.Dial(ctx, y.Self.Identity, y.Self.Addresses[0]); err == nil {
 		t.Fatal("accepted another owner")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
 	seen := make(chan struct{}, 1)
 	if err := b.Share(ctx, y.Self.Identity, func(s *Stream) { seen <- struct{}{}; s.Close() }); err != nil {
 		t.Fatal(err)
