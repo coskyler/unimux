@@ -23,6 +23,7 @@
 }
 .settings-page { min-width: 0; padding: 24px clamp(16px, 4vw, 32px); }
 .settings-page h1 { font-size: 20px; font-weight: 600; margin-block-end: 20px; }
+.settings-page > [role="status"] { color: var(--text-muted); }
 .settings-section + .settings-section { margin-block-start: 24px; }
 .settings-section-heading {
   display: flex;

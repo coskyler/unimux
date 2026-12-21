@@ -1,15 +1,12 @@
 import { SettingsPage, SettingsGroup, SettingsSection, SettingsRow } from "./Layout";
 import { Bot, Keyboard, Palette, Plug, Server, SlidersHorizontal } from "lucide-react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button } from "../design/Button";
-import { ProviderChecklist } from "../providers/ProviderChecklist";
 import { shortcutGroups } from "../shortcuts/catalog";
 import { bindingLabel, bindShortcuts } from "../shortcuts/commands";
 import { getDesktopShell } from "../desktopShell";
 import { rememberSection } from "./host";
 import { Updates } from "./Updates";
-import { AgentSettings } from "./AgentSettings";
-import { Hosts } from "./Hosts";
 import { ThemePicker } from "./ThemePicker";
 
 const sections = [
@@ -39,11 +36,22 @@ function Shortcuts() {
     </SettingsSection>);
 }
 
+function DaemonSettings({ section }: { section: "agents" | "providers" | "hosts" }) {
+  const [panel, setPanel] = useState<ReactNode>();
+  useEffect(() => {
+    const load = section === "hosts"
+      ? import("./Hosts").then(({ HostSettings }) => <HostSettings />)
+      : import("./AccountSettings").then(({ AccountSettings }) => <AccountSettings section={section} />);
+    void load.then(setPanel, error => setPanel(<p role="alert">Could not load this section. {String(error)}</p>));
+  }, [section]);
+  return panel ?? <p role="status">Loading…</p>;
+}
+
 export function Settings() {
   const section = useSyncExternalStore(observeSection, currentSection);
   const [error, setError] = useState("");
   useEffect(() => { void rememberSection(section.id).catch(e => setError(String(e))); }, [section]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const host = getDesktopShell();
     void host?.invoke("desktop_settings_ready").catch(e => setError(String(e)));
     return bindShortcuts({
@@ -62,12 +70,8 @@ export function Settings() {
     <SettingsPage key={section.id} title={section.label}>
       {section.id === "general" && <Updates />}
       {section.id === "appearance" && <SettingsSection title="Themes"><ThemePicker /></SettingsSection>}
-      {section.id === "providers" && <SettingsSection title="Enabled providers and logins"
-        description="Each provider’s default login shares your CLI account. Added logins have their own settings and sign-in.">
-        <ProviderChecklist />
-      </SettingsSection>}
-      {section.id === "agents" && <AgentSettings />}
-      {section.id === "hosts" && <Hosts />}
+      {(section.id === "providers" || section.id === "agents" || section.id === "hosts") &&
+        <DaemonSettings section={section.id} />}
       {section.id === "shortcuts" && <Shortcuts />}
       {error && <p role="alert">{error}</p>}
     </SettingsPage>

@@ -1,9 +1,10 @@
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useAgentConnection } from "../agentClient/context";
-import { useHosts, useHostView } from "../agentClient/HostContext";
+import { HostProvider, useHosts, useHostView } from "../agentClient/HostContext";
 import { peerIssue } from "../agentClient/hosts";
 import { Button } from "../design/Button";
+import { clients } from "./clients";
 import { SettingsGroup, SettingsRow, SettingsSection } from "./Layout";
 
 function feedback(error?: string, issue?: string) {
@@ -11,7 +12,11 @@ function feedback(error?: string, issue?: string) {
   if (issue) return <span role="status">{issue}</span>;
 }
 
-export function Hosts() {
+export function HostSettings() {
+  return <HostProvider hosts={clients}><Hosts /></HostProvider>;
+}
+
+function Hosts() {
   const hosts = useHosts();
   const { catalog, error, sharingError } = useHostView();
   const connection = useAgentConnection();
@@ -23,6 +28,7 @@ export function Hosts() {
     try { await action(); }
     finally { setBusy(false); }
   }
+  if (!catalog && !error) return <p role="status">Loading hosts…</p>;
   return <>
     <SettingsSection title="This device" action={catalog?.enabled && <span className="settings-device-name">{catalog.local.name}</span>}>
       <SettingsGroup>
