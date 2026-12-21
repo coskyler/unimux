@@ -83,6 +83,7 @@ export interface ProviderSession {
   runCommand?(id: string, args: string, turn: ProviderTurn): Promise<TurnResult>;
   readContext?(): Promise<ContextWindow | undefined>;
   connections?(): Promise<ConnectionSource>;
+  appliedSettings?(): ChatSettings | undefined;
   permissionSummary?(): string | undefined;
   stopBackgroundWork?(workId: string): Promise<void>;
   configureLive?(settings: ChatSettings): Promise<void>;

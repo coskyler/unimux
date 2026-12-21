@@ -46,7 +46,7 @@ export interface SessionTiming {
 interface ActiveTurn {
   id: string;
   settings: ChatSettings;
-  effectiveSettings?: ChatSettings;
+  liveRequest?: ChatSettings;
   cancelled: boolean;
   controller: AbortController;
   startedAt: string;
@@ -211,11 +211,10 @@ export class SessionManager {
       if (Object.keys(changes).length) {
         session.liveSettingsTail = (session.liveSettingsTail ?? Promise.resolve()).then(async () => {
           if (session.active !== active || session.runtime !== runtime || active.cancelled || active.settlement) return;
+          active.liveRequest = mergeSettings(active.liveRequest ?? active.settings, { options: changes });
+          this.syncTelemetry(session);
           await runtime.configureLive!({ model: settings.model, options: changes });
-          if (session.active === active) {
-            active.effectiveSettings = mergeSettings(active.effectiveSettings ?? active.settings, { options: changes });
-            this.syncTelemetry(session);
-                  }
+          if (session.active === active && session.runtime === runtime) this.syncTelemetry(session);
         }).catch(error => console.warn("Live provider configuration deferred to next turn:", errorMessage(error)));
         await session.liveSettingsTail;
       }
@@ -239,9 +238,8 @@ export class SessionManager {
   }
 
   private syncTelemetry(session: ManagedSession) {
-    const settings = session.active?.effectiveSettings ?? session.active?.settings;
-    if (session.runtime?.closed) this.telemetry(session).detach();
-    this.telemetry(session).metadata(settings, session.runtime?.permissionSummary?.());
+    const settings = session.active?.liveRequest ?? session.active?.settings;
+    this.telemetry(session).metadata(settings && { model: settings.model, options: settings.options });
   }
 
   async inspect(scope: { sessionId: string } | { loginId: string; cwd: string }): Promise<ConnectionLease> {
