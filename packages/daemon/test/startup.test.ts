@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import type { HostCatalog } from "@unimux/daemon-protocol";
 import { startDaemon } from "../src/daemon.js";
 import { macStart, windowsStart } from "../src/hosts/startup.js";
-import { connect } from "./client.js";
+import { connect, connectTo } from "./client.js";
 import { device, TestTailnet } from "./fixtures/tailnet.js";
 
 test("a macOS login agent starts the bundled daemon without the UI and only replaces its own file", async t => {
@@ -62,15 +62,15 @@ async function controls(t: TestContext, startup: (enabled: boolean) => Promise<v
   });
   const refresh = () => client.rpc<HostCatalog>("hosts.refresh");
   const share = (sharing: boolean) => client.rpc<HostCatalog>("hosts.update", { sharing });
-  return { refresh, share, dataDir };
+  return { refresh, share };
 }
 
 async function fixture(t: TestContext, startup: (enabled: boolean) => Promise<void>) {
   const tailnet = new TestTailnet(await device("laptop"), []);
   tailnet.connected = false;
-  const { refresh, share, dataDir } = await controls(t, startup, tailnet);
-  await refresh();
-  return { refresh, share, tailnet, dataDir };
+  const { refresh, share } = await controls(t, startup, tailnet);
+  const { local } = await refresh();
+  return { refresh, share, tailnet, local };
 }
 
 test("login startup follows sharing, waits for Tailscale and survives transient outages", async t => {
@@ -95,25 +95,25 @@ test("a late registration cannot undo a newer request to disable sharing", async
   const begin = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
   const calls: boolean[] = [];
-  const { refresh, share, tailnet, dataDir } = await fixture(t, async value => {
+  const { refresh, share, tailnet, local } = await fixture(t, async value => {
     begin.resolve();
     if (value) await finish.promise;
     calls.push(value);
   });
   tailnet.connected = true;
+  tailnet.peers.push(await device("client"));
   const first = refresh();
   await begin.promise;
-  const off = share(false);
   try {
-    const deadline = Date.now() + 3000;
-    while (JSON.parse(await readFile(join(dataDir, "hosts.json"), "utf8")).sharing) {
-      assert.ok(Date.now() < deadline);
-      await delay(10);
-    }
-    await assert.rejects(fetch("http://127.0.0.1:" + tailnet.self.port + "/host"));
+    const remote = await connectTo("ws://127.0.0.1:" + tailnet.self.port + "/rpc", { hostId: local.id, version: local.version });
+    const closed = once(remote.socket, "close", { signal: AbortSignal.timeout(5000) });
+    const off = share(false);
+    await closed;
+    assert.deepEqual(calls, []);
+    finish.resolve();
+    assert.equal((await off).listening, false);
   } finally { finish.resolve(); }
   await first;
-  assert.equal((await off).listening, false);
   assert.deepEqual(calls, [true, false]);
 });
 
