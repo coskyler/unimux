@@ -2003,6 +2003,19 @@ test("a desktop workspace switch drains the send receipt and preserves newer edi
   expect(daemon.calls.filter(c => c.method === "session.send")).toHaveLength(1);
 });
 
+test("clicking the model button again closes the picker and keeps focus on the trigger", async ({ page }) => {
+  await agentDaemon(page);
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  const trigger = page.getByRole("button", { name: /^Model:/ });
+  await trigger.click();
+  await expect(page.locator(".choice-picker .popup-action").first()).toBeFocused();
+  await trigger.click();
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(trigger).toBeFocused();
+  await expect(page.locator(".choice-picker")).toHaveCount(0);
+});
+
 async function selectCheckout(page: Page) {
   const dialog = page.getByRole("dialog", { name: "Choose folder" });
   await expect(dialog.getByText(homeDirectory)).toBeVisible();

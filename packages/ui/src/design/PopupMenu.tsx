@@ -47,7 +47,14 @@ export function PopupSurface({ anchor, children, onClose, className, label }: {
 
     function outside(event: PointerEvent) {
       if (!(event.target instanceof Node) || menu?.contains(event.target)) return;
-      if ((label || anchor.placement === "above") && anchor.element.contains(event.target)) return;
+      if ((label || anchor.placement === "above") && anchor.element.contains(event.target)) {
+        // WebKit can focus the pane on press, closing the picker before the trigger's click toggles it.
+        if (label && event.button === 0 && anchor.element instanceof HTMLButtonElement) {
+          event.preventDefault();
+          anchor.element.focus({ preventScroll: true });
+        }
+        return;
+      }
       onClose();
     }
 
