@@ -29,7 +29,7 @@ Removing a managed login leaves its chats readable and retains the native profil
 
 ### Remote hosts
 
-Run matching versions of unimux and sign in to [Tailscale](https://tailscale.com/download) with the same personal account on each machine. **Settings → Hosts** shows the local sharing switch, Tailscale status and other devices running unimux. Sharing defaults to on. Only enable it on devices where you trust the other machines on that account to run agents and access your files. Turning it off closes incoming connections and leaves outgoing access available.
+Sign in to [Tailscale](https://tailscale.com/download) with the same personal account on each machine. Start matching versions of unimux and open **Settings → Hosts**. Devices appear automatically. Use **Refresh** to check immediately. Sharing defaults to on. Leave it enabled only if you trust the other machines on that account to run agents and access your files. Turning it off closes incoming connections and leaves outgoing access available.
 
 When another host is available, choose it to the left of the folder button before starting a chat. The picker uses [Tailscale machine names](https://tailscale.com/docs/features/magicdns) when available. The folder picker browses that machine, attachments upload there and `/resume` shows its sessions. New tabs inherit the host. An attached file, pending send or existing session locks the host. Offline sessions reconnect to the same host when it returns. Workspaces stay on this desktop. Manage logins and check usage on the machine running each provider.
 
@@ -47,10 +47,10 @@ Use `pnpm host status` to check discovery and `pnpm host off` or `pnpm host on` 
 
 ## Architecture
 
-- **Desktop app.** Displays conversations, files, and diffs and remembers how the panes are arranged in each workspace.
-- **Agent client.** Connects the UI to the daemon. It sends messages and streams replies and activity back into the conversation.
-- **Local daemon.** Runs sessions through provider adapters for Claude Code and Codex, and saves conversation history. Sessions keep running when you close a tab or switch workspaces.
-- **Workspace CLI.** Lets an agent inspect its workspace or open a diff beside its conversation. The daemon routes the request to the right desktop window and supplies the diff through its Git service.
+- The **desktop app** owns workspaces and remembers each tab’s host. Tabs on the same host share an agent client within a window.
+- The local daemon’s **host service** discovers peers and opens a dedicated connection to each selected host. It forwards requests and streams signed media back to the desktop.
+- The **daemon on the selected host** runs Claude Code or Codex and owns the session history, files and Git reads. Sessions keep running when a tab closes or the desktop disconnects.
+- The **workspace CLI** lets an agent inspect its workspace or open a diff beside its conversation. The agent’s daemon routes the request to the desktop displaying that session.
 
 ## Development
 
@@ -62,7 +62,7 @@ pnpm build
 pnpm start
 ```
 
-In a second terminal, run `pnpm ui:desktop` for the desktop app or `pnpm ui` for the browser preview. The development app has its own workspaces and conversations.
+In a second terminal, run `pnpm ui:desktop` for the desktop app or `pnpm ui` for the browser preview. The development app has its own workspaces and conversations. To connect a second machine to this development build, run the same three daemon commands there. It can serve sessions without a UI. Reserve `pnpm host` for connections with installed builds.
 
 <details>
 <summary>Tests and configuration</summary>
