@@ -107,8 +107,12 @@ sessions started through unimux and can resume saved conversations.
   Agent tabs persist the pending prompt and its ID before creating a session or sending.
   Retries reuse the original session ID and message receipt.
 - The Tauri [agent client](packages/ui/src-tauri/src/agent_client.rs) authenticates
-  locally and forwards frames to one shared client per host per webview. Agent tabs
-  persist their own unsent draft alongside setup or session ID through the Window API. Tab lifetimes
+  locally and forwards frames to one shared client per host per webview. The
+  [host registry](packages/ui/src/agentClient/hosts.ts) owns client identity and
+  availability. The shell observes local accounts. Each Agent tab binds its client
+  and provider catalog to the selected host. Scope session, login, preference and
+  attention keys by host. Agent tabs persist the host and their own unsent draft
+  alongside setup or session ID through the Window API. Tab lifetimes
   control transcript subscriptions; the shared window attention controller follows window records
   so completion signals survive tab and workspace changes. The agent service owns session lifetimes.
   The Agent window projects canonical conversation items into one ordered timeline. A turn

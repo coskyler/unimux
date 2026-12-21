@@ -23,9 +23,15 @@
 
 Open **Settings → Providers** and expand a provider to add a login or sign in. Click a login name to rename it, or its icon to upload an SVG. Icons inherit the theme color. The default login shares the native CLI configuration. Signing out of that login also signs out the CLI. Added logins use separate native profiles under the daemon’s data directory, with their own account and settings.
 
-Each enabled login has a usage meter and a model group. Turning off a provider hides all its logins while preserving their individual switches. Disabling a login prevents new conversations. Existing chats stay bound to their original login, even after a restart. Sign back in with the same account to continue. To use another account, add a login and start a new chat.
+Each enabled local login has a usage meter and a model group. Turning off a provider hides all its logins while preserving their individual switches. Disabling a login prevents new conversations. Existing chats stay bound to their original login, even after a restart. Sign back in with the same account to continue. To use another account, add a login and start a new chat.
 
 Removing a managed login leaves its chats readable and retains the native profile files. Sign out first if you want to disconnect the account. Finish active and queued work and close Connections before changing sign-in.
+
+### Remote hosts
+
+Run matching versions of unimux and sign in to [Tailscale](https://tailscale.com/download) with the same personal account on each machine. **Settings → Hosts** shows the local sharing switch, Tailscale status and other devices running unimux. Sharing defaults to on. Only enable it on devices where you trust the other machines on that account to run agents and access your files. Turning it off closes incoming connections and leaves outgoing access available.
+
+When another host is available, choose it to the left of the folder button before starting a chat. The folder picker browses that machine, attachments upload there and `/resume` shows its sessions. New tabs inherit the host. An attached file, pending send or existing session locks the host. Offline sessions reconnect to the same host when it returns. Workspaces stay on this desktop. Manage logins and check usage on the machine running each provider.
 
 ## Architecture
 

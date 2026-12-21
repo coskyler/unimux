@@ -4,6 +4,7 @@ import type { AgentClient } from "./agentClient/client";
 import type { WorkspaceCommands } from "./workspaceDock";
 import type { DesktopHost } from "./workspaceHost";
 import type { WorkspaceStore } from "./workspaces";
+import type { WindowSession } from "./windows/registry";
 import type { WindowConfiguration } from "./windows/configuration";
 
 function layoutTree(workspace: string, layout: SerializedDockview | null, tab: (id: string) => { title: string; caller: boolean }): LayoutNode | null {
@@ -25,13 +26,15 @@ export function bindWorkspaceControl(client: AgentClient, host: DesktopHost, sto
     const { activeId, workspaces } = store.getShell();
     if (activeId && dock?.workspaceId !== activeId) throw new Error("Workspace is changing.");
     const resolveTab = (id: string) => windows.registry.resolve(store.getBoard(activeId).windows[id]);
+    const matches = (session: WindowSession | undefined, id: string | undefined) =>
+      session?.hostId === client.hostId && session.id === id;
     if (command.kind === "inspect") {
       const entries: WorkspaceLayout[] = [];
       if (dock && activeId) entries.push({
         id: activeId, name: workspaces.find(w => w.id === activeId)!.name, window: host.label,
         layout: layoutTree(activeId, dock.api.toJSON(), id => {
           const tab = resolveTab(id);
-          return { title: tab?.title ?? id, caller: !!command.sessionId && tab?.sessionId === command.sessionId };
+          return { title: tab?.title ?? id, caller: matches(tab?.session, command.sessionId) };
         }),
       });
       const catalog = command.catalog && await host.layoutCatalog(command.catalog === "all");
@@ -47,7 +50,7 @@ export function bindWorkspaceControl(client: AgentClient, host: DesktopHost, sto
       const record = await windows.createForLaunch(command.launch);
       const group = dock.api.groups.find(g => activeId + "/" + g.id === command.pane);
       const caller = command.caller;
-      if (current() !== dock || !group || (caller && (dock.api.getPanel(caller.tab)?.group !== group || resolveTab(caller.tab)?.sessionId !== caller.sessionId))) {
+      if (current() !== dock || !group || (caller && (dock.api.getPanel(caller.tab)?.group !== group || !matches(resolveTab(caller.tab)?.session, caller.sessionId)))) {
         throw new Error("The target moved or closed. Inspect the layout again.");
       }
       const tab = dock.open(record, { groupId: group.id, direction: command.placement, inactive: true });

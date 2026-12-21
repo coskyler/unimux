@@ -27,10 +27,9 @@ const desktop = getDesktopHost();
 // Browser-only previews have no agent connection or local filesystem access.
 void Promise.all([transport?.homeDirectory() ?? "~", desktop?.bootstrap()]).then(([homeDirectory, view]) => {
   const hosts = new HostRegistry(transport, homeDirectory);
-  const agentClient = hosts.local;
-  const windows = createAppWindows(homeDirectory, agentClient);
+  const windows = createAppWindows(hosts);
   const workspace: DesktopWorkspace | undefined = desktop && view ? { host: desktop, view } : undefined;
-  client.render(<HostProvider hosts={hosts}><Providers><App agentClient={agentClient} windows={windows} desktop={workspace} /></Providers></HostProvider>);
+  client.render(<HostProvider hosts={hosts}><Providers><App hosts={hosts} windows={windows} desktop={workspace} /></Providers></HostProvider>);
 }).catch((error: unknown) => {
   void desktop?.startupFailed().catch(console.error);
   client.render(<p className="pane-content scroll-y scroll-isolated" role="alert">Unable to open unimux. {String(error)}</p>);

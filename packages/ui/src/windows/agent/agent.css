@@ -317,7 +317,10 @@
 .agent-composer-tools .provider-icon { color: inherit; }
 .agent-composer-tools svg { width: 12px; height: 12px; }
 .agent-context { flex: 1; container: composer-options / inline-size; }
-@container agent-pane (max-width: 560px) { .agent-context .agent-control:not(:first-child) > .agent-control-label { display: none; } }
+@container agent-pane (max-width: 560px) {
+  .agent-context .agent-control:not(:first-child) > .agent-control-label,
+  .agent-host .agent-control-label { display: none; }
+}
 @container agent-pane (max-width: 420px) {
   .agent-context .agent-control:first-child { max-width: 45%; }
   .agent-folder .agent-control-label { display: none; }
@@ -334,8 +337,9 @@
 }
 .agent-control-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-folders { height: min(320px, 40vh); min-width: 0; font-size: var(--font-size-compact); }
+.agent-composer .agent-host { flex: 0 1 auto; max-width: min(22%, 130px); }
 .agent-composer .agent-folder { flex: 0 1 auto; max-width: min(30%, 170px); }
-.agent-composer .agent-folder:disabled,
+.agent-composer :is(.agent-host, .agent-folder):disabled,
 .agent-composer-tools[data-sending] .agent-control:disabled:not([data-unavailable]) { opacity: 1; }
 @container (max-width: 185px) {
   .agent-composer-tools > :is(.agent-folder, .agent-context-meter) { display: none; }

@@ -25,6 +25,8 @@ export interface WindowProps<State> extends WindowView {
   setSavedState(update: StateUpdate<State>): boolean;
 }
 
+export interface WindowSession { hostId: string; id: string }
+
 interface WindowDefinition<State extends JsonValue> {
   kind: string;
   version: number;
@@ -35,14 +37,14 @@ interface WindowDefinition<State extends JsonValue> {
   readState(value: JsonValue): State | undefined;
   getTitle?(state: State): string | undefined;
   subscribeTitle?(state: State, change: () => void): () => void;
-  sessionId?(state: State): string | undefined;
+  session?(state: State): WindowSession | undefined;
   attention?(state: State): WindowAttentionSource | undefined;
 }
 
 interface ResolvedWindow {
   subscribeTitle?(change: () => void): () => void;
   keepMounted?: boolean;
-  sessionId?: string;
+  session?: WindowSession;
   title: string;
   attention?: WindowAttentionSource;
   render(view: WindowView, save: (update: StateUpdate<JsonValue>) => boolean): ReactNode;
@@ -83,7 +85,7 @@ export function defineWindow<State extends JsonValue>(definition: WindowDefiniti
         get title() { return getTitle?.(state) ?? title; },
         subscribeTitle: subscribe && (change => subscribe(state, change)),
         keepMounted: definition.keepMounted,
-        sessionId: definition.sessionId?.(state),
+        session: definition.session?.(state),
         attention: attention?.(state),
         render(view, save) {
           return createElement(Component, {

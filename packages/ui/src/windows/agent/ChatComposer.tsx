@@ -12,6 +12,7 @@ import { Button, IconButton } from "../../design/Button";
 import { ContextMeter, type useSessionTelemetry } from "./ContextMeter";
 import { ComposerOptions, useComposerOptions } from "./ComposerOptions";
 import { above, type PopupAnchor } from "../../design/PopupMenu";
+import { HostPicker } from "./HostPicker";
 import { FolderDialog } from "./FolderDialog";
 import { RecentSessions } from "./RecentSessions";
 import { SlashAutocomplete, useSlashCommands } from "./SlashAutocomplete";
@@ -53,7 +54,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
   const closed = chat.data?.session.status === "closed";
   const live = chat.ready && chat.session?.phase === "ready";
   const hasModel = !!(chat.model || chat.settings.model);
-  const folderName = chat.cwd === chat.homeDirectory ? "~" : chat.cwd ? directoryName(chat.cwd) : undefined;
+  const folderName = chat.cwd && chat.cwd === chat.homeDirectory ? "~" : chat.cwd ? directoryName(chat.cwd) : undefined;
   const provider = chat.loginId ? chat.selectedProvider?.name ?? "Provider" : "Provider";
   const slash = chat.draftIntent && "literal" in chat.draftIntent ? undefined : parseSlash(chat.draft);
   const focus = () => input.current?.focus({ preventScroll: true });
@@ -266,6 +267,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
               className="agent-control" disabled={!chat.canAttach}
               onClick={() => void chat.chooseAttachments()}><Paperclip size={16} /></IconButton>}
             <ComposerOptions chat={chat} visible={visible} controller={controller}/>
+            <HostPicker chat={chat} visible={visible} />
             {folderName && <Button variant="ghost" size="compact" className="agent-control agent-folder"
               aria-label={`Folder: ${folderName}`}
               disabled={!chat.setup || !chat.ready || !!chat.operation || chat.attaching || !!chat.unconfirmed}
@@ -301,7 +303,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
             )}
           </div>
         </form>
-        {choosingFolder && visible && chat.setup && <FolderDialog current={chat.setup.cwd} onDismiss={() => setChoosingFolder(false)}
+        {choosingFolder && visible && chat.setup && chat.cwd && <FolderDialog current={chat.cwd} onDismiss={() => setChoosingFolder(false)}
           onSelect={cwd => { setChoosingFolder(false); chat.selectFolder(cwd); }} />}
         {popup && (
           <RecentSessions anchor={popup} onClose={closePopup} onSelect={(session) => {

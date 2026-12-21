@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef } from "react";
-import { optionSelectionsSchema } from "@unimux/daemon-protocol";
-import type { AgentClient } from "../../agentClient/client";
+import { LOCAL_HOST, optionSelectionsSchema } from "@unimux/daemon-protocol";
+import { hostRef, peerIssue, readHostId, type HostRegistry } from "../../agentClient/hosts";
+import { useHostView } from "../../agentClient/HostContext";
+import { Providers } from "../../providers/Providers";
 import { agentAttention } from "./attention";
-import { useAgentClient } from "../../agentClient/context";
+import { AgentClientContext, useAgentClient } from "../../agentClient/context";
 import { isSelectAll, isTextField } from "../../keyboard";
 import { isWindowInputTarget } from "../inputTarget";
 import { useWindowFileIntake } from "../fileIntake";
@@ -18,16 +20,17 @@ import { BackgroundWorkPanel } from "./BackgroundWork";
 import { QueuedFollowups } from "./QueuedFollowups";
 import { SignInCard } from "./SignInCard";
 import { Transcript, type TranscriptHandle } from "./Transcript";
-import { newAgentSetup, readAttachments, readDraftIntent, readPending, readWithdrawal, useAgentChat, type AgentState } from "./useAgentChat";
+import { newAgentSetup, readAttachments, readDraftIntent, readPending, readWithdrawal, useAgentChat, type AgentSetup, type AgentState } from "./useAgentChat";
 import "./agent.css";
 
-function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, homeDirectory, sessionRecord }: WindowProps<AgentState> & {
-  homeDirectory: string;
+function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, homeDirectory, sessionRecord, changeHost }: WindowProps<AgentState> & {
+  homeDirectory?: string;
+  changeHost(id: string): void;
   sessionRecord(sessionId: string): WindowRecord;
 }) {
   const client = useAgentClient();
   const windowApi = useWindowApi();
-  const chat = useAgentChat({ savedState, setSavedState, runTask }, homeDirectory);
+  const chat = useAgentChat({ savedState, setSavedState, runTask }, homeDirectory, changeHost);
   useWindowFileIntake({ dropLabel: "Drop files to attach", accept: chat.attachmentTypes, onReject: () => chat.setError("This provider does not support that file type."), enabled: chat.canAttach, receive: files => void chat.receiveAttachments(files) });
   const input = useRef<HTMLTextAreaElement>(null);
   const messages = useRef<HTMLDivElement>(null);
@@ -151,21 +154,43 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
   );
 }
 
-export function createAgentWindow(homeDirectory: string, client: AgentClient) {
-  const definition = defineWindow<AgentState>({
+type AgentTab = AgentState & { hostId?: string };
+
+export function createAgentWindow(hosts: HostRegistry) {
+  const clientFor = (state: AgentTab) => hosts.client(state.hostId ?? LOCAL_HOST);
+  const definition = defineWindow<AgentTab>({
     kind: "agent",
     keepMounted: true,
     version: 1,
     title: "Agent",
-    getTitle: state => state.mode === "session" ? client.getSession(state.sessionId).data?.session.title : undefined,
-    subscribeTitle: (state, change) => state.mode === "session" ? client.follow(state.sessionId, change) : () => {},
-    sessionId: state => state.mode === "session" ? state.sessionId : undefined,
-    attention: state => state.mode === "session" ? agentAttention(client, state.sessionId) : undefined,
+    getTitle: state => state.mode === "session" ? clientFor(state).getSession(state.sessionId).data?.session.title : undefined,
+    subscribeTitle: (state, change) => state.mode === "session" ? clientFor(state).follow(state.sessionId, change) : () => {},
+    session: state => state.mode === "session" ? { hostId: state.hostId ?? LOCAL_HOST, id: state.sessionId } : undefined,
+    attention: state => state.mode === "session" ? agentAttention(clientFor(state), state.sessionId) : undefined,
     maxStateKiB: null,
-    Component: props => <AgentWindow {...props} homeDirectory={homeDirectory}
-      sessionRecord={(sessionId): WindowRecord => definition.create({ mode: "session", sessionId })} />,
+    Component: function HostedAgent(props) {
+      useHostView();
+      const client = clientFor(props.savedState);
+      const { hostId } = client;
+      // An in-flight save from a retiring composer may only update its own host.
+      const agent = <AgentWindow key={hostId} {...props} homeDirectory={hosts.home(hostId)}
+        setSavedState={update => props.setSavedState(current => (current.hostId ?? LOCAL_HOST) === hostId
+          ? { ...update(current), ...hostRef(hostId) } : current)}
+        changeHost={next => {
+          if (next !== LOCAL_HOST && peerIssue(hosts.peer(next))) return;
+          props.setSavedState(current => {
+            if (current.mode !== "setup" || current.pending || current.attachments?.length || (current.hostId ?? LOCAL_HOST) !== hostId) return current;
+            return { ...hostRef(next), ...newAgentSetup(hosts.client(next), hosts.home(next)), draft: current.draft ?? "" };
+          });
+        }}
+        sessionRecord={sessionId => definition.create({ ...hostRef(hostId), mode: "session", sessionId })} />;
+      if (hostId === LOCAL_HOST) return agent;
+      return <AgentClientContext key={hostId} value={client}><Providers>{agent}</Providers></AgentClientContext>;
+    },
     readState(value) {
       if (!isObject(value)) return;
+      const hostId = readHostId(value.hostId);
+      if (!hostId) return;
       const pending = readPending(value.pending);
       if (value.pending !== undefined && !pending) return;
       const questionDraft = readQuestionDraft(value.questionDraft);
@@ -176,7 +201,7 @@ export function createAgentWindow(homeDirectory: string, client: AgentClient) {
       const draft = value.draft;
       if (draft !== undefined && typeof draft !== "string") return;
       const draftIntent = readDraftIntent(value.draftIntent, draft ?? pending?.text ?? "");
-      const composer = { ...(draft !== undefined && { draft }), ...(draftIntent && { draftIntent }), ...(attachments.length && { attachments }), ...(pending && { pending }) };
+      const composer = { ...hostRef(hostId), ...(draft !== undefined && { draft }), ...(draftIntent && { draftIntent }), ...(attachments.length && { attachments }), ...(pending && { pending }) };
       if (value.mode === "session" && typeof value.sessionId === "string" &&
         value.sessionId.length > 0 && value.sessionId.length <= 128) {
         return { mode: "session", sessionId: value.sessionId, ...composer, ...(questionDraft && { questionDraft }), ...(withdrawal && { withdrawal }) };
@@ -190,22 +215,26 @@ export function createAgentWindow(homeDirectory: string, client: AgentClient) {
           ...(typeof value.model === "string" && !!value.model ? { model: value.model } : {}),
           ...(optionSelectionsSchema.safeParse(value.options).success ? { options: optionSelectionsSchema.parse(value.options) } : {}),
           ...(value.loginId !== undefined ? { loginId: value.loginId } : {}),
-          cwd: typeof value.cwd === "string" ? value.cwd : homeDirectory,
+          ...(typeof value.cwd === "string" && { cwd: value.cwd }),
         };
       }
     },
   });
-  function newWindow(source?: WindowRecord): WindowRecord | Promise<WindowRecord> {
+  function newWindow(source?: WindowRecord, inheritedHost = LOCAL_HOST): WindowRecord | Promise<WindowRecord> {
     const state = definition.read(source);
-    if (state?.mode !== "session") return definition.create(newAgentSetup(homeDirectory, client.enabledLogins, state));
+    const hostId = state?.hostId ?? inheritedHost;
+    const client = hosts.client(hostId);
+    const create = (config?: Omit<AgentSetup, "mode">) =>
+      definition.create({ ...hostRef(hostId), ...newAgentSetup(client, hosts.home(hostId), config) });
+    if (state?.mode !== "session") return create(state);
     const session = () => client.getSession(state.sessionId).data?.session;
     const current = session();
-    if (current) return definition.create(newAgentSetup(homeDirectory, client.enabledLogins, current));
+    if (current) return create(current);
     // A restored tab can be split before its first session snapshot arrives.
     return client.waitUntilSubscribed(state.sessionId).then(release => {
-      try { return definition.create(newAgentSetup(homeDirectory, client.enabledLogins, session())); }
+      try { return create(session()); }
       finally { release(); }
-    }, () => definition.create(newAgentSetup(homeDirectory, client.enabledLogins)));
+    }, () => create());
   }
 
   return { ...definition, newWindow };

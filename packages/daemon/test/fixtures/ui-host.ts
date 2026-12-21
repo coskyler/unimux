@@ -27,6 +27,14 @@ const daemon = await startDaemon({
     return {
       closed: false, async close() {}, async interrupt() {},
       async run(text, turn) {
+        if (text === "work") {
+          if (!turn.signal.aborted) await new Promise<void>(resolve => turn.signal.addEventListener("abort", () => resolve(), { once: true }));
+          return { outcome: "interrupted" };
+        }
+        if (text === "confirm") await turn.request({
+          kind: "approval", title: "Run here?",
+          choices: [{ id: "ok", label: "Allow on " + name, effect: "allow", scope: "once" }],
+        });
         const files = await Promise.all((turn.attachments ?? []).map(file => readFile(file.path, "utf8")));
         const reply = [name + " received", text, ...files].join(" ");
         turn.update({ type: "message.delta", itemId: "reply", delta: reply });

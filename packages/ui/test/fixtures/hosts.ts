@@ -55,7 +55,7 @@ function installBridge({ token, url, home }: Ready["discovery"] & { home: string
   class Channel {
     constructor(public send: (packet: object) => void) {}
   }
-  Object.assign(window, { __TAURI__: { core: {
+  Object.assign(window, { __TAURI__: { window: { getCurrentWindow: () => undefined }, core: {
     Channel,
     async invoke(command: string, args: {
       messages: Channel; version: number; connectionId: number; hostId?: string; frame: string;

@@ -1,3 +1,4 @@
+import { sessionKey } from "../../agentClient/hosts";
 import type { AgentClient } from "../../agentClient/client";
 import type { WindowAttentionSource } from "../attention";
 import type { PendingRequest } from "@unimux/daemon-protocol";
@@ -5,7 +6,7 @@ import type { PendingRequest } from "@unimux/daemon-protocol";
 /** Feed session facts into attention only when a notice could have changed. */
 export function agentAttention(client: AgentClient, id: string): WindowAttentionSource {
   return {
-    key: `agent:${id}`,
+    key: "agent:" + sessionKey(client.hostId, id),
     subscribe(notify) {
       let previousPending: readonly PendingRequest[] | undefined;
       let lastCompletion: number | undefined;

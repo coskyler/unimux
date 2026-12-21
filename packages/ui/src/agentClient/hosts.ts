@@ -1,4 +1,4 @@
-import { LOCAL_HOST, PROTOCOL_VERSION, type HostCatalog, type PeerHost } from "@unimux/daemon-protocol";
+import { hostIdentity, LOCAL_HOST, PROTOCOL_VERSION, type HostCatalog, type PeerHost } from "@unimux/daemon-protocol";
 import { AgentClient, errorText } from "./client";
 import type { AgentTransport } from "./transport";
 
@@ -90,4 +90,16 @@ export class HostRegistry {
       release();
     };
   };
+}
+
+export function hostRef(hostId: string) {
+  return hostId === LOCAL_HOST ? {} : { hostId };
+}
+
+export function readHostId(value: unknown) {
+  return value === undefined ? LOCAL_HOST : hostIdentity.shape.id.safeParse(value).data;
+}
+
+export function sessionKey(hostId: string, sessionId: string) {
+  return JSON.stringify([hostId, sessionId]);
 }

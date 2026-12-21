@@ -5,7 +5,7 @@ import { bindShortcuts } from "./shortcuts/commands";
 import { ProviderUsage } from "./providers/ProviderUsage";
 import { openSettings } from "./settings/host";
 import { bindWorkspaceControl } from "./workspaceControl";
-import type { AgentClient } from "./agentClient/client";
+import type { HostRegistry } from "./agentClient/hosts";
 import { PanelLeft, PanelLeftClose, Plus, Settings } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type CSSProperties } from "react";
 import { Button, IconButton } from "./design/Button";
@@ -36,11 +36,11 @@ const nativeWindow = (window as Window & { __TAURI__?: TauriWindowApi }).__TAURI
 const nativeChrome = nativeWindow && isMac ? "macos" :
   nativeWindow && /^Win/.test(navigator.platform) ? "windows" : undefined;
 
-export function App({ windows, headerActions, desktop, agentClient }: {
+export function App({ windows, headerActions, desktop, hosts }: {
   windows: WindowConfiguration;
   headerActions?: ReactNode;
   desktop?: DesktopWorkspace;
-  agentClient?: AgentClient;
+  hosts?: HostRegistry;
 }) {
   const [store] = useState(() => createWorkspaceStore(desktop));
   const host = desktop?.host;
@@ -55,9 +55,9 @@ export function App({ windows, headerActions, desktop, agentClient }: {
   const [workingCounts, setWorkingCounts] = useState<ReadonlyMap<string, number>>(() => new Map());
   const noticeCounts = useSyncExternalStore(attention.subscribe, attention.workspaceTotals);
   useLayoutEffect(() => {
-    const working = agentClient && new WorkspaceWorkingAgents(agentClient, windows.registry, setWorkingCounts, host?.label);
+    const working = hosts && new WorkspaceWorkingAgents(hosts, windows.registry, setWorkingCounts, host?.label);
     return bindWorkspaceObservers(attention, store, windows.registry, !!host, working);
-  }, [attention, store, windows.registry, agentClient, host]);
+  }, [attention, store, windows.registry, hosts, host]);
   const { workspaces, activeId, sidebarVisible, sidebarWidth } = useSyncExternalStore(store.subscribe, store.getShell);
   const sidebar = useRef<HTMLElement>(null);
   const [dragWidth, setDragWidth] = useState<number>();
@@ -71,8 +71,8 @@ export function App({ windows, headerActions, desktop, agentClient }: {
   const pendingCatalogEdit = useRef(Promise.resolve());
   const workspaceRefresh = useRef(0);
   useEffect(() => {
-    if (host && agentClient) return bindWorkspaceControl(agentClient, host, store, windows, () => activeBoard.current);
-  }, [agentClient, host, store, windows]);
+    if (host && hosts) return bindWorkspaceControl(hosts.local, host, store, windows, () => activeBoard.current);
+  }, [hosts, host, store, windows]);
   const active = workspaces.find(({ id }) => id === activeId);
   const appTitle = active?.name ?? "unimux";
 
