@@ -1,6 +1,7 @@
 import type { ProviderDetails, ProviderModel, ProviderOption, SettingChoice, SettingIcon } from "@unimux/daemon-protocol";
 import type { CollaborationModeMask } from "./generated/v2/CollaborationModeMask.js";
 import type { Model } from "./generated/v2/Model.js";
+import type { ModelListParams } from "./generated/v2/ModelListParams.js";
 import { modelInputs } from "./inputs.js";
 import { codexPages } from "./pages.js";
 import { codexPermissionChoices, readAutoReview, readProfiles } from "./permissions.js";
@@ -17,12 +18,18 @@ function label(id: string) { return id === "xhigh" ? "Extra high" : id.charAt(0)
 
 function speedOption(model: Model, managed: unknown, configured: unknown): ProviderOption {
   // Only older servers omit serviceTiers. An empty list is authoritative.
-  const tiers = new Map<string, SettingChoice>([["normal", { id: "normal", name: "Normal", icon: "gauge" }]]);
+  const standard: SettingChoice = { id: "normal", name: "Normal", icon: "gauge" };
+  const tiers = new Map([[standard.id, standard]]);
   const rows = model.serviceTiers === undefined && Array.isArray(model.additionalSpeedTiers) ?
     model.additionalSpeedTiers.map(id => ({ id, name: id === "priority" ? "Fast" : undefined, description: undefined })) : model.serviceTiers;
   for (const row of Array.isArray(rows) ? rows : []) {
     const id = text(row?.id);
-    if (!id || id === "default" || tiers.has(id)) continue;
+    if (!id || tiers.has(id)) continue;
+    if (id === "default") {
+      standard.name = text(row.name) ?? standard.name;
+      standard.description = text(row.description);
+      continue;
+    }
     tiers.set(id, { id, name: text(row.name) ?? label(id), description: text(row.description), icon: speedIcons.get(id) ?? "gauge" });
   }
   function listed(value: unknown) {
@@ -36,14 +43,14 @@ function speedOption(model: Model, managed: unknown, configured: unknown): Provi
   };
 }
 
-async function collaborationModes(rpc: Reader) {
-  const result = await rpc.request("collaborationMode/list", {}).catch((error: unknown) => {
-    if ((error as { code?: number })?.code === -32601) return { data: [] };
-    throw error;
-  }) as { data: CollaborationModeMask[] };
+async function collaborationModes(rpc: Reader): Promise<SettingChoice[]> {
+  const result = await rpc.request("collaborationMode/list", {}).catch(() => undefined) as { data?: CollaborationModeMask[] } | undefined;
+  if (!Array.isArray(result?.data)) return [];
   const modes: SettingChoice[] = [];
-  if (result.data.some(m => m.mode === "default")) modes.push({ id: "agent", name: "Agent" });
-  if (result.data.some(m => m.mode === "plan")) modes.push({ id: "plan", name: "Plan", icon: "list-checks" });
+  const standard = result.data.find(m => m?.mode === "default");
+  const plan = result.data.find(m => m?.mode === "plan");
+  if (standard) modes.push({ id: "agent", name: text(standard.name) ?? "Agent" });
+  if (plan) modes.push({ id: "plan", name: text(plan.name) ?? "Plan", icon: "list-checks" });
   return modes;
 }
 
@@ -53,11 +60,13 @@ export async function codexCatalog(rpc: Reader, cwd?: string): Promise<ProviderD
     rpc.request("config/read", { includeLayers: false, ...(cwd && { cwd }) }).catch(() => undefined) as Promise<{ config?: Record<string, unknown> } | undefined>,
   ]);
   const config = response?.config ?? {};
+  const modelProvider = text(requirements?.requirements?.modelProvider) ?? text(config.model_provider);
+  const params: ModelListParams = modelProvider ? { modelProvider } : {};
   const managed = requirements?.requirements?.models?.newThread;
   const preferred = text(managed?.model) ?? text(config.model);
   const autoReview = auto ?? config.approvals_reviewer === "auto_review";
   const models: ProviderModel[] = [];
-  for await (const page of codexPages<Model>(rpc, "model/list", {}, 100)) {
+  for await (const page of codexPages<Model>(rpc, "model/list", params, 100)) {
     for (const model of page) {
       if (model.hidden) continue;
       const isDefault = preferred ? model.model === preferred : model.isDefault;

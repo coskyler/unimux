@@ -3,6 +3,7 @@ import type { ModelsRequirements } from "./generated/v2/ModelsRequirements.js";
 import type { CodexRpc } from "./rpc.js";
 
 type Requirements = {
+  modelProvider?: string | null;
   autoReview?: AutoReviewRequirements | null;
   featureRequirements?: Record<string, boolean> | null;
   allowedApprovalPolicies?: unknown[] | null;

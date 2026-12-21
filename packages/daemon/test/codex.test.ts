@@ -8,6 +8,7 @@ import type { ProviderAuthState, ProviderDetails, ProviderCommand, SessionSnapsh
 import { hostTest } from "./fixtures/host-test.js";
 import { codexActivity } from "../src/services/agent/providers/codex/activity.js";
 import { codexProvider } from "../src/services/agent/providers/codex/adapter.js";
+import { codexCatalog } from "../src/services/agent/providers/codex/catalog.js";
 import { codexPermissionBaseline, CodexPermissions, codexPermissionChoices } from "../src/services/agent/providers/codex/permissions.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-codex.js", import.meta.url));
@@ -144,6 +145,45 @@ test("Codex advertises model input formats and uses the schema default only for 
     m.attachments?.nativeMimeTypes.includes("audio/wav")]), [
     ["written", true, false, false], ["media", true, true, true], ["legacy", true, true, false],
   ]);
+});
+
+test("Codex scopes every model page to the selected backend and retains provider labels", async () => {
+  for (const managed of [true, false]) {
+    const backend = managed ? "managed" : "project";
+    const pages: unknown[] = [];
+    const details = await codexCatalog({ async request(method, params) {
+      if (method === "config/read") return { config: { model_provider: "project" } };
+      if (method === "configRequirements/read") return { requirements: managed ? { modelProvider: "managed" } : null };
+      if (method === "collaborationMode/list") return { data: [
+        { mode: "plan", name: "Design" }, { mode: "default", name: "Execute" }, { mode: null, name: "Unknown" },
+      ] };
+      if (method === "model/list") {
+        pages.push(params);
+        return { data: [{ model: "m" + pages.length, displayName: "Example",
+          serviceTiers: [{ id: "default", name: "Standard", description: "Standard speed" }] }],
+          nextCursor: pages.length === 1 ? "page-two" : null };
+      }
+      return { data: [], nextCursor: null };
+    } });
+    assert.deepEqual(pages, [null, "page-two"].map(cursor => ({ cursor, limit: 100, modelProvider: backend })));
+    assert.deepEqual(selectChoices(details, "agentMode").map(c => [c.id, c.name]), [["agent", "Execute"], ["plan", "Design"]]);
+    assert.deepEqual(selectChoices(details, "speed"), [{ id: "normal", name: "Standard", description: "Standard speed", icon: "gauge" }]);
+  }
+});
+
+test("optional collaboration metadata cannot hide a verified Codex model catalog", async () => {
+  for (const unavailable of [undefined, { data: null }]) {
+    const details = await codexCatalog({ async request(method) {
+      if (method === "collaborationMode/list") {
+        if (!unavailable) throw new Error("Mode lookup failed");
+        return unavailable;
+      }
+      if (method === "model/list") return { data: [{ model: "ready", displayName: "Ready" }], nextCursor: null };
+      return { data: [], nextCursor: null };
+    } });
+    assert.equal(details.models[0]?.id, "ready");
+    assert.deepEqual(selectChoices(details, "agentMode"), []);
+  }
 });
 
 test("Codex managed defaults override project preferences only where the model advertises the selection", async () => {

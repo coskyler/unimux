@@ -14,6 +14,7 @@ const entries = [
   "v2/CollaborationModeMask",
   "v2/ExperimentalFeature",
   "v2/Model",
+  "v2/ModelListParams",
   "v2/ModelsRequirements",
   "v2/PermissionProfileSummary",
   "v2/ThreadStartParams",
