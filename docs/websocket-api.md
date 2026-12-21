@@ -9,7 +9,7 @@ Read `discovery.json` from the daemon’s data directory as the current user. Th
 Connect to the loopback URL in the file. Send a JSON-RPC 2.0 `hello` as the first request, using the client’s supported protocol version and the per-process token from discovery.
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"version":16,"token":"<token from discovery.json>"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"version":17,"token":"<token from discovery.json>"}}
 ```
 
 Small requests fit in one text frame. For larger messages, use the shared [frame encoder and reassembler](../packages/daemon-protocol/src/frames.ts). The [protocol package](../packages/daemon-protocol/src/index.ts) defines the wire types.
@@ -18,6 +18,7 @@ Small requests fit in one text frame. For larger messages, use the shared [frame
 
 | Method | Parameters |
 | --- | --- |
+| `directory.list` | Optional absolute `path`, defaulting to the daemon user's home. Returns `path`, optional `parent`, and sorted `directories` with names and absolute paths. On Windows a null path denotes the drive list. |
 | `cli.help` | Optional caller `sessionId` and command `prefix`. Returns help for commands available in that context. |
 | `desktop.identify`, `desktop.tree` | Caller `sessionId` for identify, optional for tree. Tree also takes `all`. The desktop reports workspace-qualified pane handles, ordered split geometry and matching tabs. |
 | `desktop.open` | A `launch: { kind: "source", options }` object, `placement`, optional explicit `pane` and optional `sessionId`. Returns the opened window, workspace, pane and tab IDs. |

@@ -97,7 +97,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const [createdSession, setCreatedSession] = useState<SessionSummary>();
   const [error, setError] = useState<string>();
   const [detachedWork, setDetachedWork] = useState(false);
-  const [operation, setOperation] = useState<"sending" | "choosing" | "resuming">();
+  const [operation, setOperation] = useState<"sending" | "resuming">();
   const unconfirmed = savedState.pending;
   const withdrawal = savedState.withdrawal;
   const [stoppingTurn, setStoppingTurn] = useState<string>();
@@ -214,22 +214,10 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     return true;
   }
 
-  async function chooseFolder() {
+  function selectFolder(cwd: string) {
     if (locked.current || !setup || unconfirmed) return;
-    locked.current = true;
-    setOperation("choosing");
     setError(undefined);
-    try {
-      await runTask(async () => {
-        const selected = await client.chooseDirectory(setup.cwd);
-        if (selected && mounted.current) updateSetup({ cwd: selected });
-      });
-    } catch (failure) {
-      setError(errorText(failure));
-    } finally {
-      locked.current = false;
-      setOperation(undefined);
-    }
+    updateSetup({ cwd });
   }
 
   async function send(input: Prompt | (() => Promise<Prompt>)) {
@@ -418,7 +406,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     operation, unconfirmed, notice, error, setError, canSend, busy, stopping, draftDelivery,
     canSignIn, signedOut, authState, authFailure, rateLimitFailure, canRetryPrompt, models, model, settings, selectedProvider,
     signIn: () => { if (loginId) accounts.signIn(loginId); },
-    chooseFolder, stop, resume, attach, canFreshChat, freshChat,
+    selectFolder, stop, resume, attach, canFreshChat, freshChat,
     configure: async (patch: ChatSettings, nextProvider = loginId) => {
       if (!nextProvider || unconfirmed) return;
       setError(undefined);

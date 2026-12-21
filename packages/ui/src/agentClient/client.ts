@@ -1,5 +1,5 @@
 import type {
-  DesktopResults, DesktopRequest, DesktopReply, GitResults, Attachment, ConnectionGroup, SessionTelemetry, ProviderDetails, TitleModelSettings, UsageReport, ResetOutcome, MethodParameters, ProviderAuthState, ProviderCommand, LoginStatus, SessionEvent, SessionSnapshot, SessionSummary,
+  DirectoryListing, DesktopResults, DesktopRequest, DesktopReply, GitResults, Attachment, ConnectionGroup, SessionTelemetry, ProviderDetails, TitleModelSettings, UsageReport, ResetOutcome, MethodParameters, ProviderAuthState, ProviderCommand, LoginStatus, SessionEvent, SessionSnapshot, SessionSummary,
 } from "@unimux/daemon-protocol";
 import { MessageFrames } from "@unimux/daemon-protocol";
 import { rpcError } from "@unimux/daemon-protocol/constants";
@@ -7,6 +7,7 @@ import { fromSnapshot, withEvent, type HistoryPage, type SessionState } from "./
 import type { AgentConnection, AgentTransport } from "./transport";
 
 interface Results extends GitResults, DesktopResults {
+  "directory.list": DirectoryListing;
   "logins.list": LoginStatus[];
   "logins.create": string;
   "logins.update": null;
@@ -190,10 +191,6 @@ export class AgentClient {
       if (generation === this.generation) this.lost(errorText(error));
     });
   };
-
-  chooseDirectory(current: string) {
-    return this.transport?.chooseDirectory(current);
-  }
 
   chooseAttachments() {
     return this.transport?.chooseAttachments();

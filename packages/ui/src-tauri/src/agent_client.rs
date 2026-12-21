@@ -324,21 +324,6 @@ pub fn agent_home_directory(window: WebviewWindow) -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
-pub async fn agent_choose_directory(
-    window: WebviewWindow,
-    current: Option<PathBuf>,
-) -> Option<PathBuf> {
-    let mut dialog = rfd::AsyncFileDialog::new().set_parent(&window);
-    if let Some(directory) = current.filter(|path| path.is_dir()) {
-        dialog = dialog.set_directory(directory);
-    }
-    dialog
-        .pick_folder()
-        .await
-        .map(|folder| folder.path().to_owned())
-}
-
-#[tauri::command]
 pub async fn agent_choose_attachments(window: WebviewWindow) -> Vec<PathBuf> {
     rfd::AsyncFileDialog::new()
         .set_parent(&window)

@@ -40,7 +40,6 @@ fn main() {
             agent_client::agent_send,
             agent_client::agent_disconnect,
             agent_client::agent_home_directory,
-            agent_client::agent_choose_directory,
             agent_client::agent_choose_attachments,
             agent_client::agent_open_external_link,
             agent_client::agent_open_sign_in_page,

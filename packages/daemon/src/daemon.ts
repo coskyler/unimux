@@ -4,7 +4,8 @@ import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { route } from "./transport/rpc.js";
-import { cliHelp, PROTOCOL_VERSION } from "@unimux/daemon-protocol";
+import { listDirectory } from "./services/directory.js";
+import { directoryList, cliHelp, PROTOCOL_VERSION } from "@unimux/daemon-protocol";
 import type { DaemonConfig } from "./config.js";
 import { createGitService } from "./services/git/service.js";
 import { openAgentService } from "./services/agent/service.js";
@@ -45,6 +46,7 @@ export async function startDaemon(config: DaemonConfig, providers: readonly (Pro
       const gitClient = git.connect(send);
       return {
         handlers: { ...agentClient.handlers, ...gitClient.handlers, ...desktopClient.handlers,
+          "directory.list": route(directoryList, listDirectory),
           "cli.help": route(cliHelp, ({ sessionId, prefix }) => agent.cli.help(sessionId, prefix)),
           "daemon.shutdownForUpdate": () => { setImmediate(() => void close().catch(console.error)); return true; },
         },

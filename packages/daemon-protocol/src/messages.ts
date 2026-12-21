@@ -12,6 +12,12 @@ export const requestEnvelope = z.object({
 
 export const hello = z.object({ version: z.number().int(), token: z.string().max(128) }).strict();
 export const cliHelp = z.strictObject({ sessionId: z.string().min(1).optional(), prefix: z.string().optional() });
-export const methods = { hello, "cli.help": cliHelp, ...agentMethods, ...gitMethods, ...desktopMethods };
+export interface DirectoryListing {
+  path: string | null;
+  parent?: string | null;
+  directories: { name: string; path: string }[];
+}
+export const directoryList = z.strictObject({ path: z.string().min(1).nullable().optional() }).default({});
+export const methods = { hello, "directory.list": directoryList, "cli.help": cliHelp, ...agentMethods, ...gitMethods, ...desktopMethods };
 
 export type MethodParameters<Method extends keyof typeof methods> = z.input<(typeof methods)[Method]>;

@@ -12,6 +12,7 @@ import { Button, IconButton } from "../../design/Button";
 import { ContextMeter, type useSessionTelemetry } from "./ContextMeter";
 import { ComposerOptions, useComposerOptions } from "./ComposerOptions";
 import { above, type PopupAnchor } from "../../design/PopupMenu";
+import { FolderDialog } from "./FolderDialog";
 import { RecentSessions } from "./RecentSessions";
 import { SlashAutocomplete, useSlashCommands } from "./SlashAutocomplete";
 import { lookupCommand, searchCommands, type DraftIntent, type SlashCommand } from "./commandCatalog";
@@ -41,6 +42,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
   children?: ReactNode;
 }) {
   const client = useAgentClient();
+  const [choosingFolder, setChoosingFolder] = useState(false);
   const [popup, setPopup] = useState<PopupAnchor>();
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState<string>();
@@ -92,7 +94,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
     connections: controlAction(controller.connections),
     help: { enabled: !chat.operation, run: () => { edit("/"); focus(); } },
     resume: { enabled: localReady && !chat.unconfirmed, run: () => { edit(""); if (input.current) setPopup(above(input.current)); } },
-    folder: { enabled: localReady && !chat.unconfirmed && !!chat.setup, run: () => { edit(""); void chat.chooseFolder(); } },
+    folder: { enabled: localReady && !chat.unconfirmed && !!chat.setup, run: () => { edit(""); setChoosingFolder(true); } },
     login: { enabled: localReady && chat.canSignIn, run: () => { edit(""); onSignIn(); } },
     freshChat: { enabled: chat.canFreshChat, run: () => {
       if (chat.attachments.length) { setCommandError("Remove attachments before clearing the conversation."); return; }
@@ -118,8 +120,16 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
     catalog.unavailable ? "Provider commands are unavailable." : "No matching commands.";
 
   useEffect(() => {
-    if (!visible) closePopup();
+    if (!visible) {
+      closePopup();
+      setChoosingFolder(false);
+    }
   }, [closePopup, visible]);
+
+  useLayoutEffect(() => {
+    // A modal can restore focus during React's commit, before focus events resume.
+    setFocused(document.activeElement === input.current);
+  }, [choosingFolder, input]);
 
   useLayoutEffect(() => {
     const field = input.current;
@@ -259,7 +269,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
             {folderName && <Button variant="ghost" size="compact" className="agent-control agent-folder"
               aria-label={`Folder: ${folderName}`}
               disabled={!chat.setup || !chat.ready || !!chat.operation || chat.attaching || !!chat.unconfirmed}
-              onClick={() => void chat.chooseFolder()}>
+              onClick={event => { event.currentTarget.focus(); setChoosingFolder(true); }}>
               <Folder size={14} aria-hidden="true" />
               <span className="agent-control-label">{folderName}</span>
             </Button>}
@@ -291,6 +301,8 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
             )}
           </div>
         </form>
+        {choosingFolder && visible && chat.setup && <FolderDialog current={chat.setup.cwd} onDismiss={() => setChoosingFolder(false)}
+          onSelect={cwd => { setChoosingFolder(false); chat.selectFolder(cwd); }} />}
         {popup && (
           <RecentSessions anchor={popup} onClose={closePopup} onSelect={(session) => {
             if (onRecent(session)) input.current?.focus({ preventScroll: true });

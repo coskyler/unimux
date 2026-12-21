@@ -31,7 +31,7 @@ function fixture() {
         },
       };
     },
-    async homeDirectory() { return "/home"; }, async chooseDirectory() { return null; },
+    async homeDirectory() { return "/home"; },
     async chooseAttachments() { return []; }, async openExternalLink() {}, async openSignInPage() {},
   };
   const client = new AgentClient(transport);
