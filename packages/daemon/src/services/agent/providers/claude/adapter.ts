@@ -23,6 +23,7 @@ import type { LoginContext, ProviderDefinition, Provider, ProviderConfig, Provid
 import { claudeUsageEvent, readClaudeUsage } from "./usage.js";
 import { claudeAuth } from "./auth.js";
 import { claudeExecutable } from "./executable.js";
+import type { ClaudeSettingsQuery } from "./settings.js";
 import { claudeCatalog } from "./catalog.js";
 import { claudeFullAccessAvailable, claudePermissionMode } from "./permissions.js";
 import { ClaudeConnections } from "./connections.js";
@@ -37,7 +38,7 @@ const APPROVALS: ApprovalChoice[] = [
 ];
 const CORRELATION_GRACE_MS = 5000;
 
-type ClaudeQuery = Pick<Query, typeof Symbol.asyncIterator | "interrupt" | "close"> & {
+type ClaudeQuery = ClaudeSettingsQuery & Pick<Query, typeof Symbol.asyncIterator | "interrupt" | "close"> & {
   cancelAsyncMessage?(uuid: string): Promise<boolean>;
   supportedCommands?: Query["supportedCommands"];
 } & Partial<Pick<Query, "accountInfo" | "applyFlagSettings" | "setPermissionMode" | "supportedModels" | "getContextUsage" | "mcpServerStatus" | "reconnectMcpServer" | "stopTask">>;
@@ -162,15 +163,14 @@ export function claudeProvider(options: {
       const launch = await load();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 12_000);
-      const query = launch({ prompt: emptyInput(), options: { cwd, persistSession: false,
+      const query = launch({ prompt: emptyInput(controller.signal), options: { cwd, persistSession: false,
         pathToClaudeCodeExecutable: executable(), abortController: controller, tools: [] } });
       try {
-        const [models, cli, resolved] = await Promise.all([
+        const [models, resolved] = await Promise.all([
           query.supportedModels!(),
-          cliVersion(),
           readSettings(cwd),
         ]);
-        return claudeCatalog(models, resolved, cli?.split(".").map(Number));
+        return await claudeCatalog(models, resolved, query, controller.signal);
       } finally {
         clearTimeout(timer);
         controller.abort();
@@ -855,7 +855,11 @@ function failedTurn(error?: string, diagnostic?: ActiveTurn["diagnostic"]): Turn
   return { outcome: "failed", error: message, ...(errorCode ? { errorCode } : {}) };
 }
 
-async function* emptyInput(): AsyncGenerator<SDKUserMessage> {}
+async function* emptyInput(signal?: AbortSignal): AsyncGenerator<SDKUserMessage> {
+  // Closing stdin retires the SDK query before follow-up control requests.
+  if (signal && !signal.aborted) await new Promise<void>(resolve =>
+    signal.addEventListener("abort", () => resolve(), { once: true }));
+}
 
 async function discoverClaudeCommands(
   launch: QueryFactory, executable: string, cwd: string, signal?: AbortSignal,

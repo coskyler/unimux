@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { ModelInfo, ResolvedSettings } from "@anthropic-ai/claude-agent-sdk";
+import { claudeProvider } from "../src/services/agent/providers/claude/adapter.js";
+
+const model = (value: string, fields: Partial<ModelInfo> = {}): ModelInfo =>
+  ({ value, displayName: value, description: "", ...fields });
+function discover(rows: ModelInfo[], effective: ResolvedSettings["effective"], observe?: (selected: string) => unknown) {
+  let selected = "";
+  const provider = claudeProvider({
+    executable: process.execPath,
+    resolveSettings: async () => ({ effective, sources: [], provenance: {} }) as ResolvedSettings,
+    loadQuery: async () => ({ options }) => {
+      assert.equal(options.persistSession, false);
+      return {
+        async *[Symbol.asyncIterator]() {}, async interrupt() {}, close() {},
+        async supportedModels() { return rows; },
+        async applyFlagSettings(flags) { selected = flags.model ?? ""; },
+        ...(observe && { async getSettings() { return observe(selected); } }),
+      };
+    },
+  });
+  return provider.details!();
+}
+
+test("Claude discovers Ultracode per resolved model, independently of effort and requested flags", async () => {
+  const rows = [
+    model("default", { resolvedModel: "id" }),
+    model("alias", { resolvedModel: "id", supportedEffortLevels: ["low", "medium"] }),
+    model("disabled", { supportedEffortLevels: ["xhigh"] }),
+    model("mismatch"), model("malformed"), model("failure"), model("other"),
+  ];
+  const { models } = await discover(rows, { ultracode: true }, selected => {
+    if (selected === "failure") throw new Error("unavailable");
+    const id = selected === "alias" || selected === "mismatch" ? "id" : selected;
+    return { applied: { model: id, ultracodeAvailable: selected === "malformed" ? "yes" : selected !== "disabled",
+      ultracodeRequested: true, ultracode: selected === "other" }, effective: { secret: "never expose" } };
+  });
+  assert.deepEqual(models.map(m => [m.id, m.options.find(o => o.id === "ultracode")?.defaultValue]), [
+    ["alias", false], ["disabled", undefined], ["mismatch", undefined], ["malformed", undefined], ["failure", undefined], ["other", true],
+  ]);
+  assert.ok(!JSON.stringify(models).includes("never expose"));
+});
+
+test("Claude omits unverifiable controls, respects both Auto restrictions and explicit effort opt-out", async () => {
+  for (const policy of [{ disableAutoMode: "disable" }, { permissions: { disableAutoMode: "disable" } }] as const) {
+    const { models } = await discover([model("test", { supportsFastMode: true, supportsAutoMode: true,
+      supportsEffort: false, supportedEffortLevels: ["xhigh"] })], { ...policy, fastMode: true, fastModePerSessionOptIn: true });
+    const options = models[0]!.options;
+    assert.equal(options.find(o => o.id === "speed")?.defaultValue, "normal");
+    assert.ok(!options.some(o => ["ultracode", "effort"].includes(o.id)));
+    assert.ok(!options.some(o => o.type === "select" && o.choices.some(c => c.id === "auto")));
+  }
+});
+
+test("Claude keeps discovery input open for settings probes and closes it without a prompt", async () => {
+  let ended = false;
+  let reading: Promise<unknown> | undefined;
+  const provider = claudeProvider({ loadQuery: async () => ({ prompt }) => {
+    reading = prompt[Symbol.asyncIterator]().next().then(result => { ended = true; return result; });
+    return {
+      async *[Symbol.asyncIterator]() {}, async interrupt() {}, close() {},
+      async supportedModels() { return [model("selected")]; },
+      async applyFlagSettings() { await new Promise(resolve => setImmediate(resolve)); },
+      async getSettings() {
+        if (ended) throw new Error("Query closed before response received");
+        return { applied: { model: "selected", ultracodeAvailable: true, ultracode: false } };
+      },
+    };
+  } });
+  const { models } = await provider.details!();
+  assert.ok(models[0]?.options.some(o => o.id === "ultracode"));
+  assert.deepEqual(await reading, { value: undefined, done: true });
+});
