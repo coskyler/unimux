@@ -8,9 +8,8 @@ import test from "node:test";
 import { applyConversationEvent } from "@unimux/daemon-protocol";
 import type { Attachment, ConversationItem, SessionEvent, SessionSnapshot, SessionSummary } from "@unimux/daemon-protocol";
 import { SessionStore } from "../src/services/agent/sessions/store.js";
-import { startDaemon } from "../src/daemon.js";
+import { hostTest } from "./fixtures/host-test.js";
 import type { Provider } from "../src/services/agent/providers/types.js";
-import { connect } from "./client.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDh8AAAAASUVORK5CYII=","base64");
 const chunkSize = 128 * 1024;
@@ -30,7 +29,7 @@ test("a complete activity update replaces a deferred live preview", t => {
   assert.deepEqual(complete, store.item("session", preview.id));
 });
 
-test("uploads and native media are durable while local paths serve live file bytes", async t => {
+hostTest("uploads and native media are durable while local paths serve live file bytes", async (t, { startDaemon, connect, stage }) => {
   const dir = await mkdtemp(join(tmpdir(),"unimux-media-"));
   const cwd = join(dir,"workspace");
   await mkdir(cwd);
@@ -75,7 +74,7 @@ test("uploads and native media are durable while local paths serve live file byt
   const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{loginId:"fixture",cwd});
   const {id:other}=await client.rpc<SessionSummary>("session.create",{loginId:"fixture",cwd});
   await client.rpc("session.subscribe",{sessionId});
-  const staged=await client.rpc<Attachment>("attachment.stage",{path:clip});
+  const staged=await stage(client, clip);
   assert.equal(staged.size,clipSize);
   assert.ok(staged.draftKey);
   const {url:draftUrl}=await client.rpc<{url:string}>("attachment.url",{file:staged});
@@ -183,7 +182,7 @@ test("uploads and native media are durable while local paths serve live file byt
   assert.equal(shutdownTimedOut, false, "daemon shutdown waited for the stalled download");
 });
 
-test("queued follow-ups have no total count cap and keep attachment drafts when returned to the composer",async t=>{
+hostTest("queued follow-ups have no total count cap and keep attachment drafts when returned to the composer",async (t, { startDaemon, connect, stage }) => {
   const dir=await mkdtemp(join(tmpdir(),"unimux-queue-many-"));
   const path=join(dir,"photo.png");await writeFile(path,png);
   const provider:Provider={id:"fixture",name:"Fixture",capabilities:{attachments:{nativeMimeTypes:["image/png"]}},probe:async()=>({available:true}),open:async()=>({
@@ -199,7 +198,7 @@ test("queued follow-ups have no total count cap and keep attachment drafts when 
   await client.rpc("session.subscribe",{sessionId});
   await client.rpc("session.send",{sessionId,clientMessageId:"hold",text:"hold"});
   await client.event(e=>e.type==="request.opened");
-  const file=await client.rpc<Attachment>("attachment.stage",{path});
+  const file=await stage(client, path);
   for(let i=0;i<30;i++) await client.rpc("session.send",{sessionId,clientMessageId:"q"+i,text:"queued "+i,delivery:"queue",attachments:[file]});
   const snapshot=await client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
   assert.equal(snapshot.queued?.length,30);

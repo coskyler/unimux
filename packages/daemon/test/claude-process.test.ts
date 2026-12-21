@@ -4,13 +4,11 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { claudeApiFixture } from "./fixtures/claude-api.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
 import type { SessionSummary } from "@unimux/daemon-protocol";
-import { startDaemon } from "../src/daemon.js";
+import { hostTest } from "./fixtures/host-test.js";
 import { claudeDefinition } from "../src/services/agent/providers/claude/adapter.js";
-import { connect } from "./client.js";
 
-test("the official Claude executable releases an idle process and resumes through the WebSocket", { timeout: 20_000 }, async (t) => {
+hostTest("the official Claude executable releases an idle process and resumes through the WebSocket", { timeout: 20_000 }, async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-process-"));
   const { api, responseText, streamedPrompts, url } = await claudeApiFixture();
   const config = join(dataDir, "claude-config");

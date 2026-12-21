@@ -10,8 +10,7 @@ import { SessionManager } from "../src/services/agent/sessions/manager.js";
 import { SessionStore } from "../src/services/agent/sessions/store.js";
 import { ProviderRegistry } from "../src/services/agent/providers/registry.js";
 import type { Provider, ProviderSession } from "../src/services/agent/providers/types.js";
-import { startDaemon } from "../src/daemon.js";
-import { connect } from "./client.js";
+import { hostTest } from "./fixtures/host-test.js";
 
 const context: ContextWindow = { used: 5000, max: 100000, model: "model-a", nativeSessionId: "native" };
 const runtime = (readers: Partial<ProviderSession> = {}): ProviderSession => ({
@@ -71,7 +70,7 @@ test("observation revisions remain increasing after idle session metadata is evi
   second.stop();
 });
 
-test("watchers do not create or pin runtimes; context survives daemon restart", async t => {
+hostTest("watchers do not create or pin runtimes; context survives daemon restart", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-telemetry-"));
   let opens = 0, closes = 0;
   const provider: Provider = {

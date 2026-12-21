@@ -5,11 +5,10 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ProviderAuthState, ProviderDetails, ProviderCommand, SessionSnapshot, SessionSummary } from "@unimux/daemon-protocol";
-import { startDaemon } from "../src/daemon.js";
+import { hostTest } from "./fixtures/host-test.js";
 import { codexActivity } from "../src/services/agent/providers/codex/activity.js";
 import { codexProvider } from "../src/services/agent/providers/codex/adapter.js";
 import { codexPermissionBaseline, CodexPermissions, codexPermissionChoices } from "../src/services/agent/providers/codex/permissions.js";
-import { connect } from "./client.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-codex.js", import.meta.url));
 
@@ -26,7 +25,7 @@ function selectChoices(details: ProviderDetails, id: string) {
   return option?.type === "select" ? option.choices : [];
 }
 
-test("Codex separates retried response streams from independent partial and async messages", async t => {
+hostTest("Codex separates retried response streams from independent partial and async messages", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-stream-retry-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
@@ -69,15 +68,16 @@ test("Codex separates retried response streams from independent partial and asyn
   }
 });
 
-test("Codex discovers models signed out and applies shared conversation settings to the next turn", async t => {
+hostTest("Codex discovers models signed out and applies shared conversation settings to the next turn", async (t, { startDaemon, connect, control }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-provider-options-"));
   const start = () => startDaemon({ dataDir, port: 0 }, [{ ...codexProvider(process.execPath, [fixture]),
     readUsage: async () => [{ id: "secondary", label: "Weekly", shortLabel: "wk", order: 1, used: 23 }] }]);
   let daemon = await start();
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
   const client = await connect(daemon.discovery);
+  const local = await control(daemon.discovery);
   const peer = await connect(daemon.discovery);
-  const auth = (action: string) => client.rpc<ProviderAuthState>("login.auth", { loginId: "codex", action });
+  const auth = (action: string) => local.rpc<ProviderAuthState>("login.auth", { loginId: "codex", action });
   assert.equal((await auth("status")).status, "signed_out");
   const details = await client.rpc<ProviderDetails>("login.details", { loginId: "codex" });
   assert.deepEqual(details.models.map(m => m.id), ["fixture"]);
@@ -101,11 +101,11 @@ test("Codex discovers models signed out and applies shared conversation settings
   await assert.rejects(client.rpc("session.configure", { sessionId, settings: { loginId: "claude" } }));
   const changed = await peer.event(event => event.type === "session.settings");
   assert.deepEqual(changed.settings, settings);
-  await peer.rpc("login.usage.watch", { loginId: "codex", enabled: true });
+  await local.rpc("login.usage.watch", { loginId: "codex", enabled: true });
   await client.rpc("session.send", { sessionId, text: "inspect settings", clientMessageId: "one" });
   await client.rpc("session.configure", { sessionId, settings: { options: { agentMode: "agent" } } });
   const message = await peer.event(event => event.type === "message.assistant");
-  assert.deepEqual(peer.quotas.get("codex"), [{ id: "primary", label: "Session", shortLabel: "sess", order: 0, used: 42 }, { id: "secondary", label: "Weekly", shortLabel: "wk", order: 1, used: 23 }]);
+  await t.waitFor(() => assert.deepEqual(local.quotas.get("codex"), [{ id: "primary", label: "Session", shortLabel: "sess", order: 0, used: 42 }, { id: "secondary", label: "Weekly", shortLabel: "wk", order: 1, used: 23 }]));
   assert.equal(client.quotas.size, 0);
   const developerInstructions = (await readFile(new URL(import.meta.resolve("#agent-instructions")), "utf8")).trim();
   assert.deepEqual(JSON.parse(message.text), { developerInstructions, callerSessionId: sessionId, resumed: false, model: "fixture", effort: "high", speed: "flex", approval: "on-request", reviewer: "auto_review",
@@ -137,7 +137,7 @@ test("Codex discovery respects older servers, unknown versions and explicitly ad
   }
 });
 
-test("Codex lists enabled project skills and dispatches skills and compaction through App Server", async (t) => {
+hostTest("Codex lists enabled project skills and dispatches skills and compaction through App Server", async (t, { startDaemon, connect, control }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-commands-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [{ ...codexProvider(process.execPath, [fixture]), readUsage: async () => [] }]);
   t.after(async () => {
@@ -145,6 +145,7 @@ test("Codex lists enabled project skills and dispatches skills and compaction th
     await rm(dataDir, { recursive: true, force: true });
   });
   const client = await connect(daemon.discovery);
+  const local = await control(daemon.discovery);
   const commands = await client.rpc<ProviderCommand[]>("login.commands", { loginId: "codex", cwd: dataDir });
   assert.deepEqual(commands.map(({ id }) => id), ["skill:fixture-skill", "skill:clear", "skill:compact", "skill:usage", "native:compact", "native:usage"]);
   assert.deepEqual(commands.filter(command => command.kind === "skill").map(command => command.name), ["fixture-skill", "clear", "compact", "usage"]);
@@ -161,11 +162,11 @@ test("Codex lists enabled project skills and dispatches skills and compaction th
   assert.ok(skill.type === "session.status" && skill.outcome === "completed");
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "skill received"));
   assert.deepEqual(await client.rpc("login.commands", { sessionId }), commands);
-  await client.rpc("login.usage.watch", { loginId: "codex", enabled: true });
+  await local.rpc("login.usage.watch", { loginId: "codex", enabled: true });
   const usage = await settled((await command("native:usage", "/usage")).turnId);
   assert.ok(usage.type === "session.status" && usage.outcome === "completed");
-  assert.deepEqual(client.quotas.get("codex"), [{ id: "primary", label: "Session", shortLabel: "sess", order: 0, used: 42 },
-    { id: "primary", label: "Session", shortLabel: "sess", order: 0, bucket: { id: "special", name: "Special model" }, used: 15 }]);
+  await t.waitFor(() => assert.deepEqual(local.quotas.get("codex"), [{ id: "primary", label: "Session", shortLabel: "sess", order: 0, used: 42 },
+    { id: "primary", label: "Session", shortLabel: "sess", order: 0, bucket: { id: "special", name: "Special model" }, used: 15 }]));
   const response = client.events.find(event => event.type === "message.assistant" && event.turnId === usage.turnId);
   assert.ok(response?.type === "message.assistant");
   const lines = response.text.split("\n");
@@ -176,7 +177,7 @@ test("Codex lists enabled project skills and dispatches skills and compaction th
   assert.ok(compact.type === "session.status" && compact.outcome === "completed");
 });
 
-test("Codex runs through WebSocket and stdio, handles requests, and recovers its native thread", async (t) => {
+hostTest("Codex runs through WebSocket and stdio, handles requests, and recovers its native thread", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-"));
   const daemon = await startDaemon(
     { dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])], { interruptTimeoutMs: 100 },
@@ -249,7 +250,7 @@ test("Codex runs through WebSocket and stdio, handles requests, and recovers its
   assert.ok(snapshot.timeline.some((event) => event.type === "message.assistant" && event.text === "resumed"));
 });
 
-test("a completed direct Codex child wakes its idle parent without adding a user message", async t => {
+hostTest("a completed direct Codex child wakes its idle parent without adding a user message", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-wake-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
   t.after(async () => { await daemon.close(); await rm(dataDir, {recursive:true,force:true}); });
@@ -265,7 +266,7 @@ test("a completed direct Codex child wakes its idle parent without adding a user
   assert.deepEqual(timeline.flatMap(i => i.type === "message.assistant" ? [i.text] : []), ["Review dispatched","Review summarized"]);
 });
 
-test("Codex approvals are scoped to the native turn and describe the precise operation", async (t) => {
+hostTest("Codex approvals are scoped to the native turn and describe the precise operation", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-approvals-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
   t.after(async () => {
@@ -332,7 +333,7 @@ test("Codex approvals are scoped to the native turn and describe the precise ope
   }
 });
 
-test("Codex Stop waits for owned terminal cleanup and preserves previous commands", async (t) => {
+hostTest("Codex Stop waits for owned terminal cleanup and preserves previous commands", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-stop-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])],
     { interruptTimeoutMs: 1000 });
@@ -394,7 +395,7 @@ test("Codex refuses idle release for a child terminal or an active goal", async 
   assert.equal(await runtime.canReleaseIdle?.(), true);
 });
 
-test("Codex native reasoning, tool output and plan progress use one resumable activity lifecycle", async t => {
+hostTest("Codex native reasoning, tool output and plan progress use one resumable activity lifecycle", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-activity-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
@@ -424,7 +425,7 @@ test("Codex native reasoning, tool output and plan progress use one resumable ac
   assert.ok(final.timeline.some(e => e.type === "tool.updated" && e.itemId === "command" && e.status === "unconfirmed" && e.output === command?.output));
 });
 
-test("native configured defaults, runtime context, MCP identity and structured rate limit are exposed", async t => {
+hostTest("native configured defaults, runtime context, MCP identity and structured rate limit are exposed", async (t, { startDaemon, connect, control }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-runtime-state-"));
   let reads = 0;
   const daemon = await startDaemon({ dataDir, port: 0 }, [{
@@ -433,18 +434,19 @@ test("native configured defaults, runtime context, MCP identity and structured r
   }]);
   t.after(async()=>{await daemon.close();await rm(dataDir,{recursive:true,force:true});});
   const client = await connect(daemon.discovery);
+  const local = await control(daemon.discovery);
   const details = await client.rpc<ProviderDetails>("login.details",{loginId:"codex",cwd:dataDir});
   const speed = details.models[0]?.options.find(o=>o.id==="speed");
   assert.equal(speed?.defaultValue,"priority");
   assert.notEqual(speed?.live,true);
   const { id:sessionId } = await client.rpc<SessionSummary>("session.create",{loginId:"codex",cwd:dataDir});
   await client.rpc("session.subscribe",{sessionId});
-  await client.rpc("login.usage.watch", { loginId: "codex", enabled: true });
+  await local.rpc("login.usage.watch", { loginId: "codex", enabled: true });
   await client.rpc("session.send",{sessionId,clientMessageId:"limit",text:"rate limit failure"});
   const failure = await client.event(e=>e.type==="session.status" && e.outcome==="failed");
   assert.equal(failure.type === "session.status" && failure.errorCode,"rate_limit");
   assert.equal(reads, 2);
-  assert.equal(client.quotas.get("codex")?.[0]?.used, 100);
+  await t.waitFor(() => assert.equal(local.quotas.get("codex")?.[0]?.used, 100));
   await client.rpc("session.telemetry.watch", { sessionId, enabled: true });
   const { handle } = await client.rpc<{handle: string}>("connections.open", { sessionId });
   const groups = await client.rpc<import("@unimux/daemon-protocol").ConnectionGroup[]>("connections.read", {handle});
@@ -483,7 +485,7 @@ test("Codex permission catalog and application share the same native policy cons
   await assert.rejects(custom.forTurn("fullAccess", rpc), /restorable/);
 });
 
-test("Codex exposes explicit Full access only when native requirements allow it and restores its default on the next prompt", async t => {
+hostTest("Codex exposes explicit Full access only when native requirements allow it and restores its default on the next prompt", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-permissions-"));
   const provider = codexProvider(process.execPath, [fixture]);
   const daemon = await startDaemon({ dataDir, port: 0 }, [provider]);

@@ -11,10 +11,10 @@ import type { ConversationItem, SessionSnapshot, SessionSummary } from "@unimux/
 import { SessionManager } from "../src/services/agent/sessions/manager.js";
 import { SessionStore } from "../src/services/agent/sessions/store.js";
 import { AttachmentStore } from "../src/services/agent/sessions/attachments.js";
+import { hostTest } from "./fixtures/host-test.js";
 import { startDaemon } from "../src/daemon.js";
 import { ProviderRegistry } from "../src/services/agent/providers/registry.js";
 import type { Provider } from "../src/services/agent/providers/types.js";
-import { connect } from "./client.js";
 
 function fakeProvider(opens: (string | undefined)[]): Provider {
   return {
@@ -111,7 +111,7 @@ test("windows share account probes and only the initiating client opens the brow
   assert.deepEqual(changes, ["signed_out", "signing_in", "signed_out"]);
 });
 
-test("pages a large session catalog without disconnecting the client", async (t) => {
+hostTest("pages a large session catalog without disconnecting the client", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-catalog-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [fakeProvider([])]);
   t.after(async () => {
@@ -142,7 +142,7 @@ test("pages a large session catalog without disconnecting the client", async (t)
   assert.deepEqual(await client.rpc("sessions.list", { limit: 2, before: { id: oldest, createdAt } }), []);
 });
 
-test("commits an interrupted turn once after SQLite contention clears during close", async (t) => {
+hostTest("commits an interrupted turn once after SQLite contention clears during close", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-settlement-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [fakeProvider([])]);
   const blocker = new DatabaseSync(join(dataDir, "sessions.sqlite"));
@@ -187,7 +187,7 @@ test("commits an interrupted turn once after SQLite contention clears during clo
   await send("second");
 });
 
-test("shutdown persists staged text and its outcome after a transient write lock", async t => {
+hostTest("shutdown persists staged text and its outcome after a transient write lock", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-shutdown-lock-"));
   const emit = Promise.withResolvers<void>();
   const provider: Provider = {
@@ -247,7 +247,7 @@ test("shutdown reports an unflushed item even when no foreground turn owns it", 
   assert.equal(blocker.prepare("SELECT revision FROM conversation_items WHERE session_id=?").get(sessionId)?.revision, 1);
 });
 
-test("accepting Stop while saving native media holds queued prompts", async t => {
+hostTest("accepting Stop while saving native media holds queued prompts", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-stop-media-"));
   const saving = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -292,7 +292,7 @@ test("accepting Stop while saving native media holds queued prompts", async t =>
   assert.ok(snapshot.timeline.some(e => e.type === "tool.updated" && e.status === "completed" && e.attachments?.length === 1));
 });
 
-test("a new prompt retries the previous settlement after the automatic retry window", async (t) => {
+hostTest("a new prompt retries the previous settlement after the automatic retry window", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-settlement-retry-"));
   const storeReady = Promise.withResolvers<void>();
   const providerDone = Promise.withResolvers<void>();
@@ -342,7 +342,7 @@ test("a new prompt retries the previous settlement after the automatic retry win
     ["reply 1", "reply 2"]);
 });
 
-test("authenticates, reconnects to pending work, deduplicates prompts, and resumes saved sessions", async (t) => {
+hostTest("authenticates, reconnects to pending work, deduplicates prompts, and resumes saved sessions", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-daemon-"));
   const opens: (string | undefined)[] = [];
   const providers = [fakeProvider(opens)];
@@ -429,7 +429,7 @@ test("authenticates, reconnects to pending work, deduplicates prompts, and resum
   assert.equal((await third.rpc<SessionSummary>("session.reopen", session)).status, "idle");
 });
 
-test("preserves full deferred output through reconnect and settlement", async (t) => {
+hostTest("preserves full deferred output through reconnect and settlement", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-output-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [fakeProvider([])]);
   t.after(async () => {
@@ -485,7 +485,7 @@ test("preserves full deferred output through reconnect and settlement", async (t
   await assert.rejects(streamPage(0), /no longer streaming/);
 });
 
-test("idle release rechecks active work and a prompt during shutdown resumes with the native ID", { timeout: 10_000 }, async (t) => {
+hostTest("idle release rechecks active work and a prompt during shutdown resumes with the native ID", { timeout: 10_000 }, async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-idle-"));
   const firstCheck = Promise.withResolvers<void>();
   const checkResult = Promise.withResolvers<boolean>();
@@ -561,7 +561,7 @@ test("idle release rechecks active work and a prompt during shutdown resumes wit
   assert.deepEqual(opens, [undefined, "saved-idle-thread"]);
 });
 
-test("concurrent creates recover one session, including after metadata eviction", async t => {
+hostTest("concurrent creates recover one session, including after metadata eviction", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-create-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [fakeProvider([])], { idleTimeoutMs: 10 });
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
@@ -577,7 +577,7 @@ test("concurrent creates recover one session, including after metadata eviction"
   await assert.rejects(peer.rpc("session.create", { ...params, cwd: tmpdir() }), /another login or directory/);
 });
 
-test("an idle runtime without a native conversation is released after a rejected command", { timeout: 5000 }, async t => {
+hostTest("an idle runtime without a native conversation is released after a rejected command", { timeout: 5000 }, async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-unused-"));
   const retired = Promise.withResolvers<void>();
   const provider = fakeProvider([]);

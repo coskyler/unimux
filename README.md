@@ -58,6 +58,8 @@ In a second terminal, run `pnpm ui:desktop` for the desktop app or `pnpm ui` for
 | Large transcript benchmark (after building daemon and UI) | `node packages/ui/scripts/bench-transcript.mjs` |
 | Desktop shell | `cargo test --locked --manifest-path packages/ui/src-tauri/Cargo.toml` |
 
+The daemon suite runs the same session scenarios locally and through a second daemon. The remote fixture substitutes the Tailscale device inventory and identity lookup. It uses real HTTP, WebSockets, provider fixtures and storage. No tailnet account or second machine is required.
+
 Before the first UI test run, install the browsers with `pnpm --filter @unimux/ui exec playwright install chromium webkit`.
 
 Set `UNIMUX_DATA_DIR` to the same absolute path for the development daemon and desktop app to override their data location. Use `UNIMUX_PORT` for a fixed port, `UNIMUX_ORIGIN` for a browser origin, or `UNIMUX_CODEX_PATH` and `UNIMUX_CLAUDE_PATH` to select provider executables.

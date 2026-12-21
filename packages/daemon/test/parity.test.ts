@@ -8,10 +8,9 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { attachmentKey, type Attachment, type SessionSnapshot, type SessionSummary } from "@unimux/daemon-protocol";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { startDaemon } from "../src/daemon.js";
+import { hostTest } from "./fixtures/host-test.js";
 import { codexProvider } from "../src/services/agent/providers/codex/adapter.js";
 import { claudeProvider } from "../src/services/agent/providers/claude/adapter.js";
-import { connect } from "./client.js";
 import { SessionManager } from "../src/services/agent/sessions/manager.js";
 import { SessionStore } from "../src/services/agent/sessions/store.js";
 import { AttachmentStore } from "../src/services/agent/sessions/attachments.js";
@@ -23,7 +22,7 @@ import { codexElicitation } from "../src/services/agent/providers/codex/elicitat
 const fixture = fileURLToPath(new URL("./fixtures/fake-codex.js", import.meta.url));
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDh8AAAAASUVORK5CYII=", "base64");
 
-test("Codex steering retains both user messages and drains durable queued attachments exactly once", async t => {
+hostTest("Codex steering retains both user messages and drains durable queued attachments exactly once", async (t, { startDaemon, connect, stage }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-parity-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
@@ -32,7 +31,7 @@ test("Codex steering retains both user messages and drains durable queued attach
   await client.rpc("session.subscribe", { sessionId });
   const path = join(dataDir, "image.png");
   await writeFile(path, png);
-  const attachment = await client.rpc<Attachment>("attachment.stage", { path });
+  const attachment = await stage(client, path);
   assert.equal(attachment.mimeType, "image/png");
   await writeFile(path, "The selected image has changed.");
   const send = (clientMessageId: string, text: string, extra = {}) => client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId, text, ...extra });
@@ -55,7 +54,7 @@ test("Codex steering retains both user messages and drains durable queued attach
   assert.ok(final.timeline.some(e => e.type === "message.assistant" && e.text === "image received"));
 });
 
-test("Queued messages survive shutdown and do not start until explicitly resumed", async t => {
+hostTest("Queued messages survive shutdown and do not start until explicitly resumed", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-queue-restart-"));
   const start = () => startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
   let daemon = await start();
@@ -79,7 +78,7 @@ test("Queued messages survive shutdown and do not start until explicitly resumed
   assert.equal((await client.rpc<SessionSnapshot>("session.subscribe", { sessionId })).queued?.length, 0);
 });
 
-test("Codex MCP forms and confirmed child approval requests remain pending across disconnects", async t => {
+hostTest("Codex MCP forms and confirmed child approval requests remain pending across disconnects", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-mcp-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])], { idleTimeoutMs: 20 });
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
@@ -111,7 +110,7 @@ test("Codex MCP forms and confirmed child approval requests remain pending acros
   assert.equal((await client.rpc<SessionSnapshot>("session.subscribe", { sessionId })).pendingRequests.length, 0);
 });
 
-for (const cancelled of [false, true]) test(`Claude uses native multimodal blocks and ${cancelled ? "reports cancelled steering" : "priority-next steering without settling the wrong prompt"}`, async t => {
+for (const cancelled of [false, true]) hostTest(`Claude uses native multimodal blocks and ${cancelled ? "reports cancelled steering" : "priority-next steering without settling the wrong prompt"}`, async (t, { startDaemon, connect, stage }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-steer-"));
   const observed: SDKUserMessage[] = [];
   const started = (prompt: SDKUserMessage) => ({ type: "command_lifecycle", command_uuid: prompt.uuid, state: "started" }) as unknown as SDKMessage;
@@ -144,7 +143,7 @@ for (const cancelled of [false, true]) test(`Claude uses native multimodal block
   await client.rpc("session.subscribe", { sessionId });
   const path = join(dataDir, "image.png");
   await writeFile(path, png);
-  const attachment = await client.rpc<Attachment>("attachment.stage", { path });
+  const attachment = await stage(client, path);
   const first = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "inspect", clientMessageId: "first", attachments: [attachment] });
   await client.event(e => e.type === "message.delta" && e.turnId === first.turnId);
   await client.rpc("session.send", { sessionId, text: "more guidance", clientMessageId: "steer", delivery: "steer", expectedTurnId: first.turnId });
@@ -157,7 +156,7 @@ for (const cancelled of [false, true]) test(`Claude uses native multimodal block
   assert.equal(guidance?.type === "message.user" && guidance.steering?.status, cancelled ? "rejected" : "applied");
 });
 
-test("steers bind to the submitted foreground generation and multiple accepted messages settle independently", async t => {
+hostTest("steers bind to the submitted foreground generation and multiple accepted messages settle independently", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-steer-target-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
@@ -237,7 +236,7 @@ test("attachment preflight does not retain a stale managed session across idle e
   assert.equal(opens, 1);
 });
 
-test("Codex buffers native interaction requests that arrive before thread attachment completes", async t => {
+hostTest("Codex buffers native interaction requests that arrive before thread attachment completes", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-early-mcp-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture, "--early-request"])]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
@@ -254,7 +253,7 @@ test("Codex buffers native interaction requests that arrive before thread attach
   await client.event(e => e.type === "request.closed" && e.requestId === request.request.id);
 });
 
-test("Claude subagent approval survives the foreground result and does not gate unrelated steering", async t => {
+hostTest("Claude subagent approval survives the foreground result and does not gate unrelated steering", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-subagent-"));
   const allowFinish = Promise.withResolvers<void>();
   const response = Promise.withResolvers<unknown>();
@@ -405,7 +404,7 @@ test("Codex MCP consent fields and persistence metadata express one explicit aut
 });
 
 
-for (const asynchronous of [false, true]) test(`Codex ${asynchronous ? "asynchronous" : "synchronous"} forms preserve all 40 questions and answers`, async t => {
+for (const asynchronous of [false, true]) hostTest(`Codex ${asynchronous ? "asynchronous" : "synchronous"} forms preserve all 40 questions and answers`, async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-many-questions-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
@@ -435,7 +434,7 @@ for (const asynchronous of [false, true]) test(`Codex ${asynchronous ? "asynchro
   }
 });
 
-test("native asynchronous questions reclassify provisional text, survive restart, and admit one explicit answer", async t => {
+hostTest("native asynchronous questions reclassify provisional text, survive restart, and admit one explicit answer", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(),"unimux-async-question-"));
   const start = ()=>startDaemon({dataDir,port:0},[codexProvider(process.execPath,[fixture])]);
   let daemon = await start();
@@ -469,7 +468,7 @@ test("native asynchronous questions reclassify provisional text, survive restart
   assert.ok(after.timeline.some(e=>e.type === "request.opened" && e.resolution?.status === "answered"));
 });
 
-test("async Codex answers steer the still-active turn rather than starting a second turn", async t => {
+hostTest("async Codex answers steer the still-active turn rather than starting a second turn", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-async-steer-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
@@ -590,7 +589,7 @@ test("native image generation retains its activity category through media settle
   assert.ok(item?.type === "tool.updated" && item.status === "completed" && item.attachments?.length);
 });
 
-test("native image and file change output are durable and image reads require a conversation reference",async t=>{
+hostTest("native image and file change output are durable and image reads require a conversation reference",async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(),"unimux-output-"));
   const start=()=>startDaemon({dataDir,port:0},[codexProvider(process.execPath,[fixture])]);
   let daemon=await start();
@@ -615,7 +614,7 @@ test("native image and file change output are durable and image reads require a 
   assert.ok(snapshot.timeline.some(e=>e.type === "tool.updated" && e.fileChanges?.[0]?.diff === "-old\n+new"));
 });
 
-test("queue withdrawal is idempotent across restart and promotion admits exactly once to the foreground", async t => {
+hostTest("queue withdrawal is idempotent across restart and promotion admits exactly once to the foreground", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-queue-action-"));
   const start = () => startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
   let daemon = await start();
@@ -645,7 +644,7 @@ test("queue withdrawal is idempotent across restart and promotion admits exactly
   assert.deepEqual((await client.rpc<SessionSnapshot>("session.subscribe",{sessionId})).queued,[]);
 });
 
-test("bounded attachment uploads cannot overwrite a concurrent upload, accept supported bytes, and abort cleanly", async t => {
+hostTest("bounded attachment uploads cannot overwrite a concurrent upload, accept supported bytes, and abort cleanly", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-upload-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
@@ -734,7 +733,7 @@ test("cancelling an asynchronous question during attachment preflight cannot sen
   assert.equal(manager.snapshot(id).timeline.filter(item=>item.type==="message.user").length,1);
 });
 
-test("mixed Codex attachments use native images and managed references through queued and steered turns without rewriting history",async t=>{
+hostTest("mixed Codex attachments use native images and managed references through queued and steered turns without rewriting history",async (t, { startDaemon, connect, stage }) => {
   const dataDir=await mkdtemp(join(tmpdir(),"unimux-mixed-attachments-"));
   const daemon=await startDaemon({dataDir,port:0},[codexProvider(process.execPath,[fixture])]);
   t.after(async()=>{await daemon.close();await rm(dataDir,{recursive:true,force:true});});
@@ -744,7 +743,7 @@ test("mixed Codex attachments use native images and managed references through q
   const files:Attachment[]=[];
   for(const [name,bytes] of [["diagram.png",png],["notes.txt",Buffer.from("fixture text")],["manual.pdf",Buffer.from("%PDF-1.7 fixture")],["clip.mp4",Buffer.from("0000ftypisomfixture")]] as const) {
     const path=join(dataDir,name);await writeFile(path,bytes);
-    files.push(await client.rpc<Attachment>("attachment.stage",{path}));
+    files.push(await stage(client, path));
     await writeFile(path,"changed after staging");
   }
   assert.deepEqual(files.map(file=>file.mimeType),["image/png","text/plain","application/pdf","video/mp4"]);
@@ -766,7 +765,7 @@ test("mixed Codex attachments use native images and managed references through q
   }
 });
 
-test("arbitrary and empty files can be staged without exposing active content through media URLs",async t=>{
+hostTest("arbitrary and empty files can be staged without exposing active content through media URLs",async (t, { startDaemon, connect, stage }) => {
   const dataDir=await mkdtemp(join(tmpdir(),"unimux-file-references-"));
   const daemon=await startDaemon({dataDir,port:0},[codexProvider(process.execPath,[fixture])]);
   t.after(async()=>{await daemon.close();await rm(dataDir,{recursive:true,force:true});});
@@ -785,15 +784,15 @@ test("arbitrary and empty files can be staged without exposing active content th
   const [resolved]=await store.resolve([arbitrary]);
   assert.ok(resolved?.path.endsWith(".unknownext"));
   const zeroPath=join(dataDir,"empty.txt");await writeFile(zeroPath,"");
-  assert.equal((await client.rpc<Attachment>("attachment.stage",{path:zeroPath})).id,empty.id);
+  assert.equal((await stage(client, zeroPath)).id,empty.id);
   const bad=join(dataDir,"fake.png");await writeFile(bad,"not an image");
   await assert.rejects(store.stageMedia(bad),/Unsupported media format/);
-  const generic=await client.rpc<Attachment>("attachment.stage",{path:bad});
+  const generic=await stage(client, bad);
   assert.equal(generic.mimeType,"application/octet-stream");
   // Different names/extensions may share the same digest; both references
   // remain independently authorized and restart-safe when present in history.
   const otherPath=join(dataDir,"copy.custom");await writeFile(otherPath,"untagged");
-  const other=await client.rpc<Attachment>("attachment.stage",{path:otherPath});
+  const other=await stage(client, otherPath);
   assert.equal(other.id,arbitrary.id);
   await client.rpc("session.subscribe",{sessionId});
   const first=await client.rpc<{turnId:string}>("session.send",{sessionId,clientMessageId:"first",text:"files",attachments:[arbitrary,other]});
@@ -851,7 +850,7 @@ test("concurrent uploads with a real hash prefix collision retain readable, stab
   assert.deepEqual(await upload(restored, contents[collision]!), files[collision]);
 });
 
-test("a native-only future provider cannot receive unsupported reference attachments",async t=>{
+hostTest("a native-only future provider cannot receive unsupported reference attachments",async (t, { startDaemon, connect, stage }) => {
   const dataDir=await mkdtemp(join(tmpdir(),"unimux-native-only-"));
   const provider:Provider={id:"native-only",name:"Native only",capabilities:{attachments:{nativeMimeTypes:["image/png"]}},
     probe:async()=>({available:true}),open:async()=>{throw new Error("Unsupported request must not open a provider")}};
@@ -860,6 +859,6 @@ test("a native-only future provider cannot receive unsupported reference attachm
   const client=await connect(daemon.discovery);
   const {id:sessionId}=await client.rpc<SessionSummary>("session.create",{loginId:provider.id,cwd:dataDir});
   const path=join(dataDir,"notes.txt");await writeFile(path,"test");
-  const file=await client.rpc<Attachment>("attachment.stage",{path});
+  const file=await stage(client, path);
   await assert.rejects(client.rpc("session.send",{sessionId,clientMessageId:"reference",text:"open",attachments:[file]}),/does not support the selected attachments/);
 });
