@@ -47,6 +47,7 @@ export class PeerDirectory {
   private entries = new Map<string, Entry>();
   private owner?: string;
   private readonly lifetime = new AbortController();
+  issue?: string;
 
   constructor(private readonly localId: string, private readonly tailnet?: Tailnet) {}
 
@@ -63,7 +64,7 @@ export class PeerDirectory {
         if (!localAddress) continue;
         try {
           const identity = await probe(address, localAddress, peer.port, this.lifetime.signal);
-          if (identity.id === this.localId || !await this.tailnet?.verify(peer, address)) continue;
+          if (!await this.tailnet?.verify(peer, address)) continue;
           const descriptor = { ...identity, name: peer.name, online: true };
           const old = previous?.route;
           if (old && previous.descriptor.id === identity.id && previous.descriptor.version === identity.version &&
@@ -84,11 +85,22 @@ export class PeerDirectory {
       this.clear();
       this.owner = owner;
     }
-    const entries = self ? await Promise.all(peers.map(peer => this.discover(self, peer))) :
+    const entries: (Entry | undefined)[] = self ? await Promise.all(peers.map(peer => this.discover(self, peer))) :
       [...this.entries.values()].map(({ device, descriptor }) => ({ device, descriptor: { ...descriptor, online: false } }));
     const next = new Map<string, Entry>();
+    this.issue = undefined;
     if (!this.lifetime.signal.aborted) {
-      for (const entry of entries) if (entry) next.set(entry.device.id, entry);
+      // Re-enrolling in Tailscale can leave the old node offline alongside the new one.
+      const hosts = Map.groupBy(entries.filter(entry => entry !== undefined), entry => entry.descriptor.id);
+      for (const [id, candidates] of hosts) {
+        const live = candidates.filter(entry => entry.route);
+        if (id === this.localId || live.length > 1) {
+          this.issue = "Multiple devices share the same Unimux identity. Disable sharing on the duplicate to reconnect.";
+          continue;
+        }
+        const entry = live[0] ?? candidates[0]!;
+        next.set(entry.device.id, entry);
+      }
     }
     for (const [id, entry] of this.entries) {
       if (entry.route && next.get(id)?.route !== entry.route) entry.route.lifetime.abort();
@@ -97,8 +109,7 @@ export class PeerDirectory {
   }
 
   async resolve(id: string): Promise<PeerRoute> {
-    const matches = [...this.entries.values()].filter(entry => entry.descriptor.id === id);
-    const entry = matches.length === 1 ? matches[0] : undefined;
+    const entry = [...this.entries.values()].find(entry => entry.descriptor.id === id);
     if (!entry?.route) throw new RpcError(rpcError.unavailable, "Host is offline or unavailable.");
     if (entry.descriptor.version !== PROTOCOL_VERSION) throw new RpcError(rpcError.version, "Host uses a different protocol version.");
     if (!await this.tailnet?.verify(entry.device, entry.route.address) || entry.route.signal.aborted) {

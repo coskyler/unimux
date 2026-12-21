@@ -45,7 +45,7 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
     const next: HostCatalog = {
       local: { ...identity, name: self?.name ?? hostname() }, sharing: settings.sharing,
       listening: listeners.size > 0, peers: directory.hosts,
-      issue: !tailnet ? "Tailscale is disabled for this daemon." : settings.issue ?? startupIssue ?? issue,
+      issue: !tailnet ? "Tailscale is disabled for this daemon." : settings.issue ?? startupIssue ?? issue ?? directory.issue,
     };
     if (JSON.stringify(next) !== JSON.stringify(state)) {
       state = next;

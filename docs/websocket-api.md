@@ -20,6 +20,8 @@ To open a peer channel, send the same authenticated loopback `hello` with an add
 
 A sharing daemon binds only its own Tailscale addresses. A peer must be an untagged device of the same user in the current Tailscale network map and pass a WhoIs check. Browser origins are rejected. The authenticated network endpoint exposes `GET /host` with the persistent daemon ID, protocol version and home directory. The daemon ID belongs to its data directory. The `instanceId` changes on every process start.
 
+A live advertisement replaces an offline record with the same ID after device re-enrollment. If multiple live devices claim one ID, the catalog reports an issue and closes affected routes until the conflict clears.
+
 For a direct Tailscale WebSocket connection to `/rpc`, the first request is `hello` with `{version, hostId}`. The desktop transport supplies an optional `mediaPort` for loopback media URL generation. The expected ID must match the advertised daemon and the protocol versions must match exactly. The loopback token stays on the local machine. Both transports use the same message framing.
 
 The remote surface includes desktop registration and replies, account and model discovery for existing logins, sessions and interactions, connection inspections, directory browsing, uploads, signed media and scoped Git reads. Host settings, account management, provider sign-in, usage, path-based attachment staging and update shutdown are local. Remote clients use `attachment.upload` to transfer files from their own devices. Peer `session.send` requests treat a leading slash as literal text. Use `session.command` for catalog commands. Adapter-declared account commands stay on the host.

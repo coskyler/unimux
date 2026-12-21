@@ -127,6 +127,43 @@ test("cached metadata never redirects a saved tab to another daemon after addres
   await assert.rejects(desktop.dial(server.id), /unavailable|offline/i);
 });
 
+test("a re-enrolled device supersedes an offline record for the same daemon", async t => {
+  const { desktop, server } = await paired(t, provider);
+  await desktop.refresh();
+  const previous = server.tailnet.self;
+  const replacement = { ...previous, id: "re-enrolled", name: "New name" };
+  desktop.tailnet.peers = [{ ...previous, online: false }, replacement];
+  const { peers } = await desktop.refresh();
+  assert.deepEqual(peers.map(p => [p.id, p.name, p.online]), [[server.id, "New name", true]]);
+  (await desktop.dial(server.id)).close();
+});
+
+test("two live devices advertising one daemon ID suspend existing and new connections until unambiguous", async t => {
+  const { desktop, server } = await paired(t, provider);
+  await desktop.refresh();
+  const first = await desktop.dial(server.id);
+  const closed = once(first.socket, "close", { signal: AbortSignal.timeout(3000) });
+  desktop.tailnet.peers.push({ ...server.tailnet.self, id: "copy" });
+  const conflict = await desktop.refresh();
+  assert.match(conflict.issue ?? "", /same.*identity/i);
+  assert.deepEqual(conflict.peers, []);
+  await closed;
+  await assert.rejects(desktop.dial(server.id), /offline|unavailable/i);
+  desktop.tailnet.peers.pop();
+  assert.equal((await desktop.refresh()).issue, undefined);
+  (await desktop.dial(server.id)).close();
+});
+
+test("a clone of the local data directory is never offered as a separate destination", async t => {
+  const { desktop, server, open } = await paired(t, provider);
+  await server.daemon.close();
+  await writeFile(join(server.dataDir, "hosts.json"), JSON.stringify({ id: desktop.id, sharing: true }));
+  await open(server.tailnet);
+  const catalog = await desktop.refresh();
+  assert.match(catalog.issue ?? "", /same.*identity/i);
+  assert.deepEqual(catalog.peers, []);
+});
+
 test("IPv6-only peers use a matching source address and bracketed HTTP authorities", async t => {
   const { desktop, server } = await paired(t, provider, "::1");
   assert.equal((await desktop.refresh()).peers[0]?.id, server.id);
