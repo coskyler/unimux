@@ -2038,7 +2038,7 @@ async function selectCheckout(page: Page) {
   await expect(composer(page)).toBeFocused();
 }
 
-test("the folder button and /folder use the composer picker above the icon with no modal backdrop", async ({ page }) => {
+test("the folder button opens a picker above its icon and /folder opens it above the composer", async ({ page }) => {
   await agentDaemon(page);
   await page.goto("/");
   await selectProvider(page, "Codex");
@@ -2055,19 +2055,25 @@ test("the folder button and /folder use the composer picker above the icon with 
     await expect(picker.getByRole("menuitem", { name: "..", exact: true })).toBeVisible();
     await expect(page.locator("dialog[open]")).toHaveCount(0);
     await expect(picker.getByRole("textbox")).toBeHidden();
+    const trigger = mode === "button" ? folder : composer(page);
     await expect.poll(async () => {
-      const button = (await folder.boundingBox())!;
+      const target = (await trigger.boundingBox())!;
       const box = (await picker.boundingBox())!;
-      return Math.abs(button.y - (box.y + box.height) - 4) < 2 &&
-        box.x <= button.x + 1 && box.x + box.width >= button.x + button.width - 1;
+      const aligned = mode === "command" ? Math.abs(box.x - target.x) < 2 :
+        box.x <= target.x + 1 && box.x + box.width >= target.x + target.width - 1;
+      return aligned && Math.abs(target.y - (box.y + box.height) - 4) < 2;
     }).toBe(true);
-    if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/folder-picker.png" });
+    if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/folder-" + mode + ".png" });
     if (mode === "button") await folder.click();
-    else await composer(page).click();
+    else await page.keyboard.press("Escape");
     await expect(picker).toHaveCount(0);
     await expect(folder).toHaveAttribute("aria-expanded", "false");
+    await expect(trigger).toBeFocused();
   }
-  await expect(composer(page)).toBeFocused();
+  await folder.click();
+  await expect(picker).toBeVisible();
+  await composer(page).click();
+  await expect(picker).toHaveCount(0);
 });
 
 test("folder navigation lists Windows drives without offering the drive list as a working folder", async ({ page }) => {
