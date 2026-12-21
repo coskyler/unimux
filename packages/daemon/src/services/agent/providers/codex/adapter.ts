@@ -404,10 +404,13 @@ class CodexSession implements ProviderSession {
 
   private async runTurn(context: ProviderTurn, input?: TurnStartParams["input"]): Promise<TurnResult> {
     if (context.signal.aborted) return { outcome: "interrupted" };
+    const settings = context.settings;
+    const model = settings?.model ?? this.initialModel;
     let policy: Awaited<ReturnType<CodexPermissions["forTurn"]>> | undefined;
     if (input) {
-      try { policy = await this.permissionPolicy.forTurn(context.settings?.options?.permissions, this.rpc, this.cwd, this.threadId); }
-      catch (error) { return { outcome: "failed", error: errorMessage(error) }; }
+      try {
+        policy = await this.permissionPolicy.forTurn(settings?.options?.permissions, this.rpc, { cwd: this.cwd, threadId: this.threadId, model });
+      } catch (error) { return { outcome: "failed", error: errorMessage(error) }; }
     }
     // A provider-owned wake-up may outlive the foreground message. A new
     // queued message must not become an implicit steer of that native turn.
@@ -421,8 +424,6 @@ class CodexSession implements ProviderSession {
     const active = codexTurn(context);
     this.active = active;
     let timer: NodeJS.Timeout | undefined;
-    const settings = context.settings;
-    const model = settings?.model ?? this.initialModel;
     this.contextModel = model;
     const options = settings?.options;
     const effort = typeof options?.effort === "string" ? options.effort : undefined;

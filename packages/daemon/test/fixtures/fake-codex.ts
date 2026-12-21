@@ -94,7 +94,7 @@ lines.on("line", (line) => {
   if (method === "permissionProfile/list") {
     if (!process.argv.includes("--profiles")) send({ id, error: { code: -32601, message: "Method not found" } });
     else if (params?.cursor) reply(id, { data: [{ id: "review", allowed: true, description: "Workspace review" }], nextCursor: null });
-    else reply(id, { data: [{ id: ":danger-full-access", allowed: false }, { id: ":read-only", allowed: true }], nextCursor: "page2" });
+    else reply(id, { data: [{ id: ":danger-full-access", allowed: process.argv.includes("--managed-options") }, { id: ":read-only", allowed: true }], nextCursor: "page2" });
   }
   if (method === "configRequirements/read") {
     if (process.argv.includes("--managed-options")) reply(id, { requirements: {

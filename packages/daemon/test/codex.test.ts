@@ -513,7 +513,7 @@ test("Codex permission catalog and application share the same native policy cons
   assert.deepEqual(await mode.forTurn("default", rpc), baseline);
   assert.equal((await mode.forTurn("autoReview", rpc)).sandboxPolicy, baseline.sandboxPolicy);
   assert.ok(!codexPermissionChoices(undefined, true).some(choice => choice.id === "fullAccess"));
-  assert.ok(!codexPermissionChoices({ requirements: null }, true, "custom-policy").some(choice => choice.id === "fullAccess"));
+  assert.ok(!codexPermissionChoices({ requirements: null }, true, { configuredProfile: "custom-policy" }).some(choice => choice.id === "fullAccess"));
   const custom = new CodexPermissions(codexPermissionBaseline({
     approvalPolicy: "on-request", sandbox: { type: "readOnly", networkAccess: false }, activePermissionProfile: { id: "custom-policy" },
   }));
@@ -615,6 +615,47 @@ test("Codex uses current reviewer support and allowed profile pages, independent
   assert.ok(!selectChoices(await manual.details!(), "permissions").some(c => c.id === "autoReview"));
 });
 
+test("managed Auto-review removes conflicting shortcuts and unrestricted profiles only on protected models", async () => {
+  const provider = codexProvider(process.execPath, [fixture, "--profiles", "--managed-options"]);
+  const { models } = await provider.details!();
+  const choices = models.map(model => selectChoices({ models: [model] }, "permissions").map(c => c.id));
+  assert.deepEqual(choices, [
+    ["default", "askUntrusted", "autoReview", "fullAccess", "profile::danger-full-access", "profile::read-only", "profile:review"],
+    ["default", "autoReview", "profile::read-only", "profile:review"],
+  ]);
+});
+
+test("Codex does not manufacture an absent reviewer or leave an unrestorable approval override", async () => {
+  const policy = new CodexPermissions(codexPermissionBaseline({ approvalPolicy: "on-request" }));
+  const rpc = { async request(method: string) {
+    if (method === "configRequirements/read") return { requirements: null };
+    return { data: [{ name: "guardian_approval", enabled: true }], nextCursor: null };
+  } };
+  assert.equal((await policy.forTurn("default", rpc)).approvalsReviewer, undefined);
+  await assert.rejects(policy.forTurn("autoReview", rpc), /restorable/);
+  const malformed = codexPermissionBaseline({ approvalPolicy: "on-request", approvalsReviewer: { user: true } });
+  assert.equal(malformed.approvalsReviewer, undefined);
+  assert.ok(!codexPermissionChoices({ requirements: { featureRequirements: { guardian_approval: false } } }, true)
+    .some(choice => choice.id === "autoReview"));
+});
+
+hostTest("Codex leaves a required reviewer to the provider and restores the original one on model switch", async (t, { startDaemon, connect }) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-managed-review-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture, "--managed-options"])]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dataDir, model: "fixture" });
+  await client.rpc("session.subscribe", { sessionId });
+  for (const [count, model] of ["fixture", "host/protected", "fixture"].entries()) {
+    await client.rpc("session.configure", { sessionId, settings: { model, options: { permissions: "default" } } });
+    const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "inspect permissions", clientMessageId: String(count) });
+    const reply = await client.event(e => e.type === "message.assistant" && e.turnId === turnId);
+    assert.ok(reply.type === "message.assistant");
+    assert.deepEqual(JSON.parse(reply.text), { approval: "on-request", ...(model === "fixture" && { reviewer: "user" }) });
+    await client.event(e => e.type === "session.status" && e.turnId === turnId && e.outcome === "completed");
+  }
+});
+
 test("Codex checks named profiles at dispatch and restores an inherited custom baseline exactly", async () => {
   const policy = new CodexPermissions(codexPermissionBaseline({
     approvalPolicy: "on-request", approvalsReviewer: "auto_review", activePermissionProfile: { id: "project", extends: ":workspace" },
@@ -636,7 +677,7 @@ test("Codex checks named profiles at dispatch and restores an inherited custom b
 test("an incomplete profile inventory or a managed sandbox denial cannot add unrestricted access", () => {
   const blocked = { requirements: { allowedSandboxModes: ["read-only"] } };
   for (const profiles of [[], [{ id: ":danger-full-access", allowed: true }]]) {
-    const choices = codexPermissionChoices(blocked, true, undefined, profiles);
+    const choices = codexPermissionChoices(blocked, true, { profiles });
     assert.ok(!choices.some(c => c.id === "fullAccess" || c.id === "profile::danger-full-access"));
   }
 });

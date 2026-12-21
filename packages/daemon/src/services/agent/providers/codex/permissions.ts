@@ -1,5 +1,5 @@
-import { readCodexRequirements, type RequirementsResponse } from "./requirements.js";
 import type { SettingChoice } from "@unimux/daemon-protocol";
+import { readCodexRequirements, type RequirementsResponse } from "./requirements.js";
 import { codexPages } from "./pages.js";
 import type { CodexRpc } from "./rpc.js";
 import type { SandboxMode } from "./generated/v2/SandboxMode.js";
@@ -34,7 +34,7 @@ const profilePrefix = "profile:";
 export function profileChoiceId(id: string) { return profilePrefix + id; }
 const unrestricted = ":danger-full-access";
 const profileSandboxes = new Map<string, SandboxMode>([
-  [":read-only", "read-only"], [":workspace", "workspace-write"], [unrestricted, "danger-full-access"],
+  [":read-only", "read-only"], [":workspace", "workspace-write"], [unrestricted, "danger-full-access"], [":unrestricted", "danger-full-access"],
 ]);
 
 export async function readProfiles(rpc: Reader, cwd?: string): Promise<Profile[] | undefined> {
@@ -57,7 +57,7 @@ export async function readAutoReview(rpc: Reader, threadId?: string) {
   try {
     for await (const page of codexPages<{ name: string; enabled: boolean; stage: string }>(rpc, "experimentalFeature/list", { threadId })) {
       const feature = page.find(row => row.name === "guardian_approval");
-      if (feature && feature.stage !== "removed") return feature.enabled === true;
+      if (feature) return feature.stage !== "removed" && feature.enabled === true;
     }
   } catch { /* An explicit native reviewer can also confirm availability. */ }
 }
@@ -70,12 +70,21 @@ function profileAllowed(row: Profile, requirements: RequirementsResponse | undef
     (restriction == null || Object.hasOwn(restriction, row.id) && restriction[row.id] === true);
 }
 
+function requiresReview(response: RequirementsResponse | undefined, model?: string) {
+  const required = response?.requirements?.autoReview?.requiredOnModels;
+  // Codex accepts either a model slug or its provider-qualified alias.
+  return typeof model === "string" && Array.isArray(required) && required.includes(model.replace(/^[a-zA-Z0-9_-]+\//, ""));
+}
+
 export function codexPermissionChoices(response: RequirementsResponse | undefined, autoReview: boolean,
-  configuredProfile?: unknown, profiles?: Profile[]): SettingChoice[] {
+  { configuredProfile, profiles, model }: { configuredProfile?: unknown; profiles?: Profile[]; model?: string } = {}): SettingChoice[] {
   const policy = response?.requirements;
-  const permitted = profiles?.filter(row => profileAllowed(row, response));
+  const required = requiresReview(response, model);
+  const permitted = profiles?.filter(row => profileAllowed(row, response) &&
+    !(required && profileSandboxes.get(row.id) === "danger-full-access"));
   const shortcuts = modes.filter(mode =>
-    (!mode.autoReview || autoReview) &&
+    (!required || mode.autoReview) &&
+    (!mode.autoReview || autoReview && policy?.featureRequirements?.guardian_approval !== false) &&
     allowed(policy?.allowedApprovalPolicies, mode.policy.approvalPolicy) &&
     allowed(policy?.allowedApprovalsReviewers, mode.policy.approvalsReviewer) &&
     (!mode.sandbox || (allowed(policy?.allowedSandboxModes, mode.sandbox) &&
@@ -87,7 +96,7 @@ export function codexPermissionChoices(response: RequirementsResponse | undefine
     choices.push({
       id: profileChoiceId(row.id), name: "Profile · " + row.id,
       description: typeof row.description === "string" ? row.description : undefined,
-      icon: "shield", ...(row.id === unrestricted && { caution: true }),
+      icon: "shield", ...(profileSandboxes.get(row.id) === "danger-full-access" && { caution: true }),
     });
   }
   return choices;
@@ -96,7 +105,7 @@ export function codexPermissionChoices(response: RequirementsResponse | undefine
 function canRestoreProfile(id: unknown) {
   // Built-in profiles round-trip through the legacy SandboxPolicy API; a
   // custom permission profile may have additional restrictions it cannot express.
-  return id == null || typeof id === "string" && [":read-only", ":workspace", ":danger-full-access", ":unrestricted"].includes(id);
+  return id == null || typeof id === "string" && profileSandboxes.has(id);
 }
 
 function object(value: unknown): Record<string, unknown> | undefined {
@@ -118,7 +127,8 @@ export function codexPermissionBaseline(response: unknown): NativePolicy {
   }
   const permissions = typeof profile?.id === "string" && profile.id ? profile.id : undefined;
   return { ...(permissions && { permissions }), approvalPolicy: result?.approvalPolicy as NativePolicy["approvalPolicy"],
-    approvalsReviewer: (result?.approvalsReviewer ?? "user") as NativePolicy["approvalsReviewer"], sandboxPolicy };
+    approvalsReviewer: typeof result?.approvalsReviewer === "string" ? result.approvalsReviewer as NativePolicy["approvalsReviewer"] : undefined,
+    sandboxPolicy };
 }
 
 /** The same native preset definitions drive discovery and turn application. */
@@ -130,7 +140,8 @@ export class CodexPermissions {
     return [this.baseline.sandboxPolicy?.type, typeof this.baseline.approvalPolicy === "string" && this.baseline.approvalPolicy].filter(Boolean).join(" · ") || undefined;
   }
 
-  async forTurn(value: unknown, rpc: Reader, cwd?: string, threadId?: string): Promise<NativePolicy> {
+  async forTurn(value: unknown, rpc: Reader,
+    { cwd, threadId, model }: { cwd?: string; threadId?: string; model?: string } = {}): Promise<NativePolicy> {
     const choice = value ?? defaultChoice.id;
     const mode = modes.find(mode => mode.choice.id === choice);
     const profile = typeof choice === "string" && choice.startsWith(profilePrefix) ? choice.slice(profilePrefix.length) : undefined;
@@ -139,15 +150,18 @@ export class CodexPermissions {
     const baseline = this.baseline;
     let permissions: string | undefined;
     let sandboxPolicy: NativePolicy["sandboxPolicy"];
+    const [requirements, profiles, auto] = await Promise.all([
+      mode || profile || model ? readCodexRequirements(rpc) : undefined,
+      mode?.sandbox || profile ? readProfiles(rpc, cwd) : undefined,
+      mode?.autoReview ? readAutoReview(rpc, threadId) : undefined,
+    ]);
     if (mode || profile) {
-      const [requirements, profiles, auto] = await Promise.all([
-        readCodexRequirements(rpc),
-        mode?.sandbox || profile ? readProfiles(rpc, cwd) : undefined,
-        mode?.autoReview ? readAutoReview(rpc, threadId) : undefined,
-      ]);
-      const choices = codexPermissionChoices(requirements, auto ?? baseline.approvalsReviewer === "auto_review", undefined, profiles);
+      const choices = codexPermissionChoices(requirements, auto ?? baseline.approvalsReviewer === "auto_review", { model, profiles });
       if (!choices.some(option => option.id === choice)) {
         throw new Error("Codex does not currently allow " + (mode?.choice.name ?? "this permission profile") + ".");
+      }
+      if (mode && (!baseline.approvalPolicy || !baseline.approvalsReviewer)) {
+        throw new Error("Codex did not report a restorable default approval policy.");
       }
       if (profile || mode?.sandbox) {
         permissions = profile ?? (profiles && unrestricted);
@@ -166,7 +180,8 @@ export class CodexPermissions {
     }
     return {
       approvalPolicy: mode?.policy.approvalPolicy ?? baseline.approvalPolicy,
-      approvalsReviewer: mode?.policy.approvalsReviewer ?? baseline.approvalsReviewer,
+      // Omit a conflicting reviewer so Codex applies its required reviewer on a model switch.
+      approvalsReviewer: mode?.policy.approvalsReviewer ?? (requiresReview(requirements, model) ? undefined : baseline.approvalsReviewer),
       ...(permissions ? { permissions } : { sandboxPolicy }),
     };
   }

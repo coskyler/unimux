@@ -1,6 +1,8 @@
 import type { CodexRpc } from "./rpc.js";
 
 type Requirements = {
+  autoReview?: { requiredOnModels?: string[] | null } | null;
+  featureRequirements?: Record<string, boolean> | null;
   allowedApprovalPolicies?: unknown[] | null;
   allowedApprovalsReviewers?: unknown[] | null;
   allowedSandboxModes?: unknown[] | null;

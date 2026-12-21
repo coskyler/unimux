@@ -60,12 +60,13 @@ export async function codexCatalog(rpc: Reader, cwd?: string): Promise<ProviderD
   const config = response?.config ?? {};
   const managed = requirements?.requirements?.models?.newThread;
   const preferred = text(managed?.model) ?? text(config.model);
-  const permissions = codexPermissionChoices(requirements, auto ?? config.approvals_reviewer === "auto_review", config.default_permissions, profiles);
+  const autoReview = auto ?? config.approvals_reviewer === "auto_review";
   const models: ProviderModel[] = [];
   for await (const page of codexPages<ModelRow>(rpc, "model/list", {}, 100)) {
     for (const model of page) {
       if (model.hidden) continue;
       const isDefault = preferred ? model.model === preferred : model.isDefault;
+      const permissions = codexPermissionChoices(requirements, autoReview, { model: model.model, configuredProfile: config.default_permissions, profiles });
       const options: ProviderOption[] = [];
       const efforts = (model.supportedReasoningEfforts ?? []).map(({ reasoningEffort: id, description }) =>
         ({ id, name: label(id), description: text(description) }));
