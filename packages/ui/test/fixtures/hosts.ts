@@ -127,6 +127,7 @@ type Machine = Awaited<ReturnType<typeof machine>>;
 export const test = base.extend<{
   hosts: { laptop: Machine; server: Machine; join(): Promise<HostCatalog>; refresh(): Promise<HostCatalog>; restartServer(): Promise<HostCatalog> };
 }>({
+  storageState: workspaceStorage,
   hosts: async ({ context }, use) => {
     const root = await realpath(await mkdtemp(join(tmpdir(), "unimux-ui-hosts-")));
     await using resources = new AsyncDisposableStack();
@@ -151,4 +152,3 @@ export const test = base.extend<{
     });
   },
 });
-test.use({ storageState: workspaceStorage });
