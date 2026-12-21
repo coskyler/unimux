@@ -57,3 +57,14 @@ test("WhoIs must confirm the expected user and stable node at the actual socket 
   assert.equal(await tailscale(port, async () => identity).verify(expected!, "100.64.0.5"), false);
   assert.equal(await tailscale(port, async () => { throw new Error(); }).verify(expected!, "100.80.8.9"), false);
 });
+
+test("parallel media requests share an in-flight WhoIs without caching stale answers", async () => {
+  const { peers: [expected] } = await tailscale(port, async () => status).status();
+  let checks = 0;
+  const network = tailscale(port, async () => ++checks === 1 ? identity : null);
+  const verified = await Promise.all(Array.from({length: 32}, () => network.verify(expected!, "100.80.8.9")));
+  assert.equal(checks, 1);
+  assert.ok(verified.every(Boolean));
+  assert.equal(await network.verify(expected!, "100.80.8.9"), false);
+  assert.equal(checks, 2);
+});

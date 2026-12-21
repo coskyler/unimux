@@ -63,7 +63,8 @@ export async function startDaemon(config: DaemonConfig, providers: readonly (Pro
   const hosts = createHostService(config.dataDir, config.tailnet, endpoint);
   startup.defer(() => hosts.close());
   const socket = await openWebSocket({
-    ...endpoint, port: config.port, access: { kind: "local", origin: config.origin, token },
+    ...endpoint, serve: hosts.serve, port: config.port,
+    access: { kind: "local", origin: config.origin, token, openPeer: hosts.openPeer },
   });
   startup.defer(() => socket.close());
   const discovery = { url: socket.url, token, version: PROTOCOL_VERSION, instanceId, pid: process.pid };

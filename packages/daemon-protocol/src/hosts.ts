@@ -20,7 +20,7 @@ export interface HostCatalog {
   peers: PeerHost[];
 }
 
-export const remoteHello = z.strictObject({ hostId: z.uuid(), version: z.number().int() });
+export const remoteHello = z.strictObject({ hostId: z.uuid(), version: z.number().int(), mediaPort: z.number().int().min(1).max(65535).optional() });
 const empty = z.strictObject({}).default({});
 export const hostMethods = {
   "hosts.list": empty,

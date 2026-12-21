@@ -7,6 +7,8 @@ import { errorMessage } from "../errors.js";
 import { writePrivateJson } from "../transport/auth.js";
 import { notification, route, type SendNotification } from "../transport/rpc.js";
 import { openWebSocket, type Endpoint } from "../transport/websocket.js";
+import { connectPeer, servePeerMedia } from "./client.js";
+import { PeerDirectory } from "./peers.js";
 import type { Device, Tailnet } from "./tailscale.js";
 
 function preferences(path: string): { id: string; sharing: boolean; issue?: string } {
@@ -28,6 +30,7 @@ export function createHostService(dataDir: string, tailnet: Tailnet | undefined,
   const path = join(dataDir, "hosts.json");
   const settings = preferences(path);
   const identity = { id: settings.id, homeDirectory: homedir(), version: PROTOCOL_VERSION };
+  const directory = new PeerDirectory(identity.id, tailnet);
   const listeners = new Map<string, Awaited<ReturnType<typeof openWebSocket>>>();
   const observers = new Set<SendNotification>();
   let self: Device | undefined;
@@ -39,7 +42,7 @@ export function createHostService(dataDir: string, tailnet: Tailnet | undefined,
   function publish() {
     const next: HostCatalog = {
       local: { ...identity, name: self?.name ?? hostname() }, sharing: settings.sharing,
-      listening: listeners.size > 0, issue: settings.issue ?? issue, peers: [],
+      listening: listeners.size > 0, issue: settings.issue ?? issue, peers: directory.hosts,
     };
     if (JSON.stringify(next) !== JSON.stringify(state)) {
       state = next;
@@ -94,6 +97,7 @@ export function createHostService(dataDir: string, tailnet: Tailnet | undefined,
         issue = "Could not share this host. " + errorMessage(error);
       }
     }
+    await directory.refresh(self, peers);
     return publish();
   }
 
@@ -132,8 +136,11 @@ export function createHostService(dataDir: string, tailnet: Tailnet | undefined,
   if (tailnet) poll();
   return {
     connect,
+    serve: servePeerMedia(directory, endpoint.serve),
+    openPeer: (id: string, mediaPort: number) => connectPeer(directory, id, mediaPort),
     async close() {
       closed = true;
+      directory.close();
       clearInterval(timer);
       await refreshing;
       await stopListening();

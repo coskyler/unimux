@@ -11,7 +11,7 @@ export const requestEnvelope = z.object({
   params: z.unknown().optional(),
 }).strict();
 
-export const hello = z.object({ version: z.number().int(), token: z.string().max(128) }).strict();
+export const hello = z.object({ version: z.number().int(), token: z.string().max(128), hostId: z.uuid().optional() }).strict();
 export const cliHelp = z.strictObject({ sessionId: z.string().min(1).optional(), prefix: z.string().optional() });
 export interface DirectoryListing {
   path: string | null;

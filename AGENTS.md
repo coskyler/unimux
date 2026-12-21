@@ -32,7 +32,9 @@ sessions started through unimux and can resume saved conversations.
   transcript and controls using the shared agent client.
 - [Daemon](packages/daemon/src/daemon.ts) owns process lifetime and the authenticated loopback transport.
   The [host service](packages/daemon/src/hosts/service.ts) owns Tailscale identity checks,
-  listener lifetime and incoming sharing preferences. The network endpoint exposes only
+  listener lifetime, incoming sharing preferences and discovery. A local socket bound
+  to a peer exclusively forwards that peer's frames. Remote signed media is streamed
+  through loopback to retain the webview security policy. The network endpoint exposes only
   the remote method sets of its services. Keep provider administration and usage local.
   The [agent service](packages/daemon/src/services/agent/service.ts) owns provider runtimes, session state, and media access. The [session manager](packages/daemon/src/services/agent/sessions/manager.ts)
   owns turn admission, durable follow-up queues, session-scoped interactions, interrupts, and recovery. SQLite stores canonical conversation items, prompt receipts, and queues. The shared

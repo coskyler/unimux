@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type RequestListener, type Server } from "node:http";
 import { isIPv6, type Socket } from "node:net";
-import { WebSocket, WebSocketServer } from "ws";
+import { WebSocket, WebSocketServer, type RawData } from "ws";
 import {
   MAX_FRAME_BYTES, MAX_OUTPUT_BUFFER_BYTES, PROTOCOL_VERSION, messageFrames, MessageFrames, hello, remoteHello, requestEnvelope, rpcError, type HostIdentity,
 } from "@unimux/daemon-protocol";
@@ -20,7 +20,8 @@ export interface Endpoint {
 }
 
 type Access =
-  | { kind: "local"; token: string; origin?: string }
+  | { kind: "local"; token: string; origin?: string;
+      openPeer(hostId: string, mediaPort: number): Promise<{ socket: WebSocket; instanceId: string }> }
   | { kind: "tailnet"; address: string; identity: HostIdentity; verify(address: string): Promise<string | undefined> };
 
 function authenticate(access: Access, params: unknown, peerId?: string) {
@@ -82,7 +83,8 @@ export async function openWebSocket(options: Endpoint & { port: number; access: 
 
   function accept(socket: WebSocket, request: IncomingMessage) {
     const peerId = verified.get(request.socket);
-    const httpOrigin = "http://" + authority(address, request.socket.localPort!);
+    const port = request.socket.localPort!;
+    const httpOrigin = "http://" + authority(address, port);
     let client: RpcClient | undefined;
     const frames = new MessageFrames();
     const authTimer = setTimeout(() => socket.close(1008, "Authentication required"), AUTH_TIMEOUT_MS);
@@ -91,7 +93,8 @@ export async function openWebSocket(options: Endpoint & { port: number; access: 
       clearTimeout(authTimer);
       client?.close();
     });
-    socket.on("message", (data, isBinary) => {
+    socket.on("message", receive);
+    function receive(data: RawData, isBinary: boolean) {
       let id: RpcId = null;
       try {
         if (isBinary) throw new RpcError(rpcError.invalidRequest, "Expected a JSON text frame");
@@ -113,7 +116,31 @@ export async function openWebSocket(options: Endpoint & { port: number; access: 
           if (handshake.version !== PROTOCOL_VERSION) {
             throw new RpcError(rpcError.version, `Expected protocol version ${PROTOCOL_VERSION}`);
           }
-          client = options.connect(message => sendFrame(socket, message), httpOrigin, peerId);
+          if (access.kind === "local" && "token" in handshake && handshake.hostId) {
+            const hostId = handshake.hostId;
+            socket.off("message", receive);
+            socket.pause();
+            void access.openPeer(hostId, port).then(peer => {
+              if (socket.readyState !== WebSocket.OPEN || peer.socket.readyState !== WebSocket.OPEN) {
+                peer.socket.terminate();
+                socket.terminate();
+                return;
+              }
+              clearTimeout(authTimer);
+              result(socket, id, { version: PROTOCOL_VERSION, instanceId: peer.instanceId, hostId });
+              forwardFrames(socket, peer.socket);
+              forwardFrames(peer.socket, socket);
+              socket.resume();
+            }, error => {
+              sendError(socket, id, error);
+              socket.resume();
+              socket.close(1008, "Host unavailable");
+            });
+            return;
+          }
+          const base = access.kind === "tailnet" && "mediaPort" in handshake && handshake.mediaPort
+            ? `http://127.0.0.1:${handshake.mediaPort}/hosts/${access.identity.id}` : httpOrigin;
+          client = options.connect(message => sendFrame(socket, message), base, peerId);
           clearTimeout(authTimer);
           result(socket, id, { version: PROTOCOL_VERSION, instanceId: options.instanceId,
             ...(access.kind === "tailnet" && { hostId: access.identity.id }) });
@@ -135,7 +162,7 @@ export async function openWebSocket(options: Endpoint & { port: number; access: 
         sendError(socket, id, error);
         if (!client) socket.close(1008, "Authentication failed");
       }
-    });
+    }
   }
 
   try {
@@ -150,14 +177,11 @@ export async function openWebSocket(options: Endpoint & { port: number; access: 
     url: `ws://${authority(address, bound.port)}/rpc`,
     async revalidate() {
       if (access.kind === "local") return;
-      const checks = new Map<string, Promise<string | undefined>>();
       await Promise.all([...connections].map(async socket => {
         const id = verified.get(socket);
         const address = socket.remoteAddress;
         if (!id || !address) return;
-        const current = checks.get(address) ?? access.verify(address).catch(() => undefined);
-        checks.set(address, current);
-        if (await current !== id) socket.destroy();
+        if (await access.verify(address).catch(() => undefined) !== id) socket.destroy();
       }));
     },
     close: async () => {
@@ -171,6 +195,25 @@ export async function openWebSocket(options: Endpoint & { port: number; access: 
       });
     },
   };
+}
+
+// Each authenticated desktop channel owns one peer socket. Forward transport frames
+// without buffering or reassembling the potentially much larger logical message.
+function forwardFrames(source: WebSocket, destination: WebSocket) {
+  let pending = 0;
+  source.on("message", (frame, binary) => {
+    if (binary || destination.readyState !== WebSocket.OPEN || destination.bufferedAmount > MAX_OUTPUT_BUFFER_BYTES) {
+      source.terminate();
+      return;
+    }
+    source.pause();
+    pending++;
+    destination.send(frame, { binary: false }, error => {
+      if (error) source.terminate();
+      else if (--pending === 0) source.resume();
+    });
+  });
+  source.once("close", () => destination.terminate());
 }
 
 function listen(server: Server, address: string, port: number): Promise<void> {

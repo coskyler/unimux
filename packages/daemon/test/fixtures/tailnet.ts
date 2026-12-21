@@ -3,14 +3,14 @@ import { createServer } from "node:net";
 import type { Device, Tailnet } from "../../src/hosts/tailscale.js";
 
 // Only Tailscale's device inventory and WhoIs are substituted. All listeners use TCP.
-export async function device(name: string): Promise<Device> {
+export async function device(name: string, address = "127.0.0.1"): Promise<Device> {
   const server = createServer();
-  server.listen(0, "127.0.0.1");
+  server.listen(0, address);
   await once(server, "listening");
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Missing test address");
+  const bound = server.address();
+  if (!bound || typeof bound === "string") throw new Error("Missing test address");
   await new Promise<void>(resolve => server.close(() => resolve()));
-  return { id: name, name, port: address.port, userId: 10, addresses: ["127.0.0.1"], online: true };
+  return { id: name, name, port: bound.port, userId: 10, addresses: [address], online: true };
 }
 
 export class TestTailnet implements Tailnet {

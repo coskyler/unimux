@@ -54,6 +54,7 @@ function device(value: unknown, port: number): Device | undefined {
 }
 
 export function tailscale(port: number, run = invoke): Tailnet {
+  const lookups = new Map<string, Promise<unknown>>();
   return {
     async status() {
       const info = record(await run(["status", "--json"]).catch((error: NodeJS.ErrnoException) => {
@@ -71,7 +72,12 @@ export function tailscale(port: number, run = invoke): Tailnet {
     },
     async verify(peer, address) {
       if (!peer.addresses.includes(address) || !tailAddress(address)) return false;
-      const identity = record(await run(["whois", "--json", address]).catch(() => null));
+      let lookup = lookups.get(address);
+      if (!lookup) {
+        lookup = run(["whois", "--json", address]).catch(() => null).finally(() => lookups.delete(address));
+        lookups.set(address, lookup);
+      }
+      const identity = record(await lookup);
       const node = record(identity.Node);
       return personal(node) && node.MachineAuthorized !== false && node.StableID === peer.id &&
         node.User === peer.userId && record(identity.UserProfile).ID === peer.userId;
