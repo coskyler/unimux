@@ -64,11 +64,11 @@ export async function readAutoReview(rpc: Reader, threadId?: string) {
   } catch { /* An explicit native reviewer can also confirm availability. */ }
 }
 
-function profileAllowed(row: PermissionProfileSummary, requirements: RequirementsResponse | undefined) {
-  const restriction = requirements?.requirements?.allowedPermissionProfiles;
+function profileAllowed(row: PermissionProfileSummary, policy: RequirementsResponse["requirements"]) {
+  const restriction = policy?.allowedPermissionProfiles;
   const sandbox = profileSandboxes.get(row.id);
-  return !!requirements && row.allowed === true &&
-    (!sandbox || allowed(requirements.requirements?.allowedSandboxModes, sandbox)) &&
+  return row.allowed === true &&
+    (!sandbox || allowed(policy?.allowedSandboxModes, sandbox)) &&
     (restriction == null || Object.hasOwn(restriction, row.id) && restriction[row.id] === true);
 }
 
@@ -80,9 +80,11 @@ function requiresReview(response: RequirementsResponse | undefined, model?: stri
 
 export function codexPermissionChoices(response: RequirementsResponse | undefined, autoReview: boolean,
   { configuredProfile, profiles, model }: { configuredProfile?: unknown; profiles?: PermissionProfileSummary[]; model?: string } = {}): SettingChoice[] {
-  const policy = response?.requirements;
+  // Only an explicit null confirms that the server has no managed requirements.
+  if (!response) return [defaultChoice];
+  const policy = response.requirements;
   const required = requiresReview(response, model);
-  const permitted = profiles?.filter(row => profileAllowed(row, response) &&
+  const permitted = profiles?.filter(row => profileAllowed(row, policy) &&
     !(required && profileSandboxes.get(row.id) === "danger-full-access"));
   const shortcuts = modes.filter(mode =>
     (!required || mode.autoReview) &&
@@ -91,7 +93,7 @@ export function codexPermissionChoices(response: RequirementsResponse | undefine
     allowed(policy?.allowedApprovalsReviewers, mode.policy.approvalsReviewer) &&
     (!mode.sandbox || (allowed(policy?.allowedSandboxModes, mode.sandbox) &&
       (permitted ? permitted.some(row => row.id === unrestricted) :
-        canRestoreProfile(configuredProfile) && response && !policy?.allowedPermissionProfiles && !policy?.defaultPermissions)))
+        canRestoreProfile(configuredProfile) && !policy?.allowedPermissionProfiles && !policy?.defaultPermissions)))
   ).map(mode => mode.choice);
   const choices = [defaultChoice, ...shortcuts];
   for (const row of permitted ?? []) {

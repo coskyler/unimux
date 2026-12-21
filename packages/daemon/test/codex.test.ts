@@ -654,6 +654,22 @@ test("managed Auto-review removes conflicting shortcuts and unrestricted profile
   ]);
 });
 
+test("unavailable Codex policy evidence never authorizes an approval or sandbox override", async () => {
+  const provider = codexProvider(process.execPath, [fixture, "--profiles", "--unknown-requirements"]);
+  const details = await provider.details!();
+  assert.deepEqual(selectChoices(details, "permissions").map(c => c.id), ["default"]);
+  const baseline = codexPermissionBaseline({ approvalPolicy: "on-request", approvalsReviewer: "user" });
+  const policy = new CodexPermissions(baseline);
+  const rpc = { async request(method: string) {
+    if (method === "configRequirements/read") throw new Error("Policy unavailable");
+    return { data: [{ name: "guardian_approval", enabled: true }], nextCursor: null };
+  } };
+  for (const choice of ["askUntrusted", "autoReview", "fullAccess", "profile:review"]) {
+    await assert.rejects(policy.forTurn(choice, rpc), /does not currently allow/);
+  }
+  assert.deepEqual(await policy.forTurn("default", rpc), baseline);
+});
+
 test("Codex does not manufacture an absent reviewer or leave an unrestorable approval override", async () => {
   const policy = new CodexPermissions(codexPermissionBaseline({ approvalPolicy: "on-request" }));
   const rpc = { async request(method: string) {
