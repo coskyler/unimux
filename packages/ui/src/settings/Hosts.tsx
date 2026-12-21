@@ -99,7 +99,9 @@ function Account({ catalog, disabled, run }: {
       {catalog.issue && <Button variant="ghost" disabled={disabled} onClick={() => void run(hosts.refresh)}>Retry</Button>}
     </SettingsRow>;
   }
-  const description = catalog.connection === "approval" ? "Waiting for an admin to approve this device." : catalog.account ?? "Signed in";
+  const description = catalog.connection === "approval" ? "Waiting for an admin to approve this device."
+    : catalog.connection === "restricted" ? "Sign out and use a personal, untagged device."
+    : catalog.account ?? "Signed in";
   return <SettingsRow label="Tailscale account" description={description}>
     <Button variant="ghost" disabled={disabled} onClick={() => void run(() => hosts.signOut())}>Sign out</Button>
   </SettingsRow>;

@@ -10,6 +10,7 @@ async function share(dataDir: string): Promise<HostCatalog> {
   let previous: HostCatalog["connection"];
   while (catalog.enabled && catalog.connection !== "connected") {
     if (catalog.issue) throw new Error(catalog.issue);
+    if (catalog.connection === "restricted") throw new Error("Run pnpm host logout and use a personal, untagged device.");
     if (catalog.connection !== previous) {
       previous = catalog.connection;
       if (previous === "signIn") {
@@ -28,6 +29,7 @@ async function share(dataDir: string): Promise<HostCatalog> {
 function description(catalog: HostCatalog) {
   if (!catalog.enabled) return "Tailscale off";
   if (catalog.connection === "signIn") return "sign in required";
+  if (catalog.connection === "restricted") return "requires a personal, untagged device";
   if (catalog.connection === "approval") return "waiting for device approval";
   if (catalog.connection !== "connected") return "connecting to Tailscale";
   if (!catalog.sharing) return "remote access off";

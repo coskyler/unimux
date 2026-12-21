@@ -16,7 +16,7 @@ export interface HostCatalog {
   local: HostIdentity & { name: string };
   available: boolean;
   enabled: boolean;
-  connection?: "connecting" | "signIn" | "approval" | "connected";
+  connection?: "connecting" | "signIn" | "approval" | "restricted" | "connected";
   account?: string;
   sharing: boolean;
   listening: boolean;

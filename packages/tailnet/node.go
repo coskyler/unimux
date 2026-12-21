@@ -23,7 +23,7 @@ type Node struct {
 	// transfer happen outside this lock.
 	mu       sync.Mutex
 	listener net.Listener
-	owner    string
+	owner    Identity
 	streams  map[*Stream]struct{}
 	closed   bool
 }
@@ -41,7 +41,7 @@ func (n *Node) current(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return snapshot(st)
+	return snapshot(st), nil
 }
 
 // Status also retires streams whose device was removed, retagged or replaced.
@@ -52,7 +52,7 @@ func (n *Node) Status(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, net.ErrClosed
 	}
 	s, err := n.current(ctx)
-	if s.Self == nil || s.Self.ID != n.owner {
+	if s.Self == nil || s.Self.Identity != n.owner {
 		n.unshare()
 	}
 	for stream := range n.streams {

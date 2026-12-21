@@ -46,10 +46,10 @@ func main() {
 }
 
 type command struct {
-	ID      uint64     `json:"id"`
-	Op      string     `json:"op"`
-	Device  string     `json:"device"`
-	Address netip.Addr `json:"address"`
+	ID      uint64           `json:"id"`
+	Op      string           `json:"op"`
+	Device  tailnet.Identity `json:"device"`
+	Address netip.Addr       `json:"address"`
 }
 
 type message struct {

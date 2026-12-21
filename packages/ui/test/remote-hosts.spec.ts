@@ -40,6 +40,11 @@ test("embedded sign-in opens only on request and grants no incoming access", asy
   await expect.poll(() => hosts.laptop.rpc("hosts.list")).toMatchObject({ enabled: false, sharing: false, listening: false });
   await enabled.click();
   await expect(login).toBeEnabled();
+  await hosts.laptop.rpc("test.connection", "restricted");
+  await expect(page.getByText(/untagged/)).toBeVisible();
+  await expect(share).toHaveCount(0);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(enabled).not.toBeChecked();
 });
 
 test("Settings headings use primary text and Refresh sits beside Other hosts outside the list", async ({ page, hosts }) => {

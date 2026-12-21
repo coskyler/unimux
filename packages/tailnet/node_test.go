@@ -133,22 +133,29 @@ func TestPersonalStreams(t *testing.T) {
 	defer cancel()
 	accepted := make(chan *Stream, 4)
 	share := func() {
-		if err := b.Share(ctx, y.Self.ID, func(s *Stream) { accepted <- s }); err != nil {
+		if err := b.Share(ctx, y.Self.Identity, func(s *Stream) { accepted <- s }); err != nil {
 			t.Fatal(err)
 		}
 	}
+	reassigned := Identity{ID: y.Self.ID, UserID: "previous-user"}
+	if err := b.Share(ctx, reassigned, func(s *Stream) { s.Close() }); err == nil {
+		t.Fatal("transferred a grant to another user")
+	}
 	share()
-	if _, err := a.Dial(ctx, y.Self.ID, netip.MustParseAddr("127.0.0.1")); err == nil {
+	if _, err := a.Dial(ctx, reassigned, y.Self.Addresses[0]); err == nil {
+		t.Fatal("reused a stale account route")
+	}
+	if _, err := a.Dial(ctx, y.Self.Identity, netip.MustParseAddr("127.0.0.1")); err == nil {
 		t.Fatal("ordinary dial")
 	}
-	if _, err := a.Dial(ctx, "stale", y.Self.Addresses[0]); err == nil {
+	if _, err := a.Dial(ctx, Identity{ID: "stale", UserID: y.Self.UserID}, y.Self.Addresses[0]); err == nil {
 		t.Fatal("wrong destination")
 	}
 	if len(y.Self.Addresses) != 2 {
 		t.Fatal("need both IP families")
 	}
 	open := func(ip netip.Addr) (*Stream, *Stream) {
-		out, err := a.Dial(ctx, y.Self.ID, ip)
+		out, err := a.Dial(ctx, y.Self.Identity, ip)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -206,13 +213,13 @@ func TestDifferentUsers(t *testing.T) {
 	if len(x.Peers) > 0 || len(y.Peers) > 0 {
 		t.Fatal("leaked another user")
 	}
-	if _, err := a.Dial(t.Context(), y.Self.ID, y.Self.Addresses[0]); err == nil {
+	if _, err := a.Dial(t.Context(), y.Self.Identity, y.Self.Addresses[0]); err == nil {
 		t.Fatal("accepted another owner")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	seen := make(chan struct{}, 1)
-	if err := b.Share(ctx, y.Self.ID, func(s *Stream) { seen <- struct{}{}; s.Close() }); err != nil {
+	if err := b.Share(ctx, y.Self.Identity, func(s *Stream) { seen <- struct{}{}; s.Close() }); err != nil {
 		t.Fatal(err)
 	}
 	// A client outside Unimux can still send packets to the advertised port.
@@ -238,17 +245,17 @@ func TestDeviceNamesAndApproval(t *testing.T) {
 	st := &ipnstate.Status{BackendState: "NeedsMachineAuth", Self: &ipnstate.PeerStatus{ID: "1", HostName: "device", UserID: 1, Online: true, TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.80.0.1")}}, Peer: map[key.NodePublic]*ipnstate.PeerStatus{
 		{}: {ID: "2", HostName: "Device", UserID: 1, Online: true, TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.80.0.2")}},
 	}}
-	if s, err := snapshot(st); err != nil || s.Self != nil || s.State != "approval" || len(s.Peers) > 0 {
-		t.Fatal("unapproved", err)
+	if s := snapshot(st); s.Self != nil || s.State != "approval" || len(s.Peers) > 0 {
+		t.Fatal("unapproved")
 	}
 	st.BackendState = "Running"
-	s, err := snapshot(st)
-	if err != nil || len(s.Peers) != 1 || s.Peers[0].Name != "Device (100.80.0.2)" {
-		t.Fatal(s, err)
+	s := snapshot(st)
+	if len(s.Peers) != 1 || s.Peers[0].Name != "Device (100.80.0.2)" {
+		t.Fatal(s)
 	}
 	st.Self.UserID = 0
-	if _, err := snapshot(st); err == nil {
-		t.Fatal("anonymous self accepted")
+	if denied := snapshot(st); denied.State != "restricted" || denied.Self != nil || len(denied.Peers) > 0 {
+		t.Fatal("unowned device was not isolated")
 	}
 }
 

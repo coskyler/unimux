@@ -119,7 +119,7 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
     const { node, status, controller: { signal } } = active;
     const self = status?.self;
     const grant = settings.allowRemoteAccess;
-    if (grant && (status?.state === "signIn" || (self && (grant.userId !== self.userId || grant.device !== self.id)))) {
+    if (grant && (status?.state === "signIn" || status?.state === "restricted" || (self && (grant.userId !== self.userId || grant.device !== self.id)))) {
       save({ allowRemoteAccess: false }, true);
     }
     if (!settings.allowRemoteAccess || !self || !node || node.closed) return stopListening();
@@ -169,7 +169,7 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
       }
       const status = await active.node.status(signal);
       if (signal.aborted) return state;
-      if (status.state === "signIn" || status.state === "approval") directory.clear();
+      if (status.state !== "connected" && status.state !== "connecting") directory.clear();
       active.status = status;
       discoveryIssue = undefined;
     } catch (error) {

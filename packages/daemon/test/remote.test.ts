@@ -313,3 +313,12 @@ test("local sign-out drops live access, clears the grant and keeps device enroll
   server.tailnet.state = "connected";
   assert.partialDeepStrictEqual(await server.refresh(), { connection: "connected", sharing: false, listening: false });
 });
+
+test("a restricted device loses its sharing grant and can still sign out", async t => {
+  const server = await host(t);
+  server.tailnet.state = "restricted";
+  const state = await server.refresh();
+  assert.partialDeepStrictEqual(state, { connection: "restricted", listening: false, sharing: false, peers: [] });
+  await assert.rejects(server.local.rpc("hosts.update", { sharing: true }), /Sign in/);
+  assert.equal((await server.local.rpc<HostCatalog>("hosts.signOut")).enabled, false);
+});

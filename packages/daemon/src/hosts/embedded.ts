@@ -9,6 +9,8 @@ import type { Accept, Device, NetworkStatus, Tailnet, TailnetConnection } from "
 
 const executable = fileURLToPath(new URL("../../bin/unimux-tailnet" + (process.platform === "win32" ? ".exe" : ""), import.meta.url));
 
+function identity({ id, userId }: Device) { return { id, userId }; }
+
 interface Ticket { port: number; secret: string }
 interface Incoming extends Ticket { peer: string; address: string }
 
@@ -152,12 +154,12 @@ class Helper implements TailnetConnection {
   logout() { return this.request<void>("logout"); }
 
   async dial(peer: Device, address: string, signal: AbortSignal) {
-    const ticket = await this.request<Ticket>("dial", { device: peer.id, address }, signal);
+    const ticket = await this.request<Ticket>("dial", { device: identity(peer), address }, signal);
     return claim(ticket, AbortSignal.any([signal, this.lifetime.signal]));
   }
 
   async listen(self: Device, accept: Accept) {
-    const sharing = this.request<void>("share", { device: self.id });
+    const sharing = this.request<void>("share", { device: identity(self) });
     const listener = this.listener = { id: this.sequence, accept };
     try { await sharing; }
     catch (error) {

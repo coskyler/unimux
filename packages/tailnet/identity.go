@@ -1,7 +1,6 @@
 package tailnet
 
 import (
-	"errors"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -10,10 +9,15 @@ import (
 	"tailscale.com/net/tsaddr"
 )
 
+// Identity binds a stable node to its owner, including across map updates.
+type Identity struct {
+	ID     string `json:"id"`
+	UserID string `json:"userId"`
+}
+
 type Device struct {
-	ID        string       `json:"id"`
+	Identity
 	Name      string       `json:"name"`
-	UserID    string       `json:"userId"`
 	Online    bool         `json:"online"`
 	Addresses []netip.Addr `json:"addresses"`
 }
@@ -33,7 +37,7 @@ func device(p *ipnstate.PeerStatus) *Device {
 	if name == "" {
 		name = p.HostName
 	}
-	d := &Device{ID: string(p.ID), Name: name, UserID: strconv.FormatInt(int64(p.UserID), 10), Online: p.Online}
+	d := &Device{Identity: Identity{ID: string(p.ID), UserID: strconv.FormatInt(int64(p.UserID), 10)}, Name: name, Online: p.Online}
 	for _, ip := range p.TailscaleIPs {
 		if ip.Zone() == "" && !ip.Is4In6() && tsaddr.IsTailscaleIP(ip) {
 			d.Addresses = append(d.Addresses, ip)
@@ -48,7 +52,7 @@ func device(p *ipnstate.PeerStatus) *Device {
 	return d
 }
 
-func snapshot(st *ipnstate.Status) (Snapshot, error) {
+func snapshot(st *ipnstate.Status) Snapshot {
 	s := Snapshot{State: "connecting", Peers: []Device{}}
 	switch st.BackendState {
 	case "NeedsLogin":
@@ -58,10 +62,11 @@ func snapshot(st *ipnstate.Status) (Snapshot, error) {
 	case "Running":
 		self := device(st.Self)
 		if self == nil {
-			return s, errors.New("a personal Tailscale account is required")
+			s.State = "restricted"
+			return s
 		}
 		if !self.Online {
-			return s, nil
+			return s
 		}
 		s.Self = self
 		s.Account = st.User[st.Self.UserID].LoginName
@@ -80,5 +85,5 @@ func snapshot(st *ipnstate.Status) (Snapshot, error) {
 			}
 		}
 	}
-	return s, nil
+	return s
 }

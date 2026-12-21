@@ -13,7 +13,7 @@ import (
 type Stream struct {
 	net.Conn
 	PeerID   string
-	owner    string
+	owner    Identity
 	incoming bool
 	node     *Node
 }
@@ -39,7 +39,7 @@ func (s Snapshot) peer(ip netip.Addr) string {
 }
 
 func (n *Node) verify(ctx context.Context, s Snapshot, c *Stream) string {
-	if s.Self == nil || s.Self.ID != c.owner {
+	if s.Self == nil || s.Self.Identity != c.owner {
 		return ""
 	}
 	src, ok := c.LocalAddr().(*net.TCPAddr)
@@ -68,7 +68,7 @@ func (n *Node) verify(ctx context.Context, s Snapshot, c *Stream) string {
 
 var errPeer = errors.New("Tailscale identity unavailable")
 
-func (n *Node) admit(ctx context.Context, conn net.Conn, peer, owner string, l net.Listener) (*Stream, error) {
+func (n *Node) admit(ctx context.Context, conn net.Conn, peer string, owner Identity, l net.Listener) (*Stream, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	stream := &Stream{Conn: conn, node: n, PeerID: peer, owner: owner, incoming: l != nil}
@@ -88,9 +88,9 @@ func (n *Node) admit(ctx context.Context, conn net.Conn, peer, owner string, l n
 
 // Dial accepts only the exact tailnet address of a named peer. tsnet.Dial
 // itself can also dial the system network.
-func (n *Node) Dial(ctx context.Context, id string, ip netip.Addr) (*Stream, error) {
+func (n *Node) Dial(ctx context.Context, peer Identity, ip netip.Addr) (*Stream, error) {
 	s, err := n.current(ctx)
-	if err != nil || id == "" || s.Self == nil || s.peer(ip) != id {
+	if err != nil || peer.ID == "" || s.Self == nil || s.Self.UserID != peer.UserID || s.peer(ip) != peer.ID {
 		return nil, errPeer
 	}
 	dst := netip.AddrPortFrom(ip, n.port)
@@ -102,17 +102,17 @@ func (n *Node) Dial(ctx context.Context, id string, ip netip.Addr) (*Stream, err
 		conn.Close()
 		return nil, errPeer
 	}
-	return n.admit(ctx, conn, id, s.Self.ID, nil)
+	return n.admit(ctx, conn, peer.ID, s.Self.Identity, nil)
 }
 
-func (n *Node) Share(ctx context.Context, owner string, accept func(*Stream)) error {
+func (n *Node) Share(ctx context.Context, owner Identity, accept func(*Stream)) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.closed {
 		return net.ErrClosed
 	}
 	s, err := n.current(ctx)
-	if err != nil || s.Self == nil || s.Self.ID != owner {
+	if err != nil || s.Self == nil || s.Self.Identity != owner {
 		return errPeer
 	}
 	n.unshare()
@@ -151,7 +151,7 @@ func (n *Node) unshare() {
 	}
 	n.listener.Close()
 	n.listener = nil
-	n.owner = ""
+	n.owner = Identity{}
 	for c := range n.streams {
 		if c.incoming {
 			n.drop(c)
