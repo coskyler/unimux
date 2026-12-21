@@ -91,6 +91,10 @@ function installBridge({ token, url, home }: Ready["discovery"] & { home: string
           return;
         }
         if (command === "agent_home_directory") return home;
+        if (command === "agent_open_external_link") {
+          window.sessionStorage.setItem("openedLink", (args as { url?: string }).url ?? "");
+          return;
+        }
         if (command === "agent_disconnect") return sockets.get(args.connectionId)?.close();
         if (command === "agent_send") return sockets.get(args.connectionId)!.send(args.frame);
         if (command !== "agent_connect") throw new Error("Unexpected native call " + command);

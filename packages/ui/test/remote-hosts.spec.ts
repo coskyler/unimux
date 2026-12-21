@@ -8,6 +8,40 @@ import { promisify } from "node:util";
 import { expect } from "@playwright/test";
 import { test } from "./fixtures/hosts";
 
+test("embedded sign-in opens only on request and grants no incoming access", async ({ page, hosts }) => {
+  await hosts.laptop.rpc("test.connection", "signIn");
+  await page.setViewportSize({ width: 680, height: 480 });
+  await page.goto("/settings.html#hosts");
+  const enabled = page.getByRole("checkbox", { name: /Use Tailscale/ });
+  const share = page.getByRole("checkbox", { name: /Allow remote access/ });
+  const login = page.getByRole("button", { name: "Sign in", exact: true });
+  await expect(login).toHaveCount(0);
+  await enabled.click();
+  await expect(login).toBeEnabled();
+  await expect(share).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Other hosts" })).toHaveCount(0);
+  const opened = () => page.evaluate(() => sessionStorage.getItem("openedLink"));
+  expect(await opened()).toBeNull();
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/host-login.png" });
+  await login.click();
+  await expect.poll(opened).toBe("https://login.tailscale.com/a/test");
+  await expect(page.getByText(/Finish signing in/)).toBeVisible();
+  await hosts.laptop.rpc("test.connection", "approval");
+  await expect(page.getByText(/approve this device/)).toBeVisible();
+  await expect(share).toHaveCount(0);
+  await hosts.laptop.rpc("test.connection", "connected");
+  await expect(page.getByText("personal@example.org")).toBeVisible();
+  await expect(share).not.toBeChecked();
+  await share.click();
+  await expect(share).toBeChecked();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(enabled).not.toBeChecked();
+  await expect(share).toHaveCount(0);
+  await expect.poll(() => hosts.laptop.rpc("hosts.list")).toMatchObject({ enabled: false, sharing: false, listening: false });
+  await enabled.click();
+  await expect(login).toBeEnabled();
+});
+
 test("Settings headings use primary text and Refresh sits beside Other hosts outside the list", async ({ page, hosts }) => {
   await page.setViewportSize({ width: 680, height: 480 });
   await page.goto("/settings.html#hosts");
@@ -21,7 +55,7 @@ test("Settings headings use primary text and Refresh sits beside Other hosts out
   await expect(heading).toHaveCSS("color", primary);
   const device = page.getByRole("region", { name: "This device" });
   await expect(device.locator("header")).toContainText("Laptop");
-  await expect(device.locator(".settings-row")).toHaveCount(2);
+  await expect(device.locator(".settings-row")).toHaveCount(3);
   const edge = (await device.getByRole("heading").boundingBox())!.x;
   const header = (await device.locator("header").boundingBox())!;
   for (const key of await device.locator(".settings-key").all()) {
@@ -116,7 +150,7 @@ test("Hosts follows devices joining and leaving, and sharing only changes inboun
   await expect(sharing).toBeChecked();
   await expect(device.locator("header")).toContainText("Laptop");
   await expect(device).toContainText("Your other devices can run agents");
-  await expect(device.locator(".settings-row")).toHaveCount(2);
+  await expect(device.locator(".settings-row")).toHaveCount(3);
   await expect(device.getByText("Sharing", { exact: true })).toHaveCount(0);
   await expect(peers).toContainText("No other hosts");
   await hosts.join();

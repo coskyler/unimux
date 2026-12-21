@@ -56,6 +56,12 @@ process.once("disconnect", () => {
 });
 process.on("message", async ({ id, method, params, peers }) => {
   try {
+    if (method === "test.connection") {
+      tailnet.state = params;
+      tailnet.changed();
+      process.send!({ id });
+      return;
+    }
     if (peers) tailnet.peers = peers;
     process.send!({ id, result: await local.rpc(method, params) });
   } catch (error) {

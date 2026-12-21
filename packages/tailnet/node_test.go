@@ -251,3 +251,21 @@ func TestDeviceNamesAndApproval(t *testing.T) {
 		t.Fatal("anonymous self accepted")
 	}
 }
+
+func TestLoginTarget(t *testing.T) {
+	for u, valid := range map[string]bool{
+		"https://login.tailscale.com/a/abc123":       true,
+		"https://login.tailscale.com/a/":             false,
+		"http://login.tailscale.com/a/test":          false,
+		"https://login.tailscale.com.invalid/a/test": false,
+		"https://other@login.tailscale.com/a/test":   false,
+		"https://login.tailscale.com:9999/a/test":    false,
+		"https://login.tailscale.com/a/../other":     false,
+		"https://login.tailscale.com/admin":          false,
+		"file:///tmp/private":                        false,
+	} {
+		if loginTarget(u) != valid {
+			t.Errorf("unexpected login URL verdict for test case %q", u)
+		}
+	}
+}

@@ -33,11 +33,15 @@ Removing a managed login leaves its chats readable and retains the native profil
 
 **Use Tailscale** and **Allow remote access** are both off by default. While Tailscale integration is off, unimux never calls Tailscale, discovers peers or listens for remote connections. Switching it off disconnects both directions and remembers your incoming access preference.
 
-Sign in to [Tailscale](https://tailscale.com/download) with the same personal account on each machine. In matching versions of unimux, open **Settings → Hosts** and turn on **Use Tailscale**. Enable **Allow remote access** only on machines where you want your other devices to run agents and access files. Devices appear automatically. Use **Refresh** to check immediately.
+In matching versions of unimux, open **Settings → Hosts**, turn on **Use Tailscale** and click **Sign in**. Sign in with the same personal Tailscale account on each machine. Approve the device if your tailnet requires it. Each profile joins as its own device without installing Tailscale or changing your system VPN.
+
+Enable **Allow remote access** only where your other devices should be able to run agents and access files. Hosts appear automatically. Use **Refresh** to check immediately. **Sign out** disconnects the embedded device and clears its credentials and incoming access grant. If you lose a device, remove it in the [Tailscale admin console](https://login.tailscale.com/admin/machines).
 
 When another host is available, choose it to the left of the folder button before starting a chat. The picker uses [Tailscale machine names](https://tailscale.com/docs/features/magicdns) when available. The folder picker browses that machine, attachments upload there and `/resume` shows its sessions. New tabs inherit the host. An attached file, pending send or existing session locks the host. Offline sessions reconnect to the same host when it returns. Workspaces stay on this desktop. Manage logins and check usage on the machine running each provider.
 
-Use untagged devices on the same personal account and allow connections between them on TCP port 46897. The daemon listens on Tailscale addresses for remote connections. [Tailscale encrypts the traffic](https://tailscale.com/docs/concepts/tailscale-encryption), so there's no Unimux relay, certificate or pairing code to configure. Development daemons discover each other separately on TCP port 46898.
+Use untagged devices on the same personal account. Tailnet policies must permit TCP port 46897 between the embedded devices. Development builds use 46898. These ports are internal to the tailnet. [Tailscale encrypts the traffic](https://tailscale.com/docs/concepts/tailscale-encryption) over direct connections or a fallback relay. Unimux runs no relay or pairing service.
+
+The embedded device stores its encrypted identity under `tailnet/` in the daemon data directory. Its key lives in macOS Keychain or Windows Credential Manager. Keep the profile private and enroll other devices separately.
 
 Once the installed macOS or Windows app starts sharing, it registers its background daemon to start at user login. You can close the desktop app and keep using that host. Turning off either switch removes its login entry. Development builds skip login registration.
 

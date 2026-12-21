@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"regexp"
 	"sync"
 	"time"
 
@@ -80,6 +81,8 @@ func (n *Node) Watch(ctx context.Context, changed func()) error {
 	}
 }
 
+var loginTarget = regexp.MustCompile(`^https://login\.tailscale\.com/a/[a-zA-Z0-9_-]+$`).MatchString
+
 func (n *Node) Login(ctx context.Context) (string, error) {
 	// A fresh node starts registration automatically. An expired or logged-out
 	// node may need an explicit request. The URL stays out of status and logs.
@@ -89,11 +92,14 @@ func (n *Node) Login(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if st.AuthURL != "" {
-			return st.AuthURL, nil
-		}
 		if st.BackendState == "Running" || st.BackendState == "NeedsMachineAuth" {
 			return "", errors.New("login not required")
+		}
+		if st.AuthURL != "" {
+			if n.server.ControlURL == "" && !loginTarget(st.AuthURL) {
+				return "", errors.New("invalid Tailscale sign-in link")
+			}
+			return st.AuthURL, nil
 		}
 		if !requested && st.BackendState == "NeedsLogin" {
 			if err := n.client.StartLoginInteractive(ctx); err != nil {

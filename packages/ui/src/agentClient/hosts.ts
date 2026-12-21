@@ -98,6 +98,16 @@ export class HostRegistry {
   setEnabled = (enabled: boolean) => this.read("hosts.update", { enabled });
   setSharing = (sharing: boolean) => this.read("hosts.update", { sharing });
 
+  async signIn() {
+    const { url } = await this.local.request("hosts.signIn", {});
+    if (this.view.catalog?.connection === "signIn") await this.local.openExternalLink(url);
+  }
+
+  async signOut() {
+    await this.local.request("hosts.signOut", {});
+    await this.read("hosts.list");
+  }
+
   start = () => {
     const sync = () => {
       const connection = this.local.getConnection();
