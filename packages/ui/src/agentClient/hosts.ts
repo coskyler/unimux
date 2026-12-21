@@ -1,4 +1,4 @@
-import { hostIdentity, LOCAL_HOST, PROTOCOL_VERSION, type HostCatalog, type PeerHost } from "@unimux/daemon-protocol";
+import { hostIdentity, LOCAL_HOST, PROTOCOL_VERSION, type DesktopCommand, type DesktopReply, type HostCatalog, type PeerHost } from "@unimux/daemon-protocol";
 import { AgentClient, errorText } from "./client";
 import type { AgentTransport } from "./transport";
 
@@ -18,6 +18,7 @@ export class HostRegistry {
   private readonly clients = new Map<string, AgentClient>();
   private readonly listeners = new Set<() => void>();
   private view: HostView = {};
+  private registerDesktop?: (client: AgentClient) => void;
   private revision = 0;
 
   constructor(private readonly transport?: AgentTransport, private readonly localHome = "~") {
@@ -31,8 +32,24 @@ export class HostRegistry {
       client = new AgentClient(this.transport, id);
       client.setUnavailable(peerIssue(this.peer(id)));
       this.clients.set(id, client);
+      this.registerDesktop?.(client);
     }
     return client;
+  }
+
+  // Registration is passive. Only tabs and observers keep a peer connection open.
+  serveDesktop(handle: (client: AgentClient, command: DesktopCommand) => Promise<DesktopReply>) {
+    const stops: Array<() => void> = [];
+    const register = (client: AgentClient) => {
+      stops.push(client.serveDesktop(command => handle(client, command)));
+    };
+    this.registerDesktop = register;
+    register(this.local);
+    for (const client of this.clients.values()) register(client);
+    return () => {
+      this.registerDesktop = undefined;
+      for (const stop of stops) stop();
+    };
   }
 
   peer(id: string) {

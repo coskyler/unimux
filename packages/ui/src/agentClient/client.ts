@@ -126,14 +126,12 @@ export class AgentClient {
     const register = () => {
       if (this.status.phase === "ready") void this.request("desktop.host", { enabled: true }).catch(error => console.warn("Desktop registration failed", error));
     };
-    const release = this.retain();
     const stop = this.listen(register);
     register();
     return () => {
       stop();
       this.desktopHandler = undefined;
       if (this.status.phase === "ready") void this.request("desktop.host", { enabled: false }).catch(() => {});
-      release();
     };
   }
 

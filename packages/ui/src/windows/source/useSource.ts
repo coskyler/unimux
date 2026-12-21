@@ -4,6 +4,7 @@ import { errorText } from "../../agentClient/client";
 import type { SourceClient } from "./window";
 
 export function useSource(client: SourceClient, target: SourceTarget, visible: boolean) {
+  useEffect(() => visible ? client.retain() : undefined, [client, visible]);
   const connection = useSyncExternalStore(client.listen, client.getConnection);
   const [view, setView] = useState<{ handle?: string; revision: number; error?: string }>({ revision: 0 });
   useEffect(() => {

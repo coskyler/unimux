@@ -6,10 +6,10 @@ import { createWindowRegistry } from "./registry";
 
 export function createAppWindows(hosts: HostRegistry): WindowConfiguration {
   const agentWindow = createAgentWindow(hosts);
-  const sourceWindow = createSourceWindow(hosts.local);
+  const sourceWindow = createSourceWindow(hosts);
   return {
     registry: createWindowRegistry(agentWindow, sourceWindow),
-    createForLaunch: launch => sourceWindow.create(launch.options),
-    newWindow: agentWindow.newWindow,
+    createForLaunch: (launch, hostId) => sourceWindow.create(launch.options, hostId),
+    newWindow: source => agentWindow.newWindow(source, sourceWindow.read(source)?.hostId),
   };
 }

@@ -71,7 +71,7 @@ export function App({ windows, headerActions, desktop, hosts }: {
   const pendingCatalogEdit = useRef(Promise.resolve());
   const workspaceRefresh = useRef(0);
   useEffect(() => {
-    if (host && hosts) return bindWorkspaceControl(hosts.local, host, store, windows, () => activeBoard.current);
+    if (host && hosts) return bindWorkspaceControl(hosts, host, store, windows, () => activeBoard.current);
   }, [hosts, host, store, windows]);
   const active = workspaces.find(({ id }) => id === activeId);
   const appTitle = active?.name ?? "unimux";

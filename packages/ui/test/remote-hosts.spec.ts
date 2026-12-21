@@ -1,3 +1,8 @@
+import { execFile } from "node:child_process";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { expect } from "@playwright/test";
 import { test } from "./fixtures/hosts";
 
@@ -220,4 +225,63 @@ test("a lost remote creation and a lost send receipt survive separate reloads wi
   await expect(page.getByRole("article", { name: "You" })).toHaveCount(1);
   expect(await hosts.server.rpc("sessions.list")).toHaveLength(1);
   expect(await hosts.laptop.rpc("sessions.list")).toEqual([]);
+});
+
+test("a headless CLI opens a live remote diff, restored on the same host even after the agent closes", async ({ page, hosts }) => {
+  const catalog = await hosts.join();
+  const gitHosts: string[] = [];
+  page.on("websocket", socket => {
+    if (!socket.url().endsWith("/rpc")) return;
+    let host = "local";
+    socket.on("framesent", ({ payload }) => {
+      const { method, params } = JSON.parse(String(payload));
+      if (method === "hello" && params.hostId) host = params.hostId;
+      if (method?.startsWith("git.")) gitHosts.push(host);
+    });
+  });
+  const run = promisify(execFile);
+  const cwd = join(hosts.server.home, "checkout");
+  const file = join(cwd, "file.ts");
+  await run("git", ["init", "-q"], { cwd });
+  await writeFile(file, "staged\n");
+  await run("git", ["add", "file.ts"], { cwd });
+  await writeFile(file, "remoteChange\n");
+  await page.goto("/?desktop");
+  await page.getByRole("button", { name: "Host: Laptop" }).click();
+  await page.getByRole("menuitemradio", { name: "Server" }).click();
+  await page.getByRole("textbox", { name: "Message" }).fill("open a diff");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText("Server received open a diff")).toBeVisible();
+  const [session] = await hosts.server.rpc<{ id: string }[]>("sessions.list");
+  const cli = async (...args: string[]) => {
+    const entry = fileURLToPath(new URL("../../daemon/dist/src/cli/main.js", import.meta.url));
+    const { stdout } = await run(process.execPath, [entry, ...args, "--json"], { cwd,
+      env: { ...process.env, UNIMUX_SESSION_ID: session!.id, UNIMUX_DATA_DIR: join(hosts.server.home, ".unimux-test") },
+    });
+    return JSON.parse(stdout);
+  };
+  expect(await cli("identify")).toMatchObject([{ workspace: "home", window: "Laptop-main" }]);
+  expect(await cli("open", "source", "--title", "Changes", "--from", "index", "--to", "workingTree")).toMatchObject({ workspace: "home" });
+  const lines = page.locator(".source-viewer diffs-container");
+  await expect(lines.getByText("remoteChange", { exact: true }).first()).toBeVisible();
+  await writeFile(file, "liveChange\n");
+  await expect(lines.getByText("liveChange", { exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "New tab in Changes pane" }).click();
+  await expect(page.locator('.agent-window[data-active="true"]').getByRole("button", { name: "Host: Server" })).toBeEnabled();
+  const close = page.getByRole("button", { name: "Close Agent", exact: true });
+  await close.last().click();
+  await close.click();
+  await expect(close).toHaveCount(0);
+  await expect(page.getByRole("article", { name: "You" })).toHaveCount(0);
+  await page.reload();
+  await expect(lines.getByText("liveChange", { exact: true }).first()).toBeVisible();
+  await hosts.server.rpc("hosts.update", { sharing: false });
+  await hosts.refresh();
+  await expect(page.locator(".source-viewer").getByRole("alert")).toContainText("Host is offline");
+  await writeFile(file, "reconnectedChange\n");
+  await hosts.server.rpc("hosts.update", { sharing: true });
+  await hosts.refresh();
+  await expect(lines.getByText("reconnectedChange", { exact: true }).first()).toBeVisible();
+  expect(gitHosts.length).toBeGreaterThan(5);
+  expect(new Set(gitHosts)).toEqual(new Set([catalog.peers[0]!.id]));
 });

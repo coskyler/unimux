@@ -89,3 +89,17 @@ test("late host replies cannot resurrect a removed peer or trigger an unused con
     expect(connected).toEqual([LOCAL_HOST]);
   } finally { pending.resolve(); stop(); }
 });
+
+test("desktop registration follows active channels without creating or retaining remote demand", async () => {
+  const { hosts, connected, closed, calls, stop } = fixture();
+  const unbind = hosts.serveDesktop(async () => ({ workspaces: [] }));
+  try {
+    const client = hosts.client(id);
+    await expect.poll(() => hosts.getSnapshot().catalog?.peers.length).toBe(1);
+    expect(connected).toEqual([LOCAL_HOST]);
+    const release = client.retain();
+    await expect.poll(() => calls.filter(c => c.method === "desktop.host").map(c => c.host)).toEqual([LOCAL_HOST, id]);
+    release();
+    await expect.poll(() => closed).toEqual([id]);
+  } finally { unbind(); stop(); }
+});

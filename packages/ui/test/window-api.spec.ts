@@ -52,7 +52,7 @@ test("a restored Source Viewer labels its pinned comparison with the requested r
   const storedTarget = await page.evaluate(async ({ storageKey, pinned }) => {
     const modulePath = "/src/windows/source/window.tsx";
     const { createSourceWindow } = await import(modulePath);
-    const viewer = createSourceWindow({ request: async () => pinned });
+    const viewer = createSourceWindow({ client: () => ({ request: async () => pinned }) });
     const record = await viewer.create({ title: "Changes", cwd: pinned.cwd,
       diff: { from: { ref: "HEAD" }, to: { ref: "feature/long-branch-name" } } });
     localStorage.setItem(storageKey, JSON.stringify({

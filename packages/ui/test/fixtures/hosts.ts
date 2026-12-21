@@ -55,41 +55,67 @@ function installBridge({ token, url, home }: Ready["discovery"] & { home: string
   class Channel {
     constructor(public send: (packet: object) => void) {}
   }
-  Object.assign(window, { __TAURI__: { window: { getCurrentWindow: () => undefined }, core: {
-    Channel,
-    async invoke(command: string, args: {
-      messages: Channel; version: number; connectionId: number; hostId?: string; frame: string;
-    }) {
-      if (command === "agent_home_directory") return home;
-      if (command === "agent_disconnect") return sockets.get(args.connectionId)?.close();
-      if (command === "agent_send") return sockets.get(args.connectionId)!.send(args.frame);
-      if (command !== "agent_connect") throw new Error("Unexpected native call " + command);
-      const connectionId = ++next;
-      const { messages, version, hostId } = args;
-      return new Promise((resolve, reject) => {
-        const socket = new WebSocket(url);
-        sockets.set(connectionId, socket);
-        socket.onclose = () => {
-          sockets.delete(connectionId);
-          messages.send({ type: "closed" });
-          reject(new Error("Closed during handshake"));
-        };
-        socket.onopen = () => socket.send(JSON.stringify({
-          jsonrpc: "2.0", id: 0, method: "hello", params: { token, version, hostId },
-        }));
-        socket.onmessage = event => {
-          const { result, error } = JSON.parse(event.data);
-          if (error || result.hostId !== hostId || result.version !== version) {
-            reject(new Error(error?.message || "Host mismatch"));
-            socket.close();
-            return;
+  const desktop = location.search === "?desktop";
+  const activeId = "home", label = "Laptop-main";
+  let revision = 0;
+  const workspaces = [{ id: activeId, name: "Home", observer: label }];
+  Object.assign(window, { __TAURI__: {
+    window: { getCurrentWindow: () => desktop ? { label, setTitle: async () => {} } : undefined },
+    ...(desktop && { event: { listen: async () => () => {} } }),
+    core: {
+      Channel,
+      async invoke(command: string, args: {
+        messages: Channel; version: number; connectionId: number; hostId?: string; frame: string;
+        patch?: { workspace?: { board: unknown } }; id?: string; revision?: number; value?: unknown;
+      }) {
+        if (desktop && command.startsWith("desktop_")) {
+          if (command === "desktop_bootstrap") return {
+            shell: { activeId, workspaces, sidebarVisible: true }, revision,
+            board: JSON.parse(localStorage.getItem("desktop-board") ?? '{"windows":{}}'),
+          };
+          if (command === "desktop_save") {
+            if (args.patch?.workspace) localStorage.setItem("desktop-board", JSON.stringify(args.patch.workspace.board));
+            return ++revision;
           }
-          socket.onmessage = e => messages.send({ type: "frame", frame: e.data });
-          resolve({ connectionId });
-        };
-      });
+          if (command === "desktop_workspaces") return workspaces;
+          if (command === "desktop_layout_catalog") return { open: [activeId], closed: [] };
+          if (command === "desktop_attention_snapshot") return [];
+          if (command === "desktop_attention_write") return {
+            id: args.id, revision: args.revision! + 1, state: args.value ?? null, outcome: "saved",
+          };
+          return;
+        }
+        if (command === "agent_home_directory") return home;
+        if (command === "agent_disconnect") return sockets.get(args.connectionId)?.close();
+        if (command === "agent_send") return sockets.get(args.connectionId)!.send(args.frame);
+        if (command !== "agent_connect") throw new Error("Unexpected native call " + command);
+        const connectionId = ++next;
+        const { messages, version, hostId } = args;
+        return new Promise((resolve, reject) => {
+          const socket = new WebSocket(url);
+          sockets.set(connectionId, socket);
+          socket.onclose = () => {
+            sockets.delete(connectionId);
+            messages.send({ type: "closed" });
+            reject(new Error("Closed during handshake"));
+          };
+          socket.onopen = () => socket.send(JSON.stringify({
+            jsonrpc: "2.0", id: 0, method: "hello", params: { token, version, hostId },
+          }));
+          socket.onmessage = event => {
+            const { result, error } = JSON.parse(event.data);
+            if (error || result.hostId !== hostId || result.version !== version) {
+              reject(new Error(error?.message || "Host mismatch"));
+              socket.close();
+              return;
+            }
+            socket.onmessage = e => messages.send({ type: "frame", frame: e.data });
+            resolve({ connectionId });
+          };
+        });
+      },
     },
-  } } });
+  } });
 }
 
 type Machine = Awaited<ReturnType<typeof machine>>;
