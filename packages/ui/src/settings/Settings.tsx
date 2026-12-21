@@ -1,5 +1,5 @@
 import { SettingsPage, SettingsGroup, SettingsSection, SettingsRow } from "./Layout";
-import { Bot, Keyboard, Palette, Plug, SlidersHorizontal } from "lucide-react";
+import { Bot, Keyboard, Palette, Plug, Server, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "../design/Button";
 import { ProviderChecklist } from "../providers/ProviderChecklist";
@@ -9,6 +9,7 @@ import { getDesktopShell } from "../desktopShell";
 import { rememberSection } from "./host";
 import { Updates } from "./Updates";
 import { AgentSettings } from "./AgentSettings";
+import { Hosts } from "./Hosts";
 import { ThemePicker } from "./ThemePicker";
 
 const sections = [
@@ -16,6 +17,7 @@ const sections = [
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "providers", label: "Providers", icon: Plug },
   { id: "agents", label: "Agents", icon: Bot },
+  { id: "hosts", label: "Hosts", icon: Server },
   { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
 ] as const;
 
@@ -65,6 +67,7 @@ export function Settings() {
         <ProviderChecklist />
       </SettingsSection>}
       {section.id === "agents" && <AgentSettings />}
+      {section.id === "hosts" && <Hosts />}
       {section.id === "shortcuts" && <Shortcuts />}
       {error && <p role="alert">{error}</p>}
     </SettingsPage>

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { LoginStatus, AppCommand, ProviderCommand, SessionTelemetry } from "@unimux/daemon-protocol";
 import { expect, test, type Page } from "@playwright/test";
-import { parseSlash, projectConversation } from "@unimux/daemon-protocol";
+import { parseSlash, projectConversation, PROTOCOL_VERSION } from "@unimux/daemon-protocol";
 import type { Attachment, InteractionResponse, QueuedMessage, PendingRequest, UsageReport, QuotaWindow, ProviderAuthState, SessionEvent, SessionEventBody, SessionSummary } from "@unimux/daemon-protocol";
 
 import type { WorkspaceBoardState } from "../src/workspaces";
@@ -232,6 +232,10 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
     const pendingRequests = target?.pendingRequests ?? [];
     const publish = (body: SessionEventBody) => emit(body, fixtureAt, target);
     switch (method) {
+      case "hosts.list": return respond({
+        local: { id: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa", name: "Desktop", version: PROTOCOL_VERSION, homeDirectory },
+        sharing: true, listening: false, peers: [],
+      });
       case "directory.list": {
         folderPicks++;
         const path = params.path ?? homeDirectory;

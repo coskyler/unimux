@@ -1,0 +1,31 @@
+import { expect } from "@playwright/test";
+import { test } from "./fixtures/hosts";
+
+test("Hosts follows devices joining and leaving, and sharing only changes inbound access", async ({ page, hosts }) => {
+  await page.setViewportSize({ width: 680, height: 480 });
+  await page.goto("/settings.html");
+  await page.getByRole("button", { name: "Hosts" }).click();
+  const sharing = page.getByRole("checkbox", { name: /Allow remote access/ });
+  const peers = page.getByRole("region", { name: "Other hosts" });
+  await expect(sharing).toBeChecked();
+  await expect(page.getByText("Laptop", { exact: true })).toBeVisible();
+  await expect(peers).toContainText("No other hosts");
+  await hosts.join();
+  await expect(peers).toContainText("Server");
+  await expect(peers).toContainText("Online");
+  await sharing.click();
+  await expect(sharing).not.toBeChecked();
+  await expect.poll(() => hosts.laptop.rpc("hosts.list")).toMatchObject({ sharing: false, listening: false });
+  await page.reload();
+  await expect(sharing).not.toBeChecked();
+  await expect(peers).toContainText("Online");
+  await hosts.server.rpc("hosts.update", { sharing: false });
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(peers).toContainText("Offline");
+  await sharing.click();
+  await expect(sharing).toBeChecked();
+  await expect.poll(() => hosts.laptop.rpc("hosts.list")).toMatchObject({ sharing: true, listening: true });
+  await hosts.server.rpc("hosts.update", { sharing: true });
+  await hosts.refresh();
+  await expect(peers).toContainText("Online");
+});
