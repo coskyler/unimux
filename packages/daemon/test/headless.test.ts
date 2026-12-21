@@ -73,3 +73,39 @@ test("the Linux user service quotes the installed paths, preserves PATH and neve
   assert.equal(await readFile(file, "utf8"), "user-written service");
   assert.deepEqual(commands, []);
 });
+
+test("headless enrollment waits for device approval before sharing and logout forgets the grant", { timeout: 15000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), "unimux-enroll-"));
+  const env = { ...process.env, XDG_STATE_HOME: root, LOCALAPPDATA: root };
+  const config = readHeadlessConfig(env);
+  const network = new TestTailnet(await device("Build server"), []);
+  network.state = "signIn";
+  const server = await startDaemon({ ...config, tailnet: network }, []);
+  t.after(async () => {
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const entry = fileURLToPath(new URL("../src/main.js", import.meta.url));
+  const run = (action: string) => promisify(execFile)(process.execPath, [entry, "--headless", action], { env, timeout: 10000 });
+  const pending = run("on");
+  const link = Promise.withResolvers<void>();
+  const approval = Promise.withResolvers<void>();
+  let output = "";
+  pending.child.stdout!.on("data", data => {
+    output += data;
+    if (output.includes("https://login.tailscale.com/a/test")) link.resolve();
+    if (output.includes("approve")) approval.resolve();
+  });
+  await Promise.race([link.promise, pending.then(() => assert.fail("on finished without login"))]);
+  assert.match((await run("status")).stdout, /sign in/i);
+  network.state = "approval";
+  network.changed();
+  await Promise.race([approval.promise, pending.then(() => assert.fail("on finished before approval"))]);
+  assert.match((await run("status")).stdout, /approval/i);
+  network.state = "connected";
+  network.changed();
+  assert.match((await pending).stdout, /Build server.*sharing/);
+  assert.match((await run("logout")).stdout, /Tailscale off/);
+  assert.equal(network.state, "signIn");
+  assert.equal(network.closed, true);
+});

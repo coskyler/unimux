@@ -47,16 +47,19 @@ Once the installed macOS or Windows app starts sharing, it registers its backgro
 
 ### Headless hosts
 
-On a machine without the desktop app, check out the matching release, install Node.js 24.15 or later and the pinned pnpm version, and sign in to the provider CLIs as the user who will run the daemon. From the repository root run `pnpm install --frozen-lockfile`, then `pnpm host start` for a foreground host. This uses its own `app.unimux.host` state directory and the installed app's network port. Run only one of them on a given machine.
+On a machine without the desktop app, check out the matching release and install Node.js 24.15 or later, Go as specified in [go.mod](packages/tailnet/go.mod) and the pinned pnpm version. Sign in to the provider CLIs as the user who will run the daemon. From the repository root run `pnpm install --frozen-lockfile`, then `pnpm host start` for a foreground host. The headless profile uses its own `app.unimux.host` state directory and joins as an independent device on the release network.
 
 On Linux with systemd, use `pnpm host install` in place of `pnpm host start` to start the user service now and at login. Keep the checkout in place. To run before login and after logout, [enable lingering](https://man7.org/linux/man-pages/man1/loginctl.1.html) for that user. After updating the checkout, run `pnpm install --frozen-lockfile`, `pnpm build` and `systemctl --user restart unimux-host.service`. Use `pnpm host uninstall` to stop and remove the service.
 
-With the daemon running, use `pnpm host on` in a second terminal to enable Tailscale and share the host. Use `pnpm host status` to check discovery or `pnpm host off` to disable Tailscale. The preference survives restarts.
+With the daemon running, use `pnpm host on` in a second terminal. Open the private sign-in link in your browser. The command waits for sign-in and any required device approval, then enables incoming access. Use `pnpm host status` to check discovery, `pnpm host off` to disconnect while keeping the identity, or `pnpm host logout` while enabled to sign out. Settings survive restarts.
+
+Linux uses the Secret Service keyring when available at enrollment. On headless Linux without a keyring, the key is stored in an owner-only file under `tailnet/` (file mode `0600`, directory mode `0700`). Protect that directory like a private key. If an enrolled keyring becomes unavailable, unlock it for the service user to restore access.
 
 ## Architecture
 
 - The **desktop app** owns workspaces and remembers each tab’s host. Tabs on the same host share an agent client within a window.
-- The local daemon’s **host service** discovers peers and opens a dedicated connection to each selected host. It forwards requests and streams signed media back to the desktop.
+- The [embedded Tailscale node](packages/tailnet) owns enrollment, device discovery, same-user identity checks and encrypted connections. A native helper runs only while the daemon has Tailscale enabled.
+- The local daemon’s [host service](packages/daemon/src/hosts/service.ts) owns preferences, sharing grants, discovery of compatible hosts and routing. It forwards requests over verified streams and serves remote media through loopback.
 - The **daemon on the selected host** runs Claude Code or Codex and owns the session history, files and Git reads. Sessions keep running when a tab closes or the desktop disconnects.
 - The **workspace CLI** lets an agent inspect its workspace or open a diff beside its conversation. The agent’s daemon routes the request to the desktop displaying that session.
 

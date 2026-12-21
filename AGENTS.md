@@ -31,9 +31,12 @@ sessions started through unimux and can resume saved conversations.
   uses browser storage. The Agent window owns session setup and renders the
   transcript and controls using the shared agent client.
 - [Daemon](packages/daemon/src/daemon.ts) owns process lifetime and the authenticated loopback transport.
-  The [host service](packages/daemon/src/hosts/service.ts) owns Tailscale identity checks,
-  listener lifetime, Tailscale opt-in, incoming sharing preferences and discovery.
-  Keep all Tailscale calls behind the global opt-in, including manual refresh. A local socket bound
+  The [host service](packages/daemon/src/hosts/service.ts) owns the global Tailscale opt-in,
+  incoming grants scoped to the enrolled user and device, listener lifetime and host discovery.
+  The [embedded node](packages/tailnet) owns Tailscale identity, same-user verification
+  and verified streams. Its [desktop helper](packages/tailnet/cmd/unimux-tailnet)
+  owns credential storage and passes streams to the [daemon](packages/daemon/src/hosts/embedded.ts).
+  Keep helper startup and all Tailscale calls behind opt-in, including manual refresh. A local socket bound
   to a peer exclusively forwards that peer's frames. Remote signed media is streamed
   through loopback to retain the webview security policy. The network endpoint exposes only
   the remote method sets of its services. Keep provider administration and usage local.
