@@ -18,17 +18,30 @@ test("only personal Tailscale peers and Tailscale interface addresses are eligib
       other: { ...peer, ID: "other", UserID: 21 },
       expired: { ...peer, ID: "expired", Expired: true },
       local: { ...peer, ID: "local", TailscaleIPs: ["192.168.1.10", "0.0.0.0", "127.0.0.1", "::1", "::", "100.128.0.1", "100.63.1.2"] },
-      ipv6: { ...peer, ID: "v6", TailscaleIPs: ["fd7a:115c:a1e0::44", "fd7a:115c:a1e1::44"] },
-      idle: { ...peer, ID: "idle", Online: false, TailscaleIPs: ["100.64.0.2", "10.0.0.1"] },
+      ipv6: { ...peer, ID: "v6", HostName: "ipv6", TailscaleIPs: ["fd7a:115c:a1e0::44", "fd7a:115c:a1e1::44"] },
+      idle: { ...peer, ID: "idle", HostName: "off", Online: false, TailscaleIPs: ["100.64.0.2", "10.0.0.1"] },
     } };
   }).status();
   assert.deepEqual(snapshot.self, { id: "self", name: "local", userId: 42, online: true, addresses: ["100.67.8.9"], port });
   assert.deepEqual(snapshot.peers, [
     { id: "peer", name: "server", userId: 42, online: true, addresses: peer.TailscaleIPs, port },
-    { id: "v6", name: "server", userId: 42, online: true, addresses: ["fd7a:115c:a1e0::44"], port },
-    { id: "idle", name: "server", userId: 42, online: false, addresses: ["100.64.0.2"], port },
+    { id: "v6", name: "ipv6", userId: 42, online: true, addresses: ["fd7a:115c:a1e0::44"], port },
+    { id: "idle", name: "off", userId: 42, online: false, addresses: ["100.64.0.2"], port },
   ]);
   assert.deepEqual((await tailscale(port, async () => ({...status, Peer: null})).status()).peers, []);
+});
+
+test("the picker uses Tailscale machine names and distinguishes duplicate OS names without DNS", async () => {
+  const { self: local, peers } = await tailscale(port, async () => ({
+    ...status, Self: { ...self, HostName: "MacBook", DNSName: "laptop.private.ts.net." },
+    Peer: {
+      office: { ...peer, HostName: "MacBook", DNSName: "work.private.ts.net." },
+      a: { ...peer, ID: "a", HostName: "Server", TailscaleIPs: ["100.64.0.4"] },
+      b: { ...peer, ID: "b", HostName: "server", TailscaleIPs: ["100.64.0.5"] },
+    },
+  })).status();
+  assert.equal(local.name, "laptop");
+  assert.deepEqual(peers.map(p => p.name), ["work", "Server (100.64.0.4)", "server (100.64.0.5)"]);
 });
 
 test("Tailscale account changes, signed-out states and malformed identity fail closed", async () => {

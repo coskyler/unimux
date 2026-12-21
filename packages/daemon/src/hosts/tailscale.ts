@@ -46,11 +46,13 @@ function tailAddress(ip: unknown): ip is string {
 
 function device(value: unknown, port: number): Device | undefined {
   const row = record(value);
-  const { ID: id, UserID: userId, HostName: name, TailscaleIPs } = row;
+  const { ID: id, UserID: userId, HostName, DNSName, TailscaleIPs } = row;
   if (!personal(row) || !id || typeof id !== "string" || typeof userId !== "number" ||
       !Number.isSafeInteger(userId) || userId <= 0 || !Array.isArray(TailscaleIPs)) return;
   const addresses = TailscaleIPs.filter(tailAddress);
-  if (addresses.length) return { id, userId, port, addresses, online: row.Online === true, name: typeof name === "string" && name || id };
+  const name = (typeof DNSName === "string" && DNSName.split(".", 1)[0]?.trim()) ||
+    (typeof HostName === "string" && HostName.trim()) || id;
+  if (addresses.length) return { id, userId, port, addresses, online: row.Online === true, name };
 }
 
 export function tailscale(port: number, run = invoke): Tailnet {
@@ -68,6 +70,10 @@ export function tailscale(port: number, run = invoke): Tailnet {
         const peer = device(value, port);
         return peer && peer.userId === self.userId && peer.id !== self.id ? [peer] : [];
       });
+      const names = Map.groupBy([self, ...peers], node => node.name.toLowerCase());
+      for (const group of names.values()) {
+        if (group.length > 1) for (const node of group) node.name += " (" + node.addresses[0] + ")";
+      }
       return { self, peers };
     },
     async verify(peer, address) {
