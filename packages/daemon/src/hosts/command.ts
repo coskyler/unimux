@@ -22,6 +22,7 @@ export async function hostCommand(dataDir: string, args: string[]) {
   const state = !catalog.enabled ? "Tailscale off" : !catalog.sharing ? "remote access off" : catalog.listening ? "sharing" : "waiting for Tailscale";
   console.log(catalog.local.name + " — " + state);
   if (catalog.issue) console.log(catalog.issue);
+  if (catalog.sharingIssue) console.log(catalog.sharingIssue);
   for (const peer of catalog.peers) {
     console.log(peer.name + " — " + (!peer.online ? "offline" : peer.version === PROTOCOL_VERSION ? "online" : "different version"));
   }

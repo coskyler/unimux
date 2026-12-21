@@ -125,9 +125,15 @@ test("registration errors are visible without breaking sharing and retry on refr
   tailnet.connected = true;
   const state = await refresh();
   assert.equal(state.listening, true);
-  assert.match(state.issue ?? "", /login.*Permission denied/i);
+  assert.equal(state.issue, undefined);
+  assert.match(state.sharingIssue ?? "", /login.*Permission denied/i);
+  tailnet.connected = false;
+  const offline = await refresh();
+  assert.match(offline.issue ?? "", /disconnected/);
+  assert.match(offline.sharingIssue ?? "", /login.*Permission denied/i);
   failed = false;
-  assert.equal((await refresh()).issue, undefined);
+  tailnet.connected = true;
+  assert.equal((await refresh()).sharingIssue, undefined);
 });
 
 test("a daemon started without Tailscale cannot register or expose network listeners", async t => {

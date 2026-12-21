@@ -19,6 +19,7 @@ export interface HostCatalog {
   sharing: boolean;
   listening: boolean;
   issue?: string;
+  sharingIssue?: string;
   peers: PeerHost[];
 }
 

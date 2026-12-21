@@ -41,7 +41,8 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
   const observers = new Set<SendNotification>();
   let self: Device | undefined;
   let peers: Device[] = [];
-  let issue: string | undefined;
+  let discoveryIssue: string | undefined;
+  let listenerIssue: string | undefined;
   let startupIssue: string | undefined;
   let pendingDisable = false;
   let closed = false;
@@ -53,7 +54,8 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
       local: { ...identity, name: self?.name ?? hostname() },
       available: !!tailnet, enabled: !!network, sharing: settings.sharing,
       listening: listeners.size > 0, peers: directory.hosts,
-      issue: !tailnet ? "Tailscale is disabled for this daemon." : settings.issue ?? startupIssue ?? issue ?? directory.issue,
+      issue: !tailnet ? "Tailscale is disabled for this daemon." : settings.issue ?? discoveryIssue ?? directory.issue,
+      sharingIssue: listenerIssue ?? startupIssue,
     };
     if (JSON.stringify(next) !== JSON.stringify(state)) {
       state = next;
@@ -112,7 +114,8 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
   }
 
   async function reconcile(signal: AbortSignal) {
-    issue = undefined;
+    discoveryIssue = undefined;
+    listenerIssue = undefined;
     const previous = self;
     try {
       const snapshot = await tailnet?.status(signal);
@@ -123,7 +126,7 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
       if (signal.aborted) return state;
       self = undefined;
       peers = [];
-      issue = errorMessage(error);
+      discoveryIssue = errorMessage(error);
     }
     const addresses = settings.sharing && self ? self.addresses : [];
     for (const [address, listener] of listeners) {
@@ -143,7 +146,7 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
         else listeners.set(address, listener);
       } catch (error) {
         if (signal.aborted) return state;
-        issue = "Could not share this host. " + errorMessage(error);
+        if (settings.sharing) listenerIssue = "Could not share this host. " + errorMessage(error);
       }
     }
     if (signal.aborted) return state;
@@ -173,7 +176,7 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
     network = undefined;
     self = undefined;
     peers = [];
-    issue = undefined;
+    discoveryIssue = undefined;
     directory.clear();
   }
 
@@ -187,7 +190,7 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
     if (!settings.enabled) stopNetwork();
     else startNetwork();
     if (!network || disabling) {
-      if (self) issue = undefined;
+      listenerIssue = undefined;
       const stopped = stopListening();
       publish();
       await Promise.all([stopped, syncStartup()]);
