@@ -1,5 +1,5 @@
 import type { EffortLevel, Query } from "@anthropic-ai/claude-agent-sdk";
-import type { ChatSettings } from "@unimux/daemon-protocol";
+import type { ChatSettings, ProviderModel } from "@unimux/daemon-protocol";
 
 export type ClaudeFlags = Parameters<Query["applyFlagSettings"]>[0];
 
@@ -39,20 +39,16 @@ export async function readApplied(query: ClaudeSettingsQuery) {
 
 /** Only ever switch models on the disposable catalog query. */
 export async function discoverUltracode(query: ClaudeSettingsQuery & Partial<Pick<Query, "applyFlagSettings">>,
-  rows: readonly { value: string; resolvedModel?: string }[], signal: AbortSignal) {
-  const defaults = new Map<string, boolean>();
-  if (typeof query.getSettings !== "function" || !query.applyFlagSettings) return defaults;
-  for (const row of rows) {
-    if (signal.aborted) break;
-    try {
-      await query.applyFlagSettings({ model: row.value === "default" ? null : row.value });
-      const applied = await readApplied(query);
-      if (applied?.ultracodeAvailable && (applied.model === row.value || applied.model === row.resolvedModel)) {
-        defaults.set(row.value, applied.ultracode ?? false);
-      }
-    } catch {
-      // A single unavailable model must not hide the other model rows.
+  model: ProviderModel, signal: AbortSignal) {
+  if (signal.aborted || typeof query.getSettings !== "function" || !query.applyFlagSettings) return;
+  try {
+    await query.applyFlagSettings({ model: model.id === "default" ? null : model.id });
+    if (signal.aborted) return;
+    const applied = await readApplied(query);
+    if (applied?.ultracodeAvailable && (applied.model === model.id || applied.model === model.resolvedModel)) {
+      return applied.ultracode ?? false;
     }
+  } catch {
+    // A single unavailable model must not hide the other model rows.
   }
-  return defaults;
 }

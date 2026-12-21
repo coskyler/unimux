@@ -6,8 +6,7 @@ import { claudePermissionChoices } from "./permissions.js";
 function effortName(id: string) { return id === "xhigh" ? "Extra high" : id.charAt(0).toUpperCase() + id.slice(1); }
 
 /** Native model rows and effective non-permission configuration are the catalog authority. */
-export async function claudeCatalog(models: ModelInfo[], settings: ResolvedSettings | undefined,
-  discovery: Parameters<typeof discoverUltracode>[0], signal: AbortSignal): Promise<ProviderDetails> {
+export function claudeCatalog(models: ModelInfo[], settings: ResolvedSettings | undefined): ProviderDetails {
   const nativeDefault = models.find(model => model.value === "default");
   const named = models.filter(model => model.value && model.value !== "default");
   const configured = nativeDefault?.resolvedModel ?? settings?.effective.model;
@@ -16,7 +15,6 @@ export async function claudeCatalog(models: ModelInfo[], settings: ResolvedSetti
       configured ? { value: configured, displayName: configured, description: "Provider-configured model" } :
       nativeDefault ?? named[0]);
   const catalog = preferred && !named.includes(preferred) && !named.some(row => row.value === preferred.value) ? [preferred, ...named] : named;
-  const ultracode = await discoverUltracode(discovery, catalog, signal);
   return { models: catalog.map(model => {
     const effective = settings?.effective;
     const modelSettings = effective?.modelSettings?.[model.resolvedModel ?? model.value] ?? effective?.modelSettings?.[model.value];
@@ -37,9 +35,16 @@ export async function claudeCatalog(models: ModelInfo[], settings: ResolvedSetti
         defaultValue: fast && effective?.fastMode === true && !effective.fastModePerSessionOptIn ? "fast" : "normal", live: true },
       { id: "agentMode", command: "plan", role: "mode", name: "Plan mode", type: "select", toggleChoice: "plan", choices: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan", icon: "list-checks" }], defaultValue: "agent" },
     ];
-    if (ultracode.has(model.value)) options.push({
-      id: "ultracode", command: "ultracode", type: "toggle", name: "Ultracode", icon: "code-xml", description: "Native Claude workflow mode", defaultValue: ultracode.get(model.value), live: true,
-    });
     return { id: model.value, name: model.displayName, description: model.description, resolvedModel: model.resolvedModel, isDefault: model.value === preferred?.value, options };
   }) };
+}
+
+export async function addClaudeWorkflows(details: ProviderDetails, discovery: Parameters<typeof discoverUltracode>[0], signal: AbortSignal) {
+  for (const model of details.models) {
+    const value = await discoverUltracode(discovery, model, signal);
+    if (signal.aborted) break;
+    if (value !== undefined) model.options.push({
+      id: "ultracode", command: "ultracode", type: "toggle", name: "Ultracode", icon: "code-xml", description: "Native Claude workflow mode", defaultValue: value, live: true,
+    });
+  }
 }

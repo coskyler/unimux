@@ -24,7 +24,7 @@ import { claudeUsageEvent, readClaudeUsage } from "./usage.js";
 import { claudeAuth } from "./auth.js";
 import { claudeExecutable } from "./executable.js";
 import { claudeFlagChanges, readApplied, type ClaudeFlags, type ClaudeSettingsQuery } from "./settings.js";
-import { claudeCatalog } from "./catalog.js";
+import { addClaudeWorkflows, claudeCatalog } from "./catalog.js";
 import { claudeFullAccessAvailable, claudePermissionMode } from "./permissions.js";
 import { ClaudeConnections } from "./connections.js";
 import { ClaudeBackgroundWork } from "./background.js";
@@ -123,18 +123,22 @@ export function claudeProvider(options: {
     const query = await loadQuery();
     return input => query({ ...input, options: { ...input.options, env: { ...env, ...input.options.env } } });
   };
-  async function discover<T>(cwd: string, read: (query: ClaudeQuery, signal: AbortSignal) => Promise<T>): Promise<T> {
+  async function discover<T>(cwd: string, read: (query: ClaudeQuery, signal: AbortSignal, keepPartial: (value: T) => void) => Promise<T>): Promise<T> {
     const launch = await load();
     const controller = new AbortController();
-    const deadline = Promise.withResolvers<never>();
-    const timer = setTimeout(() => deadline.reject(new Error("Claude discovery timed out.")), 12_000);
+    let partial: T | undefined;
+    const deadline = Promise.withResolvers<T>();
+    const timer = setTimeout(() => {
+      if (partial === undefined) deadline.reject(new Error("Claude discovery timed out."));
+      else deadline.resolve(partial);
+    }, 12_000);
     let query: ClaudeQuery | undefined;
     try {
       query = launch({ prompt: emptyInput(controller.signal), options: {
         cwd, persistSession: false, tools: [], strictMcpConfig: true, settings: { disableAllHooks: true },
         pathToClaudeCodeExecutable: executable(), abortController: controller,
       } });
-      return await Promise.race([read(query, controller.signal), deadline.promise]);
+      return await Promise.race([read(query, controller.signal, value => { partial = value; }), deadline.promise]);
     } finally {
       clearTimeout(timer);
       controller.abort();
@@ -186,9 +190,12 @@ export function claudeProvider(options: {
       });
     },
     details(cwd = homedir()): Promise<ProviderDetails> {
-      return discover(cwd, async (query, signal) => {
+      return discover(cwd, async (query, signal, keepPartial) => {
         const [models, resolved] = await Promise.all([query.supportedModels?.() ?? [], readSettings(cwd)]);
-        return claudeCatalog(models, resolved, query, signal);
+        const details = claudeCatalog(models, resolved);
+        keepPartial(details);
+        await addClaudeWorkflows(details, query, signal);
+        return details;
       });
     },
     async commands(cwd) {

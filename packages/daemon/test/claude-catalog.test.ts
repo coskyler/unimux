@@ -115,3 +115,24 @@ test("unverified Claude feature flags never enable Fast or Auto-review", async (
   const choices = models[0]!.options.flatMap(o => o.type === "select" ? o.choices.map(c => c.id) : []);
   assert.ok(!choices.includes("auto") && !choices.includes("fast"));
 });
+
+test("a stalled optional settings read preserves the verified Claude catalog", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pending = Promise.withResolvers<void>();
+  const late = Promise.withResolvers<unknown>();
+  const catalog = discover([model("ready", { supportsFastMode: true }), model("slow")], {}, selected => {
+    if (selected === "ready") return { applied: { model: selected, ultracodeAvailable: true } };
+    pending.resolve();
+    return late.promise;
+  });
+  await pending.promise;
+  t.mock.timers.tick(12_000);
+  const { models } = await catalog;
+  assert.deepEqual(models.map(m => m.id), ["ready", "slow"]);
+  const speed = models[0]!.options.find(o => o.id === "speed");
+  assert.ok(speed?.type === "select" && speed.choices.some(c => c.id === "fast"));
+  assert.ok(models[0]!.options.some(o => o.id === "ultracode"));
+  late.resolve({ applied: { model: "slow", ultracodeAvailable: true } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(!models[1]!.options.some(o => o.id === "ultracode"));
+});
