@@ -21,8 +21,14 @@ function validateControls(details: ProviderDetails, patch: ChatSettings, current
   const model = selectModel(details.models, settings.model);
   if (settings.model && !model) throw new RpcError(rpcError.invalidParams, `Unsupported model: ${settings.model}`);
   // The provider's advertised options are the authority, including policy constraints.
-  for (const [id, value] of Object.entries(settings.options ?? {})) {
+  const options = settings.options ?? {};
+  for (const [id, value] of Object.entries(options)) {
     const option = model?.options.find(option => option.id === id);
+    if (model && current.model === settings.model && !Object.hasOwn(patch.options ?? {}, id)) {
+      // Repair saved controls one at a time. A disappeared control has no picker to clear it.
+      if (!option) delete options[id];
+      continue;
+    }
     if (!option || !validOption(option, value)) throw new RpcError(rpcError.invalidParams, `Unsupported ${id}: ${value}`);
   }
   return settings;
@@ -459,6 +465,10 @@ export class SessionManager {
     return this.attachments.resolve(attachments);
   }
 
+  private turnCatalog({ loginId, cwd, model, options }: SessionSummary) {
+    return model || Object.keys(options ?? {}).length ? this.registry.details(loginId, cwd) : undefined;
+  }
+
   private async admit(id: string, clientMessageId: string, text: string, mode?: SendMode, attachments?: Attachment[], delivery?: Delivery | "auto", expectedTurnId?: string, answer?: { requestId: string; resolution: InteractionResolution }): Promise<{ turnId: string }> {
     // The login is immutable; do not retain an evictable ManagedSession across I/O.
     const loginId = this.get(id).summary.loginId;
@@ -490,6 +500,8 @@ export class SessionManager {
       }
     }
     const resolved = attachments?.length ? await this.resolveAttachments(loginId, attachments) : [];
+    const discovery = delivery === "steer" ? undefined : this.turnCatalog(this.get(id).summary);
+    const catalog = discovery && await discovery;
     // Admission from here to the first native send is synchronous. Reacquire the authoritative session.
     const session = this.get(id);
     const repeated = receipt();
@@ -539,7 +551,7 @@ export class SessionManager {
       if (session.active || session.pending?.size) session.drainWhenIdle = true;
       return { turnId: item.turnId };
     }
-    this.startTurn(session, item, resolved, promptHash, closedRequest);
+    this.startTurn(session, item, resolved, catalog, promptHash, closedRequest);
     return { turnId: item.turnId };
   }
 
@@ -577,7 +589,8 @@ export class SessionManager {
       steerTail: Promise.resolve(), forcedResult: Promise.withResolvers() };
   }
 
-  private startTurn(session: ManagedSession, item: QueuedMessage, attachments: ResolvedAttachment[], promptHash?: string, closedRequest?: SessionEvent) {
+  private startTurn(session: ManagedSession, item: QueuedMessage, attachments: ResolvedAttachment[], catalog: ProviderDetails | undefined, promptHash?: string, closedRequest?: SessionEvent) {
+    if (catalog) validateControls(catalog, session.summary);
     const { clientMessageId, turnId, text } = item;
     const turn = this.newTurn(session, turnId);
     const { startedAt } = turn;
@@ -642,9 +655,11 @@ export class SessionManager {
     const item = this.store.queued(id)[0];
     if (!item) return;
     const attachments = await this.resolveAttachments(before.summary.loginId, item.attachments);
+    const catalog = await this.turnCatalog(this.get(id).summary);
     const session = this.get(id);
     if (!this.canStartQueue(session) || this.store.queueHeadId(id) !== item.clientMessageId) return;
-    this.startTurn(session, item, attachments);
+    this.registry.get(session.summary.loginId);
+    this.startTurn(session, item, attachments, catalog);
   }
 
   private canStartQueue(session: ManagedSession) {
