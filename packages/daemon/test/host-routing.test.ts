@@ -5,7 +5,7 @@ import { writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import test from "node:test";
-import { PROTOCOL_VERSION, type HostCatalog, type SessionSnapshot, type SessionSummary } from "@unimux/daemon-protocol";
+import { PROTOCOL_VERSION, type DesktopCommand, type DesktopRequest, type HostCatalog, type SessionSnapshot, type SessionSummary } from "@unimux/daemon-protocol";
 import type { Provider } from "../src/services/agent/providers/types.js";
 import { paired } from "./fixtures/paired.js";
 
@@ -178,4 +178,53 @@ test("a lost receipt and restart recover the same turn on the original host", as
   const snapshot = await resumed.rpc<SessionSnapshot>("session.subscribe", { sessionId });
   assert.equal(snapshot.timeline.filter(event => event.type === "message.user").length, 1);
   assert.deepEqual(await desktop.local.rpc("sessions.list"), []);
+});
+
+test("a headless agent can target only the desktop observing its own session", async t => {
+  const { desktop, server } = await paired(t, provider);
+  await desktop.refresh();
+  const peer = await desktop.dial(server.id);
+  const calls: DesktopCommand[] = [];
+  let observed = true;
+  peer.socket.on("message", data => {
+    const packet = JSON.parse(data.toString());
+    if (packet.method !== "desktop.request") return;
+    const { id, command } = packet.params as DesktopRequest;
+    calls.push(command);
+    const result = command.kind === "inspect" ? {
+      workspaces: [{ id: "here", window: "at-home", name: "Projects", layout: { split: "horizontal", children: [
+        { pane: "here/1", tabs: [{ id: "agent", title: "Chat", caller: observed }] },
+        { pane: "here/2", tabs: [] },
+      ] } }],
+    } : { opened: { workspace: "here", window: "at-home", pane: command.pane, tab: "source" } };
+    void peer.rpc("desktop.reply", { id, result });
+  });
+  const { id: sessionId } = await peer.rpc<SessionSummary>("session.create", { loginId: "fake", cwd: server.dataDir });
+  await peer.rpc("desktop.host", { enabled: true });
+  await assert.rejects(peer.rpc("desktop.tree", { all: true }), /Unknown method/);
+  await assert.rejects(peer.rpc("desktop.open", {}), /Unknown method/);
+  await assert.rejects(server.local.rpc("desktop.identify", { sessionId }), /desktop app first/);
+  await peer.rpc("session.subscribe", { sessionId });
+  await assert.rejects(server.local.rpc("desktop.tree", { all: true }), /desktop app first/);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await server.local.rpc("desktop.identify", { sessionId }), [
+    { workspace: "here", window: "at-home", pane: "here/1", tab: "agent" },
+  ]);
+  assert.deepEqual(calls[0], { kind: "inspect", sessionId });
+  const launch = { kind: "source", options: { cwd: server.dataDir, title: "Changes" } };
+  const params = { sessionId, launch, placement: "right" };
+  for (const pane of [undefined, "here/2"]) {
+    const opened = await server.local.rpc("desktop.open", { ...params, pane });
+    assert.deepEqual(opened, { workspace: "here", window: "at-home", pane: pane ?? "here/1", tab: "source" });
+    const command = calls.at(-1)!;
+    assert.ok(command.kind === "open");
+    assert.equal(command.caller?.sessionId, sessionId);
+    assert.equal(command.caller?.tab, "agent");
+  }
+  observed = false;
+  assert.deepEqual(await server.local.rpc("desktop.tree", { sessionId, all: true }), []);
+  await assert.rejects(server.local.rpc("desktop.open", { ...params, pane: "here/1" }), /not open/);
+  await peer.rpc("session.unsubscribe", { sessionId });
+  await assert.rejects(server.local.rpc("desktop.identify", { sessionId }), /desktop app first/);
+  assert.equal(calls.filter(command => command.kind === "open").length, 2);
 });

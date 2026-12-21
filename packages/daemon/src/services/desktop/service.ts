@@ -8,19 +8,29 @@ function unavailable(message: string) { return new RpcError(rpcError.unavailable
 
 export function createDesktopService(cli: CliCommands) {
   type Host = (command: DesktopCommand) => Promise<DesktopReply>;
-  const hosts = new Set<Host>();
+  type Follows = (sessionId: string) => boolean;
+  const hosts = new Map<Host, Follows | undefined>();
 
   async function inspect(sessionId?: string, all = false) {
-    if (!hosts.size) throw unavailable("Open the Unimux desktop app first.");
-    const batches = await Promise.all([...hosts].map(async (host, i) => {
-      const result = await host({ kind: "inspect", sessionId, catalog: i === 0 ? (all ? "all" : "open") : undefined });
+    // Only local windows share a catalog. Remote webviews can report the live
+    // workspace displaying a session to which their own channel subscribes.
+    const eligible = [...hosts].filter(([, follows]) => !follows || sessionId && follows(sessionId));
+    if (!eligible.length) throw unavailable("Open the Unimux desktop app first.");
+    const local = eligible.find(([, follows]) => !follows)?.[0];
+    const batches = await Promise.all(eligible.map(async ([host, follows]) => {
+      const result = await host({ kind: "inspect", sessionId, catalog: host === local ? (all ? "all" : "open") : undefined });
       if (!("workspaces" in result)) throw unavailable("Invalid desktop layout reply.");
-      return { result, host };
+      return { result, host, follows };
     }));
-    const entries = batches.flatMap(({ result, host }) => result.workspaces.map(workspace => ({ workspace, host })));
-    const expected = batches[0]?.result.openWorkspaceIds;
-    const online = new Set(entries.filter(e => e.workspace.window).map(e => e.workspace.id));
-    if (!expected || expected.some(id => !online.has(id))) throw unavailable("An open workspace has not connected to the daemon yet.");
+    const entries = batches.flatMap(({ result, host, follows }) => result.workspaces
+      .filter(workspace => !follows || workspace.window && sessionId && follows(sessionId) &&
+        [...layoutPanes(workspace.layout)].some(p => p.tabs.some(tab => tab.caller)))
+      .map(workspace => ({ workspace, host, follows })));
+    if (local) {
+      const expected = batches.find(batch => batch.host === local)?.result.openWorkspaceIds;
+      const online = new Set(entries.filter(e => !e.follows && e.workspace.window).map(e => e.workspace.id));
+      if (!expected || expected.some(id => !online.has(id))) throw unavailable("An open workspace has not connected to the daemon yet.");
+    }
     if (new Set(entries.map(e => e.workspace.id)).size !== entries.length) throw unavailable("Workspace placement changed. Inspect the layout again.");
     return entries;
   }
@@ -36,7 +46,7 @@ export function createDesktopService(cli: CliCommands) {
     return locations;
   }
 
-  function connect(send: SendNotification) {
+  function connect(send: SendNotification, follows?: Follows) {
     const pending = new Map<string, (result: DesktopReply) => void>();
     const host: Host = command => new Promise((resolve, reject) => {
       const id = randomUUID();
@@ -52,10 +62,17 @@ export function createDesktopService(cli: CliCommands) {
       });
       send(notification("desktop.request", { id, command }));
     });
+    const observer = {
+      "desktop.host": route(desktopMethods["desktop.host"], ({ enabled }) => {
+        if (enabled) hosts.set(host, follows);
+        else hosts.delete(host);
+      }),
+      "desktop.reply": route(desktopMethods["desktop.reply"], ({ id, result }) => pending.get(id)?.(result)),
+    };
     return {
+      observer,
       handlers: {
-        "desktop.host": route(desktopMethods["desktop.host"], ({ enabled }) => { if (enabled) hosts.add(host); else hosts.delete(host); }),
-        "desktop.reply": route(desktopMethods["desktop.reply"], ({ id, result }) => pending.get(id)?.(result)),
+        ...observer,
         "desktop.identify": route(desktopMethods["desktop.identify"], async ({ sessionId }) => {
           cli.require("identify", sessionId);
           return callers(await inspect(sessionId));
@@ -76,8 +93,10 @@ export function createDesktopService(cli: CliCommands) {
           if (!target) throw unavailable("Choose an explicit --pane from unimux tree --all. The caller needs exactly one matching tab for automatic placement.");
           const entry = entries.find(({ workspace }) => [...layoutPanes(workspace.layout)].some(p => p.pane === target));
           if (!entry) throw unavailable("That pane is not open. Run unimux tree --all.");
+          const guard = entry.follows ? matches.find(m => m.workspace === entry.workspace.id) : caller;
+          if (entry.follows && (!guard || !sessionId || !entry.follows(sessionId))) throw unavailable("The caller is no longer connected.");
           const result = await entry.host({ kind: "open", workspace: entry.workspace.id, pane: target, placement, launch,
-            ...(caller && sessionId && { caller: { sessionId, tab: caller.tab } }) });
+            ...(guard && sessionId && { caller: { sessionId, tab: guard.tab, ...(pane && { pane: guard.pane }) } }) });
           if (!("opened" in result)) throw unavailable("Invalid desktop open reply.");
           return result.opened;
         }),

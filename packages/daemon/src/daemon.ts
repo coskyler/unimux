@@ -45,18 +45,18 @@ export async function startDaemon(config: DaemonConfig, providers: readonly (Pro
       const agentClient = agent.connect(send, origin, !!peerId);
       const gitClient = git.connect(send, !!peerId);
       const hostClient = !peerId ? hosts.connect(send) : undefined;
-      const desktopClient = !peerId ? desktop.connect(send) : undefined;
-      const local = !peerId ? {
-        ...hostClient?.handlers, ...desktopClient?.handlers,
+      const desktopClient = desktop.connect(send, peerId ? agentClient.follows : undefined);
+      const desktopMethods = !peerId ? {
+        ...hostClient?.handlers, ...desktopClient.handlers,
         "cli.help": route(cliHelp, ({ sessionId, prefix }) => agent.cli.help(sessionId, prefix)),
         "daemon.shutdownForUpdate": () => { setImmediate(() => void close().catch(console.error)); return true; },
-      } : {};
+      } : desktopClient.observer;
       return {
         handlers: {
-          ...agentClient.handlers, ...gitClient.handlers, ...local,
+          ...agentClient.handlers, ...gitClient.handlers, ...desktopMethods,
           "directory.list": route(directoryList, listDirectory),
         },
-        close() { hostClient?.close(); desktopClient?.close(); gitClient.close(); agentClient.close(); },
+        close() { hostClient?.close(); desktopClient.close(); gitClient.close(); agentClient.close(); },
       };
     },
   };

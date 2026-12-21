@@ -22,7 +22,7 @@ A sharing daemon binds only its own Tailscale addresses. A peer must be an untag
 
 For a direct Tailscale WebSocket connection to `/rpc`, the first request is `hello` with `{version, hostId}`. The desktop transport supplies an optional `mediaPort` for loopback media URL generation. The expected ID must match the advertised daemon and the protocol versions must match exactly. The loopback token stays on the local machine. Both transports use the same message framing.
 
-The remote surface includes account and model discovery for existing logins, sessions and interactions, connection inspections, directory browsing, uploads, signed media and scoped Git reads. Host settings, account management, provider sign-in, usage, path-based attachment staging and update shutdown are local. Remote clients use `attachment.upload` to transfer files from their own devices. Peer `session.send` requests treat a leading slash as literal text. Use `session.command` for catalog commands. Adapter-declared account commands stay on the host.
+The remote surface includes desktop registration and replies, account and model discovery for existing logins, sessions and interactions, connection inspections, directory browsing, uploads, signed media and scoped Git reads. Host settings, account management, provider sign-in, usage, path-based attachment staging and update shutdown are local. Remote clients use `attachment.upload` to transfer files from their own devices. Peer `session.send` requests treat a leading slash as literal text. Use `session.command` for catalog commands. Adapter-declared account commands stay on the host.
 
 ## Methods
 
@@ -32,9 +32,9 @@ The remote surface includes account and model discovery for existing logins, ses
 | `hosts.update` | Local only. Set `sharing` to allow or stop incoming Tailscale access. Returns the updated catalog. Disabling closes inbound connections. |
 | `directory.list` | Optional absolute `path`, defaulting to the daemon user's home. Returns `path`, optional `parent`, and sorted `directories` with names and absolute paths. On Windows a null path denotes the drive list. |
 | `cli.help` | Optional caller `sessionId` and command `prefix`. Returns help for commands available in that context. |
-| `desktop.identify`, `desktop.tree` | Caller `sessionId` for identify, optional for tree. Tree also takes `all`. The desktop reports workspace-qualified pane handles, ordered split geometry and matching tabs. |
-| `desktop.open` | A `launch: { kind: "source", options }` object, `placement`, optional explicit `pane` and optional `sessionId`. Returns the opened window, workspace, pane and tab IDs. |
-| `desktop.host`, `desktop.reply` | Webviews register with `enabled` on each connection, receive `desktop.request` notifications and return the correlated result. |
+| `desktop.identify`, `desktop.tree` | Local only. Caller `sessionId` for identify, optional for tree. Tree also takes `all`. The desktop reports workspace-qualified pane handles, ordered split geometry and matching tabs. |
+| `desktop.open` | Local only. A `launch: { kind: "source", options }` object, `placement`, optional explicit `pane` and optional `sessionId`. Returns the opened window, workspace, pane and tab IDs. |
+| `desktop.host`, `desktop.reply` | Webviews register with `enabled` on each connection, receive `desktop.request` notifications and return the correlated result. Peer webviews only receive requests for subscribed sessions. They report the open workspace containing a matching tab. A remote open includes the caller tab, session and original pane (defaults to the target pane). Recheck the caller before applying placement. |
 | `git.resolve` | Absolute `cwd` with optional `ref` or `diff: {from, to}`. Resolves revision expressions to commit IDs. Each diff endpoint is `{ref}`, `workingTree`, `index`, or `emptyTree`. |
 | `git.open`, `git.close` | Open a resolved target and receive a connection-scoped `handle`. Live targets emit `git.changed` with that handle. Close it when the tab is hidden. Disconnect releases all handles. |
 | `git.directory`, `git.changes` | Read the children of one directory (optional relative `path`) or the scoped comparison’s changed paths and line counts. Both take a `handle`. |

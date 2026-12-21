@@ -18,7 +18,7 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
     for (const send of clients) send(message);
   });
 
-  function connect(send: SendNotification, httpOrigin: string, remote = false): RpcClient {
+  function connect(send: SendNotification, httpOrigin: string, remote = false): RpcClient & { follows(sessionId: string): boolean } {
     const stopCatalog = registry.onChange(() => send(notification("logins.changed", {})));
     const stopAuth = remote ? undefined : registry.onAuth((loginId, state) => {
       send(notification("login.auth.changed", { loginId, state }));
@@ -160,7 +160,8 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
       for (const stop of telemetryWatches.values()) stop();
       for (const sessionId of subscribed) removeSubscription(sessionId);
     }
-    if (!remote) return { handlers, close };
+    const follows = (sessionId: string) => subscribed.has(sessionId);
+    if (!remote) return { handlers, close, follows };
     const shared = [
       "login.details", "login.commands", "connections.open", "connections.read", "connections.action", "connections.close",
       "sessions.list", "session.create", "session.configure", "session.close", "session.reopen",
@@ -176,7 +177,7 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
           ...login, canSignIn: false, commandActions: login.commandActions?.filter(command => command.action !== "login"),
         }))),
       },
-      close,
+      close, follows,
     };
   }
 
