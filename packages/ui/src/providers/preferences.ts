@@ -33,6 +33,23 @@ export function rememberAgentConfiguration(hostId: string, session: AgentConfigu
 }
 
 type CatalogModel = ProviderModel & { loginId: string };
+type DraftSettings = ChatSettings & { loginId?: string; optionsInherited?: boolean };
+
+export function optionsForDraft(hostId: string, model: CatalogModel | undefined, draft: DraftSettings): OptionSelections {
+  if (!model) return {};
+  if (draft.loginId !== model.loginId) return optionsForModel(hostId, model);
+  if (draft.model && draft.model !== model.id && draft.model !== model.resolvedModel) {
+    // A replacement for a retired model can only inherit login-wide choices.
+    const next = optionsForModel(hostId, model);
+    for (const option of model.options) {
+      const value = draft.options?.[option.id];
+      if (option.preferenceScope === "login" && validOption(option, value)) next[option.id] = value;
+    }
+    return next;
+  }
+  return modelOptions(model, draft.optionsInherited ? reusableOptions(model, draft.options) : draft.options);
+}
+
 const preferenceKey = (hostId: string, loginId: string, model?: string) =>
   key(hostId, "composer." + JSON.stringify([loginId, model]));
 

@@ -1069,6 +1069,25 @@ test("provider selection filters drafts, while an existing chat keeps its provid
   await expect(page.getByRole("progressbar", { name: "Codex Weekly usage" })).toHaveCount(0);
 });
 
+test("retiring a model cannot transfer its Fast and effort preferences to a replacement", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Model: Sonnet Low" })).toBeVisible();
+  await page.evaluate(cwd => localStorage.setItem("unimux.lastAgentConfiguration", JSON.stringify({
+    loginId: "claude", model: "retired", cwd, options: { speed: "fast", effort: "high", permissions: "auto" },
+  })), directory);
+  await page.getByRole("button", { name: "New workspace", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Model: Sonnet Low" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Speed: Normal" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Permissions: Auto-review" })).toBeVisible();
+  await composer(page).fill("new model");
+  await composer(page).press("Enter");
+  await expect(page.getByRole("article", { name: "You" })).toHaveText("new model");
+  expect(daemon.calls.find(c => c.method === "session.create")?.params).toMatchObject({
+    loginId: "claude", model: "sonnet", options: { speed: "normal", effort: "low", permissions: "auto" },
+  });
+});
+
 test("session-only options stay in the draft and session but reset on new tabs and clear", async ({ page }) => {
   const daemon = await agentDaemon(page, { sessionSpeed: true });
   await page.goto("/");

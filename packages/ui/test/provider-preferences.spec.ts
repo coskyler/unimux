@@ -6,7 +6,7 @@ test("adapter preference scopes are independent of presentation and isolated by 
   await page.goto("/preferences.html");
   const result = await page.evaluate(async () => {
     const modulePath = "/src/providers/preferences.ts";
-    const { optionsForModel, rememberModel, reusableOptions }: typeof import("../src/providers/preferences") = await import(modulePath);
+    const { optionsForDraft, optionsForModel, rememberModel, reusableOptions }: typeof import("../src/providers/preferences") = await import(modulePath);
     const toggle = { type: "toggle", defaultValue: false } as const;
     const a = {
       loginId: "studio", id: "a", name: "A", options: [
@@ -18,7 +18,10 @@ test("adapter preference scopes are independent of presentation and isolated by 
     const b = { ...a, id: "b" };
     const selected = { tools: true, notes: true, boost: true };
     rememberModel("one", a, selected, selected);
+    const draft = { loginId: "studio", model: "explicit", options: selected, optionsInherited: true };
     return {
+      alias: optionsForDraft("one", { ...a, resolvedModel: "explicit" }, draft),
+      replacement: optionsForDraft("one", a, { ...draft, options: { tools: false, notes: false } }),
       current: optionsForModel("one", a, a, selected),
       switched: optionsForModel("one", b, a, selected),
       resumed: optionsForModel("two", b, a, selected),
@@ -31,6 +34,8 @@ test("adapter preference scopes are independent of presentation and isolated by 
   });
   const defaults = { tools: false, notes: false, boost: false };
   expect(result).toEqual({
+    alias: { tools: true, notes: true, boost: false },
+    replacement: { tools: true, notes: false, boost: false },
     current: { tools: true, notes: true, boost: true },
     switched: { tools: false, notes: true, boost: true },
     resumed: { tools: false, notes: true, boost: true },

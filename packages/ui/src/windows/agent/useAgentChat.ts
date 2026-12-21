@@ -9,7 +9,7 @@ import { useAgentClient, useAgentConnection } from "../../agentClient/context";
 import { isObject, type JsonValue, type WindowProps } from "../registry";
 import { useProviderCatalogs } from "../../providers/catalog";
 import { useAccounts } from "../../providers/Providers";
-import { lastAgentConfiguration, rememberAgentConfiguration, rememberModel, rememberedModel, optionsForModel, reusableOptions } from "../../providers/preferences";
+import { lastAgentConfiguration, rememberAgentConfiguration, rememberModel, rememberedModel, optionsForDraft } from "../../providers/preferences";
 import { commandScope, providerCommandKey, type DraftIntent } from "./commandCatalog";
 
 export type AgentSetup = ChatSettings & { mode: "setup"; loginId?: string; cwd?: string; optionsInherited?: boolean };
@@ -136,10 +136,8 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     (savedModel ? candidates.find(m => m.loginId === fallback?.loginId && m.id === savedModel) : undefined) ?? fallback;
   const loginId = fixedProvider ?? model?.loginId ?? wantedProvider;
   const selectedProvider = providers.find((entry) => entry.id === loginId);
-  const draftOptions = setup?.optionsInherited ? reusableOptions(model, setup.options) : setup?.options;
   const settings: ChatSettings = { model: setup ? model?.id : summary?.model ?? model?.id,
-    options: setup && model && setup.loginId !== loginId ? optionsForModel(hostId, model) :
-      setup ? modelOptions(model, draftOptions) : wanted?.options ?? modelOptions(model) };
+    options: setup ? optionsForDraft(hostId, model, setup) : wanted?.options ?? modelOptions(model) };
   // Once editing begins, another tab changing its preferences must not reconfigure this draft.
   useEffect(() => {
     if (setup && !setup.loginId && !unconfirmed && !footerLoading && loginId && model && (draft || attachments.length)) {
