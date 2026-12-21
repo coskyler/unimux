@@ -19,7 +19,7 @@ export function claudeFullAccessAvailable(settings: ResolvedSettings | undefined
 export function claudePermissionChoices(model: ModelInfo, settings: ResolvedSettings | undefined): SettingChoice[] {
   const disabled = settings?.effective.disableAutoMode === "disable" ||
     settings?.effective.permissions?.disableAutoMode === "disable";
-  return choices.filter(choice => choice.id === "auto" ? !!model.supportsAutoMode && !disabled :
+  return choices.filter(choice => choice.id === "auto" ? model.supportsAutoMode === true && !disabled :
     choice.id === "bypassPermissions" ? claudeFullAccessAvailable(settings) : true);
 }
 

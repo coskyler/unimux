@@ -89,3 +89,29 @@ test("a stalled Claude control cannot hold discovery or its process open", async
   assert.equal(closed, true);
   await failed;
 });
+
+test("Claude respects the native list after canonical model overrides and effort caps are resolved", async () => {
+  const settings: ResolvedSettings["effective"] = { maxEffortLevel: "medium", modelSettings: { "named": { maxEffortLevel: "max" } } };
+  const provider = claudeProvider({
+    executable: process.execPath,
+    resolveSettings: async () => ({ effective: settings, sources: [{ source: "managed", settings }], provenance: {} }),
+    loadQuery: async () => () => ({
+      async *[Symbol.asyncIterator]() {}, async interrupt() {}, close() {},
+      async supportedModels() { return [
+        model("alias", { resolvedModel: "named[1m]", supportedEffortLevels: ["low", "medium", "high", "max"] }),
+        model("limited", { supportedEffortLevels: ["low", "medium"] }),
+      ]; },
+    }),
+  });
+  const { models } = await provider.details!();
+  assert.deepEqual(models.map(row => {
+    const option = row.options.find(o => o.id === "effort");
+    return option?.type === "select" && option.choices.map(c => c.id);
+  }), [["default", "low", "medium", "high", "max"], ["default", "low", "medium"]]);
+});
+
+test("unverified Claude feature flags never enable Fast or Auto-review", async () => {
+  const { models } = await discover([model("malformed", { supportsFastMode: "false", supportsAutoMode: "false" } as unknown as ModelInfo)], {});
+  const choices = models[0]!.options.flatMap(o => o.type === "select" ? o.choices.map(c => c.id) : []);
+  assert.ok(!choices.includes("auto") && !choices.includes("fast"));
+});

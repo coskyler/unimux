@@ -3,7 +3,6 @@ import type { ProviderDetails, ProviderOption } from "@unimux/daemon-protocol";
 import { discoverUltracode } from "./settings.js";
 import { claudePermissionChoices } from "./permissions.js";
 
-const effortLevels = ["low", "medium", "high", "xhigh", "max"];
 function effortName(id: string) { return id === "xhigh" ? "Extra high" : id.charAt(0).toUpperCase() + id.slice(1); }
 
 /** Native model rows and effective non-permission configuration are the catalog authority. */
@@ -19,22 +18,23 @@ export async function claudeCatalog(models: ModelInfo[], settings: ResolvedSetti
   const catalog = preferred && !named.includes(preferred) && !named.some(row => row.value === preferred.value) ? [preferred, ...named] : named;
   const ultracode = await discoverUltracode(discovery, catalog, signal);
   return { models: catalog.map(model => {
-    const modelConfig = (source?: ResolvedSettings["effective"]) => source?.modelSettings?.[model.resolvedModel ?? model.value] ?? source?.modelSettings?.[model.value];
-    const configuredEffort = modelConfig(settings?.effective)?.effortLevel ?? settings?.effective.effortLevel;
-    const caps = (settings?.sources ?? []).map(source => modelConfig(source.settings)?.maxEffortLevel ?? source.settings.maxEffortLevel)
-      .flatMap(cap => cap ? [effortLevels.indexOf(cap)] : []).filter(index => index >= 0);
-    const cap = Math.min(...caps);
-    const efforts = model.supportsEffort === false ? [] : (model.supportedEffortLevels ?? []).filter(id =>
-      !caps.length || (effortLevels.indexOf(id) >= 0 && effortLevels.indexOf(id) <= cap));
+    const effective = settings?.effective;
+    const modelSettings = effective?.modelSettings?.[model.resolvedModel ?? model.value] ?? effective?.modelSettings?.[model.value];
+    const configuredEffort = modelSettings?.effortLevel ?? effective?.effortLevel;
+    // supportedModels already resolves caps and canonical per-model exemptions.
+    const levels = model.supportedEffortLevels;
+    const efforts = model.supportsEffort === false || !Array.isArray(levels) ? [] :
+      [...new Set(levels.filter(id => typeof id === "string" && id.length))];
+    const fast = model.supportsFastMode === true;
     const defaultEffort = configuredEffort && efforts.includes(configuredEffort) ? configuredEffort : "default";
     const options: ProviderOption[] = [
       ...(efforts.length ? [{ id: "effort", command: "effort", name: "Effort", role: "reasoning", type: "select", live: true,
         choices: [{ id: "default", name: "Default" }, ...efforts.map(id => ({id, name: effortName(id)}))], defaultValue: defaultEffort } satisfies ProviderOption] : []),
       { id: "permissions", command: "permissions", role: "permissions", name: "Permissions", type: "select", choices: claudePermissionChoices(model, settings), defaultValue: "default", overriddenBy: { id: "agentMode", value: "plan", label: "Plan permissions" } },
       { id: "speed", command: "speed", role: "speed", name: "Speed", type: "select",
-        choices: [{ id: "normal", name: "Normal", icon: "gauge" }, ...(model.supportsFastMode ? [{ id: "fast", name: "Fast", icon: "zap" as const }] : [])],
-        ...(settings?.effective.fastModePerSessionOptIn && { sessionOnly: true }),
-        defaultValue: model.supportsFastMode && settings?.effective.fastMode && !settings.effective.fastModePerSessionOptIn ? "fast" : "normal", live: true },
+        choices: [{ id: "normal", name: "Normal", icon: "gauge" }, ...(fast ? [{ id: "fast", name: "Fast", icon: "zap" as const }] : [])],
+        ...(effective?.fastModePerSessionOptIn && { sessionOnly: true }),
+        defaultValue: fast && effective?.fastMode === true && !effective.fastModePerSessionOptIn ? "fast" : "normal", live: true },
       { id: "agentMode", command: "plan", role: "mode", name: "Plan mode", type: "select", toggleChoice: "plan", choices: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan", icon: "list-checks" }], defaultValue: "agent" },
     ];
     if (ultracode.has(model.value)) options.push({
