@@ -183,9 +183,12 @@ export function claudeProvider(options: {
         const models = await query.supportedModels?.() ?? [];
         const fallback = claudeCatalog(models, undefined);
         keepPartial(fallback);
-        const resolved = await settings;
+        const [resolved, account] = await Promise.all([
+          settings,
+          models.some(model => model.supportsFastMode === true) ? query.accountInfo?.().catch(() => undefined) : undefined,
+        ]);
         if (signal.aborted) return fallback;
-        const details = resolved ? claudeCatalog(models, resolved) : fallback;
+        const details = resolved ? claudeCatalog(models, resolved, account?.apiProvider) : fallback;
         keepPartial(details);
         await enrichClaudeCatalog(details, query, signal);
         return details;

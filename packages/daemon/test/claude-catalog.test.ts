@@ -91,6 +91,27 @@ test("Claude omits unverifiable controls, respects both Auto restrictions and ex
   }
 });
 
+test("Claude only remembers Fast when the SDK account permits a saved preference", async () => {
+  for (const apiProvider of ["firstParty", "vertex", undefined, "failed"] as const) {
+    const provider = claudeProvider({
+      resolveSettings: async () => ({ effective: { fastMode: true }, sources: [], provenance: {} }),
+      loadQuery: async () => () => ({
+        async *[Symbol.asyncIterator]() {}, async interrupt() {}, close() {},
+        async supportedModels() { return [model("alias", { supportsFastMode: true })]; },
+        async accountInfo() {
+          if (apiProvider === "failed") throw new Error("Account unavailable");
+          return { apiProvider };
+        },
+      }),
+    });
+    const { models } = await provider.details!();
+    const speed = models[0]!.options.find(o => o.id === "speed");
+    assert.ok(speed?.type === "select" && speed.choices.some(c => c.id === "fast"));
+    assert.deepEqual([speed.preferenceScope, speed.defaultValue],
+      apiProvider === "firstParty" ? ["model", "fast"] : ["session", "normal"], String(apiProvider));
+  }
+});
+
 test("Claude keeps discovery input open for settings probes and closes it without a prompt", async () => {
   let ended = false;
   let reading: Promise<unknown> | undefined;
