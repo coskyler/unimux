@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { daemonRequest } from "../packages/daemon/dist/src/cli/client.js";
 import { startDaemon } from "../packages/daemon/dist/src/daemon.js";
 import { embedded } from "../packages/daemon/dist/src/hosts/embedded.js";
 import { connect } from "../packages/daemon/dist/test/client.js";
@@ -30,27 +31,28 @@ async function start(name) {
     },
   }]);
   running.add(daemon);
-  const local = await connect(daemon.discovery);
-  const refresh = () => local.rpc("hosts.refresh");
+  // Exercise the real headless control path, including cold helper startup.
+  const rpc = (method, params = {}) => daemonRequest(method, params, dataDir);
+  const refresh = () => rpc("hosts.refresh");
   async function wait(ready, automatic = false) {
     const until = Date.now() + (automatic ? 12000 : 24000);
     for (;;) {
-      const state = automatic ? await local.rpc("hosts.list") : await refresh();
+      const state = automatic ? await rpc("hosts.list") : await refresh();
       if (ready(state)) return state;
       if (Date.now() > until) assert.fail("Host state did not settle on " + name + " " + JSON.stringify(state));
       await delay(150);
     }
   }
-  return { local, dataDir, refresh, wait, dial: id => connect(daemon.discovery, id),
-    async close() { local.close(); await daemon.close(); running.delete(daemon); } };
+  return { rpc, dataDir, refresh, wait, dial: id => connect(daemon.discovery, id),
+    async close() { await daemon.close(); running.delete(daemon); } };
 }
 
 async function enroll(host) {
   assert.equal((await host.refresh()).enabled, false);
   await assert.rejects(access(join(host.dataDir, "tailnet")));
-  await host.local.rpc("hosts.update", { enabled: true });
+  await host.rpc("hosts.update", { enabled: true });
   await host.wait(state => state.connection === "signIn");
-  const { url } = await host.local.rpc("hosts.signIn");
+  const { url } = await host.rpc("hosts.signIn");
   assert.equal(new URL(url).origin, control);
   assert.equal((await fetch(url, { redirect: "error" })).status, 204);
   const enrolled = await host.wait(state => state.connection === "connected", true);
@@ -62,7 +64,9 @@ try {
   const desktop = await start("desktop");
   let server = await start("server");
   const serverId = await enroll(server);
-  assert.ok((await server.local.rpc("hosts.update", { sharing: true })).listening);
+  console.log("Enrolled the server.");
+  assert.ok((await server.rpc("hosts.update", { sharing: true })).listening);
+  console.log("Enabled incoming access on the server.");
   await enroll(desktop);
   const discover = automatic => desktop.wait(s => s.peers.some(p => p.id === serverId && p.online), automatic);
   await discover(true);
@@ -72,7 +76,7 @@ try {
   for (const method of ["hosts.signIn", "hosts.signOut", "hosts.update", "daemon.shutdownForUpdate"]) {
     await assert.rejects(peer.rpc(method), /Unknown method/);
   }
-  assert.deepEqual(await desktop.local.rpc("sessions.list"), []);
+  assert.deepEqual(await desktop.rpc("sessions.list"), []);
   const sessionId = crypto.randomUUID();
   await writeFile(join(server.dataDir, "example.txt"), "bytes from server");
   await peer.rpc("session.create", { loginId: "fixture", sessionId, cwd: server.dataDir });
@@ -89,13 +93,13 @@ try {
   console.log("Verified restricted RPCs, streaming, idempotent retry and signed range reads.");
 
   const closed = once(peer.socket, "close", { signal: AbortSignal.timeout(8000) });
-  const off = await server.local.rpc("hosts.update", { enabled: false });
+  const off = await server.rpc("hosts.update", { enabled: false });
   assert.ok(!off.listening && off.sharing);
   await closed;
   await server.close();
   server = await start("server");
   assert.equal((await server.refresh()).enabled, false);
-  await server.local.rpc("hosts.update", { enabled: true });
+  await server.rpc("hosts.update", { enabled: true });
   await server.wait(s => s.local.id === serverId && s.listening);
   await discover();
   console.log("Restarted the original host and rediscovered its identity.");
@@ -103,7 +107,7 @@ try {
   const snapshot = await again.rpc("session.subscribe", { sessionId });
   assert.equal(snapshot.timeline.filter(i => i.type === "message.user").length, 1);
   const lost = once(again.socket, "close", { signal: AbortSignal.timeout(8000) });
-  assert.equal((await server.local.rpc("hosts.signOut")).sharing, false);
+  assert.equal((await server.rpc("hosts.signOut")).sharing, false);
   await lost;
   for (const name of ["identity", "key"]) await assert.rejects(access(join(server.dataDir, "tailnet", name)));
   console.log("Verified disable, restart, session recovery and sign-out.");
