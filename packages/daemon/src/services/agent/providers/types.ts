@@ -116,6 +116,7 @@ export interface Provider {
   probe(): Promise<Omit<ProviderStatus, "id" | "name">>;
   auth?(input: ProviderAuthAction): Promise<ProviderAuthState>;
   commandActions?: readonly ProviderCommandAction[];
+  accountCommands?: readonly string[];
   commands?(cwd: string): Promise<ProviderCommand[]>;
   shutdown?(): Promise<void>;
   inspectDraft?(cwd: string): Promise<ConnectionLease>;

@@ -87,7 +87,7 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
       "session.configure": route(agentMethods["session.configure"], ({ sessionId, settings }) => manager.configure(sessionId, settings)),
       "login.auth": route(agentMethods["login.auth"], ({ loginId, ...input }) =>
         input.action === "start" ? manager.changeLogin(loginId, "start") : registry.auth(loginId, input)),
-      "login.commands": route(agentMethods["login.commands"], (scope) => manager.commands(scope)),
+      "login.commands": route(agentMethods["login.commands"], (scope) => manager.commands(scope, !remote)),
       "sessions.list": route(agentMethods["sessions.list"], (params) => manager.list(params)),
       "session.create": route(agentMethods["session.create"], (params) => manager.create(params)),
       "session.subscribe": route(agentMethods["session.subscribe"], ({ sessionId }) => {
@@ -136,9 +136,9 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
         }
       }),
       "session.send": route(agentMethods["session.send"], ({ sessionId, clientMessageId, text, literal, attachments, delivery, expectedTurnId }) =>
-        manager.send(sessionId, clientMessageId, text, literal, attachments, delivery, expectedTurnId)),
+        manager.send(sessionId, clientMessageId, text, remote && text.trimStart().startsWith("/") ? true : literal, attachments, delivery, expectedTurnId)),
       "session.command": route(agentMethods["session.command"], ({ sessionId, clientMessageId, commandId, text, delivery, attachments }) =>
-        manager.command(sessionId, clientMessageId, commandId, text, delivery, attachments)),
+        manager.command(sessionId, clientMessageId, commandId, text, delivery, attachments, !remote)),
       "session.queue.remove": route(agentMethods["session.queue.remove"], ({ sessionId, clientMessageId }) => manager.removeQueued(sessionId, clientMessageId)),
       "session.queue.withdraw": route(agentMethods["session.queue.withdraw"], p => manager.withdrawQueued(p.sessionId, p.clientMessageId, p.withdrawalId)),
       "session.queue.steer": route(agentMethods["session.queue.steer"], p => manager.steerQueued(p.sessionId, p.clientMessageId, p.expectedTurnId)),

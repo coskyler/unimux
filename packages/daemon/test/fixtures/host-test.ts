@@ -14,6 +14,7 @@ import { device, TestTailnet } from "./tailnet.js";
 
 type Client = Awaited<ReturnType<typeof connect>>;
 interface Fixture {
+  remote: boolean;
   startDaemon: typeof startDaemon;
   connect(discovery: Discovery): Promise<Client>;
   control: typeof connect;
@@ -48,6 +49,7 @@ async function remote(t: TestContext): Promise<Fixture> {
   await catalog.rpc("hosts.refresh");
   const targets = new WeakMap<Discovery, string>();
   return {
+    remote: true,
     async startDaemon(config, providers, timing) {
       const daemon = await startDaemon({ ...config, tailnet: new TestTailnet(there, [here]) }, providers, timing);
       try {
@@ -79,7 +81,7 @@ export function hostTest(name: string, input: Scenario | TestOptions, action?: S
   const options = typeof input === "function" ? {} : input;
   const run = typeof input === "function" ? input : action!;
   test(name, options, t => run(t, {
-    startDaemon, connect, control: connect,
+    remote: false, startDaemon, connect, control: connect,
     stage: (client, path) => client.rpc<Attachment>("attachment.stage", { path }),
   }));
   test(name + " [remote]", options, async t => run(t, await remote(t)));
