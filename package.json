@@ -7,6 +7,7 @@
     "build": "tsc --build",
     "unimux": "node packages/daemon/dist/src/cli/main.js",
     "start": "node packages/daemon/dist/src/main.js",
+    "host": "pnpm build && node packages/daemon/dist/src/main.js --headless",
     "ui": "pnpm --filter @unimux/ui dev",
     "release:build": "node scripts/build-installer.mjs",
     "ui:desktop": "pnpm --filter @unimux/ui tauri dev",

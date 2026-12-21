@@ -2,18 +2,19 @@ import { on, once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { WebSocket } from "ws";
-import { MessageFrames, messageFrames, PROTOCOL_VERSION, type BackgroundWork, type DesktopResults, type MethodParameters } from "@unimux/daemon-protocol";
+import { MessageFrames, messageFrames, PROTOCOL_VERSION, type BackgroundWork, type DesktopResults, type HostResults, type MethodParameters } from "@unimux/daemon-protocol";
 import { readConfig } from "../config.js";
 import type { Discovery } from "../transport/auth.js";
 
-type CliResults = DesktopResults & {
+type CliResults = DesktopResults & HostResults & {
   "cli.help": string;
   "session.background.list": BackgroundWork[];
   "session.background.await": null;
 };
 
-export async function daemonRequest<M extends keyof CliResults>(method: M, params: MethodParameters<M>): Promise<CliResults[M]> {
-  const path = join(readConfig().dataDir, "discovery.json");
+export async function daemonRequest<M extends keyof CliResults>(method: M, params: MethodParameters<M>,
+  dataDir = readConfig().dataDir): Promise<CliResults[M]> {
+  const path = join(dataDir, "discovery.json");
   const discovery: Discovery = JSON.parse(await readFile(path, "utf8").catch(() => { throw new Error("Cannot read daemon discovery at " + path); }));
   const socket = new WebSocket(discovery.url, { handshakeTimeout: 5000 });
   try {

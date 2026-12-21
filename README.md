@@ -33,6 +33,16 @@ Run matching versions of unimux and sign in to [Tailscale](https://tailscale.com
 
 When another host is available, choose it to the left of the folder button before starting a chat. The folder picker browses that machine, attachments upload there and `/resume` shows its sessions. New tabs inherit the host. An attached file, pending send or existing session locks the host. Offline sessions reconnect to the same host when it returns. Workspaces stay on this desktop. Manage logins and check usage on the machine running each provider.
 
+Use untagged devices on the same personal account and allow connections between them on TCP port 46897. The daemon listens on Tailscale addresses for remote connections. [Tailscale encrypts the traffic](https://tailscale.com/docs/concepts/tailscale-encryption), so there's no Unimux relay, certificate or pairing code to configure. Development daemons discover each other separately on TCP port 46898.
+
+### Headless hosts
+
+On a machine without the desktop app, check out the matching release, install Node.js 24.15 or later and the pinned pnpm version, and sign in to the provider CLIs as the user who will run the daemon. From the repository root run `pnpm install --frozen-lockfile`, then `pnpm host start` for a foreground host. This uses its own `app.unimux.host` state directory and the installed app's network port. Run only one of them on a given machine.
+
+On Linux with systemd, use `pnpm host install` in place of `pnpm host start` to start the user service now and at login. Keep the checkout in place. To run before login and after logout, [enable lingering](https://man7.org/linux/man-pages/man1/loginctl.1.html) for that user. After updating the checkout, run `pnpm install --frozen-lockfile`, `pnpm build` and `systemctl --user restart unimux-host.service`. Use `pnpm host uninstall` to stop and remove the service.
+
+Use `pnpm host status` to check discovery and `pnpm host off` or `pnpm host on` to change sharing on the running host. The preference survives restarts.
+
 ## Architecture
 
 - **Desktop app.** Displays conversations, files, and diffs and remembers how the panes are arranged in each workspace.
