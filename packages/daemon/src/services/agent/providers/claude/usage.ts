@@ -4,7 +4,7 @@ import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
-import type { ResetOutcome } from "@unimux/daemon-protocol";
+import type { QuotaWindow, ResetOutcome } from "@unimux/daemon-protocol";
 import type { ResetOffer, UsageObservation, UsageRead } from "../types.js";
 import { fields, loginFile, QuotaAuth, quotaJson, QuotaRetry, quotaWindow } from "../quota-http.js";
 
@@ -110,7 +110,7 @@ async function readAccountUsage(token: string, env: NodeJS.ProcessEnv, version?:
     const grant = fields(raw);
     const { id, resets_left: count } = grant;
     if (count === 0) continue;
-    const reset = claudeReset(grant);
+    const reset = claudeReset(grant, windows);
     const expiresAt = typeof grant.ends_at === "string" ? grant.ends_at : undefined;
     if (
       !reset || typeof count !== "number" || !Number.isSafeInteger(count) || count < 0 ||
@@ -185,7 +185,7 @@ function futureTime(value: unknown, now: number) {
   return time > now ? time : 0;
 }
 
-function claudeReset(grant: Record<string, unknown>) {
+function claudeReset(grant: Record<string, unknown>, windows: QuotaWindow[]) {
   function reset(groupKey: string, name: string, description: string) {
     return { groupKey, label: name + " reset", description };
   }
@@ -196,16 +196,22 @@ function claudeReset(grant: Record<string, unknown>) {
   const restoresWeekly = grant.gives_back_weekly === true;
   const models = clears.filter(key => typeof key === "string" && key.startsWith("seven_day_"));
   if (clears.some(key => key !== "five_hour" && key !== "seven_day" && !models.includes(key))) return;
-  // A Fable grant can be typed "full" even though it only restores Fable's share of the week.
+  // A grant typed "full" can restore only one share of the weekly allowance.
   if (restoresWeekly || models.length) {
     if (models.length > 1 || weekly) return;
     const key = models[0];
-    const model = !key || key === "seven_day_overage_included" ? (restoresWeekly ? "Fable" : undefined) : claudeBucket(key)?.name;
+    if (!key || key === "seven_day_overage_included") {
+      if (!restoresWeekly) return;
+      // Grants without a named limit need not be interchangeable.
+      return reset(JSON.stringify(["share", session, grant.id]), "Weekly share",
+        session ? "Refills your session and restores a share of your weekly limit." : "Restores a share of your weekly limit.");
+    }
+    const model = windows.find(w => w.bucket?.id === key)?.bucket?.name ?? claudeBucket(key)?.name;
     if (!model) return;
     let description = session ? `Refills your session and ${model} limits.` : `Refills your ${model} limit.`;
     if (restoresWeekly) description += ` Restores ${model}’s share of your weekly limit.`;
     else if (!session) description = `Refills only your ${model} weekly limit.`;
-    return reset(JSON.stringify([key ?? "seven_day_overage_included", session, restoresWeekly]), model, description);
+    return reset(JSON.stringify([key, session, restoresWeekly]), model, description);
   }
   const kind = clears.length ? (session && weekly ? "full" : session ? "session" : "weekly") : grant.type;
   switch (kind) {

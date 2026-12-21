@@ -117,6 +117,23 @@ test("Claude verifies reset grants through the account-bound read and keeps vali
   assert.deepEqual(windows.map(w => w.used), [14, 22, 32]);
 });
 
+test("Claude reset labels follow matching meter identities and never assume a model from the campaign", async t => {
+  const state = await fixture(t);
+  state.http.mock.mockImplementation(async () => Response.json({
+    model_scoped: [{ display_name: "ACME Pro", utilization: 22 }],
+    cedar_ember: { eligible: true, grants: [
+      { id: "named", clears: ["seven_day_acme_pro"], gives_back_weekly: true },
+      { id: "unknown", label: "Special reset for another campaign", gives_back_weekly: true },
+    ].map(g => ({ ...g, resets_left: 1, usable_now: true })) },
+  }));
+  const usage = await state.reader();
+  assert.ok(usage && !Array.isArray(usage));
+  assert.deepEqual(usage.offers.map(o => [o.label, o.description]), [
+    ["ACME Pro reset", "Refills your ACME Pro limit. Restores ACME Pro’s share of your weekly limit."],
+    ["Weekly share reset", "Restores a share of your weekly limit."],
+  ]);
+});
+
 test("a managed Claude reader never falls back across a failed runtime identity check", async t => {
   const state = await fixture(t);
   let closed = false;

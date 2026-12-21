@@ -300,10 +300,10 @@ test("Claude reset offers are scoped and consumed once, followed by an authorita
   const stop=usage.watch((windows,details)=>reports.push({windows,...details}));
   await usage.refresh();
   const offers=reports.at(-1)!.resets!;
-  assert.deepEqual(offers.map(o => o.label), ["Opus reset", "Full reset", "Fable reset", "Full reset"]);
+  assert.deepEqual(offers.map(o => o.label), ["Opus reset", "Full reset", "Weekly share reset", "Full reset"]);
   assert.equal(offers[0]!.description, "Refills only your Opus weekly limit.");
   assert.equal(offers[1]!.description, "Refills your session and weekly limits.");
-  assert.equal(offers[2]!.description, "Refills your session and Fable limits. Restores Fable’s share of your weekly limit.");
+  assert.equal(offers[2]!.description, "Refills your session and restores a share of your weekly limit.");
   assert.ok(offers.every(row => !("groupKey" in row) && !("redeem" in row)));
   assert.equal(offers[0]!.count, 2);
   assert.equal(Date.parse(offers[1]!.expiresAt!), Date.UTC(2099, 0, 1));
