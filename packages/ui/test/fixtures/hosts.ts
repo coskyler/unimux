@@ -8,7 +8,7 @@ import type { HostCatalog } from "@unimux/daemon-protocol";
 import { workspaceStorage } from "./workspaceStorage";
 
 interface Ready {
-  device: object;
+  device: { port: number };
   discovery: { token: string; url: string };
 }
 

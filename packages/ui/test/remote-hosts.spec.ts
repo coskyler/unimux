@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { once } from "node:events";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -17,6 +19,22 @@ test("Settings headings use primary text and Refresh sits beside Other hosts out
   const heading = peers.getByRole("heading");
   const primary = await page.getByRole("heading", { level: 1 }).evaluate(el => getComputedStyle(el).color);
   await expect(heading).toHaveCSS("color", primary);
+  const device = page.getByRole("region", { name: "This device" });
+  await expect(device.locator("header")).toContainText("Laptop");
+  await expect(device.locator(".settings-row")).toHaveCount(2);
+  const edge = (await device.getByRole("heading").boundingBox())!.x;
+  const header = (await device.locator("header").boundingBox())!;
+  for (const key of await device.locator(".settings-key").all()) {
+    expect((await key.boundingBox())!.x).toBe(edge);
+  }
+  for (const checkbox of await device.getByRole("checkbox").all()) {
+    const box = (await checkbox.boundingBox())!;
+    expect(box.x + box.width).toBeCloseTo(header.x + header.width, 0);
+  }
+  await expect(refresh.locator("svg")).toBeVisible();
+  await expect(refresh).toHaveCSS("box-shadow", "none");
+  await expect(refresh).toHaveCSS("padding", "0px");
+  expect((await refresh.boundingBox())!.height).toBeLessThanOrEqual((await heading.boundingBox())!.height);
   await expect(peers.locator(".settings-row")).toHaveCount(0);
   const center = (box: { y: number; height: number } | null) => box!.y + box!.height / 2;
   expect(Math.abs(center(await refresh.boundingBox()) - center(await heading.boundingBox()))).toBeLessThan(2);
@@ -28,6 +46,47 @@ test("Settings headings use primary text and Refresh sits beside Other hosts out
   await expect(page.getByRole("heading", { name: "Themes" })).toHaveCSS("color", primary);
 });
 
+test("a listener failure stays under remote access and Refresh restores the active description", async ({ page, hosts }) => {
+  await page.setViewportSize({ width: 680, height: 480 });
+  await page.goto("/settings.html#hosts");
+  await page.getByRole("checkbox", { name: /Use Tailscale/ }).click();
+  const row = page.locator("label").filter({ hasText: "Allow remote access" });
+  const blocker = createServer();
+  blocker.listen(hosts.laptop.device.port, "127.0.0.1");
+  await once(blocker, "listening");
+  try {
+    await row.getByRole("checkbox").click();
+    await expect(row.getByRole("status")).toContainText("Could not share this host");
+    await expect(row.getByRole("checkbox")).toBeChecked();
+    await expect(row).not.toContainText("Your other devices can run agents");
+    if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/host-error.png" });
+  } finally {
+    await new Promise<void>(resolve => blocker.close(() => resolve()));
+  }
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(row).toContainText("Your other devices can run agents");
+  await expect(row.getByRole("status")).toHaveCount(0);
+});
+
+test("a failed save alerts only the affected setting and never grants access", async ({ page, hosts }) => {
+  await page.goto("/settings.html#hosts");
+  const file = join(hosts.laptop.home, ".unimux-test", "hosts.json");
+  const discovery = page.locator("label").filter({ hasText: "Use Tailscale" });
+  const access = page.locator("label").filter({ hasText: "Allow remote access" });
+  for (const row of [discovery, access]) {
+    await rm(file);
+    await mkdir(file);
+    await row.getByRole("checkbox").click();
+    await expect(row.getByRole("alert")).toContainText("Could not save hosts.json");
+    await expect(row.getByRole("checkbox")).not.toBeChecked();
+    await expect.poll(() => hosts.laptop.rpc("hosts.list")).toMatchObject({ sharing: false, listening: false });
+    await rm(file, { recursive: true });
+    await row.getByRole("checkbox").click();
+    await expect(row.getByRole("checkbox")).toBeChecked();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  }
+});
+
 test("Hosts follows devices joining and leaving, and sharing only changes inbound access", async ({ page, hosts }) => {
   await page.setViewportSize({ width: 680, height: 480 });
   await page.goto("/settings.html");
@@ -37,18 +96,24 @@ test("Hosts follows devices joining and leaving, and sharing only changes inboun
   const peers = page.getByRole("region", { name: "Other hosts" });
   await expect(page.getByRole("checkbox").first()).toHaveAccessibleName(/Use Tailscale/);
   await expect(enabled).not.toBeChecked();
-  await expect(sharing).not.toBeChecked();
+  const device = page.getByRole("region", { name: "This device" });
+  await expect(sharing).toHaveCount(0);
   await expect(peers).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "This device" })).toContainText(/at login/);
+  await expect(device.locator(".settings-row")).toHaveCount(1);
+  await expect(device.locator("header")).toHaveText("This device");
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/host-off.png" });
   await expect.poll(() => hosts.laptop.rpc("hosts.list")).toMatchObject({ enabled: false, sharing: false, listening: false });
   await enabled.click();
   await expect(enabled).toBeChecked();
+  await expect(sharing).toBeVisible();
   await expect(sharing).not.toBeChecked();
   await expect.poll(() => hosts.laptop.rpc("hosts.list")).toMatchObject({ enabled: true, sharing: false, listening: false });
   await sharing.click();
   await expect(sharing).toBeChecked();
-  await expect(page.getByText("Laptop", { exact: true })).toBeVisible();
+  await expect(device.locator("header")).toContainText("Laptop");
+  await expect(device).toContainText("Your other devices can run agents");
+  await expect(device.locator(".settings-row")).toHaveCount(2);
+  await expect(device.getByText("Sharing", { exact: true })).toHaveCount(0);
   await expect(peers).toContainText("No other hosts");
   await hosts.join();
   await expect(peers).toContainText("Server");
@@ -76,9 +141,12 @@ test("Hosts follows devices joining and leaving, and sharing only changes inboun
   await page.reload();
   await expect(enabled).toBeEnabled();
   await expect(enabled).not.toBeChecked();
-  await expect(sharing).toBeChecked();
+  await expect(sharing).toHaveCount(0);
+  await expect(device.locator("header")).toHaveText("This device");
   await enabled.click();
   await expect(enabled).toBeChecked();
+  await expect(sharing).toBeChecked();
+  await expect(device).toContainText("Your other devices can run agents");
   await expect(peers).toContainText("Online");
 });
 

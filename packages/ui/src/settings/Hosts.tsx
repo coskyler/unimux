@@ -6,9 +6,14 @@ import { peerIssue } from "../agentClient/hosts";
 import { Button } from "../design/Button";
 import { SettingsGroup, SettingsRow, SettingsSection } from "./Layout";
 
+function feedback(error?: string, issue?: string) {
+  if (error) return <span role="alert">{error}</span>;
+  if (issue) return <span role="status">{issue}</span>;
+}
+
 export function Hosts() {
   const hosts = useHosts();
-  const { catalog, error } = useHostView();
+  const { catalog, error, sharingError } = useHostView();
   const connection = useAgentConnection();
   const [busy, setBusy] = useState(false);
   const connected = connection.phase === "ready";
@@ -19,31 +24,34 @@ export function Hosts() {
     finally { setBusy(false); }
   }
   return <>
-    <SettingsSection title="This device">
+    <SettingsSection title="This device" action={catalog?.enabled && <span className="settings-device-name">{catalog.local.name}</span>}>
       <SettingsGroup>
-        <SettingsRow field label="Use Tailscale" description="Find and connect to devices on your personal Tailscale account.">
+        <SettingsRow field label="Use Tailscale" description={<>
+          Discover and connect to your other devices.
+          {feedback(error, catalog?.issue)}
+          {!catalog?.enabled && feedback(undefined, catalog?.sharingIssue)}
+        </>}>
           <input type="checkbox" disabled={disabled} checked={!!catalog?.enabled}
             onChange={event => void hosts.setEnabled(event.currentTarget.checked)} />
         </SettingsRow>
-        <SettingsRow field label="Allow remote access"
-          description="With Tailscale on, your devices can run agents and access files here. The installed app starts sharing at login.">
-          <input type="checkbox" disabled={disabled || busy} checked={!!catalog?.sharing}
+        {catalog?.enabled && <SettingsRow field label="Allow remote access" description={<>
+          {connected && catalog.listening
+            ? "Your other devices can run agents and access files here."
+            : "Let your other devices run agents and access files here."}
+          {feedback(sharingError, catalog.sharingIssue)}
+        </>}>
+          <input type="checkbox" disabled={disabled || busy} checked={catalog.sharing}
             onChange={event => { const on = event.currentTarget.checked; void run(() => hosts.setSharing(on)); }} />
-        </SettingsRow>
-        {catalog?.enabled && <SettingsRow label={catalog.local.name}>
-          {!connected ? "Disconnected" : catalog.listening ? "Sharing" : "Local only"}
         </SettingsRow>}
       </SettingsGroup>
-      {error && <p role="alert">{error}</p>}
-      {catalog?.issue && <p role="status">{catalog.issue}</p>}
     </SettingsSection>
     {catalog?.enabled && <SettingsSection title="Other hosts" action={
-      <Button size="compact" disabled={disabled || busy} onClick={() => void run(hosts.refresh)}>
+      <Button variant="ghost" size="compact" disabled={disabled || busy} onClick={() => void run(hosts.refresh)}>
         <RefreshCw size={13} aria-hidden="true" />Refresh
       </Button>
     }>
       {catalog.peers.length === 0
-        ? <p>No other hosts found. Enable Tailscale and allow remote access in Unimux on another device.</p>
+        ? <p>No other hosts found. Enable remote access on another device.</p>
         : <SettingsGroup>
           {catalog.peers.map(peer =>
             <SettingsRow key={peer.id} label={peer.name} description={connected && peer.online && peerIssue(peer)}>
