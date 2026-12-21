@@ -5,8 +5,12 @@ import { messageFrames, MessageFrames } from "@unimux/daemon-protocol";
 import type { QuotaWindow, SessionEvent, SessionTelemetry } from "@unimux/daemon-protocol";
 import type { Discovery } from "../src/transport/auth.js";
 
-export async function connect(discovery: Discovery) {
-  const socket = new WebSocket(discovery.url);
+export function connect(discovery: Discovery, hostId?: string) {
+  return connectTo(discovery.url, { token: discovery.token, version: discovery.version, hostId });
+}
+
+export async function connectTo(url: string, hello: object, origin?: string) {
+  const socket = new WebSocket(url, { origin });
   await once(socket, "open");
   const events: SessionEvent[] = [];
   const telemetry = new Map<string, SessionTelemetry>();
@@ -63,6 +67,7 @@ export async function connect(discovery: Discovery) {
     throw new Error(`Event not received: ${events.map(({ type }) => type).join(", ")}`);
   }
 
-  await rpc("hello", { token: discovery.token, version: discovery.version });
+  try { await rpc("hello", hello); }
+  catch (error) { socket.terminate(); throw error; }
   return { socket, rpc, events, event, quotas, telemetry, close: () => socket.terminate() };
 }

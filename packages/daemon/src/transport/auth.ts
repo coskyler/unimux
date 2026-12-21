@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 
 export function makeToken(): string {
@@ -19,10 +19,10 @@ export interface Discovery {
   pid: number;
 }
 
-export function publishDiscovery(path: string, discovery: Discovery): void {
-  const temporary = `${path}.${discovery.instanceId}.tmp`;
+export function writePrivateJson(path: string, data: unknown): void {
+  const temporary = `${path}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(temporary, JSON.stringify(discovery) + "\n", { mode: 0o600, flag: "wx" });
+    writeFileSync(temporary, JSON.stringify(data) + "\n", { mode: 0o600, flag: "wx" });
     renameSync(temporary, path);
   } finally {
     rmSync(temporary, { force: true });

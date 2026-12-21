@@ -1,0 +1,30 @@
+import { z } from "zod";
+
+export const LOCAL_HOST = "local";
+
+export const hostIdentity = z.strictObject({
+  id: z.uuid(),
+  homeDirectory: z.string().min(1),
+  version: z.number().int(),
+});
+export type HostIdentity = z.infer<typeof hostIdentity>;
+export interface PeerHost extends HostIdentity {
+  name: string;
+  online: boolean;
+}
+export interface HostCatalog {
+  local: HostIdentity & { name: string };
+  sharing: boolean;
+  listening: boolean;
+  issue?: string;
+  peers: PeerHost[];
+}
+
+export const remoteHello = z.strictObject({ hostId: z.uuid(), version: z.number().int() });
+const empty = z.strictObject({}).default({});
+export const hostMethods = {
+  "hosts.list": empty,
+  "hosts.refresh": empty,
+  "hosts.update": z.strictObject({ sharing: z.boolean() }),
+};
+export type HostResults = Record<keyof typeof hostMethods, HostCatalog>;

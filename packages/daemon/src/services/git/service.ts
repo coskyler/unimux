@@ -14,7 +14,7 @@ async function file(repo: SourceRepository, path: string, previousPath?: string)
 
 export function createGitService() {
   const files = new SourceExports();
-  function connect(send: SendNotification): RpcClient {
+  function connect(send: SendNotification, remote = false): RpcClient {
     const views = new Map<string, { repo: SourceRepository; stop(): void }>();
     let closed = false;
     const view = (id: string) => {
@@ -46,8 +46,10 @@ export function createGitService() {
         await files.open(path, blob);
       }),
     } satisfies Record<keyof typeof gitMethods, unknown>;
+    const shared: (keyof typeof methods)[] = ["git.resolve", "git.open", "git.close", "git.directory", "git.changes", "git.file"];
+    const handlers = remote ? shared.map(key => [key, methods[key]] as const) : Object.entries(methods);
     return {
-      handlers: Object.fromEntries(Object.entries(methods).map(([key, handler]) => [key, async (params: unknown) => {
+      handlers: Object.fromEntries(handlers.map(([key, handler]) => [key, async (params: unknown) => {
         try { return await handler(params); }
         catch (error) { if (error instanceof RpcError) throw error; throw new RpcError(rpcError.unavailable, errorMessage(error)); }
       }])),

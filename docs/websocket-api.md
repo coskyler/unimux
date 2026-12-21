@@ -14,10 +14,20 @@ Connect to the loopback URL in the file. Send a JSON-RPC 2.0 `hello` as the firs
 
 Small requests fit in one text frame. For larger messages, use the shared [frame encoder and reassembler](../packages/daemon-protocol/src/frames.ts). The [protocol package](../packages/daemon-protocol/src/index.ts) defines the wire types.
 
+### Tailscale access
+
+A sharing daemon binds only its own Tailscale addresses. A peer must be an untagged device of the same user in the current Tailscale network map and pass a WhoIs check. Browser origins are rejected. The authenticated network endpoint exposes `GET /host` with the persistent daemon ID, protocol version and home directory. The daemon ID belongs to its data directory. The `instanceId` changes on every process start.
+
+For a direct Tailscale WebSocket connection to `/rpc`, the first request is `hello` with `{version, hostId}`. The expected ID must match the advertised daemon and the protocol versions must match exactly. The loopback token stays on the local machine. Both transports use the same message framing.
+
+The remote surface includes account and model discovery for existing logins, sessions and interactions, connection inspections, directory browsing, uploads, signed media and scoped Git reads. Host settings, account management, provider sign-in, usage, path-based attachment staging and update shutdown are local. Remote clients use `attachment.upload` to transfer files from their own devices.
+
 ## Methods
 
 | Method | Parameters |
 | --- | --- |
+| `hosts.list`, `hosts.refresh` | Local only. Returns the local host identity, sharing preference, listener state, any issue and the peer list. Refresh requests a new Tailscale snapshot. Read again after `hosts.changed`. |
+| `hosts.update` | Local only. Set `sharing` to allow or stop incoming Tailscale access. Returns the updated catalog. Disabling closes inbound connections. |
 | `directory.list` | Optional absolute `path`, defaulting to the daemon user's home. Returns `path`, optional `parent`, and sorted `directories` with names and absolute paths. On Windows a null path denotes the drive list. |
 | `cli.help` | Optional caller `sessionId` and command `prefix`. Returns help for commands available in that context. |
 | `desktop.identify`, `desktop.tree` | Caller `sessionId` for identify, optional for tree. Tree also takes `all`. The desktop reports workspace-qualified pane handles, ordered split geometry and matching tabs. |

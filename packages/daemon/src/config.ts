@@ -1,3 +1,4 @@
+import type { Tailnet } from "./hosts/tailscale.js";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,6 +11,7 @@ export interface DaemonConfig {
   dataDir: string;
   port: number;
   origin?: string;
+  tailnet?: Tailnet;
 }
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {

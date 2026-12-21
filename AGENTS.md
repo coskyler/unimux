@@ -30,7 +30,10 @@ sessions started through unimux and can resume saved conversations.
   authorizes saves from the window displaying a workspace. The browser preview
   uses browser storage. The Agent window owns session setup and renders the
   transcript and controls using the shared agent client.
-- [Daemon](packages/daemon/src/daemon.ts) owns process lifetime, discovery, and the authenticated loopback transport.
+- [Daemon](packages/daemon/src/daemon.ts) owns process lifetime and the authenticated loopback transport.
+  The [host service](packages/daemon/src/hosts/service.ts) owns Tailscale identity checks,
+  listener lifetime and incoming sharing preferences. The network endpoint exposes only
+  the remote method sets of its services. Keep provider administration and usage local.
   The [agent service](packages/daemon/src/services/agent/service.ts) owns provider runtimes, session state, and media access. The [session manager](packages/daemon/src/services/agent/sessions/manager.ts)
   owns turn admission, durable follow-up queues, session-scoped interactions, interrupts, and recovery. SQLite stores canonical conversation items, prompt receipts, and queues. The shared
   conversation reducer owns item identity, anchor and revision semantics; the daemon
@@ -94,8 +97,8 @@ sessions started through unimux and can resume saved conversations.
   remain distinct from account quotas. MCP actions are available only when the adapter can perform them natively.
 - [Daemon protocol](packages/daemon-protocol/src/index.ts) defines the shared WebSocket
   schemas and event types. The [WebSocket API reference](docs/websocket-api.md) describes the
-  client contract. The daemon binds to loopback and publishes discovery
-  information locally. The first request is an authenticated `hello`.
+  client contract. The daemon publishes its loopback token locally.
+  Tailscale peers authenticate separately using their device identities. The first request is an authenticated `hello`.
   Logical messages can span bounded transport frames.
   Clients resubscribe from a fresh snapshot after reconnecting, track events
   by sequence, and reset their live cursor when the daemon instance changes.

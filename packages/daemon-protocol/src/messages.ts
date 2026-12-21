@@ -1,5 +1,6 @@
 import { desktopMethods } from "./desktop.js";
 import { z } from "zod";
+import { hostMethods } from "./hosts.js";
 import { gitMethods } from "./git/source.js";
 import { agentMethods } from "./agent/methods.js";
 
@@ -18,6 +19,6 @@ export interface DirectoryListing {
   directories: { name: string; path: string }[];
 }
 export const directoryList = z.strictObject({ path: z.string().min(1).nullable().optional() }).default({});
-export const methods = { hello, "directory.list": directoryList, "cli.help": cliHelp, ...agentMethods, ...gitMethods, ...desktopMethods };
+export const methods = { hello, "directory.list": directoryList, "cli.help": cliHelp, ...agentMethods, ...gitMethods, ...hostMethods, ...desktopMethods };
 
 export type MethodParameters<Method extends keyof typeof methods> = z.input<(typeof methods)[Method]>;

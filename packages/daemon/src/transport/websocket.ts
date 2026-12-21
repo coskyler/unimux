@@ -1,7 +1,8 @@
-import { createServer, type RequestListener, type Server } from "node:http";
+import { createServer, type IncomingMessage, type RequestListener, type Server } from "node:http";
+import { isIPv6, type Socket } from "node:net";
 import { WebSocket, WebSocketServer } from "ws";
 import {
-  MAX_FRAME_BYTES, MAX_OUTPUT_BUFFER_BYTES, PROTOCOL_VERSION, messageFrames, MessageFrames, hello, requestEnvelope, rpcError,
+  MAX_FRAME_BYTES, MAX_OUTPUT_BUFFER_BYTES, PROTOCOL_VERSION, messageFrames, MessageFrames, hello, remoteHello, requestEnvelope, rpcError, type HostIdentity,
 } from "@unimux/daemon-protocol";
 import { errorMessage, RpcError } from "../errors.js";
 import type { RpcClient, SendNotification } from "./rpc.js";
@@ -12,26 +13,76 @@ const AUTH_TIMEOUT_MS = 5000;
 
 type RpcId = string | number | null;
 
-export async function openWebSocket(options: {
-  port: number;
-  origin?: string;
-  token: string;
+export interface Endpoint {
   instanceId: string;
   serve: RequestListener;
-  connect(send: SendNotification, httpOrigin: string): RpcClient;
-}): Promise<{ url: string; close(): Promise<void> }> {
-  const server = createServer(options.serve);
+  connect(send: SendNotification, httpOrigin: string, peerId?: string): RpcClient;
+}
+
+type Access =
+  | { kind: "local"; token: string; origin?: string }
+  | { kind: "tailnet"; address: string; identity: HostIdentity; verify(address: string): Promise<string | undefined> };
+
+function authenticate(access: Access, params: unknown, peerId?: string) {
+  if (access.kind === "local") {
+    const local = hello.safeParse(params);
+    if (local.success && tokenMatches(access.token, local.data.token)) return local.data;
+  } else {
+    const remote = remoteHello.safeParse(params);
+    if (remote.success && peerId && remote.data.hostId === access.identity.id) return remote.data;
+  }
+}
+
+export function authority(address: string, port: number) {
+  return (isIPv6(address) ? "[" + address + "]" : address) + ":" + port;
+}
+
+export async function openWebSocket(options: Endpoint & { port: number; access: Access }) {
+  const { access } = options;
+  const address = access.kind === "local" ? "127.0.0.1" : access.address;
+  const connections = new Set<Socket>();
+  const verified = new WeakMap<Socket, string>();
+  let closing = false;
+
+  async function authorize(request: IncomingMessage) {
+    if (access.kind === "local") return true;
+    const { socket, headers } = request;
+    if (!socket.remoteAddress || !socket.localPort || headers.origin !== undefined ||
+        headers.host !== authority(address, socket.localPort)) return false;
+    const id = await access.verify(socket.remoteAddress).catch(() => undefined);
+    if (!id || closing || socket.destroyed) return false;
+    verified.set(socket, id);
+    return true;
+  }
+
+  const server = createServer((request, response) => {
+    if (access.kind === "local") return options.serve(request, response);
+    void authorize(request).then(approved => {
+      if (!approved) response.writeHead(403, { Connection: "close" }).end();
+      else if (request.method === "GET" && request.url === "/host") {
+        response.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(access.identity));
+      } else options.serve(request, response);
+    });
+  });
+  server.on("connection", socket => {
+    connections.add(socket);
+    socket.once("close", () => connections.delete(socket));
+  });
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES, perMessageDeflate: false });
-  server.on("upgrade", (request, socket, head) => {
+  server.on("upgrade", async (request, socket, head) => {
     const origin = request.headers.origin;
-    if (request.url !== "/rpc" || (origin && origin !== options.origin) || wss.clients.size >= MAX_CLIENTS) {
+    socket.on("error", () => socket.destroy());
+    if (request.url !== "/rpc" || (origin && (access.kind !== "local" || origin !== access.origin)) ||
+        !await authorize(request) || closing || wss.clients.size >= MAX_CLIENTS) {
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       return;
     }
-    wss.handleUpgrade(request, socket, head, (ws) => wss.emit("connection", ws, request));
+    wss.handleUpgrade(request, socket, head, ws => accept(ws, request));
   });
 
-  wss.on("connection", (socket) => {
+  function accept(socket: WebSocket, request: IncomingMessage) {
+    const peerId = verified.get(request.socket);
+    const httpOrigin = "http://" + authority(address, request.socket.localPort!);
     let client: RpcClient | undefined;
     const frames = new MessageFrames();
     const authTimer = setTimeout(() => socket.close(1008, "Authentication required"), AUTH_TIMEOUT_MS);
@@ -57,18 +108,15 @@ export async function openWebSocket(options: {
         id = request.data.id;
         const { method, params } = request.data;
         if (!client) {
-          const handshake = method === "hello" ? hello.safeParse(params) : undefined;
-          if (!handshake?.success || !tokenMatches(options.token, handshake.data.token)) {
-            throw new RpcError(rpcError.unauthorized, "Authentication required");
-          }
-          if (handshake.data.version !== PROTOCOL_VERSION) {
+          const handshake = method === "hello" && authenticate(access, params, peerId);
+          if (!handshake) throw new RpcError(rpcError.unauthorized, "Authentication required");
+          if (handshake.version !== PROTOCOL_VERSION) {
             throw new RpcError(rpcError.version, `Expected protocol version ${PROTOCOL_VERSION}`);
           }
-          const address = server.address();
-          if (!address || typeof address === "string") throw new Error("Expected a TCP address");
-          client = options.connect(message => sendFrame(socket, message), `http://127.0.0.1:${address.port}`);
+          client = options.connect(message => sendFrame(socket, message), httpOrigin, peerId);
           clearTimeout(authTimer);
-          result(socket, id, { version: PROTOCOL_VERSION, instanceId: options.instanceId });
+          result(socket, id, { version: PROTOCOL_VERSION, instanceId: options.instanceId,
+            ...(access.kind === "tailnet" && { hostId: access.identity.id }) });
           return;
         }
         const { handlers } = client;
@@ -88,19 +136,33 @@ export async function openWebSocket(options: {
         if (!client) socket.close(1008, "Authentication failed");
       }
     });
-  });
+  }
 
   try {
-    await listen(server, options.port);
+    await listen(server, address, options.port);
   } catch (error) {
     wss.close();
     throw error;
   }
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Expected a TCP address");
+  const bound = server.address();
+  if (!bound || typeof bound === "string") throw new Error("Expected a TCP address");
   return {
-    url: `ws://127.0.0.1:${address.port}/rpc`,
+    url: `ws://${authority(address, bound.port)}/rpc`,
+    async revalidate() {
+      if (access.kind === "local") return;
+      const checks = new Map<string, Promise<string | undefined>>();
+      await Promise.all([...connections].map(async socket => {
+        const id = verified.get(socket);
+        const address = socket.remoteAddress;
+        if (!id || !address) return;
+        const current = checks.get(address) ?? access.verify(address).catch(() => undefined);
+        checks.set(address, current);
+        if (await current !== id) socket.destroy();
+      }));
+    },
     close: async () => {
+      closing = true;
+      for (const socket of connections) socket.destroy();
       for (const socket of wss.clients) socket.terminate();
       await new Promise<void>(resolve => wss.close(() => resolve()));
       await new Promise<void>((resolve, reject) => {
@@ -111,10 +173,10 @@ export async function openWebSocket(options: {
   };
 }
 
-function listen(server: Server, port: number): Promise<void> {
+function listen(server: Server, address: string, port: number): Promise<void> {
   return new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(port, "127.0.0.1", () => {
+    server.listen(port, address, () => {
       server.off("error", reject);
       resolve();
     });

@@ -1,3 +1,4 @@
+import { createHostService } from "./hosts/service.js";
 import { createDesktopService } from "./services/desktop/service.js";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
@@ -11,8 +12,8 @@ import { createGitService } from "./services/git/service.js";
 import { openAgentService } from "./services/agent/service.js";
 import type { Provider, ProviderDefinition } from "./services/agent/providers/types.js";
 import type { SessionTiming } from "./services/agent/sessions/manager.js";
-import { makeToken, publishDiscovery, type Discovery } from "./transport/auth.js";
-import { openWebSocket } from "./transport/websocket.js";
+import { makeToken, writePrivateJson, type Discovery } from "./transport/auth.js";
+import { openWebSocket, type Endpoint } from "./transport/websocket.js";
 
 export async function startDaemon(config: DaemonConfig, providers: readonly (Provider | ProviderDefinition)[], timing?: SessionTiming): Promise<{
   discovery: Discovery;
@@ -38,25 +39,35 @@ export async function startDaemon(config: DaemonConfig, providers: readonly (Pro
   startup.defer(() => git.close());
   const token = makeToken();
   const instanceId = randomUUID();
-  const socket = await openWebSocket({
-    port: config.port, origin: config.origin, token, instanceId, serve: agent.serve,
-    connect(send, origin) {
-      const agentClient = agent.connect(send, origin);
-      const desktopClient = desktop.connect(send);
-      const gitClient = git.connect(send);
+  const endpoint: Endpoint = {
+    instanceId, serve: agent.serve,
+    connect(send, origin, peerId) {
+      const agentClient = agent.connect(send, origin, !!peerId);
+      const gitClient = git.connect(send, !!peerId);
+      const hostClient = !peerId ? hosts.connect(send) : undefined;
+      const desktopClient = !peerId ? desktop.connect(send) : undefined;
+      const local = !peerId ? {
+        ...hostClient?.handlers, ...desktopClient?.handlers,
+        "cli.help": route(cliHelp, ({ sessionId, prefix }) => agent.cli.help(sessionId, prefix)),
+        "daemon.shutdownForUpdate": () => { setImmediate(() => void close().catch(console.error)); return true; },
+      } : {};
       return {
-        handlers: { ...agentClient.handlers, ...gitClient.handlers, ...desktopClient.handlers,
+        handlers: {
+          ...agentClient.handlers, ...gitClient.handlers, ...local,
           "directory.list": route(directoryList, listDirectory),
-          "cli.help": route(cliHelp, ({ sessionId, prefix }) => agent.cli.help(sessionId, prefix)),
-          "daemon.shutdownForUpdate": () => { setImmediate(() => void close().catch(console.error)); return true; },
         },
-        close() { desktopClient.close(); gitClient.close(); agentClient.close(); },
+        close() { hostClient?.close(); desktopClient?.close(); gitClient.close(); agentClient.close(); },
       };
     },
+  };
+  const hosts = createHostService(config.dataDir, config.tailnet, endpoint);
+  startup.defer(() => hosts.close());
+  const socket = await openWebSocket({
+    ...endpoint, port: config.port, access: { kind: "local", origin: config.origin, token },
   });
   startup.defer(() => socket.close());
   const discovery = { url: socket.url, token, version: PROTOCOL_VERSION, instanceId, pid: process.pid };
-  publishDiscovery(discoveryPath, discovery);
+  writePrivateJson(discoveryPath, discovery);
 
   const resources = startup.move();
   let closing: Promise<void> | undefined;

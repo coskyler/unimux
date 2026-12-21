@@ -1,6 +1,7 @@
 export * from "./constants.js";
 export * from "./frames.js";
 export * from "./messages.js";
+export * from "./hosts.js";
 export * from "./agent/activity.js";
 export * from "./agent/approval.js";
 export * from "./agent/attachments.js";
