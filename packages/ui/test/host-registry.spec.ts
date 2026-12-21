@@ -11,7 +11,7 @@ function fixture() {
   const calls: { host: string; method: string }[] = [];
   const local = { id: "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb", name: "Laptop", homeDirectory: "/home", version: PROTOCOL_VERSION };
   const peer = { ...local, id, name: "Server", online: true, homeDirectory: "/server" };
-  let snapshot: HostCatalog = { local, sharing: true, listening: true, peers: [peer] };
+  let snapshot: HostCatalog = { local, available: true, enabled: true, sharing: true, listening: true, peers: [peer] };
   let notify = () => {};
   let delay: Promise<void> | undefined;
   const transport: AgentTransport = {
@@ -23,7 +23,7 @@ function fixture() {
         async send(frame) {
           const { id, method, params } = JSON.parse(frame);
           calls.push({ host, method });
-          if (method === "hosts.update") snapshot = { ...snapshot, sharing: params.sharing };
+          if (method === "hosts.update") snapshot = { ...snapshot, ...params };
           const result = method === "git.export" ? { ticket: "bbbbaaaa-bbbb-4bbb-bbbb-bbbbbbbbbbbb" } : method.startsWith("hosts.") ? snapshot : [{ id: "same", name: host }];
           if (method === "hosts.refresh") await delay;
           receive(JSON.stringify({ jsonrpc: "2.0", id, result }));

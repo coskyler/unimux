@@ -46,7 +46,7 @@ async function remote(t: TestContext): Promise<Fixture> {
     await rm(dataDir, { recursive: true, force: true });
   });
   const catalog = await connect(desktop.discovery);
-  await catalog.rpc("hosts.refresh");
+  await catalog.rpc("hosts.update", { enabled: true });
   const targets = new WeakMap<Discovery, string>();
   return {
     remote: true,
@@ -54,7 +54,7 @@ async function remote(t: TestContext): Promise<Fixture> {
       const daemon = await startDaemon({ ...config, tailnet: new TestTailnet(there, [here]) }, providers, timing);
       try {
         const local = await connect(daemon.discovery);
-        const { local: identity } = await local.rpc<HostCatalog>("hosts.refresh");
+        const { local: identity } = await local.rpc<HostCatalog>("hosts.update", { enabled: true });
         local.close();
         const { peers } = await catalog.rpc<HostCatalog>("hosts.refresh");
         assert.ok(peers.some(peer => peer.online && peer.id === identity.id));

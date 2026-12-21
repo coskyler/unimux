@@ -14,6 +14,8 @@ export interface PeerHost extends HostIdentity {
 }
 export interface HostCatalog {
   local: HostIdentity & { name: string };
+  available: boolean;
+  enabled: boolean;
   sharing: boolean;
   listening: boolean;
   issue?: string;
@@ -25,6 +27,6 @@ const empty = z.strictObject({}).default({});
 export const hostMethods = {
   "hosts.list": empty,
   "hosts.refresh": empty,
-  "hosts.update": z.strictObject({ sharing: z.boolean() }),
+  "hosts.update": z.union([z.strictObject({ enabled: z.boolean() }), z.strictObject({ sharing: z.boolean() })]),
 };
 export type HostResults = Record<keyof typeof hostMethods, HostCatalog>;

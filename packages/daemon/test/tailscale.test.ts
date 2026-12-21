@@ -81,3 +81,23 @@ test("parallel media requests share an in-flight WhoIs without caching stale ans
   assert.equal(await network.verify(expected!, "100.80.8.9"), false);
   assert.equal(checks, 2);
 });
+
+test("an aborted WhoIs cannot authenticate a device after re-enabling Tailscale", async () => {
+  const { peers: [expected] } = await tailscale(port, async () => status).status();
+  const first = new AbortController();
+  const finish = Promise.withResolvers<void>();
+  let checks = 0;
+  const network = tailscale(port, async (_, signal) => {
+    checks++;
+    if (signal !== first.signal) return null;
+    await finish.promise;
+    return identity;
+  });
+  const pending = network.verify(expected!, "100.80.8.9", first.signal);
+  first.abort();
+  const next = network.verify(expected!, "100.80.8.9", new AbortController().signal);
+  finish.resolve();
+  assert.equal(await pending, false);
+  assert.equal(await next, false);
+  assert.equal(checks, 2);
+});

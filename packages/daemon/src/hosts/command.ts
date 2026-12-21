@@ -15,8 +15,8 @@ export async function hostCommand(dataDir: string, args: string[]) {
   }
   if (action !== "status" && action !== "on" && action !== "off") throw new Error(usage);
   const catalog = action === "status" ? await daemonRequest("hosts.refresh", {}, dataDir)
-    : await daemonRequest("hosts.update", { sharing: action === "on" }, dataDir);
-  const state = !catalog.sharing ? "remote access off" : catalog.listening ? "sharing" : "waiting for Tailscale";
+    : await daemonRequest("hosts.update", { enabled: action === "on" }, dataDir);
+  const state = !catalog.enabled ? "Tailscale off" : !catalog.sharing ? "remote access off" : catalog.listening ? "sharing" : "waiting for Tailscale";
   console.log(catalog.local.name + " — " + state);
   if (catalog.issue) console.log(catalog.issue);
   for (const peer of catalog.peers) {

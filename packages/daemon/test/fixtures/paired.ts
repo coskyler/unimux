@@ -30,7 +30,7 @@ export async function paired(t: TestContext, provider: (name: string) => Provide
     };
     const local = await dial();
     const refresh = () => local.rpc<HostCatalog>("hosts.refresh", {});
-    const { local: identity } = await refresh();
+    const { local: identity } = await local.rpc<HostCatalog>("hosts.update", { enabled: true });
     return { daemon, tailnet, dataDir, local, refresh, dial, id: identity.id };
   };
   const desktop = await open(new TestTailnet(a, [b]));

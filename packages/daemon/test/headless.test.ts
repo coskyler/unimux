@@ -30,9 +30,11 @@ test("headless commands use the release network and never inherit desktop state 
   const entry = fileURLToPath(new URL("../src/main.js", import.meta.url));
   const run = async (...args: string[]) => (await promisify(execFile)(process.execPath, [entry, "--headless", ...args], { env })).stdout;
   assert.match(await run("--help"), /start.*install.*status/);
+  assert.match(await run("status"), /Tailscale off/i);
+  assert.match(await run("on"), /Build server.*sharing/i);
   assert.match(await run("status"), /Build server.*sharing/i);
-  assert.match(await run("off"), /remote access off/i);
-  assert.match(await run("status"), /remote access off/i);
+  assert.match(await run("off"), /Tailscale off/i);
+  assert.match(await run("status"), /Tailscale off/i);
   assert.match(await run("on"), /Build server.*sharing/i);
   await assert.rejects(run("unexpected"), /Usage/);
   await assert.rejects(readFile(join(desktop, "hosts.json")), { code: "ENOENT" });

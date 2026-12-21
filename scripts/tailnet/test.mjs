@@ -56,6 +56,8 @@ async function test() {
     execFileSync("docker", ["exec", "-i", name, "tailscale", "up", "--login-server=http://control:8080",
       "--auth-key=file:/dev/stdin", "--accept-dns=false", "--timeout=20s"], { input: key, timeout: 30_000 });
     await start(host);
+    assert.match(hostCommand(host, "status"), /Tailscale off/);
+    assert.match(hostCommand(host, "on"), /sharing/);
   }
   const addresses = ["-4", "-6"].map(family => run("server", "tailscale", "ip", family));
   for (const client of ["laptop", "other"]) {
@@ -67,12 +69,12 @@ async function test() {
   console.log("Verified that another Tailscale user cannot discover or access this host.");
   const session = run("laptop", "node", "check.mjs", "laptop", ...addresses);
   console.log("Verified discovery, streaming, retry, file ranges and local-only controls over IPv4 and IPv6.");
-  assert.match(hostCommand("server", "off"), /remote access off/);
+  assert.match(hostCommand("server", "off"), /Tailscale off/);
   assert.match(hostCommand("laptop", "status"), /server — offline/);
   run("server", "node", "-e", 'process.kill(require("/home/node/.local/state/app.unimux.host/discovery.json").pid, "SIGTERM")');
   await waitFor(() => run("server", "test", "!", "-f", "/home/node/.local/state/app.unimux.host/discovery.json"));
   await start("server");
-  assert.match(hostCommand("server", "status"), /remote access off/);
+  assert.match(hostCommand("server", "status"), /Tailscale off/);
   assert.match(hostCommand("server", "on"), /sharing/);
   assert.equal(run("laptop", "node", "check.mjs", "laptop", ...addresses, session), session);
   console.log("Verified sharing and session recovery across a daemon restart.");

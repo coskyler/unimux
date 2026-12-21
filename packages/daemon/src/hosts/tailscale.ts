@@ -14,16 +14,16 @@ export interface Device {
 }
 
 export interface Tailnet {
-  status(): Promise<{ self: Device; peers: Device[] }>;
-  verify(peer: Device, address: string): Promise<boolean>;
+  status(signal?: AbortSignal): Promise<{ self: Device; peers: Device[] }>;
+  verify(peer: Device, address: string, signal?: AbortSignal): Promise<boolean>;
 }
 
-async function invoke(args: string[]): Promise<unknown> {
+async function invoke(args: string[], signal?: AbortSignal): Promise<unknown> {
   const installed = process.platform === "darwin" ? "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
     : process.platform === "win32" && process.env.ProgramFiles ? join(process.env.ProgramFiles, "Tailscale", "tailscale.exe")
     : undefined;
   const { stdout } = await promisify(execFile)(installed && existsSync(installed) ? installed : "tailscale", args, {
-    timeout: 5000, killSignal: "SIGKILL", windowsHide: true, maxBuffer: 32 * 1024 * 1024,
+    signal, timeout: 5000, killSignal: "SIGKILL", windowsHide: true, maxBuffer: 32 * 1024 * 1024,
   });
   return JSON.parse(stdout);
 }
@@ -56,10 +56,10 @@ function device(value: unknown, port: number): Device | undefined {
 }
 
 export function tailscale(port: number, run = invoke): Tailnet {
-  const lookups = new Map<string, Promise<unknown>>();
+  const lookups = new Map<string, { signal?: AbortSignal; result: Promise<unknown> }>();
   return {
-    async status() {
-      const info = record(await run(["status", "--json"]).catch((error: NodeJS.ErrnoException) => {
+    async status(signal) {
+      const info = record(await run(["status", "--json"], signal).catch((error: NodeJS.ErrnoException) => {
         throw new Error(error?.code === "ENOENT" ? "Tailscale is not installed." : "Tailscale is unavailable.");
       }));
       const self = device(info.Self, port);
@@ -76,14 +76,18 @@ export function tailscale(port: number, run = invoke): Tailnet {
       }
       return { self, peers };
     },
-    async verify(peer, address) {
-      if (!peer.addresses.includes(address) || !tailAddress(address)) return false;
+    async verify(peer, address, signal) {
+      if (signal?.aborted || !peer.addresses.includes(address) || !tailAddress(address)) return false;
       let lookup = lookups.get(address);
-      if (!lookup) {
-        lookup = run(["whois", "--json", address]).catch(() => null).finally(() => lookups.delete(address));
+      if (!lookup || lookup.signal?.aborted) {
+        const result = run(["whois", "--json", address], signal).catch(() => null).finally(() => {
+          if (lookups.get(address)?.result === result) lookups.delete(address);
+        });
+        lookup = { result, signal };
         lookups.set(address, lookup);
       }
-      const identity = record(await lookup);
+      const identity = record(await lookup.result);
+      if (signal?.aborted || lookup.signal?.aborted) return false;
       const node = record(identity.Node);
       return personal(node) && node.MachineAuthorized !== false && node.StableID === peer.id &&
         node.User === peer.userId && record(identity.UserProfile).ID === peer.userId;

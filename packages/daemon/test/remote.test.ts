@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { WebSocket } from "ws";
-import { PROTOCOL_VERSION, type LoginStatus, type SessionSummary } from "@unimux/daemon-protocol";
+import { PROTOCOL_VERSION, type HostCatalog, type LoginStatus, type SessionSummary } from "@unimux/daemon-protocol";
 import { startDaemon } from "../src/daemon.js";
 import type { Provider } from "../src/services/agent/providers/types.js";
 import { connect, connectTo } from "./client.js";
@@ -32,7 +32,8 @@ async function host(t: TestContext) {
     await daemon.close();
     await rm(dataDir, { recursive: true, force: true });
   });
-  const refresh = () => local.rpc<{ local: { id: string }; listening: boolean; sharing: boolean; issue?: string }>("hosts.refresh");
+  const refresh = () => local.rpc<HostCatalog>("hosts.refresh");
+  await local.rpc("hosts.update", { enabled: true });
   const { local: { id: hostId }, listening, sharing } = await refresh();
   assert.equal(listening, true);
   assert.equal(sharing, true);
@@ -172,7 +173,7 @@ test("invalid sharing settings leave local access available and network access o
   assert.equal(state.listening, false);
   assert.match(state.issue!, /hosts.json/);
   assert.deepEqual(await local.rpc("sessions.list"), []);
-  await local.rpc("hosts.update", { sharing: true });
+  await local.rpc("hosts.update", { enabled: true });
   assert.equal((await server.refresh()).issue, undefined);
 });
 
@@ -192,7 +193,70 @@ test("storage failures cannot keep incoming access alive or enable a host withou
   assert.equal((await server.refresh()).listening, false);
   await rm(path, { recursive: true });
   assert.equal((await server.refresh()).issue, undefined);
-  assert.deepEqual(JSON.parse(await readFile(path, "utf8")), { id: server.hello.hostId, sharing: false });
+  assert.deepEqual(JSON.parse(await readFile(path, "utf8")), { id: server.hello.hostId, enabled: true, sharing: false });
   await server.restart();
   assert.equal((await server.refresh()).sharing, false);
+});
+
+test("switching off during a status check aborts it and discards late discovery across restart", async t => {
+  const server = await host(t);
+  const waiting = Promise.withResolvers<AbortSignal | undefined>();
+  const finish = Promise.withResolvers<void>();
+  const original = server.tailnet.status.bind(server.tailnet);
+  server.tailnet.status = async (signal?: AbortSignal) => {
+    waiting.resolve(signal);
+    await finish.promise;
+    return original();
+  };
+  const pending = server.refresh();
+  const signal = await waiting.promise;
+  try {
+    const off = await server.local.rpc<HostCatalog>("hosts.update", { enabled: false });
+    assert.equal(signal?.aborted, true);
+    assert.equal(off.listening, false);
+    await assert.rejects(server.remote(), /ECONNREFUSED/);
+  } finally {
+    finish.resolve();
+    await pending;
+  }
+  const status = t.mock.method(server.tailnet, "status");
+  await server.restart();
+  assert.partialDeepStrictEqual(await server.refresh(), { local: { id: server.hello.hostId }, enabled: false, listening: false });
+  assert.equal(status.mock.callCount(), 0);
+});
+
+test("the global switch can be reversed before the first discovery completes", async t => {
+  const server = await host(t);
+  await server.local.rpc("hosts.update", { enabled: false });
+  const waiting = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const original = server.tailnet.status.bind(server.tailnet);
+  server.tailnet.status = async () => { waiting.resolve(); await finish.promise; return original(); };
+  const enabling = server.local.rpc<HostCatalog>("hosts.update", { enabled: true });
+  await waiting.promise;
+  try {
+    assert.equal((await server.local.rpc<HostCatalog>("hosts.list")).enabled, true);
+    await server.local.rpc("hosts.update", { enabled: false });
+  } finally { finish.resolve(); }
+  assert.partialDeepStrictEqual(await enabling, { enabled: false, listening: false, peers: [] });
+});
+
+test("a global disable still stops discovery when the preference cannot be saved", async t => {
+  const server = await host(t);
+  const remote = await server.remote();
+  const path = join(server.dataDir, "hosts.json");
+  await rm(path);
+  await mkdir(path);
+  const closed = once(remote.socket, "close", { signal: AbortSignal.timeout(3000) });
+  const state = await server.local.rpc<HostCatalog>("hosts.update", { enabled: false });
+  await closed;
+  assert.partialDeepStrictEqual(state, { enabled: false, listening: false, peers: [] });
+  assert.match(state.issue!, /save hosts.json/);
+  const status = t.mock.method(server.tailnet, "status");
+  await assert.rejects(server.local.rpc("hosts.update", { enabled: true }), /save hosts.json/);
+  await rm(path, { recursive: true });
+  assert.equal((await server.refresh()).issue, undefined);
+  await server.restart();
+  assert.partialDeepStrictEqual(await server.refresh(), { enabled: false, listening: false });
+  assert.equal(status.mock.callCount(), 0);
 });

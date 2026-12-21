@@ -234,7 +234,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
     switch (method) {
       case "hosts.list": return respond({
         local: { id: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa", name: "Desktop", version: PROTOCOL_VERSION, homeDirectory },
-        sharing: true, listening: false, peers: [],
+        available: true, enabled: true, sharing: true, listening: false, peers: [],
       });
       case "directory.list": {
         folderPicks++;

@@ -80,10 +80,10 @@ export class HostRegistry {
     for (const listener of this.listeners) listener();
   }
 
-  private async read(method: "hosts.list" | "hosts.refresh" | "hosts.update", sharing?: boolean) {
+  private async read(method: "hosts.list" | "hosts.refresh" | "hosts.update", change?: MethodParameters<"hosts.update">) {
     const revision = ++this.revision;
     try {
-      const catalog = await this.local.request(method, sharing === undefined ? {} : { sharing });
+      const catalog = await this.local.request(method, change ?? {});
       if (this.revision === revision) this.publish({ catalog });
     } catch (error) {
       if (this.revision === revision) this.publish({ ...this.view, error: errorText(error) });
@@ -91,7 +91,8 @@ export class HostRegistry {
   }
 
   refresh = () => this.read("hosts.refresh");
-  setSharing = (sharing: boolean) => this.read("hosts.update", sharing);
+  setEnabled = (enabled: boolean) => this.read("hosts.update", { enabled });
+  setSharing = (sharing: boolean) => this.read("hosts.update", { sharing });
 
   start = () => {
     const sync = () => {

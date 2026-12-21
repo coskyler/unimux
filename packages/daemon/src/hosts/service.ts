@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
-import { hostIdentity, hostMethods, PROTOCOL_VERSION, rpcError, type HostCatalog } from "@unimux/daemon-protocol";
+import { hostIdentity, hostMethods, PROTOCOL_VERSION, rpcError, type HostCatalog, type MethodParameters } from "@unimux/daemon-protocol";
 import type { DaemonConfig } from "../config.js";
 import { errorMessage, RpcError } from "../errors.js";
 import { writePrivateJson } from "../transport/auth.js";
@@ -12,18 +12,20 @@ import { connectPeer, readPeerSource, servePeerMedia } from "./client.js";
 import { PeerDirectory } from "./peers.js";
 import type { Device } from "./tailscale.js";
 
-function preferences(path: string): { id: string; sharing: boolean; issue?: string } {
+type Preferences = { id: string; enabled: boolean; sharing: boolean };
+
+function preferences(path: string): Preferences & { issue?: string } {
   if (!existsSync(path)) {
-    const initial = { id: randomUUID(), sharing: true };
+    const initial = { id: randomUUID(), enabled: false, sharing: true };
     writePrivateJson(path, initial);
     return initial;
   }
   try {
     const saved = JSON.parse(readFileSync(path, "utf8"));
     if (typeof saved.sharing !== "boolean") throw new Error("Invalid sharing preference");
-    return { id: hostIdentity.shape.id.parse(saved.id), sharing: saved.sharing };
+    return { id: hostIdentity.shape.id.parse(saved.id), enabled: saved.enabled === true, sharing: saved.sharing };
   } catch {
-    return { id: randomUUID(), sharing: false, issue: "Cannot read hosts.json. Sharing is off until you enable it again." };
+    return { id: randomUUID(), enabled: false, sharing: false, issue: "Cannot read hosts.json. Sharing is off until you enable it again." };
   }
 }
 
@@ -40,11 +42,13 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
   let startupIssue: string | undefined;
   let pendingDisable = false;
   let closed = false;
+  let network: { controller: AbortController; timer: NodeJS.Timeout; refreshing?: Promise<HostCatalog> } | undefined;
   let state: HostCatalog;
 
   function publish() {
     const next: HostCatalog = {
-      local: { ...identity, name: self?.name ?? hostname() }, sharing: settings.sharing,
+      local: { ...identity, name: self?.name ?? hostname() },
+      available: !!tailnet, enabled: !!network, sharing: settings.sharing,
       listening: listeners.size > 0, peers: directory.hosts,
       issue: !tailnet ? "Tailscale is disabled for this daemon." : settings.issue ?? startupIssue ?? issue ?? directory.issue,
     };
@@ -55,14 +59,14 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
     return state;
   }
 
-  function save(sharing: boolean) {
+  function save({ enabled, sharing }: Preferences, disabling = false) {
     try {
-      writePrivateJson(path, { id: settings.id, sharing });
+      writePrivateJson(path, { id: settings.id, enabled, sharing });
       settings.issue = undefined;
       pendingDisable = false;
     } catch (error) {
       const message = "Could not save hosts.json. " + errorMessage(error);
-      if (sharing) throw new RpcError(rpcError.unavailable, message);
+      if (!disabling) throw new RpcError(rpcError.unavailable, message);
       pendingDisable = true;
       settings.issue = "Remote access is off but may resume after restart. " + message;
     }
@@ -73,9 +77,10 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
   }
 
   async function verify(address: string) {
+    const signal = network?.controller.signal;
     const peer = owner(address);
-    if (!peer || !tailnet || !await tailnet.verify(peer, address)) return;
-    if (!closed && settings.sharing && owner(address)?.id === peer.id && self?.userId === peer.userId) return peer.id;
+    if (!signal || !settings.sharing || !peer || !tailnet || !await tailnet.verify(peer, address, signal)) return;
+    if (!signal.aborted && settings.sharing && owner(address)?.id === peer.id && self?.userId === peer.userId) return peer.id;
   }
 
   async function stopListening() {
@@ -84,12 +89,12 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
     await Promise.all(active.map(listener => listener.close()));
   }
 
-  let registered: boolean | undefined;
+  let registered: boolean | undefined = settings.enabled ? undefined : false;
   let registration = Promise.resolve();
   function syncStartup() {
     if (!tailnet || !startup) return;
     return registration = registration.then(async () => {
-      const enabled = settings.sharing;
+      const enabled = settings.enabled && settings.sharing;
       // Keep a previous registration through outages. Start registering only after a successful bind.
       if (enabled === registered || (enabled && !listeners.size)) return;
       try {
@@ -103,55 +108,91 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
     });
   }
 
-  async function reconcile() {
-    if (pendingDisable) save(false);
+  async function reconcile(signal: AbortSignal) {
     issue = undefined;
     const previous = self;
     try {
-      const network = await tailnet?.status();
-      self = network?.self;
-      peers = network?.peers ?? [];
+      const snapshot = await tailnet?.status(signal);
+      if (signal.aborted) return state;
+      self = snapshot?.self;
+      peers = snapshot?.peers ?? [];
     } catch (error) {
+      if (signal.aborted) return state;
       self = undefined;
       peers = [];
       issue = errorMessage(error);
     }
-    const addresses = !closed && settings.sharing && self ? self.addresses : [];
+    const addresses = settings.sharing && self ? self.addresses : [];
     for (const [address, listener] of listeners) {
+      if (signal.aborted) return state;
       if (!addresses.includes(address) || previous?.id !== self?.id || previous?.userId !== self?.userId || previous?.port !== self?.port) {
         listeners.delete(address);
         await listener.close();
       } else await listener.revalidate();
     }
     for (const address of addresses) {
-      if (!self || closed || !settings.sharing || listeners.has(address)) continue;
+      if (signal.aborted) return state;
+      if (!self || !settings.sharing || listeners.has(address)) continue;
       try {
         const listener = await openWebSocket({ ...endpoint, port: self.port,
           access: { kind: "tailnet", address, identity, verify } });
-        if (closed || !settings.sharing) await listener.close();
+        if (signal.aborted || !settings.sharing) await listener.close();
         else listeners.set(address, listener);
       } catch (error) {
+        if (signal.aborted) return state;
         issue = "Could not share this host. " + errorMessage(error);
       }
     }
-    await Promise.all([directory.refresh(self, peers), syncStartup()]);
+    if (signal.aborted) return state;
+    await Promise.all([directory.refresh(self, peers, signal), syncStartup()]);
     return publish();
   }
 
-  let refreshing: Promise<HostCatalog> | undefined;
-  function refresh() {
-    return refreshing ??= reconcile().finally(() => { refreshing = undefined; });
-  }
-
-  async function update({ sharing }: { sharing: boolean }) {
-    save(sharing);
-    settings.sharing = sharing;
-    if (!sharing) {
-      if (self) issue = undefined;
-      await Promise.all([stopListening(), syncStartup()]);
+  async function refresh() {
+    if (pendingDisable) save(settings, true);
+    const active = network;
+    if (!active) {
+      if (startupIssue) await syncStartup();
       return publish();
     }
-    await refreshing;
+    return active.refreshing ??= reconcile(active.controller.signal).finally(() => { active.refreshing = undefined; });
+  }
+
+  function startNetwork() {
+    if (!tailnet || network || closed || !settings.enabled) return;
+    network = { controller: new AbortController(), timer: setInterval(poll, 15_000) };
+  }
+
+  function stopNetwork() {
+    if (!network) return;
+    clearInterval(network.timer);
+    network.controller.abort();
+    network = undefined;
+    self = undefined;
+    peers = [];
+    issue = undefined;
+    directory.clear();
+  }
+
+  async function update(change: MethodParameters<"hosts.update">) {
+    if ("enabled" in change && change.enabled && !tailnet) {
+      throw new RpcError(rpcError.unavailable, "Tailscale is disabled for this daemon.");
+    }
+    const disabling = "enabled" in change ? !change.enabled : !change.sharing;
+    save({ ...settings, ...change }, disabling);
+    Object.assign(settings, change);
+    if (!settings.enabled) stopNetwork();
+    else startNetwork();
+    if (!network || disabling) {
+      if (self) issue = undefined;
+      const stopped = stopListening();
+      publish();
+      await Promise.all([stopped, syncStartup()]);
+      return publish();
+    }
+    // The switch must remain reversible even if the first status check stalls.
+    publish();
+    await network.refreshing;
     return refresh();
   }
 
@@ -167,10 +208,10 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
     };
   }
 
+  function poll() { void refresh().catch(console.error); }
+  startNetwork();
   publish();
-  const poll = () => { void refresh().catch(console.error); };
-  const timer = tailnet && setInterval(poll, 15_000);
-  if (tailnet) poll();
+  if (network) poll();
   return {
     connect,
     serve: servePeerMedia(directory, endpoint.serve),
@@ -178,12 +219,12 @@ export function createHostService({ dataDir, tailnet, startup }: DaemonConfig, e
     openPeer: (id: string, mediaPort: number) => connectPeer(directory, id, mediaPort),
     async close() {
       closed = true;
-      directory.close();
-      clearInterval(timer);
+      const refreshing = network?.refreshing;
+      stopNetwork();
       await refreshing;
       await registration;
       await stopListening();
-      if (pendingDisable) save(false);
+      if (pendingDisable) save(settings, true);
     },
   };
 }

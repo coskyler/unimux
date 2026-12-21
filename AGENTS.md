@@ -32,7 +32,8 @@ sessions started through unimux and can resume saved conversations.
   transcript and controls using the shared agent client.
 - [Daemon](packages/daemon/src/daemon.ts) owns process lifetime and the authenticated loopback transport.
   The [host service](packages/daemon/src/hosts/service.ts) owns Tailscale identity checks,
-  listener lifetime, incoming sharing preferences and discovery. A local socket bound
+  listener lifetime, Tailscale opt-in, incoming sharing preferences and discovery.
+  Keep all Tailscale calls behind the global opt-in, including manual refresh. A local socket bound
   to a peer exclusively forwards that peer's frames. Remote signed media is streamed
   through loopback to retain the webview security policy. The network endpoint exposes only
   the remote method sets of its services. Keep provider administration and usage local.

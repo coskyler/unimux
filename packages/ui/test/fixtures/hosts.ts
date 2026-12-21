@@ -138,8 +138,8 @@ export const test = base.extend<{
     resources.defer(() => server.close());
     await context.addInitScript(installBridge, { ...laptop.discovery, home: laptop.home });
     const joinNetwork = async () => {
-      await server.rpc("hosts.refresh", {}, [laptop.device]);
-      return laptop.rpc<HostCatalog>("hosts.refresh", {}, [server.device]);
+      await server.rpc("hosts.update", { enabled: true }, [laptop.device]);
+      return laptop.rpc<HostCatalog>("hosts.update", { enabled: true }, [server.device]);
     };
     await use({
       laptop, get server() { return server; }, join: joinNetwork,

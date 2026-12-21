@@ -62,14 +62,15 @@ async function controls(t: TestContext, startup: (enabled: boolean) => Promise<v
   });
   const refresh = () => client.rpc<HostCatalog>("hosts.refresh");
   const share = (sharing: boolean) => client.rpc<HostCatalog>("hosts.update", { sharing });
-  return { refresh, share };
+  const enable = (enabled: boolean) => client.rpc<HostCatalog>("hosts.update", { enabled });
+  return { refresh, share, enable };
 }
 
 async function fixture(t: TestContext, startup: (enabled: boolean) => Promise<void>) {
   const tailnet = new TestTailnet(await device("laptop"), []);
   tailnet.connected = false;
-  const { refresh, share } = await controls(t, startup, tailnet);
-  const { local } = await refresh();
+  const { refresh, share, enable } = await controls(t, startup, tailnet);
+  const { local } = await enable(true);
   return { refresh, share, tailnet, local };
 }
 
@@ -130,11 +131,41 @@ test("registration errors are visible without breaking sharing and retry on refr
 
 test("a daemon started without Tailscale cannot register or expose network listeners", async t => {
   const calls: boolean[] = [];
-  const { share } = await controls(t, async value => { calls.push(value); });
+  const { share, enable } = await controls(t, async value => { calls.push(value); });
+  await assert.rejects(enable(true), /Tailscale.*disabled/);
   for (const sharing of [false, true]) {
     const catalog = await share(sharing);
     assert.equal(catalog.listening, false);
     assert.match(catalog.issue ?? "", /Tailscale.*disabled/);
   }
   assert.deepEqual(calls, []);
+});
+
+test("Tailscale is opt-in and neither refresh, timers nor sharing preferences can bypass it", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const tailnet = new TestTailnet(await device("laptop"), [await device("desktop")]);
+  const status = t.mock.method(tailnet, "status");
+  const verify = t.mock.method(tailnet, "verify");
+  const calls: boolean[] = [];
+  const { refresh, share, enable } = await controls(t, async value => { calls.push(value); }, tailnet);
+  t.mock.timers.tick(60_000);
+  await refresh();
+  await share(false);
+  await share(true);
+  assert.equal(status.mock.callCount(), 0);
+  assert.equal(verify.mock.callCount(), 0);
+  assert.deepEqual(calls, []);
+  assert.partialDeepStrictEqual(await refresh(), { enabled: false, sharing: true, listening: false, peers: [] });
+  await share(false);
+  assert.partialDeepStrictEqual(await enable(true), { enabled: true, sharing: false, listening: false });
+  assert.ok(status.mock.callCount() > 0);
+  assert.equal((await share(true)).listening, true);
+  await enable(false);
+  assert.deepEqual(calls, [true, false]);
+  const before = status.mock.callCount();
+  t.mock.timers.tick(60_000);
+  assert.partialDeepStrictEqual(await refresh(), { enabled: false, sharing: true, listening: false, peers: [] });
+  assert.equal(status.mock.callCount(), before);
+  assert.equal((await enable(true)).listening, true);
+  assert.deepEqual(calls, [true, false, true]);
 });
