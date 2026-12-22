@@ -72,8 +72,8 @@ function workKind(item: ConversationItem): WorkKind | undefined {
 
 // Only pages made entirely of foldable work can disappear. Keep the
 // strongest visibility requirement per turn, never the current fold state.
-export function summarizePageWork(items: readonly ConversationItem[]): PageWork | undefined {
-  const work = new Map<string, WorkKind>();
+export function summarizePageWork(items: readonly ConversationItem[], previous?: PageWork): PageWork | undefined {
+  const work = new Map(previous);
   for (const item of items) {
     const turnId = itemTurn(item);
     const kind = workKind(item);

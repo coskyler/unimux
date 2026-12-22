@@ -1,6 +1,6 @@
 import { mergeConversationItems } from "@unimux/daemon-protocol";
 import type { SessionState } from "../../agentClient/session";
-import { itemTurn, projectTimeline, summarizePageWork, type TimelineEntry } from "./timelineModel";
+import { itemTurn, projectTimeline, type TimelineEntry } from "./timelineModel";
 import type { HistoryRange } from "./transcriptHistory";
 
 const ESTIMATED_DISCLOSURE_HEIGHT = 22;
@@ -16,7 +16,7 @@ export interface TranscriptRow {
 // Preserve the expanded estimate when a whole page reduces to its disclosure.
 export function contributesToPageHeight({ entry, page }: TranscriptRow) {
   if (!entry || !page?.items) return false;
-  return entry.kind !== "work" || entry.expanded || !summarizePageWork(page.items);
+  return entry.kind !== "work" || entry.expanded || !page.work;
 }
 
 export function projectTranscriptWindow(

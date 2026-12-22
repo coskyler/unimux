@@ -1,4 +1,4 @@
-import { mergeConversationItems, type ConversationItem } from "@unimux/daemon-protocol";
+import { isConversationItemActive, mergeConversationItems, type ConversationItem } from "@unimux/daemon-protocol";
 import type { AgentClient } from "../../agentClient/client";
 import type { HistoryPage, SessionState } from "../../agentClient/session";
 import { summarizePageWork, type PageWork } from "./timelineModel";
@@ -13,6 +13,10 @@ export interface HistoryRange {
   items?: readonly ConversationItem[];
   refresh?: boolean;
   offline?: boolean;
+}
+
+function pageContent(items: readonly ConversationItem[]) {
+  return { items, work: summarizePageWork(items) };
 }
 
 // Each tab keeps its own cursors and layout metadata when it evicts a page.
@@ -53,6 +57,10 @@ export class TranscriptHistory {
     for (const fn of this.listeners) fn();
   }
 
+  private pageAt(sequence: number) {
+    return this.ranges.findLast(range => range.first <= sequence && sequence < range.before);
+  }
+
   follow() {
     this.disposed = false;
     const update = () => {
@@ -64,11 +72,14 @@ export class TranscriptHistory {
         for (const [before, request] of this.loading) {
           if (item.sequence < before) request.updates.set(item.id, item);
         }
-        const page = this.ranges.findLast(
-          (range) => range.items && range.first <= item.sequence && item.sequence < range.before,
-        );
+        const page = this.pageAt(item.sequence);
         if (page?.items) {
-          page.items = mergeConversationItems(page.items, [item]);
+          Object.assign(page, pageContent(mergeConversationItems(page.items, [item])));
+          changed = true;
+        } else if (page?.work) {
+          // A finished tool can now have an inline result. A full read
+          // replaces this conservative summary when the page is needed.
+          page.work = summarizePageWork([item], page.work);
           changed = true;
         }
       }
@@ -101,13 +112,21 @@ export class TranscriptHistory {
       const items = previous.items.filter(
         (row) => row.sequence >= (previous.historyBefore ?? 0) && row.sequence < end,
       );
-      if (items.length) this.ranges.push({ first: items[0]!.sequence, before: end, items, height: items.length * 56 });
+      if (items.length) this.ranges.push({ first: items[0]!.sequence, before: end, ...pageContent(items), height: items.length * 56 });
       if (end < before) this.ranges.push({ first: end, before, height: OFFLINE_PAGE * 56, offline: true });
       this.trim();
     }
     // Keep readable content in place until the page is current. Only the
     // fresh subscription can supply actionable requests after a disconnect.
     if (fresh && next.sequence > previous.sequence) {
+      // A snapshot omits older operations that finished while disconnected.
+      // Their pages can no longer be assumed to contain only folded work.
+      const current = new Set(next.items.map(item => item.id));
+      for (const item of previous.items) {
+        if (!isConversationItemActive(item) || current.has(item.id)) continue;
+        const page = this.pageAt(item.sequence);
+        if (page) page.work = undefined;
+      }
       for (const page of this.ranges) {
         if (!page.items) continue;
         const items = page.items.filter(item => item.type !== "request.opened" || item.resolution);
@@ -183,8 +202,7 @@ export class TranscriptHistory {
           [...updates.values()].filter((item) => item.sequence >= first && item.sequence < (range?.before ?? before)),
         );
         if (range) {
-          range.items = items;
-          range.refresh = false;
+          Object.assign(range, pageContent(items), { refresh: false });
         } else {
           if (before !== this.cursor) return;
           this.cursor = page.historyBefore;
@@ -192,7 +210,7 @@ export class TranscriptHistory {
             this.ranges.unshift({
               first,
               before,
-              items,
+              ...pageContent(items),
               height: page.timeline.length * 56,
             });
         }
@@ -249,7 +267,6 @@ export class TranscriptHistory {
     for (const page of this.ranges) {
       const holdsReader = sequence !== undefined && page.first <= sequence && sequence < page.before;
       if (page.items && page !== newest && !this.protectedPages.has(page) && !holdsReader) {
-        page.work = summarizePageWork(page.items);
         page.items = undefined;
         changed = true;
       }
