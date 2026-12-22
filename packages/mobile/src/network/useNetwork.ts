@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "@unimux/ui/chat";
-import { network, openLink, type NetworkView } from "./native";
+import { network, openLink, type NetworkView } from "../native";
 
 const preference = "unimux.mobile.tailscale";
 

@@ -1,7 +1,8 @@
 import XCTest
 
 final class Chat: XCTestCase {
-    func testRemoteChat() throws {
+    @MainActor
+    func testRemoteChat() async throws {
         continueAfterFailure = false
         let control = try XCTUnwrap(ProcessInfo.processInfo.environment["CONTROL_URL"])
         XCTAssertTrue(control.hasPrefix("http://127.0.0.1:"))
@@ -86,6 +87,14 @@ final class Chat: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.45))
             .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.54)))
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
+        let seed = try XCTUnwrap(ProcessInfo.processInfo.environment["CREATE_CHAT_URL"])
+        let incoming = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'checkout'")).firstMatch
+        let (data, _) = try await URLSession.shared.data(from: XCTUnwrap(URL(string: seed)))
+        XCTAssertEqual(data, Data("ready".utf8))
+        XCTAssertFalse(incoming.exists)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78)))
+        XCTAssertTrue(incoming.waitForExistence(timeout: 4), app.debugDescription)
         tap("Settings")
         let heading = app.staticTexts["Settings"].firstMatch
         XCTAssertTrue(heading.waitForExistence(timeout: 5))

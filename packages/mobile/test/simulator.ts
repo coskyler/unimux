@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { cp, mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -25,7 +27,18 @@ test("dev and official iPhone apps keep separate hosts, credentials and chats af
   const dir = await mkdtemp(join(tmpdir(), "unimux-iphone-"));
   resources.defer(() => rm(dir, { recursive: true, force: true }));
   await cp("test/ios", dir, { recursive: true });
-  await run("xcodegen", ["generate"], { cwd: dir, env: { ...process.env, CONTROL_URL: hosts.control } });
+  // Let XCTest create a chat on the host after the list is already visible.
+  await using seed = createServer((_, response) => {
+    hosts.laptop.rpc("session.create", { sessionId: "incoming", loginId: "codex", cwd: join(hosts.laptop.home, "checkout") })
+      .then(() => response.end("ready"), () => response.writeHead(500).end());
+  });
+  seed.listen(0, "127.0.0.1");
+  await once(seed, "listening");
+  const address = seed.address();
+  if (!address || typeof address === "string") throw new Error("Missing simulator fixture address");
+  await run("xcodegen", ["generate"], { cwd: dir, env: {
+    ...process.env, CONTROL_URL: hosts.control, CREATE_CHAT_URL: "http://127.0.0.1:" + address.port,
+  } });
   const id = await sim("create", "Unimux Test", phone.deviceTypeIdentifier, runtime);
   resources.defer(async () => { await sim("delete", id); });
   await sim("boot", id);
@@ -42,5 +55,5 @@ test("dev and official iPhone apps keep separate hosts, credentials and chats af
     throw e;
   }
   const chats = await Promise.all([hosts.laptop, hosts.studio].map(host => host.rpc<unknown[]>("sessions.list")));
-  expect(chats.map(list => list.length)).toEqual([1, 1]);
+  expect(chats.map(list => list.length)).toEqual([2, 1]);
 });

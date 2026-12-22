@@ -29,3 +29,8 @@ export async function openLink(value: string) {
   if (!url) throw new Error("Unsupported link.");
   await invoke("open_link", { url: url.href });
 }
+
+export function refreshFeedback(phase: "prepare" | "impact") {
+  // A missing haptic engine must not interrupt the gesture.
+  void invoke("refresh_feedback", { prepare: phase === "prepare" }).catch(() => {});
+}

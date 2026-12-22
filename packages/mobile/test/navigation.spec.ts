@@ -3,9 +3,9 @@ import { test } from "./hosts";
 
 type Point = [x: number, y: number, time: number];
 
-function touch(target: Locator, type: string, [clientX, clientY, timeStamp]: Point) {
-  return target.evaluate((el, { type, clientX, clientY, timeStamp }) => {
-    const event = new Event(type, { bubbles: true, cancelable: true });
+function touch(target: Locator, type: string, [clientX, clientY, timeStamp]: Point, cancelable = true) {
+  return target.evaluate((el, { type, clientX, clientY, timeStamp, cancelable }) => {
+    const event = new Event(type, { bubbles: true, cancelable });
     const points = [{ clientX, clientY }];
     Object.defineProperties(event, {
       touches: { value: type === "touchstart" || type === "touchmove" ? points : [] },
@@ -14,7 +14,7 @@ function touch(target: Locator, type: string, [clientX, clientY, timeStamp]: Poi
     });
     el.dispatchEvent(event);
     return event.defaultPrevented;
-  }, { type, clientX, clientY, timeStamp });
+  }, { type, clientX, clientY, timeStamp, cancelable });
 }
 
 const left = (el: Locator) => el.evaluate(node => node.getBoundingClientRect().left);
@@ -75,4 +75,108 @@ test("reduced motion keeps navigation and settings usable without transitions", 
   expect(await page.getByRole("dialog").evaluate(node => node.getAnimations().length)).toBe(0);
   await page.getByRole("button", { name: "Done" }).tap();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("pulling at the top gives one light tap and refreshes the selected host on release", async ({ page, hosts }) => {
+  await page.goto("/");
+  const list = page.getByRole("list", { name: "Chats" });
+  const top = () => list.evaluate(el => el.getBoundingClientRect().top);
+  await expect(list.getByText("No chats yet")).toBeVisible();
+  const rest = await top();
+  for (const host of [hosts.laptop, hosts.studio]) {
+    await host.rpc("session.create", { sessionId: "new", loginId: "codex", cwd: host.home + "/checkout" });
+  }
+  const start = () => touch(list, "touchstart", [195, 285, 0]);
+  const pull = (dy: number) => touch(list, "touchmove", [195, 285 + dy, 150]);
+  const release = (dy: number) => touch(list, "touchend", [195, 285 + dy, 200]);
+
+  await start();
+  await touch(list, "touchmove", [195, 285, 5]);
+  expect(await pull(45)).toBe(true);
+  expect(await top()).toBeGreaterThan(rest);
+  expect(await top()).toBeLessThan(rest + 45);
+  await release(45);
+  await expect.poll(top).toBe(rest);
+  expect(hosts.feedback).toEqual(["prepare"]);
+  await expect(list.getByText("No chats yet")).toBeVisible();
+
+  await start();
+  await pull(160);
+  await pull(180);
+  await pull(65);
+  await touch(list, "touchmove", [195, 437, 180], false);
+  await expect.poll(() => hosts.feedback).toEqual(["prepare", "prepare", "impact"]);
+  await expect(list.getByText("No chats yet")).toBeVisible();
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/pull.png" });
+  await release(152);
+  await expect(list.getByRole("listitem")).toHaveCount(1, { timeout: 3000 });
+  await expect(list.getByRole("listitem")).toContainText("checkout");
+  await expect.poll(top).toBe(rest);
+  await list.getByRole("button").tap();
+  await expect(page.getByRole("button", { name: "Model: Laptop One" })).toBeVisible();
+});
+
+test("scrolling, cancelling and backing off a pull leave the list alone", async ({ page, hosts }) => {
+  const host = hosts.laptop;
+  for (let n = 0; n < 14; n++) {
+    await host.rpc("session.create", { sessionId: "n" + n, loginId: "codex", cwd: host.home });
+  }
+  await page.goto("/");
+  const list = page.getByRole("list", { name: "Chats" });
+  const row = list.getByRole("button").first();
+  await expect(list.getByRole("listitem")).toHaveCount(14);
+  await host.rpc("session.create", { sessionId: "more", loginId: "codex", cwd: host.home + "/checkout" });
+  for (const [scroll, x, y] of [[80, 110, 530], [0, 110, 170], [0, 310, 345]] as const) {
+    await list.evaluate((el, value) => { el.scrollTop = value; }, scroll);
+    await touch(list, "touchstart", [110, 300, 0]);
+    expect(await touch(list, "touchmove", [x, y, 150])).toBe(false);
+    await touch(list, "touchend", [x, y, 160]);
+  }
+  expect(hosts.feedback).toEqual([]);
+  const rest = await row.evaluate(el => el.getBoundingClientRect().top);
+  for (const end of ["touchcancel", "touchend"]) {
+    await touch(row, "touchstart", [110, 260, 0]);
+    expect(await touch(row, "touchmove", [110, 450, 140])).toBe(true);
+    if (end === "touchend") await touch(row, "touchmove", [110, 290, 210]);
+    await touch(row, end, [110, 290, 220]);
+    await expect.poll(() => row.evaluate(el => el.getBoundingClientRect().top)).toBe(rest);
+  }
+  await expect(list.getByRole("listitem")).toHaveCount(14);
+  expect(hosts.feedback).toEqual(["prepare", "impact", "prepare", "impact"]);
+});
+
+test("a slow pull keeps its spinner and cannot start a second request", async ({ page, hosts }) => {
+  await page.addInitScript(() => {
+    let requests = 0;
+    window.WebSocket = class extends WebSocket {
+      override send(data: Parameters<WebSocket["send"]>[0]) {
+        if (typeof data === "string" && data.startsWith("{") &&
+            JSON.parse(data).method === "sessions.list" && ++requests === 2) {
+          window.addEventListener("continue-list", () => super.send(data), { once: true });
+          return;
+        }
+        super.send(data);
+      }
+    };
+  });
+  await page.goto("/");
+  const list = page.getByRole("list", { name: "Chats" });
+  await expect(list.getByText("No chats yet")).toBeVisible();
+  await hosts.laptop.rpc("session.create", { sessionId: "fresh", loginId: "codex", cwd: hosts.laptop.home });
+  const pull = async () => {
+    await touch(list, "touchstart", [135, 215, 0]);
+    const handled = await touch(list, "touchmove", [135, 405, 140]);
+    await touch(list, "touchend", [135, 405, 155]);
+    return handled;
+  };
+  expect(await pull()).toBe(true);
+  const spinner = page.locator(".refresh-spinner");
+  await expect(spinner).toHaveCSS("opacity", "1");
+  await list.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished.then(() => null))));
+  expect(await pull()).toBe(false);
+  await expect(list.getByText("No chats yet")).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("continue-list")));
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(spinner).toHaveCSS("opacity", "0");
+  expect(hosts.feedback).toEqual(["prepare", "impact"]);
 });

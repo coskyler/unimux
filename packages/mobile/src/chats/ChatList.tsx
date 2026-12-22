@@ -3,6 +3,7 @@ import { Search, Settings, SquarePen, X } from "lucide-react";
 import type { SessionSummary } from "@unimux/daemon-protocol";
 import { SessionRow, sessionTitle, useAgentConnection, useSessionList } from "@unimux/ui/chat";
 import { Button, IconButton, Input } from "@unimux/ui/design";
+import { RefreshableList } from "./RefreshableList";
 import { HostPicker, type HostChoice } from "./HostPicker";
 import { type Draft, type Drafts, sessionId } from "./drafts";
 
@@ -62,7 +63,7 @@ export function ChatList({ ref, choice, drafts, visible, open, settings, create,
       <Button variant="ghost" onClick={ready ? refresh : retry}>Retry</Button>
     </div>}
     {drafts.error && <p className="connection" role="alert">{drafts.error}</p>}
-    <div className="chat-rows scroll-y" role="list" aria-label="Chats" onScroll={e => {
+    <RefreshableList enabled={visible && ready} refresh={refresh} onScroll={e => {
       const el = e.currentTarget;
       if (el.scrollHeight - el.scrollTop - el.clientHeight < 300 && limit < filtered.length) setLimit(limit + pageSize);
     }}>
@@ -77,6 +78,6 @@ export function ChatList({ ref, choice, drafts, visible, open, settings, create,
           <><h2>No chats yet</h2><p>Start a chat on {choice.host.name}.</p>
             <Button variant="primary" shape="pill" disabled={!ready} onClick={create}>Start a chat</Button></>}
       </div>}
-    </div>
+    </RefreshableList>
   </main>;
 }

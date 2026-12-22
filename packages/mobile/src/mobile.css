@@ -109,7 +109,25 @@ h3 { font-size: 17px; margin: 0; letter-spacing: -.2px; }
 .search .input::-webkit-search-cancel-button { display: none; }
 .search .icon-button { margin: 0 -12px; color: var(--text-muted); }
 .search .icon-button svg { width: 18px; }
-.chat-rows { flex: 1; min-height: 0; }
+.refresh-viewport { position: relative; flex: 1; min-height: 0; overflow: clip; }
+.refresh-viewport[aria-busy="true"] { --pull: 48px; }
+.chat-rows { height: 100%; transform: translateY(var(--pull, 0px)); }
+.refresh-spinner {
+  position: absolute; top: -11px; left: calc(50% - 11px); width: 22px; height: 22px;
+  stroke: var(--text-muted); stroke-width: 2.8; stroke-linecap: round;
+  pointer-events: none; opacity: 0; transform: translateY(calc(var(--pull, 0px) / 2));
+}
+.refresh-viewport:is([data-pulling], [aria-busy="true"]) .refresh-spinner { opacity: 1; }
+.refresh-spinner line { opacity: clamp(0, var(--progress, 0) - var(--spoke), 1); }
+@media (prefers-reduced-motion: no-preference) {
+  .refresh-viewport:not([data-pulling]) > * {
+    transition: transform 320ms cubic-bezier(.22,.85,.28,1.05), opacity 180ms ease-out;
+  }
+  .refresh-viewport[aria-busy="true"] .refresh-spinner line {
+    animation: refresh-spin 800ms linear calc((var(--spoke) - 8) * 100ms) infinite;
+  }
+  @keyframes refresh-spin { from { opacity: 1; } to { opacity: .18; } }
+}
 .chat-rows .empty { min-height: 100%; align-content: center; }
 .chat-row {
   width: 100%; min-height: 72px; padding: 0 var(--gutter); gap: 12px; text-align: left;

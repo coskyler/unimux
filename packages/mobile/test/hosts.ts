@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import { test as base, expect } from "@playwright/test";
 import { PROTOCOL_VERSION } from "@unimux/daemon-protocol";
 import { machine } from "../../ui/test/fixtures/hosts";
-import type { NetworkView } from "../src/network/native";
+import type { NetworkView } from "../src/native";
 import { testNode } from "./setup";
 
 type Host = Awaited<ReturnType<typeof machine>>;
@@ -15,6 +15,7 @@ type Host = Awaited<ReturnType<typeof machine>>;
 export const test = base.extend<{ hosts: {
   laptop: Host;
   studio: Host;
+  feedback: string[];
   control?: string;
   read(action?: string): Promise<NetworkView>;
 } }>({
@@ -23,6 +24,7 @@ export const test = base.extend<{ hosts: {
     await using resources = new AsyncDisposableStack();
     resources.defer(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
     const native = !!process.env.UNIMUX_SIMULATOR_APP;
+    const feedback: string[] = [];
     const share = async (name: string, port: number) => {
       const host = await machine(root, name);
       resources.defer(() => host.close());
@@ -63,11 +65,15 @@ export const test = base.extend<{ hosts: {
       if (line.done) throw new Error("Missing test coordinator");
       const control = JSON.parse(line.value);
       expect(control).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
-      await use({ laptop, studio, read, control });
+      await use({ laptop, studio, read, control, feedback });
       return;
     }
     await expect.poll(async () => (await read("refresh")).peers.length, { timeout: 20_000 }).toBe(2);
-    await page.exposeFunction("native", async (name: string, args: { action: string; version: number }) => {
+    await page.exposeFunction("native", async (name: string, args: { action: string; version: number; prepare?: boolean }) => {
+      if (name === "refresh_feedback") {
+        feedback.push(args.prepare ? "prepare" : "impact");
+        return;
+      }
       expect(name).toBe("network");
       expect(args.version).toBe(PROTOCOL_VERSION);
       return read(args.action);
@@ -76,6 +82,6 @@ export const test = base.extend<{ hosts: {
       Object.assign(window, { __TAURI__: { core: { invoke: Reflect.get(window, "native") } } });
       localStorage.setItem("unimux.mobile.tailscale", "on");
     });
-    await use({ laptop, studio, read });
+    await use({ laptop, studio, read, feedback });
   },
 });

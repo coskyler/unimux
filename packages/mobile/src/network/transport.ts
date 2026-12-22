@@ -1,6 +1,6 @@
 import { MAX_OUTPUT_BUFFER_BYTES, messageFrames, PROTOCOL_VERSION, type PeerHost } from "@unimux/daemon-protocol";
 import { AgentClient, chooseFiles, peerIssue, type AgentConnection, type AgentTransport } from "@unimux/ui/chat";
-import { openLink, type NetworkView } from "./native";
+import { openLink, type NetworkView } from "../native";
 
 function stream(socket: WebSocket): AgentConnection {
   let outbound = Promise.resolve();

@@ -38,7 +38,7 @@ In matching versions of unimux, open **Settings → Hosts**, turn on **Use Tails
 
 Enable **Allow remote access** only where your other devices should be able to run agents and access files. Hosts appear automatically. Use **Refresh** to check immediately. **Sign out** disconnects the embedded device and clears its credentials and incoming access grant. If you lose a device, remove it in the [Tailscale admin console](https://login.tailscale.com/admin/machines).
 
-When another host is available, choose it to the left of the folder button before starting a chat. The picker uses [Tailscale machine names](https://tailscale.com/docs/features/magicdns) when available. The folder picker browses that machine, attachments upload there and `/resume` shows its sessions. New tabs inherit the host. An attached file, pending send or existing session locks the host. Offline sessions reconnect to the same host when it returns. Workspaces stay on this desktop. Manage logins and check usage on the machine running each provider.
+When another host is available, choose it to the left of the folder button before starting a chat. The picker uses [Tailscale machine names](https://tailscale.com/docs/features/magicdns) when available. The folder picker browses that machine, attachments upload there and `/resume` searches its chats by title, folder, login or model. Recent chats appear first across all folders. New tabs inherit the host. An attached file, pending send or existing session locks the host. Offline sessions reconnect to the same host when it returns. Workspaces stay on this desktop. Manage logins and check usage on the machine running each provider.
 
 Use untagged devices on the same personal account. Tailnet policies must permit TCP port 46897 between the embedded devices. Development builds use 46898. These ports are internal to the tailnet. [Tailscale encrypts the traffic](https://tailscale.com/docs/concepts/tailscale-encryption) over direct connections or a fallback relay. Unimux runs no relay or pairing service.
 
@@ -57,7 +57,9 @@ You can install both apps on one iPhone. Each keeps its own Keychain entry, Tail
 | Unimux | Installed desktop apps and headless hosts | 46897 | `pnpm --filter @unimux/mobile ios ipa` |
 | Unimux Dev | Development daemons | 46898 | `pnpm --filter @unimux/mobile ios ipa dev` |
 
-Choose a computer above the search field to see its chats. Tap the compose icon to start a chat, choose a model and folder, or attach photos and files. Swipe from the left edge to return. Agents keep running on the host while the app is suspended. Returning reconnects and loads the latest conversation. Unsent drafts stay on the phone. Push notifications are unavailable.
+Choose a computer above the search field to see its chats. The list refreshes when you return to it and every 15 seconds while visible. Pull down at the top and release after the light tap to refresh immediately.
+
+Tap the compose icon to start a chat, choose a model and folder, or attach photos and files. Swipe from the left edge to return. Agents keep running on the host while the app is suspended. Returning reconnects and loads the latest conversation. Unsent drafts stay on the phone. Push notifications are unavailable.
 
 To build for personal use, install the [development prerequisites](#development) on an Apple silicon Mac, including Rust via rustup and full Xcode with iOS support. Open Xcode once to complete setup. Install XcodeGen, libimobiledevice and CocoaPods with Homebrew, then build from the repository root.
 
@@ -123,7 +125,7 @@ The daemon suite runs the same session scenarios locally and through a second da
 
 Before the first UI test run, install the browsers with `pnpm --filter @unimux/ui exec playwright install chromium webkit`.
 
-Mobile tests run two isolated daemons with test providers on a private tailnet. WebKit drives the mobile frontend on port 1421. The native test requires an installed iPhone simulator runtime. It checks that each app discovers only its matching host, sends a message to the intended daemon, and retains its session across relaunch and sign-out in the other app. It also exercises the keyboard, file menu, backgrounding and swipe navigation. Both suites run without personal accounts.
+Mobile tests run two isolated daemons with test providers on a private tailnet. WebKit drives the mobile frontend on port 1421. The native test requires an installed iPhone simulator runtime. It checks that each app discovers only its matching host, sends a message to the intended daemon, and retains its session across relaunch and sign-out in the other app. It also exercises the keyboard, file menu, backgrounding, swipe navigation and pull-to-refresh. Both suites run without personal accounts.
 
 Set `UNIMUX_DATA_DIR` to the same absolute path for the development daemon and desktop app to override their data location. Use `UNIMUX_PORT` for a fixed port or `UNIMUX_ORIGIN` for a browser origin. Set `UNIMUX_DISABLE_TAILSCALE=1` to run an isolated daemon without discovery, network sharing or login registration.
 

@@ -19,3 +19,4 @@ schemes:
       targets: [MobileTests]
       environmentVariables:
         CONTROL_URL: ${CONTROL_URL}
+        CREATE_CHAT_URL: ${CREATE_CHAT_URL}
