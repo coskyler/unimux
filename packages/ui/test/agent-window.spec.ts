@@ -6830,6 +6830,45 @@ test.describe("transcript stability", () => {
     });
   }
 
+  test("reconnect refreshes the reading page without pulling the entire offline interval", async ({ page }) => {
+    const history: { pageSize: number; ready?: Promise<void> } = { pageSize: 100 };
+    const { daemon, list, seed } = await start(page, { history });
+    await seed(userRows(550));
+    await list.evaluate(el => { el.scrollTop = -el.scrollHeight; });
+    await expect.poll(async () => Number(await page.locator(".agent-transcript-region").getAttribute("data-retained-items")))
+      .toBeGreaterThanOrEqual(200);
+    const before = await readingPosition(page);
+    expect(before?.id).toBe("user:row-450");
+    const firstSequence = daemon.nextSequence() - 550;
+    const reads = () => daemon.calls.filter(c => c.method === "session.history").length;
+    const initial = reads();
+    const gate = Promise.withResolvers<void>();
+    history.ready = gate.promise;
+    try {
+      await daemon.disconnect();
+      daemon.seedEvents([{
+        type: "conversation.item", item: { type: "message.user", sessionId: "session", at: startAt,
+          id: "user:row-450", sequence: firstSequence + 450, revision: daemon.nextSequence(),
+          turnId: "row-450", text: "Refreshed row" },
+      }, ...userRows(3000).map(row => ({ ...row, turnId: "offline-" + row.turnId, text: "Offline " + row.text }))]);
+      await expect.poll(() => daemon.calls.filter(c => c.method === "session.subscribe").length).toBeGreaterThanOrEqual(3);
+      await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
+      await nextPaint(page);
+      expect.soft(await readingPosition(page)).toEqual(before);
+    } finally {
+      gate.resolve();
+    }
+    await expect(list.getByText("Refreshed row", { exact: true })).toBeInViewport();
+    await nextPaint(page);
+    expect(await readingPosition(page)).toEqual(before);
+    expect(reads() - initial).toBeLessThan(10);
+    await page.getByRole("button", { name: "Jump to latest" }).click();
+    await expect(list.getByText("Offline Row 2999", { exact: true })).toBeInViewport();
+    await nextPaint(page);
+    expect(await list.evaluate(el => el.scrollTop)).toBe(0);
+    expect(reads() - initial).toBeLessThan(15);
+  });
+
   test("an expanded command holds its layout while a newer revision loads", async ({ page }) => {
     const options: { itemFields?: Record<string, unknown>; itemReadReady?: Promise<void> } = {};
     const { daemon, list } = await start(page, options);
