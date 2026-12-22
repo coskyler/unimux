@@ -118,3 +118,57 @@ hostTest("watchers do not create or pin runtimes; context survives daemon restar
   assert.deepEqual(restored.context.value, context);
   assert.equal(opens, 2);
 });
+
+hostTest("requested settings follow active live edits but only native evidence updates applied state", async (t, { startDaemon, connect }) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-settings-"));
+  const finish = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  let observed: string | undefined;
+  let changed: () => void = () => {};
+  const provider: Provider = {
+    id: "fake", name: "Fake", async probe() { return { available: true }; },
+    async details() { return { models: [{ id: "alias", name: "Model", options: [
+      { id: "quality", name: "Quality", type: "select", live: true, choices: [{ id: "a", name: "A" }, { id: "b", name: "B" }] },
+    ] }] }; },
+    async open(config) {
+      changed = () => config.onTelemetryChanged?.("metadata");
+      return {
+        ...runtime(), async configureLive() {},
+        appliedSettings() { return observed ? { model: "resolved", options: { quality: observed } } : undefined; },
+        async run() { started.resolve(); await finish.promise; return { outcome: "completed" as const }; },
+      };
+    },
+  };
+  const daemon = await startDaemon({ dataDir, port: 0 }, [provider]);
+  t.after(async () => { finish.resolve(); await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "fake", cwd: dataDir,
+    model: "alias", options: { quality: "a" } });
+  await client.rpc("session.telemetry.watch", { sessionId, enabled: true });
+  await client.rpc("session.send", { sessionId, text: "check", clientMessageId: "test" });
+  await started.promise;
+  const state = () => client.telemetry.get(sessionId)!;
+  await t.waitFor(() => assert.deepEqual(state()?.requestedSettings, { model: "alias", options: { quality: "a" } }));
+  assert.equal(state().appliedSettings, undefined);
+  observed = "a";
+  changed();
+  await client.rpc("session.configure", { sessionId, settings: { options: { quality: "b" } } });
+  await t.waitFor(() => assert.deepEqual(state().requestedSettings, { model: "alias", options: { quality: "b" } }));
+  assert.deepEqual(state().appliedSettings, { model: "resolved", options: { quality: "a" } });
+  observed = "b";
+  changed();
+  await t.waitFor(() => assert.deepEqual(state().appliedSettings, { model: "resolved", options: { quality: "b" } }));
+  finish.resolve();
+  await t.waitFor(() => assert.equal(state().requestedSettings, undefined));
+});
+
+test("replacing a runtime clears its applied settings without changing the pending request", () => {
+  const telemetry = new Telemetry(undefined, () => {});
+  telemetry.attach(runtime({ appliedSettings: () => ({ model: "previous" }) }));
+  telemetry.metadata({ model: "requested" });
+  assert.deepEqual(telemetry.snapshot.appliedSettings, { model: "previous" });
+  telemetry.attach(runtime());
+  assert.equal(telemetry.snapshot.appliedSettings, undefined);
+  assert.deepEqual(telemetry.snapshot.requestedSettings, { model: "requested" });
+  telemetry.detach();
+});

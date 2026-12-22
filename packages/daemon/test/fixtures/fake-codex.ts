@@ -35,6 +35,10 @@ const notify = (method: string, params: Record<string, unknown>) =>
 
 function inspectMixedAttachments(input: {type?:string;text?:string;path?:string}[]) {
   try {
+    if (input[0]?.text?.startsWith("inspect modalities")) {
+      const paths = input[0].text.split("Attached file: ").slice(1).map(path => basename(path.trim()));
+      return [...paths.map(name => "ref=" + name), ...input.slice(1).map(item => item.type + "=" + basename(item.path!))].join(",");
+    }
     const prefix = "inspect mixed files\n\n";
     const text = input[0]?.text ?? "";
     if (!text.startsWith(prefix)) return;
@@ -81,14 +85,27 @@ lines.on("line", (line) => {
         requestedSchema: { type: "object", properties: {} },
       } });
     }
-    reply(id, { thread: { id: threadId }, ...nativeDefaults });
+    reply(id, { thread: { id: threadId }, ...nativeDefaults,
+      ...(process.argv.includes("--observations") && { model: "opened", reasoningEffort: "low", serviceTier: "default" }) });
+  }
+  if (method === "experimentalFeature/list") {
+    reply(id, { data: [{ name: "guardian_approval", stage: "stable", enabled: !process.argv.includes("--manual") }], nextCursor: null });
+  }
+  if (method === "permissionProfile/list") {
+    if (!process.argv.includes("--profiles")) send({ id, error: { code: -32601, message: "Method not found" } });
+    else if (params?.cursor) reply(id, { data: [{ id: "review", allowed: true, description: "Workspace review" }], nextCursor: null });
+    else reply(id, { data: [{ id: ":danger-full-access", allowed: process.argv.includes("--managed-options") }, { id: ":read-only", allowed: true }], nextCursor: "page2" });
   }
   if (method === "configRequirements/read") {
-    if (process.argv.includes("--unknown-requirements")) send({ id, error: { code: -32601, message: "Method not found" } });
+    if (process.argv.includes("--managed-options")) reply(id, { requirements: {
+      models: { newThread: { model: "host/protected", modelReasoningEffort: "deep", serviceTier: "burst" } },
+      autoReview: { requiredOnModels: ["protected"] },
+    } });
+    else if (process.argv.includes("--unknown-requirements")) send({ id, error: { code: -32601, message: "Method not found" } });
     else reply(id, { requirements: process.argv.includes("--restricted-permissions") ?
       { allowedApprovalPolicies: ["on-request"], allowedSandboxModes: ["read-only"], allowedApprovalsReviewers: ["user"] } : null });
   }
-  if (method === "config/read") reply(id, { config: process.argv.includes("--configured") ? { model: "fixture", model_reasoning_effort: "high", service_tier: "priority" } : {} });
+  if (method === "config/read") reply(id, { config: process.argv.includes("--mixed-tiers") ? { service_tier: "flex" } : process.argv.includes("--configured") ? { model: "fixture", model_reasoning_effort: "high", service_tier: "priority" } : {} });
   if (method === "thread/settings/update") reply(id, {});
   if (method === "app/installed") reply(id, { apps: [{ id: "notion-app", runtimeName: "Notion", enabled: true, callable: true }] });
   if (method === "app/read") reply(id, { apps: [{ id: "notion-app", name: "Notion" }] });
@@ -99,7 +116,29 @@ lines.on("line", (line) => {
     {name:"disabled", runtimeStatus:"disabled", authStatus:"notLoggedIn"},
   ] : [], nextCursor:null });
   if (method === "mcpServer/oauth/login") reply(id, { authorizationUrl:"https://example.test/sign-in", loginId:"fixture-mcp" });
-  if (method === "model/list") reply(id, { data: [{ model: "fixture", displayName: "Fixture", isDefault: true,
+  if (method === "model/list" && process.argv.includes("--managed-options")) {
+    reply(id, { data: [
+      { model: "fixture", displayName: "Fixture", isDefault: true, serviceTiers: [{ id: "priority", name: "Fast" }],
+        supportedReasoningEfforts: [{ reasoningEffort: "high" }, { reasoningEffort: "deep" }] },
+      { model: "host/protected", displayName: "Protected", serviceTiers: [{ id: "burst", name: "Burst" }],
+        defaultReasoningEffort: "high", supportedReasoningEfforts: [
+          { reasoningEffort: "high" }, { reasoningEffort: "deep", description: "Provider's deep reasoning" },
+        ] },
+    ], nextCursor: null });
+  } else if (method === "model/list" && process.argv.includes("--model-inputs")) {
+    reply(id, { data: [
+      { model: "written", displayName: "Text", isDefault: true, inputModalities: ["text"] },
+      { model: "media", displayName: "Media", inputModalities: ["text", "image", "audio", "unknown"] },
+      { model: "legacy", displayName: "Legacy" },
+    ], nextCursor: null });
+  } else if (method === "model/list" && process.argv.includes("--mixed-tiers")) {
+    reply(id, { data: [
+      { model: "one", displayName: "One", defaultServiceTier: "burst",
+        serviceTiers: [{ id: "burst", name: "Burst", description: "Native tier" }], additionalSpeedTiers: ["fast"] },
+      { model: "two", displayName: "Two", serviceTiers: [], additionalSpeedTiers: ["flex"], defaultServiceTier: "unavailable" },
+      { model: "three", displayName: "Three", additionalSpeedTiers: ["flex"] },
+    ], nextCursor: null });
+  } else if (method === "model/list") reply(id, { data: [{ model: "fixture", displayName: "Fixture", isDefault: true,
     supportedReasoningEfforts: [{ reasoningEffort: "high" }], serviceTiers: [{ id: "priority", name: "Fast" },
       ...(process.argv.includes("--flex") ? [{ id: "flex", name: "Catalog Flex" }] : [])] }], nextCursor: null });
   if (method === "account/rateLimitResetCredit/consume") {
@@ -176,6 +215,11 @@ lines.on("line", (line) => {
   }
   if (method === "turn/start") {
     turnId = `fixture-turn-${++turn}`;
+    if (process.argv.includes("--observations")) {
+      notify("thread/settings/updated", { threadSettings: { model: "observed", effort: "medium", serviceTier: "new-tier",
+        collaborationMode: { mode: "plan" }, activePermissionProfile: { id: "project" }, private: "unrelated" } });
+      notify("thread/settings/updated", { threadId: "child", threadSettings: { model: "wrong" } });
+    }
     batchedSteers = false;
     pendingSteers = [];
     send({ method: "account/rateLimits/updated", params: { rateLimits: { limitId: "codex",
@@ -300,7 +344,7 @@ lines.on("line", (line) => {
         break;
       }
       case "inspect permissions":
-        finish(JSON.stringify({ approval: params?.approvalPolicy, reviewer: params?.approvalsReviewer, sandbox: params?.sandboxPolicy }));
+        finish(JSON.stringify({ approval: params?.approvalPolicy, reviewer: params?.approvalsReviewer, sandbox: params?.sandboxPolicy, profile: params?.permissions }));
         break;
       case "inspect settings":
         finish(JSON.stringify({ developerInstructions, callerSessionId, resumed, model: params?.model, mode: params?.collaborationMode, approval: params?.approvalPolicy,

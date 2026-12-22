@@ -1,13 +1,15 @@
 import type { AttachmentInputs } from "@unimux/daemon-protocol";
-import type { ResolvedAttachment } from "./types.js";
+import type { PromptInput, ResolvedAttachment } from "./types.js";
 
 /** Like Paseo and T3, keep the persisted user message unchanged and build
  * provider-only attachment context from the managed, immutable files. */
-export function attachmentPrompt(text: string, files: readonly ResolvedAttachment[], inputs: AttachmentInputs) {
+export function attachmentPrompt(text: string, input: PromptInput, fallback: AttachmentInputs,
+  canEncode?: (file: ResolvedAttachment) => boolean) {
+  const inputs = input.attachmentInputs ?? fallback;
   const native: ResolvedAttachment[] = [];
   const references: string[] = [];
-  for (const file of files) {
-    if (inputs.nativeMimeTypes.includes(file.mimeType)) native.push(file);
+  for (const file of input.attachments ?? []) {
+    if (inputs.nativeMimeTypes.includes(file.mimeType) && (!canEncode || canEncode(file))) native.push(file);
     else if (inputs.fileReferences) {
       const path = /[\r\n]/.test(file.path) ? JSON.stringify(file.path) : file.path;
       references.push("Attached file: " + path);

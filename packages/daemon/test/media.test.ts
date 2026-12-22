@@ -57,7 +57,7 @@ test("generated images and tool files can be previewed independently of native p
   assert.equal(output.mimeType, "image/svg+xml");
   assert.equal(tool.mimeType, output.mimeType);
   const [file] = await store.resolve([output]);
-  const prompt = attachmentPrompt("Inspect", [file!], {nativeMimeTypes:["image/png"], fileReferences:true});
+  const prompt = attachmentPrompt("Inspect", { attachments: [file!] }, {nativeMimeTypes:["image/png"], fileReferences:true});
   assert.deepEqual(prompt.native, []);
   assert.ok(prompt.text.includes(file!.path));
 });

@@ -4,14 +4,14 @@ import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { JSONRPCErrorException } from "json-rpc-2.0";
-import { contextWindow, type ContextWindow, IMAGE_ATTACHMENT_MIME_TYPES } from "@unimux/daemon-protocol";
-import { attachmentPrompt } from "../attachment-prompt.js";
+import { contextWindow, type ContextWindow } from "@unimux/daemon-protocol";
+import { codexInput, defaultInputs } from "./inputs.js";
 import { commandAction } from "../commands.js";
-import { SteeringRejected, type ResolvedAttachment, type SteeringInput } from "../types.js";
+import { SteeringRejected, type SteeringInput } from "../types.js";
 import { codexApprovalChoices, codexApprovalDescription, codexApprovalItem, type ApprovalItem } from "./approval.js";
 import { codexElicitation } from "./elicitation.js";
 import { codexActivity, codexImageData, codexPlan } from "./activity.js";
-import type { Interaction, InteractionResponse, ProviderCommand, Question, TurnResult } from "@unimux/daemon-protocol";
+import type { ChatSettings, OptionSelections, Interaction, InteractionResponse, ProviderCommand, Question, TurnResult } from "@unimux/daemon-protocol";
 import { errorMessage } from "../../../../errors.js";
 import type { LoginContext, ProviderDefinition, Provider, ProviderConfig, ProviderSession, ProviderTurn, TitleRequest } from "../types.js";
 import type { InitializeParams } from "./generated/InitializeParams.js";
@@ -27,7 +27,7 @@ import { codexPages } from "./pages.js";
 import { CodexConnections } from "./connections.js";
 import { CodexRpc } from "./rpc.js";
 import { CodexBackgroundWork } from "./background.js";
-import { codexPermissionBaseline, CodexPermissions } from "./permissions.js";
+import { codexPermissionBaseline, CodexPermissions, profileChoiceId } from "./permissions.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -62,7 +62,6 @@ const COMPACT: ProviderCommand = {
   kind: "native", id: "native:compact", name: "compact", description: "Reduce the conversation’s context usage.", requiresSession: true,
 };
 
-const ATTACHMENT_INPUTS = { nativeMimeTypes: [...IMAGE_ATTACHMENT_MIME_TYPES], fileReferences: true } as const;
 
 export const codexDefinition: ProviderDefinition = {
   id: "codex", name: "Codex",
@@ -81,9 +80,10 @@ export function codexProvider(
   return {
     id: "codex",
     name: "Codex",
+    accountCommands: [USAGE.id],
     commandActions: [commandAction("freshChat"), commandAction("login"),
       commandAction("model"), commandAction("connections")],
-    capabilities: { steer: true, attachments: ATTACHMENT_INPUTS },
+    capabilities: { steer: true, attachments: defaultInputs },
     ...codexAccount(connect, initialize, env, context),
     ...(context && { titles: { defaultModel: "gpt-6-luna",
       generate: (request: TitleRequest) => generateCodexTitle(request, connect(request.cwd), env, context) } }),
@@ -132,9 +132,8 @@ async function initialize(rpc: CodexRpc) {
       optOutNotificationMethods: ["turn/diff/updated"],
     },
   };
-  const userAgent = record(await rpc.request("initialize", init))?.userAgent;
+  await rpc.request("initialize", init);
   rpc.notify("initialized");
-  return typeof userAgent === "string" ? userAgent : "";
 }
 
 async function listSkills(rpc: CodexRpc, cwd: string): Promise<(ProviderCommand & { path: string })[]> {
@@ -218,6 +217,7 @@ class CodexSession implements ProviderSession {
       if (typeof threadId !== "string" || (nativeSessionId && threadId !== nativeSessionId)) throw new Error("Codex App Server did not return the requested thread");
       const session = new CodexSession(rpc, threadId, cwd, !!nativeSessionId, config.onUsage, config.request, config.onBackgroundWork,
         new CodexPermissions(codexPermissionBaseline(result)), record(result)?.model as string | undefined, config, login);
+      session.observeSettings(record(result));
       for (const { method, params, chars } of early) session.notify(method, params, chars);
       ready.resolve(session);
       if (nativeSessionId) void session.restoreBackgroundWork();
@@ -374,13 +374,13 @@ class CodexSession implements ProviderSession {
     const nativeName = skill.name;
     const text = args ? `$${nativeName} ${args}` : `$${nativeName}`;
     return this.runTurn(context, [
-      ...codexInput(text, context.attachments),
+      ...codexInput(text, context),
       { type: "skill", name: nativeName, path: skill.path },
     ]);
   }
 
   run(text: string, context: ProviderTurn): Promise<TurnResult> {
-    return this.runTurn(context, codexInput(text, context.attachments));
+    return this.runTurn(context, codexInput(text, context));
   }
 
   async steer(text: string, input: SteeringInput) {
@@ -392,7 +392,7 @@ class CodexSession implements ProviderSession {
     if (!expectedTurnId || this.controlledTurn() !== active || active.terminal || active.context.signal.aborted) throw new SteeringRejected("The Codex turn finished before steering");
     active.steers.set(input.clientMessageId, input.report);
     const response = record(await this.rpc.request("turn/steer", { threadId: this.threadId, expectedTurnId,
-      input: codexInput(text, input.attachments), clientUserMessageId: input.clientMessageId }).catch(error => {
+      input: codexInput(text, input), clientUserMessageId: input.clientMessageId }).catch(error => {
       if (definitiveSteerRejection(error)) {
         active.steers.delete(input.clientMessageId);
         throw new SteeringRejected(errorMessage(error));
@@ -405,10 +405,13 @@ class CodexSession implements ProviderSession {
 
   private async runTurn(context: ProviderTurn, input?: TurnStartParams["input"]): Promise<TurnResult> {
     if (context.signal.aborted) return { outcome: "interrupted" };
+    const settings = context.settings;
+    const model = settings?.model ?? this.initialModel;
     let policy: Awaited<ReturnType<CodexPermissions["forTurn"]>> | undefined;
     if (input) {
-      try { policy = await this.permissionPolicy.forTurn(context.settings?.options?.permissions, this.rpc); }
-      catch (error) { return { outcome: "failed", error: errorMessage(error) }; }
+      try {
+        policy = await this.permissionPolicy.forTurn(settings?.options?.permissions, this.rpc, { cwd: this.cwd, threadId: this.threadId, model });
+      } catch (error) { return { outcome: "failed", error: errorMessage(error) }; }
     }
     // A provider-owned wake-up may outlive the foreground message. A new
     // queued message must not become an implicit steer of that native turn.
@@ -422,8 +425,6 @@ class CodexSession implements ProviderSession {
     const active = codexTurn(context);
     this.active = active;
     let timer: NodeJS.Timeout | undefined;
-    const settings = context.settings;
-    const model = settings?.model ?? this.initialModel;
     this.contextModel = model;
     const options = settings?.options;
     const effort = typeof options?.effort === "string" ? options.effort : undefined;
@@ -525,6 +526,24 @@ class CodexSession implements ProviderSession {
 
   async readContext() { return this.context; }
 
+  private observed?: ChatSettings;
+  appliedSettings() { return this.observed; }
+
+  private observeSettings(settings: Record<string, unknown> | undefined) {
+    if (!settings) return;
+    const model = nonempty(settings.model);
+    const options: OptionSelections = {};
+    const effort = nonempty(settings.effort ?? settings.reasoningEffort);
+    if (effort) options.effort = effort;
+    const tier = nonempty(settings.serviceTier);
+    if (tier) options.speed = tier === "default" ? "normal" : tier;
+    const mode = record(settings.collaborationMode)?.mode;
+    if (mode === "default" || mode === "plan") options.agentMode = mode === "default" ? "agent" : mode;
+    const profile = nonempty(record(settings.activePermissionProfile)?.id);
+    if (profile) options.permissions = profileChoiceId(profile);
+    this.observed = model || Object.keys(options).length ? { model, options } : undefined;
+  }
+
   permissionSummary() { return this.currentPolicy ?? this.permissionPolicy.summary; }
 
   async connections() { await verifyCodexLogin(this.rpc, this.login); return this.inventory; }
@@ -562,10 +581,9 @@ class CodexSession implements ProviderSession {
     if (method === "thread/settings/updated" && threadId === this.threadId) {
       const settings = record(params.threadSettings);
       const values = [record(settings?.sandboxPolicy)?.type, settings?.approvalPolicy, settings?.approvalsReviewer].filter((value): value is string => typeof value === "string");
-      if (values.length) {
-        this.currentPolicy = values.join(" · ");
-        this.telemetry.onTelemetryChanged?.("metadata");
-      }
+      this.observeSettings(settings);
+      if (values.length) this.currentPolicy = values.join(" · ");
+      this.telemetry.onTelemetryChanged?.("metadata");
       return;
     }
     if (method === "thread/tokenUsage/updated" && threadId === this.threadId) {
@@ -979,14 +997,6 @@ function codexQuestion(value: unknown): Question[] {
     header: typeof item.header === "string" ? item.header : undefined,
     options, allowOther: item.isOther === true, secret: item.isSecret === true,
   }];
-}
-
-function codexInput(text: string, attachments: readonly ResolvedAttachment[] = []): TurnStartParams["input"] {
-  const prompt = attachmentPrompt(text, attachments, ATTACHMENT_INPUTS);
-  return [
-    ...(prompt.text ? [{ type: "text" as const, text: prompt.text, text_elements: [] }] : []),
-    ...prompt.native.map(file => ({ type: "localImage" as const, path: file.path })),
-  ];
 }
 
 function messageMetadata(item: Record<string,unknown>): {phase?: "commentary"|"final"|"partial";delivery?: "async";question?: boolean} {

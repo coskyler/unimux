@@ -10,6 +10,13 @@ const temporary = mkdtempSync(join(tmpdir(), "unimux-codex-types-"));
 const entries = [
   "InitializeParams",
   "v2/AgentMessageDeltaNotification",
+  "v2/AutoReviewRequirements",
+  "v2/CollaborationModeMask",
+  "v2/ExperimentalFeature",
+  "v2/Model",
+  "v2/ModelListParams",
+  "v2/ModelsRequirements",
+  "v2/PermissionProfileSummary",
   "v2/ThreadStartParams",
   "v2/ThreadResumeParams",
   "v2/TurnStartParams",

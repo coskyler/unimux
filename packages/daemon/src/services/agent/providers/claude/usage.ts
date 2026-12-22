@@ -4,9 +4,9 @@ import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
-import type { ResetOutcome } from "@unimux/daemon-protocol";
-import type { ResetOffer, UsageObservation } from "../types.js";
-import { fields, loginFile, quotaJson, quotaWindow } from "../quota-http.js";
+import type { QuotaWindow, ResetOutcome } from "@unimux/daemon-protocol";
+import type { ResetOffer, UsageObservation, UsageRead } from "../types.js";
+import { fields, loginFile, QuotaAuth, quotaJson, QuotaRetry, quotaWindow } from "../quota-http.js";
 
 async function claudeLogin(env: NodeJS.ProcessEnv) {
   if (process.platform === "darwin") {
@@ -29,16 +29,19 @@ async function claudeLogin(env: NodeJS.ProcessEnv) {
   return loginFile(join(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), ".credentials.json"));
 }
 
-async function claudeToken(env: NodeJS.ProcessEnv) {
-  if (
+function usesExternalAccount(env: NodeJS.ProcessEnv) {
+  return !!(
     env.ANTHROPIC_API_KEY ||
     env.ANTHROPIC_AUTH_TOKEN ||
     (env.ANTHROPIC_BASE_URL && env.ANTHROPIC_BASE_URL.replace(/\/+$/, "") !== "https://api.anthropic.com") ||
     [env.CLAUDE_CODE_USE_BEDROCK, env.CLAUDE_CODE_USE_VERTEX, env.CLAUDE_CODE_USE_FOUNDRY].some((v) =>
       /^(1|true|yes)$/i.test(v ?? ""),
     )
-  )
-    return undefined;
+  );
+}
+
+async function claudeToken(env: NodeJS.ProcessEnv) {
+  if (usesExternalAccount(env)) return;
   const token = env.CLAUDE_CODE_OAUTH_TOKEN || fields((await claudeLogin(env)).claudeAiOauth).accessToken;
   if (typeof token !== "string" || !token) return undefined;
   return token;
@@ -50,9 +53,42 @@ async function organization(env: NodeJS.ProcessEnv) {
   return typeof id === "string" && /^[a-z0-9-]+$/i.test(id) ? id : undefined;
 }
 
-export async function readClaudeUsage(version?: string, env = process.env, verify?: () => Promise<void>) {
+interface UsageOptions {
+  env?: NodeJS.ProcessEnv;
+  version?: () => Promise<string | undefined>;
+  verify?: () => Promise<void>;
+  native?: () => Promise<unknown>;
+}
+
+export async function readClaudeUsage({ env = process.env, version, verify, native }: UsageOptions = {}): Promise<UsageRead> {
+  if (usesExternalAccount(env)) return;
+  const response = fields(await native?.());
+  if (response.rate_limits_available === false) return;
+  const limits = fields(response.rate_limits);
+  const windows = response.rate_limits_available === true ? claudeQuotaWindows(limits) : [];
+  const program = fields(limits.cedar_ember);
+  if (windows.length) {
+    if (limits.cedar_ember === null) return windows;
+    if (Array.isArray(program.grants) && !program.grants.length)
+      return program.eligible === true ? { windows, offers: [] } : windows;
+  }
+
+  // The SDK cannot redeem grants. Bind offers to the same account credentials
+  // that returned them, including when an older SDK omits reset metadata.
+  await verify?.();
   const token = await claudeToken(env);
-  if (!token) return undefined;
+  if (!token) return windows.length ? windows : undefined;
+  try {
+    const result = await readAccountUsage(token, env, await version?.(), verify);
+    if (!windows.length) return result;
+    return Array.isArray(result) ? windows : { windows, offers: result.offers };
+  } catch (error) {
+    if (!windows.length || error instanceof QuotaRetry || error instanceof QuotaAuth) throw error;
+    return windows;
+  }
+}
+
+async function readAccountUsage(token: string, env: NodeJS.ProcessEnv, version?: string, verify?: () => Promise<void>) {
   // Claude selects reset availability by client surface. Identify the configured CLI and host on both requests.
   const headers = {
     "anthropic-beta": "oauth-2025-04-20",
@@ -74,7 +110,7 @@ export async function readClaudeUsage(version?: string, env = process.env, verif
     const grant = fields(raw);
     const { id, resets_left: count } = grant;
     if (count === 0) continue;
-    const reset = claudeReset(grant);
+    const reset = claudeReset(grant, windows);
     const expiresAt = typeof grant.ends_at === "string" ? grant.ends_at : undefined;
     if (
       !reset || typeof count !== "number" || !Number.isSafeInteger(count) || count < 0 ||
@@ -149,7 +185,7 @@ function futureTime(value: unknown, now: number) {
   return time > now ? time : 0;
 }
 
-function claudeReset(grant: Record<string, unknown>) {
+function claudeReset(grant: Record<string, unknown>, windows: QuotaWindow[]) {
   function reset(groupKey: string, name: string, description: string) {
     return { groupKey, label: name + " reset", description };
   }
@@ -160,16 +196,22 @@ function claudeReset(grant: Record<string, unknown>) {
   const restoresWeekly = grant.gives_back_weekly === true;
   const models = clears.filter(key => typeof key === "string" && key.startsWith("seven_day_"));
   if (clears.some(key => key !== "five_hour" && key !== "seven_day" && !models.includes(key))) return;
-  // A Fable grant can be typed "full" even though it only restores Fable's share of the week.
+  // A grant typed "full" can restore only one share of the weekly allowance.
   if (restoresWeekly || models.length) {
     if (models.length > 1 || weekly) return;
     const key = models[0];
-    const model = !key || key === "seven_day_overage_included" ? (restoresWeekly ? "Fable" : undefined) : claudeBucket(key)?.name;
+    if (!key || key === "seven_day_overage_included") {
+      if (!restoresWeekly) return;
+      // Grants without a named limit need not be interchangeable.
+      return reset(JSON.stringify(["share", session, grant.id]), "Weekly share",
+        session ? "Refills your session and restores a share of your weekly limit." : "Restores a share of your weekly limit.");
+    }
+    const model = windows.find(w => w.bucket?.id === key)?.bucket?.name ?? claudeBucket(key)?.name;
     if (!model) return;
     let description = session ? `Refills your session and ${model} limits.` : `Refills your ${model} limit.`;
     if (restoresWeekly) description += ` Restores ${model}’s share of your weekly limit.`;
     else if (!session) description = `Refills only your ${model} weekly limit.`;
-    return reset(JSON.stringify([key ?? "seven_day_overage_included", session, restoresWeekly]), model, description);
+    return reset(JSON.stringify([key, session, restoresWeekly]), model, description);
   }
   const kind = clears.length ? (session && weekly ? "full" : session ? "session" : "weekly") : grant.type;
   switch (kind) {
@@ -205,32 +247,37 @@ export function claudeQuotaWindows(usage: Record<string, unknown>) {
     const window = fields(raw);
     return period ? quotaWindow(period, window.utilization, window.resets_at, bucket) : [];
   });
-  const normalized = (name: string) =>
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "_")
-      .replace(/^_+|_+$/g, "");
-  for (const raw of Array.isArray(usage.limits) ? usage.limits : []) {
-    const limit = fields(raw);
-    if (limit.kind !== "weekly_scoped") continue;
-    const model = fields(fields(limit.scope).model);
-    const id = typeof model.id === "string" ? model.id.trim() : "";
-    const name = typeof model.display_name === "string" ? model.display_name.trim() : id;
-    if (!name) continue;
-    const twin = windows.findIndex(
-      (w) => w.bucket && (w.bucket.id === "seven_day_" + normalized(name) || w.bucket.id === id),
-    );
-    const previous = twin >= 0 ? windows[twin] : undefined;
-    const bucket = { id: previous?.bucket?.id ?? (id ? "model:" + id : "seven_day_" + normalized(name)), name };
-    const [window] = quotaWindow(
-      weekly,
-      limit.percent ?? previous?.used,
-      limit.resets_at ?? previous?.resetsAt,
-      bucket,
-    );
-    if (!window) continue;
-    if (twin >= 0) windows[twin] = window;
+  function merge(period: typeof weekly, used: unknown, reset: unknown, bucket?: { id: string; name: string }) {
+    const index = windows.findIndex(w => w.id === period.id && w.bucket?.id === bucket?.id);
+    const previous = windows[index];
+    const [window] = quotaWindow(period, used ?? previous?.used, reset ?? previous?.resetsAt, bucket);
+    if (!window) return;
+    if (previous) windows[index] = window;
     else windows.push(window);
+  }
+  function scoped(raw: unknown, kind: "model" | "surface", used: unknown, reset: unknown) {
+    const scope = fields(raw);
+    const id = typeof scope.id === "string" ? scope.id.trim() : "";
+    const name = (typeof scope.display_name === "string" && scope.display_name.trim()) || id;
+    if (!name) return;
+    const key = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_|_$/g, "") || name;
+    if (kind === "surface") return merge(weekly, used, reset, { id: "surface:" + (id || key), name });
+    // Retain the same ID when the SDK and live limit events identify the same model.
+    const known = windows.find(w => w.bucket && (w.bucket.id === "seven_day_" + key || w.bucket.id === id))?.bucket;
+    merge(weekly, used, reset, { id: known?.id ?? (id ? "model:" + id : "seven_day_" + key), name });
+  }
+  for (const raw of Array.isArray(usage.model_scoped) ? usage.model_scoped : []) {
+    const row = fields(raw);
+    scoped(row, "model", row.utilization, row.resets_at);
+  }
+  for (const raw of Array.isArray(usage.limits) ? usage.limits : []) {
+    const row = fields(raw);
+    if (row.kind === "session") merge(session, row.percent, row.resets_at);
+    else if (row.kind === "weekly_all") merge(weekly, row.percent, row.resets_at);
+    else if (row.kind === "weekly_scoped") {
+      const scope = fields(row.scope);
+      scoped(scope.model ?? scope.surface, scope.model == null ? "surface" : "model", row.percent, row.resets_at);
+    }
   }
   return windows;
 }

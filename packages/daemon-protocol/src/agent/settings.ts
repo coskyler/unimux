@@ -1,3 +1,5 @@
+import type { AttachmentInputs } from "./attachments.js";
+
 /** The provider owns option names, values, defaults, and availability. */
 export type OptionValue = string | boolean;
 export type OptionSelections = Record<string, OptionValue>;
@@ -18,6 +20,8 @@ interface OptionBase {
   overriddenBy?: { id: string; value: OptionValue; label: string };
   /** Whether the adapter can apply this option to an already running turn. */
   live?: boolean;
+  /** Defaults to the current model. A session choice stays in its own draft or conversation. */
+  preferenceScope?: "model" | "login" | "session";
 }
 export type ProviderOption = OptionBase & (
   | { type: "select"; choices: SettingChoice[]; toggleChoice?: string; defaultValue?: string }
@@ -30,6 +34,8 @@ export interface ProviderModel {
   resolvedModel?: string;
   isDefault?: boolean;
   options: ProviderOption[];
+  /** Overrides the login-wide input formats for this model. */
+  attachments?: AttachmentInputs;
 }
 export function validOption(option: ProviderOption, value: unknown): value is OptionValue {
   return option.type === "toggle" ? typeof value === "boolean" : typeof value === "string" && option.choices.some(choice => choice.id === value);

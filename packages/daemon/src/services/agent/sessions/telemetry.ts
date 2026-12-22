@@ -50,12 +50,15 @@ export class Telemetry {
     this.source = undefined;
     this.reading = undefined;
     clearTimeout(this.timer);
-    this.publish({ permissionSummary: undefined,
+    this.publish({ permissionSummary: undefined, appliedSettings: undefined,
       context: { ...this.state.context, status: this.state.context.value ? "stale" : "unavailable" } });
   }
 
-  metadata(activeSettings?: ChatSettings, permissionSummary?: string) {
-    this.publish({ activeSettings, permissionSummary });
+  metadata(requestedSettings?: ChatSettings) {
+    const source = this.source;
+    if (source?.closed) this.detach();
+    this.publish({ requestedSettings, appliedSettings: this.source?.appliedSettings?.(),
+      permissionSummary: this.source?.permissionSummary?.() });
   }
 
   context(value: ContextWindow) {

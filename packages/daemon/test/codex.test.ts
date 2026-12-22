@@ -8,6 +8,7 @@ import type { ProviderAuthState, ProviderDetails, ProviderCommand, SessionSnapsh
 import { hostTest } from "./fixtures/host-test.js";
 import { codexActivity } from "../src/services/agent/providers/codex/activity.js";
 import { codexProvider } from "../src/services/agent/providers/codex/adapter.js";
+import { codexCatalog } from "../src/services/agent/providers/codex/catalog.js";
 import { codexPermissionBaseline, CodexPermissions, codexPermissionChoices } from "../src/services/agent/providers/codex/permissions.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-codex.js", import.meta.url));
@@ -70,7 +71,7 @@ hostTest("Codex separates retried response streams from independent partial and 
 
 hostTest("Codex discovers models signed out and applies shared conversation settings to the next turn", async (t, { startDaemon, connect, control }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-provider-options-"));
-  const start = () => startDaemon({ dataDir, port: 0 }, [{ ...codexProvider(process.execPath, [fixture]),
+  const start = () => startDaemon({ dataDir, port: 0 }, [{ ...codexProvider(process.execPath, [fixture, "unimux/0.177.1", "--flex"]),
     readUsage: async () => [{ id: "secondary", label: "Weekly", shortLabel: "wk", order: 1, used: 23 }] }]);
   let daemon = await start();
   t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
@@ -127,7 +128,7 @@ hostTest("Codex discovers models signed out and applies shared conversation sett
 
 test("Codex discovery respects older servers, unknown versions and explicitly advertised tiers", async () => {
   for (const [version, advertised, expected] of [
-    ["unimux/0.155.9", false, []], ["unknown", false, []],
+    ["unimux/0.177.1", false, []], ["unimux/0.155.9", false, []], ["unknown", false, []],
     ["unimux/0.155.9", true, ["Catalog Flex"]], ["unimux/1.0.0", true, ["Catalog Flex"]],
   ] as const) {
     const args = [fixture, version, "--no-modes", ...(advertised ? ["--flex"] : [])];
@@ -137,7 +138,103 @@ test("Codex discovery respects older servers, unknown versions and explicitly ad
   }
 });
 
-hostTest("Codex lists enabled project skills and dispatches skills and compaction through App Server", async (t, { startDaemon, connect, control }) => {
+test("Codex advertises model input formats and uses the schema default only for an omitted list", async () => {
+  const provider = codexProvider(process.execPath, [fixture, "--model-inputs"]);
+  const { models } = await provider.details!();
+  assert.deepEqual(models.map(m => [m.id, m.attachments?.fileReferences, m.attachments?.nativeMimeTypes.includes("image/png"),
+    m.attachments?.nativeMimeTypes.includes("audio/wav")]), [
+    ["written", true, false, false], ["media", true, true, true], ["legacy", true, true, false],
+  ]);
+});
+
+test("Codex scopes every model page to the selected backend and retains provider labels", async () => {
+  for (const managed of [true, false]) {
+    const backend = managed ? "managed" : "project";
+    const pages: unknown[] = [];
+    const details = await codexCatalog({ async request(method, params) {
+      if (method === "config/read") return { config: { model_provider: "project" } };
+      if (method === "configRequirements/read") return { requirements: managed ? { modelProvider: "managed" } : null };
+      if (method === "collaborationMode/list") return { data: [
+        { mode: "plan", name: "Design" }, { mode: "default", name: "Execute" }, { mode: null, name: "Unknown" },
+      ] };
+      if (method === "model/list") {
+        pages.push(params);
+        return { data: [{ model: "m" + pages.length, displayName: "Example",
+          serviceTiers: [{ id: "default", name: "Standard", description: "Standard speed" }] }],
+          nextCursor: pages.length === 1 ? "page-two" : null };
+      }
+      return { data: [], nextCursor: null };
+    } });
+    assert.deepEqual(pages, [null, "page-two"].map(cursor => ({ cursor, limit: 100, modelProvider: backend })));
+    assert.deepEqual(selectChoices(details, "agentMode").map(c => [c.id, c.name]), [["agent", "Execute"], ["plan", "Design"]]);
+    assert.deepEqual(selectChoices(details, "speed"), [{ id: "normal", name: "Standard", description: "Standard speed", icon: "gauge" }]);
+  }
+});
+
+test("optional collaboration metadata cannot hide a verified Codex model catalog", async () => {
+  for (const unavailable of [undefined, { data: null }]) {
+    const details = await codexCatalog({ async request(method) {
+      if (method === "collaborationMode/list") {
+        if (!unavailable) throw new Error("Mode lookup failed");
+        return unavailable;
+      }
+      if (method === "model/list") return { data: [{ model: "ready", displayName: "Ready" }], nextCursor: null };
+      return { data: [], nextCursor: null };
+    } });
+    assert.equal(details.models[0]?.id, "ready");
+    assert.deepEqual(selectChoices(details, "agentMode"), []);
+  }
+});
+
+test("Codex managed defaults override project preferences only where the model advertises the selection", async () => {
+  const provider = codexProvider(process.execPath, [fixture, "--managed-options", "--configured"]);
+  const { models } = await provider.details!();
+  const defaults = models.map(model => [model.id, model.isDefault, model.options.find(o => o.id === "effort")?.defaultValue,
+    model.options.find(o => o.id === "speed")?.defaultValue]);
+  assert.deepEqual(defaults, [["fixture", false, "high", "priority"], ["host/protected", true, "deep", "burst"]]);
+  const effort = models[1]!.options.find(o => o.id === "effort");
+  assert.ok(effort?.type === "select");
+  assert.deepEqual(effort.choices.map(c => c.id), ["high", "deep"]);
+  assert.equal(effort.choices[1]?.description, "Provider's deep reasoning");
+});
+
+test("Codex speed choices and defaults belong to each model, even with an unlisted configured tier", async () => {
+  const provider = codexProvider(process.execPath, [fixture, "unimux/1.0.0", "--mixed-tiers"]);
+  const { models } = await provider.details!();
+  const speeds = models.map(model => model.options.find(o => o.id === "speed"));
+  assert.deepEqual(speeds.map(o => o?.type === "select" && [o.defaultValue, o.choices.map(c => c.id)]), [
+    ["burst", ["normal", "burst"]], ["normal", ["normal"]], ["flex", ["normal", "flex"]],
+  ]);
+  assert.deepEqual(selectChoices({ models }, "speed")[1], { id: "burst", name: "Burst", description: "Native tier", icon: "gauge" });
+});
+
+hostTest("Codex sends advertised tier IDs and clears the tier when switching to a standard-only model", async (t, { startDaemon, connect }) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-tiers-"));
+  const provider = codexProvider(process.execPath, [fixture, "unimux/1.0.0", "--mixed-tiers"]);
+  const daemon = await startDaemon({ dataDir, port: 0 }, [provider]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", {
+    loginId: "codex", cwd: dataDir, model: "one", options: { speed: "burst" },
+  });
+  await client.rpc("session.subscribe", { sessionId });
+  const configure = (speed: string) => client.rpc("session.configure", { sessionId, settings: { model: "two", options: { speed } } });
+  async function inspect(clientMessageId: string) {
+    const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "inspect settings", clientMessageId });
+    const reply = await client.event(event => event.type === "message.assistant" && event.turnId === turnId);
+    await client.event(event => event.type === "session.status" && event.turnId === turnId && event.outcome === "completed");
+    assert.ok(reply.type === "message.assistant");
+    const { model, speed } = JSON.parse(reply.text);
+    return { model, speed };
+  }
+  assert.deepEqual(await inspect("custom"), { model: "one", speed: "burst" });
+  await assert.rejects(configure("burst"), /Unsupported speed/);
+  await assert.rejects(configure("flex"), /Unsupported speed/);
+  await configure("normal");
+  assert.deepEqual(await inspect("standard"), { model: "two", speed: "default" });
+});
+
+hostTest("Codex shares project skills and compaction but keeps native account usage local", async (t, { startDaemon, connect, control, remote }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-commands-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [{ ...codexProvider(process.execPath, [fixture]), readUsage: async () => [] }]);
   t.after(async () => {
@@ -147,7 +244,7 @@ hostTest("Codex lists enabled project skills and dispatches skills and compactio
   const client = await connect(daemon.discovery);
   const local = await control(daemon.discovery);
   const commands = await client.rpc<ProviderCommand[]>("login.commands", { loginId: "codex", cwd: dataDir });
-  assert.deepEqual(commands.map(({ id }) => id), ["skill:fixture-skill", "skill:clear", "skill:compact", "skill:usage", "native:compact", "native:usage"]);
+  assert.deepEqual(commands.map(({ id }) => id), ["skill:fixture-skill", "skill:clear", "skill:compact", "skill:usage", "native:compact", ...(remote ? [] : ["native:usage"])]);
   assert.deepEqual(commands.filter(command => command.kind === "skill").map(command => command.name), ["fixture-skill", "clear", "compact", "usage"]);
   assert.ok(commands.every((entry) => !("path" in entry)));
   assert.deepEqual(await client.rpc("sessions.list"), []);
@@ -162,8 +259,11 @@ hostTest("Codex lists enabled project skills and dispatches skills and compactio
   assert.ok(skill.type === "session.status" && skill.outcome === "completed");
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "skill received"));
   assert.deepEqual(await client.rpc("login.commands", { sessionId }), commands);
+  if (remote) await assert.rejects(command("native:usage", "/usage"), /on the host/);
   await local.rpc("login.usage.watch", { loginId: "codex", enabled: true });
-  const usage = await settled((await command("native:usage", "/usage")).turnId);
+  const usage = await settled((await local.rpc<{ turnId: string }>("session.command", {
+    sessionId, clientMessageId: "local-usage", commandId: "native:usage", text: "/usage",
+  })).turnId);
   assert.ok(usage.type === "session.status" && usage.outcome === "completed");
   await t.waitFor(() => assert.deepEqual(local.quotas.get("codex"), [{ id: "primary", label: "Session", shortLabel: "sess", order: 0, used: 42 },
     { id: "primary", label: "Session", shortLabel: "sess", order: 0, bucket: { id: "special", name: "Special model" }, used: 15 }]));
@@ -472,13 +572,17 @@ test("Codex permission catalog and application share the same native policy cons
   const requirements = { requirements: { allowedApprovalPolicies: ["on-request"], allowedSandboxModes: ["workspace-write"] } };
   assert.ok(!codexPermissionChoices(requirements, true).some(choice => choice.id === "fullAccess"));
   await assert.rejects(mode.forTurn("fullAccess", { async request() { return requirements; } }), /does not currently allow/);
-  const rpc = { async request() { return { requirements: null }; } };
+  const rpc = { async request(method: string) {
+    if (method === "permissionProfile/list") throw { code: -32601 };
+    if (method === "experimentalFeature/list") return { data: [{ name: "guardian_approval", enabled: true }], nextCursor: null };
+    return { requirements: null };
+  } };
   assert.ok(codexPermissionChoices({ requirements: null }, true).some(choice => choice.id === "fullAccess"));
   await mode.forTurn("fullAccess", rpc);
   assert.deepEqual(await mode.forTurn("default", rpc), baseline);
   assert.equal((await mode.forTurn("autoReview", rpc)).sandboxPolicy, baseline.sandboxPolicy);
   assert.ok(!codexPermissionChoices(undefined, true).some(choice => choice.id === "fullAccess"));
-  assert.ok(!codexPermissionChoices({ requirements: null }, true, "custom-policy").some(choice => choice.id === "fullAccess"));
+  assert.ok(!codexPermissionChoices({ requirements: null }, true, { configuredProfile: "custom-policy" }).some(choice => choice.id === "fullAccess"));
   const custom = new CodexPermissions(codexPermissionBaseline({
     approvalPolicy: "on-request", sandbox: { type: "readOnly", networkAccess: false }, activePermissionProfile: { id: "custom-policy" },
   }));
@@ -569,4 +673,128 @@ test("managed Codex launches bind auth, usage, open and every subsequent send to
       assert.equal(await adapter.readUsage!(), undefined);
     } finally { await session.close(); }
   }));
+});
+
+test("Codex uses current reviewer support and allowed profile pages, independently of the CLI version", async () => {
+  const provider = codexProvider(process.execPath, [fixture, "unknown", "--profiles"]);
+  const choices = selectChoices(await provider.details!(process.cwd()), "permissions");
+  assert.deepEqual(choices.map(c => c.id), ["default", "askUntrusted", "autoReview", "profile::read-only", "profile:review"]);
+  assert.equal(choices.at(-1)?.description, "Workspace review");
+  const manual = codexProvider(process.execPath, [fixture, "unimux/1.0.0", "--manual"]);
+  assert.ok(!selectChoices(await manual.details!(), "permissions").some(c => c.id === "autoReview"));
+});
+
+test("managed Auto-review removes conflicting shortcuts and unrestricted profiles only on protected models", async () => {
+  const provider = codexProvider(process.execPath, [fixture, "--profiles", "--managed-options"]);
+  const { models } = await provider.details!();
+  const choices = models.map(model => selectChoices({ models: [model] }, "permissions").map(c => c.id));
+  assert.deepEqual(choices, [
+    ["default", "askUntrusted", "autoReview", "fullAccess", "profile::danger-full-access", "profile::read-only", "profile:review"],
+    ["default", "autoReview", "profile::read-only", "profile:review"],
+  ]);
+});
+
+test("unavailable Codex policy evidence never authorizes an approval or sandbox override", async () => {
+  const provider = codexProvider(process.execPath, [fixture, "--profiles", "--unknown-requirements"]);
+  const details = await provider.details!();
+  assert.deepEqual(selectChoices(details, "permissions").map(c => c.id), ["default"]);
+  const baseline = codexPermissionBaseline({ approvalPolicy: "on-request", approvalsReviewer: "user" });
+  const policy = new CodexPermissions(baseline);
+  const rpc = { async request(method: string) {
+    if (method === "configRequirements/read") throw new Error("Policy unavailable");
+    return { data: [{ name: "guardian_approval", enabled: true }], nextCursor: null };
+  } };
+  for (const choice of ["askUntrusted", "autoReview", "fullAccess", "profile:review"]) {
+    await assert.rejects(policy.forTurn(choice, rpc), /does not currently allow/);
+  }
+  assert.deepEqual(await policy.forTurn("default", rpc), baseline);
+});
+
+test("Codex does not manufacture an absent reviewer or leave an unrestorable approval override", async () => {
+  const policy = new CodexPermissions(codexPermissionBaseline({ approvalPolicy: "on-request" }));
+  const rpc = { async request(method: string) {
+    if (method === "configRequirements/read") return { requirements: null };
+    return { data: [{ name: "guardian_approval", enabled: true }], nextCursor: null };
+  } };
+  assert.equal((await policy.forTurn("default", rpc)).approvalsReviewer, undefined);
+  await assert.rejects(policy.forTurn("autoReview", rpc), /restorable/);
+  const malformed = codexPermissionBaseline({ approvalPolicy: "on-request", approvalsReviewer: { user: true } });
+  assert.equal(malformed.approvalsReviewer, undefined);
+  assert.ok(!codexPermissionChoices({ requirements: { featureRequirements: { guardian_approval: false } } }, true)
+    .some(choice => choice.id === "autoReview"));
+});
+
+hostTest("Codex leaves a required reviewer to the provider and restores the original one on model switch", async (t, { startDaemon, connect }) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-managed-review-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture, "--managed-options"])]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dataDir, model: "fixture" });
+  await client.rpc("session.subscribe", { sessionId });
+  for (const [count, model] of ["fixture", "host/protected", "fixture"].entries()) {
+    await client.rpc("session.configure", { sessionId, settings: { model, options: { permissions: "default" } } });
+    const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "inspect permissions", clientMessageId: String(count) });
+    const reply = await client.event(e => e.type === "message.assistant" && e.turnId === turnId);
+    assert.ok(reply.type === "message.assistant");
+    assert.deepEqual(JSON.parse(reply.text), { approval: "on-request", ...(model === "fixture" && { reviewer: "user" }) });
+    await client.event(e => e.type === "session.status" && e.turnId === turnId && e.outcome === "completed");
+  }
+});
+
+test("Codex checks named profiles at dispatch and restores an inherited custom baseline exactly", async () => {
+  const policy = new CodexPermissions(codexPermissionBaseline({
+    approvalPolicy: "on-request", approvalsReviewer: "auto_review", activePermissionProfile: { id: "project", extends: ":workspace" },
+  }));
+  let allowed = true;
+  const rpc = { async request(method: string) {
+    if (method === "configRequirements/read") return { requirements: null };
+    return { data: [{ id: "review", allowed }, { id: "project", allowed: true }], nextCursor: null };
+  } };
+  const selected = await policy.forTurn("profile:review", rpc);
+  assert.deepEqual(JSON.parse(JSON.stringify(selected)), { permissions: "review", approvalPolicy: "on-request", approvalsReviewer: "auto_review" });
+  allowed = false;
+  await assert.rejects(policy.forTurn("profile:review", rpc), /allow|unavailable/);
+  await assert.rejects(policy.forTurn("profile:missing", rpc), /allow|unavailable/);
+  assert.deepEqual(JSON.parse(JSON.stringify(await policy.forTurn("default", rpc))),
+    { permissions: "project", approvalPolicy: "on-request", approvalsReviewer: "auto_review" });
+});
+
+test("an incomplete profile inventory or a managed sandbox denial cannot add unrestricted access", () => {
+  const blocked = { requirements: { allowedSandboxModes: ["read-only"] } };
+  for (const profiles of [[], [{ id: ":danger-full-access", allowed: true, description: null }]]) {
+    const choices = codexPermissionChoices(blocked, true, { profiles });
+    assert.ok(!choices.some(c => c.id === "fullAccess" || c.id === "profile::danger-full-access"));
+  }
+});
+
+hostTest("Codex sends the selected profile alone and restores sandbox settings on exit", async (t, { startDaemon, connect }) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-codex-profiles-"));
+  const daemon = await startDaemon({ dataDir, port: 0 }, [codexProvider(process.execPath, [fixture, "--profiles"])]);
+  t.after(async () => { await daemon.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const client = await connect(daemon.discovery);
+  const { id: sessionId } = await client.rpc<SessionSummary>("session.create", { loginId: "codex", cwd: dataDir });
+  await client.rpc("session.subscribe", { sessionId });
+  for (const permissions of ["profile:review", "default"]) {
+    await client.rpc("session.configure", { sessionId, settings: { options: { permissions } } });
+    const { turnId } = await client.rpc<{ turnId: string }>("session.send", { sessionId, text: "inspect permissions", clientMessageId: permissions });
+    await client.event(e => e.type === "session.status" && e.turnId === turnId && e.outcome === "completed");
+    const result = client.events.find(e => e.type === "message.assistant" && e.turnId === turnId);
+    assert.ok(result?.type === "message.assistant");
+    assert.deepEqual(JSON.parse(result.text), { approval: "on-request", reviewer: "user", ...(permissions === "default"
+      ? { sandbox: { type: "readOnly", networkAccess: false } } : { profile: "review" }) });
+  }
+});
+
+test("Codex reports sanitized settings from the attached thread and ignores child overrides", async t => {
+  const provider = codexProvider(process.execPath, [fixture, "--observations"]);
+  const session = await provider.open({ cwd: process.cwd() });
+  t.after(() => session.close());
+  assert.deepEqual(session.appliedSettings?.(), { model: "opened", options: { effort: "low", speed: "normal" } });
+  await session.run("inspect settings", {
+    settings: { model: "selected", options: { speed: "priority" } },
+    signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+  });
+  assert.deepEqual(session.appliedSettings?.(), {
+    model: "observed", options: { effort: "medium", speed: "new-tier", agentMode: "plan", permissions: "profile:project" },
+  });
 });

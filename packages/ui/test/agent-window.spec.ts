@@ -119,7 +119,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean; sessionSpeed?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -298,24 +298,25 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
       }
       case "login.details":
         await options.detailsReady;
-        const mode = { id: "agentMode", command: "plan", name: "Plan mode", role: "mode", type: "select", toggleChoice: "plan", defaultValue: "agent",
+        const mode = { id: "agentMode", command: "plan", name: "Plan mode", role: "mode", preferenceScope: "login", type: "select", toggleChoice: "plan", defaultValue: "agent",
           choices: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan", icon: "list-checks" }] };
         const modelOptions = (small = false) => [
           { id: "effort", command: "effort", name: "Effort", role: "reasoning", type: "select", defaultValue: "low",
             choices: [{ id: "low", name: "Low" }, ...(!small ? [{ id: "high", name: "High" }] : [])] },
-          { id: "permissions", command: "permissions", name: "Permissions", role: "permissions", type: "select", defaultValue: "default",
+          { id: "permissions", command: "permissions", name: "Permissions", role: "permissions", preferenceScope: "login", type: "select", defaultValue: "default",
             choices: [{ id: "default", name: "Default permissions", icon: "shield" }, ...(!small ? [{ id: "auto", name: "Auto-review", icon: "shield-check" }] : []),
               { id: params.loginId === "claude" ? "bypassPermissions" : "fullAccess", name: "Full access", icon: "shield-alert", caution: true,
                 description: "Provider-managed restrictions still apply." }],
             ...(params.loginId === "claude" && { overriddenBy: { id: "agentMode", value: "plan", label: "Plan permissions" } }) },
-          { id: "speed", command: "speed", name: "Speed", role: "speed", type: "select", defaultValue: "normal", choices: [
+          { id: "speed", command: "speed", name: "Speed", role: "speed", type: "select", defaultValue: "normal",
+            preferenceScope: options.sessionSpeed && params.loginId === "claude" ? "session" : "model", choices: [
             { id: "normal", name: "Normal", icon: "gauge" }, ...(!small ? [params.loginId === "codex" ? { id: "flex", name: "Flex", icon: "clock" } : { id: "fast", name: "Fast", icon: "zap" }] : [])] },
           mode,
           ...(options.advanced && !small && params.loginId === "claude" ? [{ id: "ultracode", command: "boost", type: "toggle", name: "Ultracode", icon: "code-xml", defaultValue: false }] : []),
         ];
         const details = { ...(options.parity && { capabilities: { steer: true, attachments: {nativeMimeTypes:["image/png"],fileReferences:true} } }), models: [{
           id: params.loginId === "claude" ? "sonnet" : "codex-test", name: params.loginId === "claude" ? "Sonnet" : "Codex model",
-          options: modelOptions(), isDefault: true }, ...(params.loginId === "codex" ? [{ id: "codex-mini", name: "Codex mini", options: modelOptions(true) }] : [])] };
+          options: modelOptions(), isDefault: true }, ...(params.loginId === "codex" ? [{ id: "codex-mini", name: "Codex mini", options: modelOptions(true), attachments: { nativeMimeTypes: [] } }] : [])] };
         if (params.loginId === "claude" && options.claudeDetailsReady) {
           // Hold the reply without blocking the transport from sending other requests.
           void options.claudeDetailsReady.then(() => respond(details));
@@ -1068,6 +1069,56 @@ test("provider selection filters drafts, while an existing chat keeps its provid
   await expect(page.getByRole("progressbar", { name: "Codex Weekly usage" })).toHaveCount(0);
 });
 
+test("retiring a model cannot transfer its Fast and effort preferences to a replacement", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Model: Sonnet Low" })).toBeVisible();
+  await page.evaluate(cwd => localStorage.setItem("unimux.lastAgentConfiguration", JSON.stringify({
+    loginId: "claude", model: "retired", cwd, options: { speed: "fast", effort: "high", permissions: "auto" },
+  })), directory);
+  await page.getByRole("button", { name: "New workspace", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Model: Sonnet Low" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Speed: Normal" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Permissions: Auto-review" })).toBeVisible();
+  await composer(page).fill("new model");
+  await composer(page).press("Enter");
+  await expect(page.getByRole("article", { name: "You" })).toHaveText("new model");
+  expect(daemon.calls.find(c => c.method === "session.create")?.params).toMatchObject({
+    loginId: "claude", model: "sonnet", options: { speed: "normal", effort: "low", permissions: "auto" },
+  });
+});
+
+test("session-only options stay in the draft and session but reset on new tabs and clear", async ({ page }) => {
+  const daemon = await agentDaemon(page, { sessionSpeed: true });
+  await page.goto("/");
+  await selectProvider(page, "Claude", "High");
+  const normal = page.getByRole("button", { name: "Speed: Normal" });
+  const fast = page.getByRole("button", { name: "Speed: Fast" });
+  await normal.click();
+  await page.getByRole("menuitemradio", { name: "Fast" }).click();
+  await composer(page).fill("isolated fixture");
+  await page.reload();
+  await expect(fast).toBeVisible();
+  await page.getByRole("button", { name: "New tab in Agent pane" }).click();
+  await expect(page.getByRole("button", { name: "Model: Sonnet High" })).toBeVisible();
+  await expect(normal).toBeVisible();
+  await page.getByRole("tab").first().click();
+  await expect(fast).toBeVisible();
+  await composer(page).press("Enter");
+  await expect(page.getByRole("article", { name: "You" })).toHaveText("isolated fixture");
+  expect(daemon.calls.find(c => c.method === "session.create")?.params.options).toMatchObject({ speed: "fast" });
+  await expect(fast).toBeVisible();
+  await composer(page).fill("/clear");
+  await composer(page).press("Enter");
+  await expect(normal).toBeVisible();
+  await expect(page.getByRole("button", { name: "Model: Sonnet High" })).toBeVisible();
+  await selectProvider(page, "Codex");
+  await selectProvider(page, "Claude");
+  await expect(normal).toBeVisible();
+  const remembered = await page.evaluate(() => JSON.parse(localStorage.getItem("unimux.lastAgentConfiguration")!));
+  expect(remembered.options).not.toHaveProperty("speed");
+});
+
 test("Claude Plan owns permissions and leaving it restores the draft's choice", async ({ page }) => {
   await agentDaemon(page);
   await page.goto("/");
@@ -1177,6 +1228,7 @@ test("a fresh draft cannot send through whichever login finishes loading first",
   await expect(page.getByRole("button", { name: /^Model: Sonnet/ })).toBeVisible();
   await expect(composer(page)).toHaveValue("Wait for my default");
   await composer(page).press("Enter");
+  await expect(page.getByRole("article", { name: "You" })).toHaveText("Wait for my default");
   await expect.poll(() => daemon.calls.find(c => c.method === "session.create")?.params.loginId).toBe("claude");
 });
 
@@ -1316,7 +1368,8 @@ test("a link context menu dismisses on its own transcript scroll and ignores unr
   await daemon.emit({ type: "message.delta", turnId: "turn-1", itemId: "response", delta: "[Docs](https://example.com)" });
   await composer(page).fill("Draft\n".repeat(50));
   const link = page.getByRole("link", { name: "Docs" });
-  await link.click({ button: "right" });
+  // The icon can change from a placeholder to a favicon on pointer entry.
+  await link.getByText("Docs", { exact: true }).click({ button: "right" });
   const action = page.getByRole("menuitem", { name: "Open in browser" });
   await expect(action).toBeFocused();
   await composer(page).evaluate(el => new Promise<void>(resolve => {
@@ -4573,7 +4626,10 @@ test("expanded work preserves canonical chronology and pending input survives fo
   const fold=transcript.locator('[data-chat-row="work:turn-1"] button');
   await fold.click();
   await expect(transcript.locator('[data-chat-row="activity:turn-1:read"]')).toBeVisible();
+  await expect(transcript.getByText("The layout looks good.", { exact: true })).toBeVisible();
   await approval.getByRole("button",{name:"Approve once"}).click();
+  const resolution=transcript.locator('[data-chat-row="request:approve-test"]');
+  await expect(resolution).toContainText("Approved once");
   await daemon.emit({type:"tool.updated",turnId:"turn-1",itemId:"command",name:"Command",category:"command",status:"completed",output:"Tests passed"});
   await daemon.emit({type:"request.opened",request:{id:"async:turn-1:next",turnId:"turn-1",responseMode:"message",kind:"question",questions:[{id:"answer",prompt:"Anything else?",allowOther:true}]}});
   const question=page.getByRole("region",{name:"Agent questions"});
@@ -4590,7 +4646,7 @@ test("expanded work preserves canonical chronology and pending input survives fo
   const expected=["work:turn-1","activity:turn-1:read","user:steer","assistant:turn-1:partial","activity:turn-1:command","request:approve-test","assistant:turn-1:next","assistant:turn-1:final"];
   const pendingOrder=expected.filter(id=>id!=="assistant:turn-1:next");
   expect((await order()).slice(-pendingOrder.length)).toEqual(pendingOrder);
-  await expect(transcript.locator('[data-chat-row="request:approve-test"]')).toContainText("Approved once");
+  await expect(resolution).toContainText("Approved once");
   await field.press("Enter");
   await expect(question).toHaveCount(0);
   expect((await order()).slice(-expected.length)).toEqual(expected);
@@ -6096,6 +6152,20 @@ for (const scenario of histories) {
     expect(stats.drift[3]).toBeLessThanOrEqual(1);
   });
 }
+
+test("model attachment formats override the login defaults and restore on switch", async ({ page }) => {
+  await agentDaemon(page, { parity: true });
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  const attach = page.getByRole("button", { name: "Attach files" });
+  await expect(attach).toBeEnabled();
+  await page.getByRole("button", { name: /^Model:/ }).click();
+  await page.getByRole("menuitemradio", { name: "Codex mini" }).click();
+  await page.getByRole("menuitemradio", { name: "Low" }).click();
+  await expect(attach).toHaveCount(0);
+  await selectProvider(page, "Codex");
+  await expect(attach).toBeEnabled();
+});
 
 test("switching providers and restricted models preserves explicit choices", async ({page}) => {
   await agentDaemon(page);

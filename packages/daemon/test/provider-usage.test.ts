@@ -295,15 +295,15 @@ test("Claude reset offers are scoped and consumed once, followed by an authorita
     return Response.json({seven_day:{utilization:82},seven_day_opus:{utilization:spent?0:90},
       cedar_ember:{eligible:true,next_grant_id:"preferred",grants:spent?grants.slice(0,1):grants}});
   });
-  const usage = new ProviderUsage(() => readClaudeUsage("2.1.332"));
+  const usage = new ProviderUsage(() => readClaudeUsage({ version: async () => "2.1.332" }));
   const reports:import("@unimux/daemon-protocol").UsageReport[] = [];
   const stop=usage.watch((windows,details)=>reports.push({windows,...details}));
   await usage.refresh();
   const offers=reports.at(-1)!.resets!;
-  assert.deepEqual(offers.map(o => o.label), ["Opus reset", "Full reset", "Fable reset", "Full reset"]);
+  assert.deepEqual(offers.map(o => o.label), ["Opus reset", "Full reset", "Weekly share reset", "Full reset"]);
   assert.equal(offers[0]!.description, "Refills only your Opus weekly limit.");
   assert.equal(offers[1]!.description, "Refills your session and weekly limits.");
-  assert.equal(offers[2]!.description, "Refills your session and Fable limits. Restores Fable’s share of your weekly limit.");
+  assert.equal(offers[2]!.description, "Refills your session and restores a share of your weekly limit.");
   assert.ok(offers.every(row => !("groupKey" in row) && !("redeem" in row)));
   assert.equal(offers[0]!.count, 2);
   assert.equal(Date.parse(offers[1]!.expiresAt!), Date.UTC(2099, 0, 1));

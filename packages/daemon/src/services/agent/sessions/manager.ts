@@ -3,7 +3,7 @@ import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  holdsCompletion, isBackgroundActive, acceptsAttachmentType, attachmentKey, parseSlash, type BackgroundWork, mergeSettings, selectModel, validOption, conversationActivity, mergeConversationItems, normalizeWebCitations, rpcError, mergeActivity, type Attachment, type Delivery, type QueuedMessage, validForm, type ChatSettings, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
+  holdsCompletion, isBackgroundActive, acceptsAttachmentType, attachmentKey, parseSlash, type BackgroundWork, mergeSettings, selectModel, validOption, conversationActivity, mergeConversationItems, normalizeWebCitations, rpcError, mergeActivity, type Attachment, type AttachmentInputs, type Delivery, type QueuedMessage, validForm, type ChatSettings, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
   type ProviderCommand, type ProviderDetails, type ProviderUpdate, type SessionEvent, type SessionEventBody, type SessionListCursor, type SessionWorkState,
   type SessionTelemetry, type SessionSnapshot, type SessionSummary, type SteeringDelivery, type ActivityUpdate, type ActiveTurnView, type TurnOutcome, type TurnResult, type InteractionResolution,
 } from "@unimux/daemon-protocol";
@@ -21,11 +21,27 @@ function validateControls(details: ProviderDetails, patch: ChatSettings, current
   const model = selectModel(details.models, settings.model);
   if (settings.model && !model) throw new RpcError(rpcError.invalidParams, `Unsupported model: ${settings.model}`);
   // The provider's advertised options are the authority, including policy constraints.
-  for (const [id, value] of Object.entries(settings.options ?? {})) {
+  const options = settings.options ?? {};
+  for (const [id, value] of Object.entries(options)) {
     const option = model?.options.find(option => option.id === id);
+    if (model && current.model === settings.model && !Object.hasOwn(patch.options ?? {}, id)) {
+      // Repair saved controls one at a time. A disappeared control has no picker to clear it.
+      if (!option) delete options[id];
+      continue;
+    }
     if (!option || !validOption(option, value)) throw new RpcError(rpcError.invalidParams, `Unsupported ${id}: ${value}`);
   }
   return settings;
+}
+
+function inputsFor(catalog: ProviderDetails | undefined, settings: ChatSettings) {
+  return catalog && (selectModel(catalog.models, settings.model)?.attachments ?? catalog.capabilities?.attachments);
+}
+
+function validateAttachments(inputs: AttachmentInputs | undefined, files: ResolvedAttachment[]) {
+  if (files.some(file => !acceptsAttachmentType(inputs, file.mimeType))) {
+    throw new RpcError(rpcError.invalidParams, "This provider does not support the selected attachments");
+  }
 }
 
 const DEFAULT_INTERRUPT_TIMEOUT_MS = 5000;
@@ -46,7 +62,8 @@ export interface SessionTiming {
 interface ActiveTurn {
   id: string;
   settings: ChatSettings;
-  effectiveSettings?: ChatSettings;
+  liveRequest?: ChatSettings;
+  attachmentInputs?: AttachmentInputs;
   cancelled: boolean;
   controller: AbortController;
   startedAt: string;
@@ -211,11 +228,10 @@ export class SessionManager {
       if (Object.keys(changes).length) {
         session.liveSettingsTail = (session.liveSettingsTail ?? Promise.resolve()).then(async () => {
           if (session.active !== active || session.runtime !== runtime || active.cancelled || active.settlement) return;
+          active.liveRequest = mergeSettings(active.liveRequest ?? active.settings, { options: changes });
+          this.syncTelemetry(session);
           await runtime.configureLive!({ model: settings.model, options: changes });
-          if (session.active === active) {
-            active.effectiveSettings = mergeSettings(active.effectiveSettings ?? active.settings, { options: changes });
-            this.syncTelemetry(session);
-                  }
+          if (session.active === active && session.runtime === runtime) this.syncTelemetry(session);
         }).catch(error => console.warn("Live provider configuration deferred to next turn:", errorMessage(error)));
         await session.liveSettingsTail;
       }
@@ -239,9 +255,8 @@ export class SessionManager {
   }
 
   private syncTelemetry(session: ManagedSession) {
-    const settings = session.active?.effectiveSettings ?? session.active?.settings;
-    if (session.runtime?.closed) this.telemetry(session).detach();
-    this.telemetry(session).metadata(settings, session.runtime?.permissionSummary?.());
+    const settings = session.active?.liveRequest ?? session.active?.settings;
+    this.telemetry(session).metadata(settings && { model: settings.model, options: settings.options });
   }
 
   async inspect(scope: { sessionId: string } | { loginId: string; cwd: string }): Promise<ConnectionLease> {
@@ -452,13 +467,18 @@ export class SessionManager {
     return this.admit(id, clientMessageId, text, { command: { id: commandId, args: slash.args } }, attachments, delivery);
   }
 
-  private async resolveAttachments(loginId: string, attachments?: Attachment[]): Promise<ResolvedAttachment[]> {
+  private async resolveAttachments(attachments?: Attachment[]): Promise<ResolvedAttachment[]> {
     if (!attachments?.length) return [];
-    const supported = this.registry.get(loginId).capabilities?.attachments;
-    if (!this.attachments || attachments.some(file => !acceptsAttachmentType(supported,file.mimeType))) {
+    if (!this.attachments) {
       throw new RpcError(rpcError.invalidParams, "This provider does not support the selected attachments");
     }
     return this.attachments.resolve(attachments);
+  }
+
+  private turnCatalog(session: ManagedSession, files: ResolvedAttachment[], steering = false) {
+    const { loginId, cwd, model, options } = session.summary;
+    if (steering && (!files.length || session.active?.attachmentInputs)) return;
+    if (files.length || model || Object.keys(options ?? {}).length) return this.registry.details(loginId, cwd);
   }
 
   private async admit(id: string, clientMessageId: string, text: string, mode?: SendMode, attachments?: Attachment[], delivery?: Delivery | "auto", expectedTurnId?: string, answer?: { requestId: string; resolution: InteractionResolution }): Promise<{ turnId: string }> {
@@ -491,7 +511,9 @@ export class SessionManager {
           throw new RpcError(rpcError.notFound,"Attachment is unavailable");
       }
     }
-    const resolved = attachments?.length ? await this.resolveAttachments(loginId, attachments) : [];
+    const resolved = attachments?.length ? await this.resolveAttachments(attachments) : [];
+    const discovery = this.turnCatalog(this.get(id), resolved, delivery === "steer");
+    const catalog = discovery && await discovery;
     // Admission from here to the first native send is synchronous. Reacquire the authoritative session.
     const session = this.get(id);
     const repeated = receipt();
@@ -529,11 +551,12 @@ export class SessionManager {
       if (!steerable) {
         throw new RpcError(rpcError.conflict, "This turn cannot be steered right now; queue a follow-up instead");
       }
-      return this.admitSteering(session, active, { clientMessageId, text, attachments, turnId: active.id, ...(mode && "literal" in mode ? mode : {}) }, resolved, promptHash, closedRequest);
+      return this.admitSteering(session, active, { clientMessageId, text, attachments, turnId: active.id, ...(mode && "literal" in mode ? mode : {}) }, resolved, catalog, promptHash, closedRequest);
     }
     const item: QueuedMessage = { clientMessageId, turnId: randomUUID(), text, ...(mode ?? {}), ...(attachments?.length ? { attachments } : {}) };
     if (active || session.pending?.size || this.store.queued(id).length) {
       if (delivery !== "queue") throw new RpcError(rpcError.conflict, "Session must be idle to accept a prompt");
+      validateAttachments(inputsFor(catalog, session.summary), resolved);
       const queued = this.store.queued(id);
       const event = this.event(session, { type: "queue.changed", queued: [...queued, item] }, closedRequest ? closedRequest.sequence + 1 : undefined);
       this.store.record(session.summary, closedRequest ? [closedRequest] : [], event.sequence, { enqueue: item, receipt: { clientMessageId, turnId: item.turnId, promptHash } });
@@ -541,11 +564,13 @@ export class SessionManager {
       if (session.active || session.pending?.size) session.drainWhenIdle = true;
       return { turnId: item.turnId };
     }
-    this.startTurn(session, item, resolved, promptHash, closedRequest);
+    this.startTurn(session, item, resolved, catalog, promptHash, closedRequest);
     return { turnId: item.turnId };
   }
 
-  private admitSteering(session: ManagedSession, active: ActiveTurn, item: QueuedMessage, resolved: ResolvedAttachment[], promptHash?: string, closedRequest?: SessionEvent) {
+  private admitSteering(session: ManagedSession, active: ActiveTurn, item: QueuedMessage, resolved: ResolvedAttachment[], catalog: ProviderDetails | undefined, promptHash?: string, closedRequest?: SessionEvent) {
+    active.attachmentInputs ??= inputsFor(catalog, active.settings);
+    validateAttachments(active.attachmentInputs, resolved);
     const { clientMessageId, text, attachments, literal } = item;
     const runtime = active.runtime!;
     const steer = runtime.steer!.bind(runtime);
@@ -567,7 +592,7 @@ export class SessionManager {
       const pending = active.steering.get(clientMessageId);
       if (!pending) return;
       pending.dispatched = true;
-      try { await steer(text, { clientMessageId, attachments: resolved, report, ...(literal && { literal }) }); }
+      try { await steer(text, { clientMessageId, attachments: resolved, attachmentInputs: active.attachmentInputs, report, ...(literal && { literal }) }); }
       catch (error) { report({ status: error instanceof SteeringRejected ? "rejected" : "uncertain", detail: errorMessage(error) }); }
     }).catch(error => console.error("Unable to record steering outcome:", errorMessage(error)));
     return { turnId: active.id };
@@ -579,9 +604,12 @@ export class SessionManager {
       steerTail: Promise.resolve(), forcedResult: Promise.withResolvers() };
   }
 
-  private startTurn(session: ManagedSession, item: QueuedMessage, attachments: ResolvedAttachment[], promptHash?: string, closedRequest?: SessionEvent) {
+  private startTurn(session: ManagedSession, item: QueuedMessage, attachments: ResolvedAttachment[], catalog: ProviderDetails | undefined, promptHash?: string, closedRequest?: SessionEvent) {
+    if (catalog) validateControls(catalog, session.summary);
     const { clientMessageId, turnId, text } = item;
     const turn = this.newTurn(session, turnId);
+    turn.attachmentInputs = inputsFor(catalog, turn.settings);
+    validateAttachments(turn.attachmentInputs, attachments);
     const { startedAt } = turn;
     const status = this.event(session, { type: "session.status", status: "running", turnId, startedAt }, closedRequest ? closedRequest.sequence + 1 : undefined);
     const user = this.event(session, { type: "message.user", turnId, clientMessageId, text, attachments: item.attachments?.map(conversationAttachment) }, status.sequence + 1);
@@ -622,10 +650,11 @@ export class SessionManager {
   }
 
   async steerQueued(id: string, clientMessageId: string, expectedTurnId: string) {
-    const before = this.get(id);
+    this.get(id);
     const queued = this.store.queued(id).find(item => item.clientMessageId === clientMessageId);
     if (!queued || queued.command) throw new RpcError(rpcError.conflict, "This message is not available for steering");
-    const resolved = await this.resolveAttachments(before.summary.loginId, queued.attachments);
+    const resolved = await this.resolveAttachments(queued.attachments);
+    const catalog = await this.turnCatalog(this.get(id), resolved, true);
     const session = this.get(id);
     const active = session.active;
     if (!this.store.queued(id).some(item => item.clientMessageId === clientMessageId) || !active || active.id !== expectedTurnId ||
@@ -633,7 +662,7 @@ export class SessionManager {
         session.summary.status !== "running" || active.cancelled || active.settlement || this.stopping) {
       throw new RpcError(rpcError.conflict, "The queued message cannot be steered right now");
     }
-    return this.admitSteering(session, active, queued, resolved);
+    return this.admitSteering(session, active, queued, resolved, catalog);
   }
 
   async startQueued(id: string) {
@@ -643,10 +672,12 @@ export class SessionManager {
     if (!this.canStartQueue(before)) return;
     const item = this.store.queued(id)[0];
     if (!item) return;
-    const attachments = await this.resolveAttachments(before.summary.loginId, item.attachments);
+    const attachments = await this.resolveAttachments(item.attachments);
+    const catalog = await this.turnCatalog(this.get(id), attachments);
     const session = this.get(id);
     if (!this.canStartQueue(session) || this.store.queueHeadId(id) !== item.clientMessageId) return;
-    this.startTurn(session, item, attachments);
+    this.registry.get(session.summary.loginId);
+    this.startTurn(session, item, attachments, catalog);
   }
 
   private canStartQueue(session: ManagedSession) {
@@ -919,6 +950,7 @@ export class SessionManager {
   private turnContext(session: ManagedSession, turn: ActiveTurn): Parameters<ProviderSession["run"]>[1] {
     return {
       settings: turn.settings,
+      attachmentInputs: turn.attachmentInputs,
       turnId: turn.id,
       signal: turn.controller.signal,
       saveSessionId: (nativeId) => {

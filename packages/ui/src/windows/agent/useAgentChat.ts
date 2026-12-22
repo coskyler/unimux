@@ -9,17 +9,17 @@ import { useAgentClient, useAgentConnection } from "../../agentClient/context";
 import { isObject, type JsonValue, type WindowProps } from "../registry";
 import { useProviderCatalogs } from "../../providers/catalog";
 import { useAccounts } from "../../providers/Providers";
-import { lastAgentConfiguration, rememberAgentConfiguration, rememberModel, rememberedModel, optionsForModel } from "../../providers/preferences";
+import { lastAgentConfiguration, rememberAgentConfiguration, rememberModel, rememberedModel, optionsForDraft } from "../../providers/preferences";
 import { commandScope, providerCommandKey, type DraftIntent } from "./commandCatalog";
 
-export type AgentSetup = ChatSettings & { mode: "setup"; loginId?: string; cwd?: string };
+export type AgentSetup = ChatSettings & { mode: "setup"; loginId?: string; cwd?: string; optionsInherited?: boolean };
 export function newAgentSetup(client: AgentClient, home?: string,
   config: Omit<AgentSetup, "mode"> | undefined = lastAgentConfiguration(client.hostId)): AgentSetup {
   const enabled = client.enabledLogins;
   const { cwd = home, loginId, model, options } = config ?? {};
   const setup = { mode: "setup" as const, ...(cwd && { cwd }) };
   if (loginId && enabled && !enabled.includes(loginId)) return setup;
-  return { ...setup, ...(loginId && { loginId }), ...(model && { model }), ...(options && { options }) };
+  return { ...setup, ...(loginId && { loginId }), ...(model && { model }), ...(options && { options, optionsInherited: true }) };
 }
 
 export type AgentState = (AgentSetup | { mode: "session"; sessionId: string }) & { draft?: string; draftIntent?: DraftIntent; attachments?: Attachment[]; pending?: Prompt; withdrawal?: Withdrawal; questionDraft?: SavedQuestionDraft };
@@ -137,8 +137,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const loginId = fixedProvider ?? model?.loginId ?? wantedProvider;
   const selectedProvider = providers.find((entry) => entry.id === loginId);
   const settings: ChatSettings = { model: setup ? model?.id : summary?.model ?? model?.id,
-    options: setup && model && setup.loginId !== loginId ? optionsForModel(hostId, model) :
-      setup ? modelOptions(model, setup.options) : wanted?.options ?? modelOptions(model) };
+    options: setup ? optionsForDraft(hostId, model, setup) : wanted?.options ?? modelOptions(model) };
   // Once editing begins, another tab changing its preferences must not reconfigure this draft.
   useEffect(() => {
     if (setup && !setup.loginId && !unconfirmed && !footerLoading && loginId && model && (draft || attachments.length)) {
@@ -153,7 +152,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const authState = selectedProvider?.auth?.status;
   const signedOut = authState === "signed_out" || authState === "signing_in" || authState === "failed";
   const capabilities = selectedProvider?.details?.capabilities;
-  const attachmentTypes = attachmentFileTypes(capabilities?.attachments);
+  const attachmentTypes = attachmentFileTypes(model?.attachments ?? capabilities?.attachments);
   const canChangeHost = !!setup && !operation && !attaching && !unconfirmed && !attachments.length;
   const canAttach = !!attachmentTypes.length && ready && !operation && !attaching && !unconfirmed && !withdrawal;
   const canSend = !!selectedProvider && !selectedProvider.retired && !signedOut && ready && !operation && !attaching && !unconfirmed && !withdrawal && Boolean(draft.trim() || attachments.length) &&
@@ -213,7 +212,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
       !!items?.some(item => item.type === "background.updated" && isBackgroundActive(item.work)));
     // Like Paseo, retarget the tab; never mutate a conversation shared by other views.
     // The next send creates a new daemon session and therefore a new native context.
-    if (!setSavedState(() => ({ mode: "setup", loginId, cwd, ...settings, draft: "" }))) return false;
+    if (!setSavedState(() => ({ mode: "setup", loginId, cwd, ...settings, optionsInherited: true, draft: "" }))) return false;
     setError(undefined);
     setStoppingTurn(undefined);
     setDetachedWork(retained || (!id && detachedWork));
@@ -249,7 +248,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
             const { model, options } = initial;
             const controls = { model, options };
             if (!unconfirmed && !setSavedState(current => ({
-              ...checkpointPrompt(current, prompt), mode: "setup", loginId: chosen, cwd: directory,
+              ...checkpointPrompt(current, prompt), mode: "setup", loginId: chosen, cwd: directory, optionsInherited: false,
               ...Object.fromEntries(Object.entries(controls).filter(([, value]) => value !== undefined)),
             }))) return;
             await checkpoint();
@@ -283,7 +282,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
             const keepDraft = current.draft !== undefined;
             return { ...next, draft: keepDraft ? current.draft ?? "" : "", ...(keepDraft && draftIntent && { draftIntent }), attachments: (current.attachments ?? []).filter(file => !attachments?.some(sent => attachmentKey(sent) === attachmentKey(file))) };
           });
-          if (sentSession) rememberAgentConfiguration(hostId, sentSession);
+          if (sentSession) rememberAgentConfiguration(hostId, sentSession, model);
         } catch (failure) {
           // A transport error can follow admission. Keep its receipt for explicit retry.
           if (failure instanceof AgentRpcError) {
@@ -427,7 +426,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
       };
       if (setup) {
         const next = mergeSettings(settings, patch);
-        updateSetup({ ...next, loginId: nextProvider });
+        updateSetup({ ...next, loginId: nextProvider, optionsInherited: false });
         remember(next);
       }
       else if (id && ready) {

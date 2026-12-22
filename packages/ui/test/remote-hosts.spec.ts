@@ -455,6 +455,11 @@ test("a headless CLI opens a live remote diff, restored on the same host even af
   await close.click();
   await expect(close).toHaveCount(0);
   await expect(page.getByRole("article", { name: "You" })).toHaveCount(0);
+  // Reload uses the last desktop save, which can follow the visible tab removal.
+  await expect.poll(() => page.evaluate(() => {
+    const board = JSON.parse(localStorage.getItem("desktop-board") ?? "{}");
+    return Object.values(board.windows ?? {});
+  })).toMatchObject([{ kind: "source", state: { hostId: catalog.peers[0]!.id } }]);
   await page.reload();
   await expect(lines.getByText("liveChange", { exact: true }).first()).toBeVisible();
   await hosts.server.rpc("hosts.update", { sharing: false });

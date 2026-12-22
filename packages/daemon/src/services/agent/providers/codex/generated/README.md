@@ -1,1 +1,1 @@
-Generated from `codex-cli 0.172.0` using `node scripts/generate-codex-types.mjs`.
+Generated from `codex-cli 0.177.1` using `node scripts/generate-codex-types.mjs`.

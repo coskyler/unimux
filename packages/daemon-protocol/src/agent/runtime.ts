@@ -11,7 +11,10 @@ export interface Observation<T> {
 export interface SessionTelemetry {
   revision: number;
   context: Observation<ContextWindow>;
-  activeSettings?: ChatSettings;
+  /** Active turn request including live edits. The session owns future settings. */
+  requestedSettings?: ChatSettings;
+  /** Only fields observed on the attached native runtime. Omission means unknown. */
+  appliedSettings?: ChatSettings;
   /** Native runtime policy only; never a second source of permission authority. */
   permissionSummary?: string;
 }

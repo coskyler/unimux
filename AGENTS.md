@@ -91,16 +91,24 @@ sessions started through unimux and can resume saved conversations.
   The default login shares the CLI profile. Adapter factories isolate added logins and verify
   native account evidence against the stored identity. Never reroute a draft, retry or saved
   session to a different login. Provider and login switches govern new sessions.
-  The daemon owns the login catalog and each conversation’s login and settings. The UI
-  remembers composer choices by login, with model-specific options scoped to that model.
-  Adapters advertise typed option descriptors, expose native defaults, and validate
-  selections. Permission choices and native mode application share adapter-owned definitions;
-  honor provider-managed restrictions and restore the native baseline when leaving an overriding mode.
-  A turn captures its settings at admission except for explicitly supported live changes.
-  Runtime telemetry is a daemon-owned observation read model, separate from replayed transcript history.
-  Shared subscriptions retain last-known values during refreshes and runtime retirement; only context
-  measurements persist across daemon restart. Native runtime identity scopes reads and MCP actions. Model-specific quota buckets
-  remain distinct from account quotas. MCP actions are available only when the adapter can perform them natively.
+  The daemon owns the login catalog and each conversation’s login and saved settings.
+  The registry caches [model catalogs](packages/daemon-protocol/src/agent/settings.ts)
+  by login and working directory. Adapters translate native evidence into options,
+  defaults and input formats for each model. Each option declares how the UI remembers
+  the choice within a host and login. The default scope is per model. Session-only
+  choices stay with their draft or conversation. Roles govern presentation.
+  The session manager validates settings against the catalog at admission, including
+  when dispatching queued turns. Steering uses the active turn’s input formats.
+  Permission choices and native application share adapter-owned definitions. Honor provider
+  restrictions and restore the native baseline when leaving an overriding mode.
+  The daemon maintains [runtime telemetry](packages/daemon/src/services/agent/sessions/telemetry.ts)
+  independently of transcript history. It separates the active turn’s requested settings,
+  including supported live edits, from settings observed on the attached runtime.
+  A successful write alone cannot confirm what the provider applied.
+  Runtime retirement clears applied settings and marks context measurements stale.
+  Only context measurements persist across daemon restarts. Native runtime identity scopes
+  reads and MCP actions. MCP actions require native adapter support. Model-specific quota
+  buckets remain distinct from account quotas.
 - [Daemon protocol](packages/daemon-protocol/src/index.ts) defines the shared WebSocket
   schemas and event types. The [WebSocket API reference](docs/websocket-api.md) describes the
   client contract. The daemon publishes its loopback token locally.

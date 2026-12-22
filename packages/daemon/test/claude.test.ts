@@ -29,6 +29,9 @@ function claudeFixture(observed: Options[], inputs?: SDKUserMessage[]) {
           { name: "clear", description: "Clear native context", argumentHint: "", builtin: true },
           { name: "login", description: "Sign in natively", argumentHint: "", builtin: true },
           { name: "logout", description: "Sign out", argumentHint: "", builtin: true },
+          { name: "usage", description: "Usage", argumentHint: "", builtin: true },
+          { name: "usage-credits", description: "Usage credits", argumentHint: "", builtin: true },
+          { name: "extra-usage", description: "Extra usage", argumentHint: "", builtin: true },
         ];
       },
       async *[Symbol.asyncIterator]() {
@@ -38,7 +41,13 @@ function claudeFixture(observed: Options[], inputs?: SDKUserMessage[]) {
             yield { type: "command_lifecycle", command_uuid: input.uuid, state: input.message.content } as unknown as SDKMessage;
             continue;
           }
-          yield { type: "system", subtype: "init", session_id: nativeId, claude_code_version: "2.1.400" } as SDKMessage;
+          yield { type: "system", subtype: "init", session_id: nativeId, claude_code_version: "2.1.400",
+            ...(input.message.content === "observations" && { fast_mode_state: "off" }),
+            ...(input.message.content === "native settings" && { model: "native", permissionMode: "acceptEdits", fast_mode_state: "on" }),
+          } as SDKMessage;
+          if (input.message.content === "native plan") {
+            yield { type: "system", subtype: "status", permissionMode: "plan" } as SDKMessage;
+          }
           const text = input.message.content;
           if (text === "exit") return;
           if (text === "limit") {
@@ -110,6 +119,11 @@ function claudeFixture(observed: Options[], inputs?: SDKUserMessage[]) {
             yield stream({ type: "message_start", message: { id: "message" } });
             yield stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: reply.slice(0, 2) } });
             yield { type: "assistant", parent_tool_use_id: null,
+              ...(text === "/usage" && { usage_report: { rate_limits: { limits: [
+                { kind: "session", group: "session", percent: 48 },
+                { kind: "weekly_all", group: "weekly", percent: 33 },
+                { kind: "weekly_scoped", group: "weekly", percent: 16, scope: { model: { display_name: "Test model" } } },
+              ] } } }),
               message: { id: "message", content: [{ type: "text", text: reply, ...(text === "sources" && { citations: [
                 { type: "web_search_result_location", url: "https://example.com/a", title: "Source A" },
                 { type: "search_result_location", source: "https://example.com/b", title: "Source B" },
@@ -216,7 +230,7 @@ hostTest("Claude validates per-model controls and restores the selected permissi
   const flags: unknown[] = [];
   const modes: string[] = [];
   const fixture = claudeFixture([]);
-  const provider = claudeProvider({ loadQuery: async () => input => ({
+  const provider = claudeProvider({ resolveSettings: async () => ({ effective: {}, sources: [], provenance: {} }), loadQuery: async () => input => ({
     ...fixture(input),
     async supportedModels() { return [
       { value: "large", displayName: "Large", description: "", supportsFastMode: true, supportsAutoMode: true },
@@ -331,6 +345,22 @@ hostTest("Claude keeps autonomous results separate, and background permissions w
   assert.ok(replies.some(item => item.text === "background answer" && item.turnId === awake.session.turnId));
   assert.ok(replies.some(item => item.text === "racing background answer" && item.turnId !== next));
   assert.equal(nativeInterrupts, 0);
+});
+
+test("a structured Claude usage reply updates the account without parsing assistant text", async t => {
+  const updates: unknown[] = [];
+  const provider = claudeProvider({ executable: process.execPath, loadQuery: async () => claudeFixture([]) });
+  const runtime = await provider.open({ cwd: process.cwd(), onUsage(update) {
+    if (update.type === "update") updates.push(update.windows.map(w => [w.id, w.bucket?.name, w.used]));
+  } });
+  t.after(() => runtime.close());
+  const result = await runtime.runCommand!("native:usage", "", {
+    signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+  });
+  assert.equal(result.outcome, "completed");
+  assert.deepEqual(updates.at(-1), [
+    ["five_hour", undefined, 48], ["seven_day", undefined, 33], ["seven_day", "Test model", 16],
+  ]);
 });
 
 test("Claude rejection and diagnostic refresh stale usage once without a manual read", async t => {
@@ -491,8 +521,10 @@ hostTest("Claude command discovery starts no conversation and sign-in failures p
   });
   const client = await connect(daemon.discovery);
   const local = await control(daemon.discovery);
+  const accountCommands = ["native:logout", "native:usage", "native:usage-credits", "native:extra-usage"];
   assert.deepEqual((await client.rpc<ProviderCommand[]>("login.commands", { loginId: "claude", cwd: dataDir }))
-    .map(({ id, requiresSession }) => [id, requiresSession]), [["native:compact", true], ["skill:project-check", undefined], ...(remote ? [] : [["native:logout", undefined]])]);
+    .map(({ id, requiresSession }) => [id, requiresSession]), [["native:compact", true], ["skill:project-check", undefined],
+      ...(remote ? [] : accountCommands.map(id => [id, undefined]))]);
   const [status] = await local.rpc<import("@unimux/daemon-protocol").ProviderStatus[]>("providers.list");
   assert.deepEqual(status?.commandActions?.map(({ name, action }) => [name, action]), [["clear", "freshChat"], ["login", "login"], ["model", "model"], ["connections", "connections"]]);
   assert.equal(options[0]?.persistSession, false);
@@ -509,7 +541,7 @@ hostTest("Claude command discovery starts no conversation and sign-in failures p
   assert.deepEqual(await client.rpc("session.command", request), { turnId: command });
   await assert.rejects(client.rpc("session.send", { sessionId, clientMessageId: "command", text: request.text }),
     /already belongs/);
-  await assert.rejects(client.rpc("session.command", { ...request, commandId: "native:logout" }),
+  for (const commandId of accountCommands) await assert.rejects(client.rpc("session.command", { ...request, commandId }),
     remote ? /on the host/ : /already belongs/);
   await settled(command);
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "/project-check file.txt"));
@@ -740,4 +772,147 @@ hostTest("Claude keeps supported image/PDF blocks native and adds other files as
   assert.ok(user?.type==="message.user");
   assert.equal(user.text,text);
   assert.deepEqual(user.attachments,files.map(({draftKey:_,...file})=>file));
+});
+
+test("Claude distinguishes applied settings from successful flag writes and native speed reports", async t => {
+  const provider = claudeProvider({ loadQuery: async () => input => ({
+    ...claudeFixture([])(input),
+    async applyFlagSettings() {},
+    async getSettings() { return { effective: { fastMode: true }, applied: {
+      model: "resolved", effort: "medium", ultracodeRequested: true, ultracode: false, private: "hidden",
+    } }; },
+  }) });
+  const runtime = await provider.open({ cwd: process.cwd() });
+  t.after(() => runtime.close());
+  const result = await runtime.run("observations", {
+    settings: { model: "alias", options: { effort: "high", speed: "fast", ultracode: true } },
+    signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+  });
+  assert.equal(result.outcome, "completed");
+  assert.deepEqual(runtime.appliedSettings?.(), {
+    model: "resolved", options: { effort: "medium", speed: "normal", ultracode: false },
+  });
+});
+
+test("Claude late model observations cannot overwrite newer settings or manufacture permission confirmation", async t => {
+  const first = Promise.withResolvers<unknown>();
+  let pending = true;
+  const provider = claudeProvider({ loadQuery: async () => input => ({
+    ...claudeFixture([])(input),
+    async applyFlagSettings() {}, async setPermissionMode() {},
+    async getSettings() { return pending ? first.promise : { applied: { model: "second" } }; },
+  }) });
+  const runtime = await provider.open({ cwd: process.cwd() });
+  t.after(() => runtime.close());
+  for (const model of ["first", "second"]) {
+    await runtime.run("hello", {
+      settings: { model, options: { permissions: "acceptEdits" } },
+      signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+    });
+    pending = false;
+  }
+  first.resolve({ applied: { model: "first" } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(runtime.appliedSettings?.()?.model, "second");
+  assert.equal(runtime.permissionSummary?.(), undefined);
+});
+
+test("Claude reports model, speed and permission events even without a settings reader", async t => {
+  const provider = claudeProvider({ loadQuery: async () => claudeFixture([]) });
+  const runtime = await provider.open({ cwd: process.cwd() });
+  t.after(() => runtime.close());
+  const run = (text: string) => runtime.run(text, {
+    signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+  });
+  await run("native settings");
+  assert.deepEqual(runtime.appliedSettings?.(), {
+    model: "native", options: { speed: "fast", permissions: "acceptEdits" },
+  });
+  assert.equal(runtime.permissionSummary?.(), "acceptEdits");
+  await run("native plan");
+  assert.deepEqual(runtime.appliedSettings?.(), {
+    model: "native", options: { speed: "fast", agentMode: "plan" },
+  });
+  assert.equal(runtime.permissionSummary?.(), "plan");
+});
+
+test("Claude keeps live and next-turn flags consistent and drops superseded observations", async t => {
+  const flags: unknown[] = [];
+  const started = Promise.withResolvers<void>();
+  const provider = claudeProvider({ loadQuery: async () => input => ({
+    ...claudeFixture([])(input),
+    async applyFlagSettings(update) { flags.push(update); },
+    async getSettings() {
+      if (flags.length === 1) return { applied: { model: "large", effort: "high", ultracode: true } };
+      throw new Error("Settings temporarily unavailable");
+    },
+  }) });
+  const runtime = await provider.open({ cwd: process.cwd() });
+  t.after(() => runtime.close());
+  const context = {
+    signal: new AbortController().signal, saveSessionId() {}, update() { started.resolve(); }, async request() { throw new Error(); },
+  };
+  const turn = runtime.run("hold", { ...context,
+    settings: { model: "large", options: { speed: "fast", effort: "high", ultracode: true } },
+  });
+  await started.promise;
+  assert.equal(runtime.appliedSettings?.()?.options?.effort, "high");
+  await runtime.configureLive!({ options: { effort: "low" } });
+  await runtime.configureLive!({ options: { effort: "low" } });
+  assert.equal(runtime.appliedSettings?.()?.model, "large");
+  assert.equal(runtime.appliedSettings?.()?.options?.effort, undefined);
+  assert.equal(runtime.appliedSettings?.()?.options?.ultracode, undefined);
+  await runtime.interrupt();
+  await turn;
+  await runtime.run("next", { ...context, settings: { model: "small" } });
+  assert.deepEqual(flags, [
+    { model: "large", fastMode: true, effortLevel: "high", ultracode: true },
+    { effortLevel: "low", ultracode: true },
+    { model: "small", fastMode: false, effortLevel: null, ultracode: false },
+  ]);
+});
+
+test("a stalled Claude settings reader cannot hang a regular prompt or unlock Full access", { timeout: 5000 }, async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const started = Promise.withResolvers<void>();
+  const launches: Options[] = [];
+  const provider = claudeProvider({
+    resolveSettings() { started.resolve(); return new Promise<never>(() => {}); },
+    loadQuery: async () => claudeFixture(launches),
+  });
+  const runtime = await provider.open({ cwd: process.cwd() });
+  t.after(() => runtime.close());
+  const result = runtime.run("hello", {
+    signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+  });
+  await started.promise;
+  t.mock.timers.tick(12_000);
+  assert.equal((await result).outcome, "completed");
+  assert.equal(launches[0]?.allowDangerouslySkipPermissions, undefined);
+});
+
+test("Claude rechecks Auto-review restrictions before using a previously selected mode", async t => {
+  let settings: ResolvedSettings | undefined = { effective: {}, sources: [], provenance: {} };
+  const inputs: SDKUserMessage[] = [];
+  const provider = claudeProvider({
+    resolveSettings: async () => settings,
+    loadQuery: async () => input => ({
+      ...claudeFixture([], inputs)(input),
+      async setPermissionMode(mode) { return { mode }; },
+    }),
+  });
+  const runtime = await provider.open({ cwd: process.cwd() });
+  t.after(() => runtime.close());
+  const run = () => runtime.run("auto", {
+    settings: { options: { permissions: "auto" } },
+    signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+  });
+  assert.equal((await run()).outcome, "completed");
+  for (const restricted of [{ disableAutoMode: "disable" }, { permissions: { disableAutoMode: "disable" } }, undefined] as const) {
+    settings = restricted && { effective: restricted, sources: [], provenance: {} };
+    const result = await run();
+    assert.equal(result.outcome, "failed");
+    assert.match(result.error ?? "", /Auto-review/);
+  }
+  assert.equal(inputs.length, 1);
 });
