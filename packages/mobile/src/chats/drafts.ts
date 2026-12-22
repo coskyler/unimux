@@ -85,8 +85,9 @@ export class Drafts {
         return persisted;
       },
       runTask: work => work(async () => {
-        if (!current()) throw new Error("Chat closed.");
-        if (this.error) throw new Error(this.error);
+        const record = current();
+        if (!record) throw new Error("Chat closed.");
+        if (this.error && !this.save(record)) throw new Error(this.error);
       }),
     };
   }

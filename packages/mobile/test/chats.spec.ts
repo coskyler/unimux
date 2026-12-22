@@ -278,3 +278,25 @@ test("/resume opens the selected host's chat and /clear does not modify it", asy
   expect(await hosts.studio.rpc("sessions.list")).toHaveLength(2);
   expect(await hosts.laptop.rpc("sessions.list")).toEqual([]);
 });
+
+test("a failed local checkpoint blocks the send until the draft can be saved", async ({ page, hosts }) => {
+  await page.addInitScript(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key: string, value: string) {
+      if (key.includes(".draft.") && value.includes('"pending"') && !sessionStorage.getItem("space")) {
+        throw new DOMException("No space", "QuotaExceededError");
+      }
+      write.call(this, key, value);
+    };
+  });
+  await page.goto("/");
+  await button(page, "New chat").tap();
+  await message(page).fill("save first");
+  await button(page, "Send").tap();
+  await expect(page.getByRole("alert").filter({ hasText: "Cannot save" })).toBeVisible();
+  expect(await hosts.laptop.rpc("sessions.list")).toEqual([]);
+  await page.evaluate(() => sessionStorage.setItem("space", "available"));
+  await button(page, "Retry send").tap();
+  await expect(page.getByText("Laptop received save first")).toBeVisible();
+  expect(await hosts.laptop.rpc("sessions.list")).toHaveLength(1);
+});
