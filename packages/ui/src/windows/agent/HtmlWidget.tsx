@@ -35,6 +35,7 @@ export function HtmlWidget({ widget, sessionId, online }: { widget: WidgetSegmen
   }
 
   const [url, setUrl] = useState<string>();
+  const [preview, setPreview] = useState<{ url: string; widget: WidgetSegment }>();
   const [failed, setFailed] = useState(false);
   const [linkError, setLinkError] = useState<string>();
   async function openLink(href: string) {
@@ -67,10 +68,23 @@ export function HtmlWidget({ widget, sessionId, online }: { widget: WidgetSegmen
     };
   }, [client, sessionId, url]);
   if (failed) return <span role="status">HTML preview unavailable</span>;
-  // Activating scripts requires a fresh document after the inert streaming preview.
+  // Activation always uses a new sandbox. Keep the inert document underneath
+  // until its replacement reports layout, without giving it the final script.
+  const retained = preview && preview.url === url && preview.widget.start === widget.start &&
+    widget.source.startsWith(preview.widget.source) ? preview.widget : undefined;
+  const inert = widget.complete ? retained : widget;
   return <>
     <span className="agent-html-widget" ref={container}>
-      {url && <WidgetDocument key={url + (widget.complete ? ":complete" : ":preview")} url={url} widget={widget} resolveFile={resolveFile} onHeight={setHeight} onOpenLink={openLink} onError={setFailed}/>}
+      {url && inert && <WidgetDocument key={url + ":preview"} url={url} widget={inert} retiring={widget.complete}
+        resolveFile={resolveFile} onOpenLink={openLink} onError={setFailed} onHeight={height => {
+          setHeight(height);
+          setPreview({ url, widget: inert });
+        }}/>}
+      {url && widget.complete && <WidgetDocument key={url + ":complete"} url={url} widget={widget}
+        resolveFile={resolveFile} onOpenLink={openLink} onError={setFailed} onHeight={height => {
+          setHeight(height);
+          setPreview(undefined);
+        }}/>}
     </span>
     {linkError && <span className="agent-error agent-link-error" role="alert">{linkError}</span>}
   </>;
@@ -99,8 +113,8 @@ function widgetMedia(value: unknown, authorized: Set<string>): MediaItem | undef
   return { kind, source, label, time };
 }
 
-function WidgetDocument({ url, widget, resolveFile, onHeight, onOpenLink, onError }: {
-  url: string; widget: WidgetSegment; resolveFile: (source: string) => Promise<string>; onHeight(height: number): void; onError(failed: boolean): void;
+function WidgetDocument({ url, widget, retiring, resolveFile, onHeight, onOpenLink, onError }: {
+  url: string; widget: WidgetSegment; retiring?: boolean; resolveFile: (source: string) => Promise<string>; onHeight(height: number): void; onError(failed: boolean): void;
   onOpenLink(href: string): void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -113,6 +127,7 @@ function WidgetDocument({ url, widget, resolveFile, onHeight, onOpenLink, onErro
   const press = useContext(EmbeddedContentPress);
   const insertText = useContext(WidgetTextInput);
   const receive = useEffectEvent((data: unknown) => {
+    if (retiring) return;
     if (data && typeof data === "object" && "type" in data && frame.current) {
       if (data.type === "videoPositions" && "buttons" in data && Array.isArray(data.buttons)) {
         setButtons(data.buttons.filter(isVideoPosition));
@@ -186,7 +201,7 @@ function WidgetDocument({ url, widget, resolveFile, onHeight, onOpenLink, onErro
     });
   }, [port]);
   useEffect(() => {
-    if (!port || !frame.current) return;
+    if (retiring || !port || !frame.current) return;
     let current = true;
     void widgetMarkup({ source, start, complete, document }, async path => {
       const signed = await resolveFile(path);
@@ -199,12 +214,13 @@ function WidgetDocument({ url, widget, resolveFile, onHeight, onOpenLink, onErro
       port.postMessage({ html, complete, theme: widgetTheme(frame.current) });
     }, () => { if (current) onError(true); });
     return () => { current = false; };
-  }, [port, source, start, complete, document, resolveFile, authorized, onError]);
+  }, [port, source, start, complete, document, resolveFile, authorized, onError, retiring]);
   return <>
-    <iframe key={documentKey} ref={frame} data-media="" aria-label="HTML output"
+    <iframe key={documentKey} ref={frame} data-media={retiring ? undefined : ""} aria-hidden={retiring || undefined}
+      aria-label={retiring ? undefined : "HTML output"}
       sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" src={url}/>
-    {buttons.map(({ index, top, right }) => <ExpandVideo key={index} position={{ top, right }}
+    {!retiring && buttons.map(({ index, top, right }) => <ExpandVideo key={index} position={{ top, right }}
       onExpand={() => port?.postMessage({ type: "expandVideo", index })}/>)}
-    {unavailable && <span className="agent-widget-media-error" role="alert">Media unavailable in viewer</span>}
+    {!retiring && unavailable && <span className="agent-widget-media-error" role="alert">Media unavailable in viewer</span>}
   </>;
 }

@@ -595,6 +595,8 @@ img[data-media], .agent-attachment-thumb[data-media] { cursor: zoom-in; }
 }
 .agent-html-widget > iframe:not([data-painted]) { visibility: hidden; }
 .agent-html-widget > iframe {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
