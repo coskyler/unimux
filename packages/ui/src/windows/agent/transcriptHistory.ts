@@ -282,19 +282,21 @@ export class TranscriptHistory {
     this.requested.clear();
     let trimmed = false;
     if (view) {
-      trimmed = this.retain(view);
+      this.protect(view);
+      const retained = this.trim();
+      trimmed = retained.trimmed;
       for (const [page, edge] of view.near) void this.load(page, edge === "end");
       // Folded pages can advance the cursor without another scroll event.
       if (view.earlier) void this.load();
       // A retained page can acquire visible output while disconnected,
       // even when none of its previous rows are on screen.
-      for (const page of this.protectedPages) if (page.items && page.refresh) void this.load(page);
+      for (const page of retained.refresh) void this.load(page);
     }
     for (const key of this.failures.keys()) if (!this.requested.has(key)) this.failures.delete(key);
     if (trimmed || this.error !== oldError) this.changed();
   }
 
-  private retain({ near, pinned }: HistoryWindow) {
+  private protect({ near, pinned }: HistoryWindow) {
     // Retain the adjacent page on each side for ordinary wheel scrolling.
     const keep = new Set(pinned);
     for (const [index, page] of this.ranges.entries()) {
@@ -304,7 +306,6 @@ export class TranscriptHistory {
       if (index + 1 < this.ranges.length) keep.add(this.ranges[index + 1]!);
     }
     this.protectedPages = keep;
-    return this.trim();
   }
 
   private trim() {
@@ -313,14 +314,18 @@ export class TranscriptHistory {
     // protects both sides of the current page boundary.
     const newest = this.ranges.findLast(page => !page.offline);
     const sequence = this.readingSequence;
-    let changed = false;
+    const refresh: HistoryRange[] = [];
+    let trimmed = false;
     for (const page of this.ranges) {
+      if (!page.items) continue;
       const holdsReader = sequence !== undefined && page.first <= sequence && sequence < page.before;
-      if (page.items && page !== newest && !this.protectedPages.has(page) && !holdsReader) {
+      if (page === newest || this.protectedPages.has(page) || holdsReader) {
+        if (page.refresh) refresh.push(page);
+      } else {
         page.items = undefined;
-        changed = true;
+        trimmed = true;
       }
     }
-    return changed;
+    return { trimmed, refresh };
   }
 }

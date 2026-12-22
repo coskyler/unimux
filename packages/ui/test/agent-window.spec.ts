@@ -7013,15 +7013,19 @@ test.describe("transcript stability", () => {
       await expect(list.getByRole("article", { name: "You" })).toBeInViewport();
       for (let i = prior; i < prior + 100; i++) await daemon.emit(read(i));
       await expect(list.locator('[data-chat-row="work:turn-1"]')).toContainText("Generating image");
-      const reads = () => daemon.calls.filter(c => c.method === "session.history").length;
-      const before = reads();
+      const reads = () => daemon.calls.filter(c => c.method === "session.history");
+      const before = reads().length;
+      const retained = Number(await page.locator(".agent-transcript-region").getAttribute("data-retained-items"));
       await daemon.disconnect();
       daemon.seedEvents([{ ...image, status: "completed", attachments: [
         { id: "b".repeat(64), name: "Generated image", mimeType: "image/png", size: 68 },
       ] }]);
-      await expect.poll(reads).toBeGreaterThan(before);
       await expect(list.getByRole("img", { name: "Generated image" })).toBeInViewport();
-      expect(reads() - before).toBeLessThanOrEqual(3);
+      await nextPaint(page);
+      // This fixture has consecutive sequences and the newest 100 arrive in the snapshot.
+      const refreshed = reads().slice(before).map(c => c.params);
+      expect(new Set(refreshed.map(p => p.before)).size).toBe(refreshed.length);
+      expect(refreshed.reduce((sum, p) => sum + Number(p.before) - Number(p.after) - 1, 0)).toBe(retained - 100);
     });
   }
 
