@@ -6770,6 +6770,66 @@ test.describe("transcript stability", () => {
     });
   }
 
+  for (const progress of ["commentary", "plans"] as const) {
+    test(`a streaming final keeps folded pages of ${progress} out of the viewport`, async ({ page }) => {
+      await page.setViewportSize({ width: 1126, height: 1662 });
+      const { daemon, list, seed } = await start(page, { history: { pageSize: 100, delayMs: 12 } });
+      const events = longTurn(744, turnId).map((row, index): SeedEvent => {
+        if (row.type !== "message.assistant") return row;
+        if (index % 16 !== 0) return { type: "tool.updated", itemId: row.itemId, name: "Read", category: "read", status: "completed", turnId };
+        return progress === "commentary" ? row
+          : { type: "activity.updated", category: "plan", itemId: row.itemId, name: "Plan", status: "completed",
+              turnId, progress: row.text };
+      });
+      await seed(events);
+      const first = list.getByText("Checking file 0", { exact: true });
+      await expect(first).toBeAttached();
+      await nextPaint(page);
+      const reads = () => daemon.calls.filter(c => c.method === "session.history").length;
+      const before = reads();
+      const itemId = "final";
+      const startSequence = daemon.nextSequence();
+      const delta = (text: string) => daemon.emit({ type: "message.delta", turnId, itemId, phase: "final", delta: text });
+      await delta("Answer");
+      await expect(list.getByText("Answer", { exact: true })).toBeInViewport();
+      await expect(first).toHaveCount(0);
+      // The answer stays on one line. No frame should replace the prompt above
+      // it with an unloaded page, even while the session is still running.
+      const sample = await list.evaluateHandle(viewport => {
+        const positions = new Set<string>();
+        let frame = 0;
+        function capture() {
+          const bounds = viewport.getBoundingClientRect();
+          const tops = [".agent-message--user", ".agent-message--assistant"].map(selector => {
+            const row = viewport.querySelector(selector)?.getBoundingClientRect();
+            return row && row.top >= bounds.top && row.top < bounds.bottom ? Math.round(row.top - bounds.top) : "missing";
+          });
+          positions.add(tops.join(","));
+          frame = requestAnimationFrame(capture);
+        }
+        capture();
+        return () => { cancelAnimationFrame(frame); return [...positions]; };
+      });
+      for (let i = 0; i < 10; i++) {
+        await delta(" word");
+        await nextPaint(page);
+      }
+      const positions = await sample.evaluate(stop => stop());
+      expect.soft(positions).toEqual([expect.stringMatching(/^\d+,\d+$/)]);
+      expect.soft(reads() - before).toBe(0);
+      expect(await list.evaluate(el => el.scrollTop)).toBe(0);
+
+      await daemon.emit({ type: "message.assistant", turnId, itemId, phase: "final", text: "Answer" + " word".repeat(10),
+        startSequence, startedAt: startAt });
+      await daemon.emit({ type: "tool.updated", turnId, itemId: "resume", category: "read", name: "Read", status: "running" });
+      await expect(first).toBeAttached();
+      await expect(list.getByText("Checking file 736", { exact: true })).toBeInViewport();
+      await daemon.emit({ type: "session.status", turnId, status: "idle", outcome: "completed" });
+      await expect(first).toHaveCount(0);
+      await expect(list.getByRole("article", { name: "You" })).toBeInViewport();
+    });
+  }
+
   test("interim answers preserve the reader across repeated activity", async ({ page }) => {
     const { daemon, list, seed } = await start(page);
     await seed(longTurn(400, turnId));
