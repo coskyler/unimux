@@ -47,7 +47,7 @@ async function heldSettings(page: Page) {
       constructor(readonly receive: (message: unknown) => void) {}
     }
     let channel: Channel;
-    const pending = new Map<string, (result: unknown) => void>();
+    const pending = new Map<string, (result: unknown, error?: string) => void>();
     const calls: string[] = [];
     Object.assign(window, { pending, __TAURI__: {
       window: { getCurrentWindow: () => ({ label: "settings" }) },
@@ -56,8 +56,11 @@ async function heldSettings(page: Page) {
         if (command === "agent_send") {
           const { id, method, params } = JSON.parse(args.frame);
           const receive = channel.receive;
-          pending.set(params.loginId ?? method, result =>
-            receive({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", id, result }) }));
+          pending.set(params.loginId ?? method, (result, error) => {
+            pending.delete(params.loginId ?? method);
+            const response = error ? { error: { code: -32603, message: error } } : { result };
+            receive({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", id, ...response }) });
+          });
           calls.push(method);
         } else if (command === "desktop_settings_ready" || command.startsWith("agent_")) calls.push(command);
         document.body.dataset.calls = calls.join(" ");
@@ -68,9 +71,9 @@ async function heldSettings(page: Page) {
       } },
     } });
   });
-  return async function reply(key: string, result: unknown) {
+  return async function reply(key: string, result: unknown, error?: string) {
     await expect.poll(() => page.evaluate(key => Reflect.get(window, "pending").has(key), key)).toBe(true);
-    await page.evaluate(({ key, result }) => Reflect.get(window, "pending").get(key)(result), { key, result });
+    await page.evaluate(({ key, result, error }) => Reflect.get(window, "pending").get(key)(result, error), { key, result, error });
   };
 }
 
@@ -145,6 +148,28 @@ test("Providers waits for the expanded login before offering an account action",
   await reply("test", { status: "signed_in" });
   await expect(page.getByRole("button", { name: "Sign out" })).toBeEnabled();
   expect(await toggle.boundingBox()).toEqual(bounds);
+});
+
+test("a failed account check stays with its login and stops loading", async ({ page }) => {
+  const reply = await heldSettings(page);
+  await page.goto("/settings.html#providers");
+  await reply("logins.list", [{
+    id: "test", name: "Test", providerId: "test", providerName: "Test", canSignIn: true,
+    providerEnabled: true, available: true, kind: "default", enabled: true,
+  }]);
+  await page.getByRole("button", { name: "Manage Test logins" }).click();
+  await reply("test", null, "Status unavailable");
+  await page.clock.runFor(1000);
+  const row = page.getByRole("group", { name: "Test logins" });
+  await expect(row.getByRole("alert")).toContainText("Status unavailable");
+  await expect(row.getByRole("status")).toHaveCount(0);
+  await expect(row.getByRole("checkbox")).toBeEnabled();
+  const retry = row.getByRole("button", { name: "Retry" });
+  await retry.click();
+  await expect(retry).toBeDisabled();
+  await reply("test", { status: "signed_out" });
+  await expect(row.getByRole("button", { name: "Sign in" })).toBeEnabled();
+  await expect(row.getByRole("alert")).toHaveCount(0);
 });
 
 test("Settings reveals its navigation even when the remembered Hosts tab cannot load yet", async ({ page }) => {

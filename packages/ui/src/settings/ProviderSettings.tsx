@@ -40,9 +40,10 @@ function ProviderChecklist() {
 function LoginRow({ login, editing, onEdit, remove, signOut, toggle, disabled }: {
   login: Catalog; editing: boolean; onEdit(editing: boolean): void; remove(): void; signOut(): void; toggle(): void; disabled: boolean;
 }) {
-  const { watch, signIn } = useAccounts();
+  const { watch, signIn, refreshAuth } = useAccounts();
   const client = useAgentClient();
   const profile = useMutation();
+  const check = useMutation();
   const fileInput = useRef<HTMLInputElement>(null);
   const restoreFocus = useRef(false);
   useEffect(() => watch(login.id), [watch, login.id]);
@@ -87,8 +88,10 @@ function LoginRow({ login, editing, onEdit, remove, signOut, toggle, disabled }:
       description={[login.kind === "default" ? "Default" : "Managed", status].filter(Boolean).join(" · ")}
       actions={<>
         {login.canSignIn && login.available && <span className="login-auth">
-          {login.auth ?
-            <Button size="compact" variant={signedIn ? "ghost" : "secondary"} disabled={disabled}
+          {login.authError ?
+            <Button size="compact" variant="ghost" disabled={disabled || check.busy}
+              onClick={() => void check.run(() => refreshAuth(login.id))}>Retry</Button> :
+            login.auth ? <Button size="compact" variant={signedIn ? "ghost" : "secondary"} disabled={disabled}
               onClick={signedIn ? signOut : () => signIn(login.id)}>
               {signedIn ? "Sign out" : "Sign in"}
             </Button> : <SettingsLoading/>}
@@ -97,6 +100,7 @@ function LoginRow({ login, editing, onEdit, remove, signOut, toggle, disabled }:
       </>}>
       <input type="checkbox" aria-label={`Enable ${login.name}`} checked={login.enabled} disabled={disabled} onChange={toggle}/>
     </SettingsRow>
+    {login.authError && <p role="alert">{login.authError}</p>}
     {profile.alert}
   </>;
 }

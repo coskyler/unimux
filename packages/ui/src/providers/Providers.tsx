@@ -4,7 +4,8 @@ import { useAgentClient, useAgentConnection } from "../agentClient/context";
 import { errorText } from "../agentClient/client";
 import { ProviderSignInDialog } from "./ProviderSignInDialog";
 
-export type Catalog = LoginStatus & { auth?: ProviderAuthState; title: string };
+type LoginAuth = { auth?: ProviderAuthState; authError?: string };
+export type Catalog = LoginStatus & LoginAuth & { title: string };
 type Accounts = {
   entries: Catalog[]; selected: string[]; ready: boolean; listError?: string; listSettled: boolean;
   signIn(id: string): void;
@@ -18,7 +19,7 @@ export function useAccounts() {
   return value;
 }
 
-function loginCatalog(logins: LoginStatus[], auth: Record<string, ProviderAuthState>): Catalog[] {
+function loginCatalog(logins: LoginStatus[], auth: Record<string, LoginAuth>): Catalog[] {
   const groups = new Map<string, LoginStatus[]>();
   for (const login of logins) {
     if (login.retired) continue;
@@ -35,7 +36,7 @@ function loginCatalog(logins: LoginStatus[], auth: Record<string, ProviderAuthSt
     // The usage panel already shows the email on its own line.
     const title = duplicate && !uniqueEmail ? login.name + " · " + hint : login.name;
     const name = duplicate && uniqueEmail ? login.name + " · " + login.account : title;
-    return { ...login, name, title, auth: auth[login.id] };
+    return { ...login, name, title, ...auth[login.id] };
   });
 }
 
@@ -56,10 +57,10 @@ export function Providers({ children, watchEnabledLogins = true }: { children: R
   const { entries: logins, error: listError } = useSyncExternalStore(client.followLogins, client.getLogins);
   const selected = client.enabledLogins ?? [];
   const listSettled = !!logins || !!listError;
-  const [auth, setAuth] = useState<Record<string, ProviderAuthState>>({});
+  const [auth, setAuth] = useState<Record<string, LoginAuth>>({});
   const entries = loginCatalog(logins ?? [], auth);
   const update = useCallback((id: string, state: ProviderAuthState) => {
-    setAuth(previous => ({ ...previous, [id]: state }));
+    setAuth(previous => ({ ...previous, [id]: { auth: state } }));
   }, []);
   const [dialog, setDialog] = useState<string>();
   const [observed, setObserved] = useState<Record<string, number>>({});
@@ -72,9 +73,17 @@ export function Providers({ children, watchEnabledLogins = true }: { children: R
   const act = useCallback(async (id: string, input: ProviderAuthAction) => {
     const revision = (revisions.current.get(id) ?? 0) + 1;
     revisions.current.set(id, revision);
-    const state = await client.request("login.auth", { loginId: id, ...input });
-    if (revisions.current.get(id) === revision) update(id, state);
-    return state;
+    try {
+      const state = await client.request("login.auth", { loginId: id, ...input });
+      if (revisions.current.get(id) === revision) update(id, state);
+      return state;
+    } catch (error) {
+      // A failed status read says nothing about whether the login is signed in.
+      if (input.action === "status" && revisions.current.get(id) === revision) {
+        setAuth(previous => ({ ...previous, [id]: { ...previous[id], authError: errorText(error) } }));
+      }
+      throw error;
+    }
   }, [client, update]);
   const refreshAuth = useCallback((id: string) => act(id, { action: "status" }), [act]);
 
