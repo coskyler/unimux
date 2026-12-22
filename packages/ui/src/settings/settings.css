@@ -1,3 +1,8 @@
+@import "../design/tokens.css";
+@import "../design/scroll.css";
+@import "../design/controls.css";
+@import "../design/base.css";
+
 .settings-window {
   display: grid;
   grid-template-columns: clamp(128px, 26%, 176px) minmax(0, 1fr);

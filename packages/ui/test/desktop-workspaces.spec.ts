@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { themes } from "../src/design/theme";
 import type { WorkspaceBoardState } from "../src/workspaces";
 
 interface HostCall {
@@ -106,6 +107,22 @@ test("native workspace and window shortcuts dispatch through the shared registry
   await trigger("newWorkspace");
   await expect(page.getByRole("textbox", {name:"Workspace name"})).toBeFocused();
   await expect.poll(async()=> (await calls()).filter(call=>call.command === "desktop_create_workspace").length).toBe(1);
+});
+
+test("each Settings open gives the native window the current theme canvas before first paint", async ({ page }) => {
+  await desktop(page);
+  for (const theme of themes) {
+    const { canvas, args } = await page.evaluate(theme => {
+      const root = document.documentElement;
+      root.dataset.unimuxTheme = theme;
+      const canvas = getComputedStyle(root).getPropertyValue("--canvas").trim();
+      window.dispatchEvent(new CustomEvent("desktop-shortcut", { detail: "openSettings" }));
+      const calls: HostCall[] = Reflect.get(window, "desktopCalls");
+      return { canvas, args: calls.findLast(call => call.command === "desktop_open_settings")?.arguments };
+    }, theme);
+    expect(canvas).toMatch(/^#[\da-f]{6}$/i);
+    expect(args).toEqual({ canvas });
+  }
 });
 
 test("desktop sidebar resizing saves the window width through the existing catalog", async ({page}) => {

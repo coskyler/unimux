@@ -5,6 +5,17 @@ import { workspaceStorage } from "./fixtures/workspaceStorage";
 
 test.use({ storageState: workspaceStorage });
 
+test("the Settings document paints the saved canvas before the app loads", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("unimux.theme", "Midnight"));
+  await page.goto("/");
+  const canvas = await page.locator("html").evaluate(root => getComputedStyle(root).backgroundColor);
+  await page.route(url => url.pathname === "/src/settings/main.tsx",
+    route => route.fulfill({ contentType: "application/javascript", body: "" }));
+  await page.goto("/settings.html");
+  await expect(page.locator("#root")).toBeEmpty();
+  expect(await page.locator("html").evaluate(root => getComputedStyle(root).backgroundColor)).toBe(canvas);
+});
+
 test("navigation is ready before the active section loads and switching abandons that section", async ({ page }) => {
   const release = Promise.withResolvers<void>();
   let requested = false;

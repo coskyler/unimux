@@ -1,11 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { Settings } from "./Settings";
-import "../design/tokens.css";
 import { initializeTheme } from "../design/theme";
-import "../design/scroll.css";
-import "../design/controls.css";
-import "../design/base.css";
-import "./settings.css";
 
 initializeTheme();
 createRoot(document.getElementById("root")!).render(<Settings />);

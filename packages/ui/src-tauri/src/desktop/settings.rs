@@ -1,5 +1,5 @@
 use super::{catalog::Result, windows};
-use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{window::Color, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 
 const LABEL: &str = "settings";
@@ -12,6 +12,7 @@ pub struct Settings(Mutex<String>);
 pub async fn desktop_open_settings<R: tauri::Runtime>(
     window: WebviewWindow<R>,
     settings: State<'_, Settings>,
+    canvas: Color,
 ) -> Result<()> {
     let section = settings.0.lock().await;
     let app = window.app_handle();
@@ -30,6 +31,8 @@ pub async fn desktop_open_settings<R: tauri::Runtime>(
         .inner_size(680.0, 480.0)
         .min_inner_size(420.0, 320.0)
         .theme(window.theme().ok())
+        // The native surface can be visible for a frame before the webview paints.
+        .background_color(canvas)
         .visible(false);
     let settings_window = builder.build().map_err(|e| e.to_string())?;
     #[cfg(windows)]
@@ -91,8 +94,8 @@ mod tests {
         let second = workspace("desktop-two");
 
         let (a, b) = tokio::join!(
-            desktop_open_settings(first.clone(), app.state()),
-            desktop_open_settings(second, app.state()),
+            desktop_open_settings(first.clone(), app.state(), Color::default()),
+            desktop_open_settings(second, app.state(), Color::default()),
         );
         a.unwrap();
         b.unwrap();
