@@ -3,7 +3,7 @@
 
 static NSDictionary *item(void) {
     return @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-             (__bridge id)kSecAttrService: @"app.unimux.mobile",
+             (__bridge id)kSecAttrService: NSBundle.mainBundle.bundleIdentifier,
              (__bridge id)kSecAttrAccount: @"tailnet"};
 }
 

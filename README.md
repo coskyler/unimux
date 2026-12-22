@@ -48,7 +48,14 @@ Once the installed macOS or Windows app starts sharing, it registers its backgro
 
 ### iPhone
 
-The portrait iPhone app requires iOS 18 or later. In **Settings**, turn on **Use Tailscale** and sign in with the same account as the [remote host](#remote-hosts). The phone joins as a separate device without a system VPN. It uses port 46897 on the tailnet, so use a matching installed desktop app or headless host.
+The portrait iPhone app requires iOS 18 or later. In **Settings**, turn on **Use Tailscale** and sign in with the same account as the [remote host](#remote-hosts). The phone joins as a separate device without a system VPN.
+
+You can install both apps on one iPhone. Each keeps its own Keychain entry, Tailscale device, settings and drafts. Sign in separately in each app.
+
+| iPhone app | Hosts it discovers | Tailnet port | Build an unsigned IPA |
+| --- | --- | --- | --- |
+| Unimux | Installed desktop apps and headless hosts | 46897 | `pnpm --filter @unimux/mobile ios ipa` |
+| Unimux Dev | Development daemons | 46898 | `pnpm --filter @unimux/mobile ios ipa dev` |
 
 Choose a computer above the search field to see its chats. Tap the compose icon to start a chat, choose a model and folder, or attach photos and files. Swipe from the left edge to return. Agents keep running on the host while the app is suspended. Returning reconnects and loads the latest conversation. Unsent drafts stay on the phone. Push notifications are unavailable.
 
@@ -60,7 +67,7 @@ pnpm install --frozen-lockfile
 pnpm --filter @unimux/mobile ios ipa
 ```
 
-The unsigned package is `packages/mobile/build/Unimux.ipa`. Follow [AltStore Classic's Mac setup](https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos), transfer the IPA to Files on your phone, then add it in **My Apps**. Free signing expires after seven days. Leave AltServer running on a reachable Mac and enable [background refresh](https://faq.altstore.io/altstore-classic/your-altstore). Check **My Apps** and refresh manually if needed.
+The builds write `Unimux.ipa` and `Unimux Dev.ipa` to `packages/mobile/build/`. Follow [AltStore Classic's Mac setup](https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos), transfer the desired IPA to Files on your phone, then add it in **My Apps**. Free signing expires after seven days. Leave AltServer running on a reachable Mac and enable [background refresh](https://faq.altstore.io/altstore-classic/your-altstore). Check **My Apps** and refresh manually if needed. AltStore can only refresh apps installed through it.
 
 ### Headless hosts
 
@@ -104,8 +111,8 @@ In a second terminal, run `pnpm ui:desktop` for the desktop app or `pnpm ui` for
 | UI tests | `pnpm --filter @unimux/ui test` |
 | Mobile build and types | `pnpm --filter @unimux/mobile build` |
 | Mobile networking and WebKit | `pnpm --filter @unimux/mobile test:network` and `pnpm --filter @unimux/mobile test` |
-| Build the iPhone simulator app | `pnpm --filter @unimux/mobile ios simulator` |
-| Install and test in a temporary iPhone simulator | `pnpm --filter @unimux/mobile ios test` |
+| Build Unimux Dev or Unimux for the simulator | `pnpm --filter @unimux/mobile ios simulator` or `pnpm --filter @unimux/mobile ios simulator official` |
+| Install and test both apps in a temporary iPhone simulator | `pnpm --filter @unimux/mobile ios test` |
 | Seeded transcript drift and frame timing | `pnpm --filter @unimux/ui exec playwright test agent-window -g "cold transcript"` |
 | Large transcript benchmark (after building daemon and UI) | `node packages/ui/scripts/bench-transcript.mjs` |
 | Desktop shell | `cargo test --locked --manifest-path packages/ui/src-tauri/Cargo.toml` |
@@ -116,7 +123,7 @@ The daemon suite runs the same session scenarios locally and through a second da
 
 Before the first UI test run, install the browsers with `pnpm --filter @unimux/ui exec playwright install chromium webkit`.
 
-Mobile tests run two isolated daemons with test providers on a private tailnet. WebKit drives the mobile frontend on port 1421. The native test requires an installed iPhone simulator runtime. It runs the app with its own embedded identity, checks the system file menu and keyboard, sends a message, backgrounds and relaunches the app, swipes back and signs out. Both tests run without personal accounts.
+Mobile tests run two isolated daemons with test providers on a private tailnet. WebKit drives the mobile frontend on port 1421. The native test requires an installed iPhone simulator runtime. It checks that each app discovers only its matching host, sends a message to the intended daemon, and retains its session across relaunch and sign-out in the other app. It also exercises the keyboard, file menu, backgrounding and swipe navigation. Both suites run without personal accounts.
 
 Set `UNIMUX_DATA_DIR` to the same absolute path for the development daemon and desktop app to override their data location. Use `UNIMUX_PORT` for a fixed port or `UNIMUX_ORIGIN` for a browser origin. Set `UNIMUX_DISABLE_TAILSCALE=1` to run an isolated daemon without discovery, network sharing or login registration.
 

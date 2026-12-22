@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Unimux",
+  "productName": "Unimux Dev",
   "version": "0.1.0",
-  "identifier": "app.unimux.mobile",
+  "identifier": "app.unimux.mobile.dev",
   "build": {
     "frontendDist": "../dist",
     "beforeBuildCommand": "pnpm build"

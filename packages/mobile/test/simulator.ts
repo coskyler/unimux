@@ -13,7 +13,7 @@ async function sim(...args: string[]) {
 
 // An isolated simulator keeps the test identity out of the developer's
 // normal simulator and needs neither an Apple account nor a live tailnet.
-test("native Keychain, embedded discovery, chat, relaunch and edge swipe", async ({ hosts }) => {
+test("dev and official iPhone apps keep separate hosts, credentials and chats after relaunch", async ({ hosts }) => {
   const { devices } = JSON.parse(await sim("list", "-j", "devices", "available"));
   const types = Object.entries(devices).filter(([runtime]) => runtime.includes("iOS-"))
     .sort(([a], [b]) => b.localeCompare(a, undefined, { numeric: true }));
@@ -31,6 +31,7 @@ test("native Keychain, embedded discovery, chat, relaunch and edge swipe", async
   await sim("boot", id);
   await sim("bootstatus", id);
   await sim("install", id, process.env.UNIMUX_SIMULATOR_APP!);
+  await sim("install", id, process.env.UNIMUX_SIMULATOR_OFFICIAL_APP!);
   try {
     await run("xcodebuild", ["test", "-scheme", "Mobile", "-destination", "platform=iOS Simulator,id=" + id,
       "-derivedDataPath", "./Derived", "-parallel-testing-enabled", "NO", "-jobs", "2"],
@@ -41,5 +42,5 @@ test("native Keychain, embedded discovery, chat, relaunch and edge swipe", async
     throw e;
   }
   const chats = await Promise.all([hosts.laptop, hosts.studio].map(host => host.rpc<unknown[]>("sessions.list")));
-  expect(chats.flat()).toHaveLength(1);
+  expect(chats.map(list => list.length)).toEqual([1, 1]);
 });

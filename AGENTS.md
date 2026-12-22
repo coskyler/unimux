@@ -36,6 +36,9 @@ sessions started through unimux and can resume saved conversations.
   enrolled identity and host. Only the live directory can authorize connections.
   The [mobile gateway](packages/mobile/network) routes WebSockets and signed media
   through the shared embedded node. The iOS bridge owns the Keychain key.
+  The compiled Tauri identifier selects the host port and Tailscale device name.
+  Keep the dev and official apps isolated even when a personal signer rewrites
+  their installed bundle identifiers.
 - [Daemon](packages/daemon/src/daemon.ts) owns process lifetime and the authenticated loopback transport.
   The [host service](packages/daemon/src/hosts/service.ts) owns the global Tailscale opt-in,
   incoming grants scoped to the enrolled user and device, listener lifetime and host discovery.

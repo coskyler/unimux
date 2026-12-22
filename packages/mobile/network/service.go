@@ -34,13 +34,27 @@ type Service struct {
 	view    View
 }
 
-func Start(dir string, version int, key func(fresh bool) ([]byte, error)) (*Service, error) {
+func networkFor(appID string) (hostname string, port uint16, err error) {
+	switch appID {
+	case "app.unimux.mobile.dev":
+		return "unimux-mobile-dev", 46898, nil
+	case "app.unimux.mobile":
+		return "unimux-mobile", 46897, nil
+	default:
+		return "", 0, errors.New("Unknown Unimux mobile build.")
+	}
+}
+
+func Start(dir, appID string, version int, key func(fresh bool) ([]byte, error)) (*Service, error) {
+	hostname, port, err := networkFor(appID)
+	if err != nil {
+		return nil, err
+	}
 	store, err := profile.Open(dir, key)
 	if err != nil {
 		return nil, errors.New("Cannot unlock the Tailscale identity on this device.")
 	}
-	const port = 46897
-	n, err := tailnet.Start(&tsnet.Server{Dir: dir, Store: store, Hostname: "unimux-mobile", Logf: logger.Discard, UserLogf: logger.Discard}, port)
+	n, err := tailnet.Start(&tsnet.Server{Dir: dir, Store: store, Hostname: hostname, Logf: logger.Discard, UserLogf: logger.Discard}, port)
 	if err != nil {
 		return nil, errors.New("Could not start embedded Tailscale.")
 	}

@@ -3,7 +3,12 @@ use std::ffi::{c_char, CStr, CString};
 use tauri::Manager;
 
 extern "C" {
-    fn unimuxNetwork(path: *const c_char, action: *const c_char, version: i32) -> *mut c_char;
+    fn unimuxNetwork(
+        path: *const c_char,
+        app_id: *const c_char,
+        action: *const c_char,
+        version: i32,
+    ) -> *mut c_char;
     fn unimuxOpenLink(url: *const c_char);
 }
 
@@ -11,12 +16,14 @@ extern "C" {
 pub async fn network(app: tauri::AppHandle, action: String, version: i32) -> Result<Value, String> {
     let path = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
     let dir = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+    // Use the compiled identity even when a personal signer rewrites the bundle ID.
+    let app_id = CString::new(app.config().identifier.as_str()).map_err(|e| e.to_string())?;
     let op = CString::new(action).map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
         // The Go bridge returns an owned C string. Keep network and Keychain
         // operations off the main thread, including during logout.
         let reply = unsafe {
-            let raw = unimuxNetwork(dir.as_ptr(), op.as_ptr(), version);
+            let raw = unimuxNetwork(dir.as_ptr(), app_id.as_ptr(), op.as_ptr(), version);
             if raw.is_null() {
                 return Err("Network unavailable".to_string());
             }

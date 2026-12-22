@@ -2,13 +2,55 @@ package network
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/netip"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/coskyler/unimux/packages/tailnet"
 )
+
+func TestMobileBuilds(t *testing.T) {
+	for _, tc := range []struct {
+		config, id, name, hostname string
+		port                       uint16
+	}{
+		{"tauri.conf.json", "app.unimux.mobile.dev", "Unimux Dev", "unimux-mobile-dev", 46898},
+		{"tauri.official.conf.json", "app.unimux.mobile", "Unimux", "unimux-mobile", 46897},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := os.ReadFile("../src-tauri/" + tc.config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var config struct{ Identifier, ProductName string }
+			if err := json.Unmarshal(data, &config); err != nil {
+				t.Fatal(err)
+			}
+			if config.Identifier != tc.id || config.ProductName != tc.name {
+				t.Fatalf("unexpected app identity: %+v", config)
+			}
+			name, port, err := networkFor(config.Identifier)
+			if err != nil || name != tc.hostname || port != tc.port {
+				t.Fatalf("got %q, %d, %v", name, port, err)
+			}
+		})
+	}
+}
+
+func TestUnknownBuildCannotOpenIdentity(t *testing.T) {
+	for _, id := range []string{"", "app.unimux.mobile.preview", "app.unimux.mobile.dev.other"} {
+		_, err := Start(t.TempDir(), id, version, func(bool) ([]byte, error) {
+			t.Fatal("accessed the Keychain for an unknown build")
+			return nil, nil
+		})
+		if err == nil {
+			t.Fatalf("accepted unknown build %q", id)
+		}
+	}
+}
 
 type stubNode struct {
 	events  chan tailnet.Snapshot

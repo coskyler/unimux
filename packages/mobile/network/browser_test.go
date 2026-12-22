@@ -23,7 +23,7 @@ import (
 func TestBrowserTailnet(t *testing.T) {
 	var setup struct {
 		Version int
-		Hosts   map[string]uint16
+		Hosts   map[string]struct{ DaemonPort, TailnetPort uint16 }
 		Native  bool
 	}
 	config := os.Getenv("UNIMUX_BROWSER_TAILNET")
@@ -44,14 +44,14 @@ func TestBrowserTailnet(t *testing.T) {
 		return &tsnet.Server{Dir: t.TempDir(), Hostname: name, ControlURL: control.HTTPTestServer.URL,
 			Logf: logger.Discard, UserLogf: logger.Discard}
 	}
-	for name, port := range setup.Hosts {
+	for name, ports := range setup.Hosts {
 		host := server(name)
-		listener, err := host.Listen("tcp", ":46897")
+		listener, err := host.Listen("tcp", fmt.Sprintf(":%d", ports.TailnetPort))
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { host.Close() })
-		target := fmt.Sprintf("127.0.0.1:%d", port)
+		target := fmt.Sprintf("127.0.0.1:%d", ports.DaemonPort)
 		proxy := &httputil.ReverseProxy{Rewrite: func(request *httputil.ProxyRequest) {
 			request.Out.Host = target
 			request.Out.URL.Scheme = "http"
@@ -72,11 +72,11 @@ func TestBrowserTailnet(t *testing.T) {
 		input.Scan()
 		return
 	}
-	phone, err := tailnet.Start(server("phone"), 46897)
+	phone, err := tailnet.Start(server("phone"), 46898)
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := start(phone, setup.Version, 46897)
+	service, err := start(phone, setup.Version, 46898)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -39,7 +39,7 @@ func key(fresh bool) ([]byte, error) {
 	return buf, nil
 }
 
-func run(dir, action string, version int) (any, error) {
+func run(dir, appID, action string, version int) (any, error) {
 	commands.Lock()
 	defer commands.Unlock()
 	if !filepath.IsAbs(dir) || version <= 0 {
@@ -49,7 +49,7 @@ func run(dir, action string, version int) (any, error) {
 	switch action {
 	case "start":
 		if service == nil {
-			s, err := network.Start(dir, version, key)
+			s, err := network.Start(dir, appID, version, key)
 			if err != nil {
 				return nil, err
 			}
@@ -92,8 +92,8 @@ func run(dir, action string, version int) (any, error) {
 }
 
 //export unimuxNetwork
-func unimuxNetwork(path, op *C.char, version C.int) *C.char {
-	value, err := run(C.GoString(path), C.GoString(op), int(version))
+func unimuxNetwork(path, appID, op *C.char, version C.int) *C.char {
+	value, err := run(C.GoString(path), C.GoString(appID), C.GoString(op), int(version))
 	reply := map[string]any{"result": value}
 	if err != nil {
 		reply = map[string]any{"error": err.Error()}
