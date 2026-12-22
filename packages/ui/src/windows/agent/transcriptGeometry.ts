@@ -30,7 +30,7 @@ export function readingAnchor(layout: Layout, distance: number, height: number):
   const top = Math.max(0, layout.total - height - distance);
   let item = layout.items.find(item => item.end > top) ?? layout.items.at(-1);
   // A turn can acquire earlier children under the same header on the next page.
-  if (item?.row.stickyThrough !== undefined) item = layout.items[item.index + 1];
+  if (item?.row.entry?.kind === "work") item = layout.items[item.index + 1] ?? item;
   return item ? { id: item.row.id, inset: top - item.start, page: item.row.page } : null;
 }
 
