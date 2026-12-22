@@ -74,7 +74,8 @@ export function useTimelineScroll(
   const mounted = layout.items.filter(
     (item) => (item.rangeEnd >= start && item.start <= end) || pinnedIndices.has(item.index),
   );
-  const loadingHistory = mounted.some(({ row, start, end }) => !row.entry && start <= top && end >= top + height);
+  const inView = mounted.filter((item) => item.end > top && item.start < top + height);
+  const loadingHistory = inView.length > 0 && inView.every(({ row }) => !row.entry);
   const canJumpToLatest = distance > 1;
 
   function hold(anchor: Anchor | null) {
@@ -188,7 +189,9 @@ export function useTimelineScroll(
       void history.load().catch((error) => onError(errorText(error)));
   }, [history, before, needsEarlier]);
 
+  // Start requests for the visible gaps before prefetching either side.
   const near = new Set<HistoryRange>();
+  for (const { row } of inView) if (row.page) near.add(row.page);
   const pinned = new Set<HistoryRange>();
   // Fetch evicted data ahead of the DOM window, giving the transport time
   // to return a page before fast scrolling can expose its placeholder.
