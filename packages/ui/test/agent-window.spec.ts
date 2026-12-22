@@ -6787,4 +6787,45 @@ test.describe("transcript stability", () => {
     expect(await trace.evaluate(stop => stop())).toEqual([String(initial!.y)]);
   });
 
+  test("loading earlier progress under a collapsed heading preserves the first message", async ({ page }) => {
+    const gate = Promise.withResolvers<void>();
+    const { daemon, list, seed } = await start(page, { history: { pageSize: 50, ready: gate.promise } });
+    await seed(Array.from({ length: 150 }, (_, i) => ({
+      type: "message.assistant", phase: "commentary", turnId, itemId: "progress-" + i,
+      text: "Status " + i + ". " + "Line ".repeat(35),
+    })));
+    await list.evaluate(el => { el.scrollTop = -el.scrollHeight; });
+    await expect(list.getByText(/^Status 100\./)).toBeInViewport();
+    await expect.poll(() => daemon.calls.some(c => c.method === "session.history")).toBe(true);
+    const before = await readingPosition(page);
+    expect(before?.id).toContain("progress-100");
+    gate.resolve();
+    await expect.poll(async () => Number(await page.locator(".agent-transcript-region").getAttribute("data-retained-items"))).toBeGreaterThan(50);
+    await nextPaint(page);
+    expect(await readingPosition(page)).toEqual(before);
+  });
+
+  for (const update of [false, true]) {
+    test("reconnect preserves the historical reader " + (update ? "after new activity" : "without updates"), async ({ page }) => {
+      const { daemon, list, seed } = await start(page, { history: { pageSize: 100 } });
+      await seed(userRows(550));
+      for (const loaded of [200, 300, 400]) {
+        await list.evaluate(el => { el.scrollTop = -el.scrollHeight; });
+        await expect.poll(async () => Number(await page.locator(".agent-transcript-region").getAttribute("data-retained-items")))
+          .toBeGreaterThanOrEqual(loaded);
+      }
+      const before = await readingPosition(page);
+      expect(before).not.toBeNull();
+      if (update) await daemon.emit({ type: "message.user", turnId: "latest", text: "New activity" });
+      await nextPaint(page);
+      expect(await readingPosition(page)).toEqual(before);
+      const subscriptions = () => daemon.calls.filter(c => c.method === "session.subscribe").length;
+      const count = subscriptions();
+      await daemon.disconnect();
+      await expect.poll(subscriptions).toBeGreaterThan(count);
+      await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
+      await nextPaint(page);
+      expect(await readingPosition(page)).toEqual(before);
+    });
+  }
 });
