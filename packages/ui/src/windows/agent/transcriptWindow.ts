@@ -54,8 +54,10 @@ export function projectTranscriptWindow(
     while (index < pages.length && pages[index]!.before <= before) {
       const page = pages[index++]!;
       const height = gaps.get(page);
-      if (height !== undefined)
-        rows.push({ id: "gap:" + page.before, page, spacerHeight: Math.max(1, height * scale) });
+      if (height !== undefined) {
+        // Splitting an offline interval changes its identity at either edge.
+        rows.push({ id: `gap:${page.first}:${page.before}`, page, spacerHeight: Math.max(1, height * scale) });
+      }
     }
   }
   for (const entry of timeline.entries) {
