@@ -169,6 +169,8 @@ function checkDockviewTheme() {
 for (const path of globSync([
   "**/*.{css,html,svg,xml,jsx,tsx,js,mjs,cjs,ts,rs}",
   "src-tauri/**/*.json",
+  "../mobile/index.html", "../mobile/src/**/*.{css,svg,ts,tsx}",
+  "../mobile/src-tauri/tauri.conf.json", "../mobile/src-tauri/src/**/*.rs",
 ], { cwd: ui, exclude: ["**/node_modules/**", "dist/**", "test-results/**", "playwright-report/**", "src-tauri/target/**", "src-tauri/gen/**"] })) {
   const file = path.replaceAll("\\", "/");
   // The desktop logo is standalone brand artwork with fixed colors.

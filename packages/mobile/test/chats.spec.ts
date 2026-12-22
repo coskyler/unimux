@@ -17,6 +17,7 @@ test("create on a selected host with its folder and model, then return to its ch
   await page.getByRole("menuitemradio", { name: "studio" }).tap();
   await button(page, "New chat").tap();
   await expect(button(page, "Model: Studio One")).toBeVisible();
+  await expect(page.locator(".agent-context .provider-icon")).toHaveCSS("mask-repeat", "no-repeat");
   await capture(page, "new-chat");
   await button(page, "Model: Studio One").tap();
   await page.getByRole("menuitemradio", { name: /Studio Two/ }).tap();
