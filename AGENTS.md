@@ -62,7 +62,9 @@ sessions started through unimux and can resume saved conversations.
   The [Source Viewer](packages/ui/src/windows/source/window.tsx) pins refs before opening and persists its target, selected path, and sidebar state.
   Visible tabs hold connection-scoped handles and release them when hidden.
 - [Providers](packages/daemon/src/services/agent/providers/types.ts) implement a common
-  adapter interface. Claude uses the Agent SDK and Codex uses App Server
+  adapter interface. Each provider uses the CLI installed on the daemon host.
+  The Claude adapter passes the same [executable](packages/daemon/src/services/agent/providers/claude/executable.ts)
+  used for authentication to the Agent SDK for discovery and sessions. Codex uses App Server
   over stdio. Adapters manage process and native conversation lifecycles
   and translate provider events into shared types. Only explicit native citation
   evidence becomes structured web citations; ordinary Markdown links are never

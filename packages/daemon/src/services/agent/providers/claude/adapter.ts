@@ -107,10 +107,13 @@ export function claudeProvider(options: {
   const env = loginEnvironment(context, { CLAUDE_CONFIG_DIR: context?.directory });
   const loadQuery = options.loadQuery ?? (async () => (await import("@anthropic-ai/claude-agent-sdk")).query);
   const executable = () => claudeExecutable(options.executable);
+  const sdkOptions = (extraEnv?: NodeJS.ProcessEnv) => ({
+    pathToClaudeCodeExecutable: executable(), env: { ...env, ...extraEnv },
+  });
   const auth = claudeAuth(executable, undefined, env, context);
   const load = async (): Promise<QueryFactory> => {
     const query = await loadQuery();
-    return input => query({ ...input, options: { ...input.options, env: { ...env, ...input.options.env } } });
+    return ({ prompt, options }) => query({ prompt, options: { ...options, ...sdkOptions(options.env) } });
   };
   async function discover<T>(cwd: string, read: (query: ClaudeQuery, signal: AbortSignal, keepPartial: (value: T) => void) => Promise<T>): Promise<T> {
     const launch = await load();
@@ -125,7 +128,7 @@ export function claudeProvider(options: {
     try {
       query = launch({ prompt: emptyInput(controller.signal), options: {
         cwd, persistSession: false, tools: [], strictMcpConfig: true, settings: { disableAllHooks: true },
-        pathToClaudeCodeExecutable: executable(), abortController: controller,
+        abortController: controller,
       } });
       return await Promise.race([read(query, controller.signal, value => { partial = value; }), deadline.promise]);
     } finally {
@@ -165,7 +168,7 @@ export function claudeProvider(options: {
     ...auth,
     ...(context && { titles: { defaultModel:"haiku", async generate(request) {
       await auth.verify();
-      return claudeTitle(request, executable(), env);
+      return claudeTitle(request, sdkOptions());
     } } }),
     readUsage() {
       return readClaudeUsage({ env, version: cliVersion, verify: context && auth.verify,
@@ -195,7 +198,7 @@ export function claudeProvider(options: {
       });
     },
     async commands(cwd) {
-      return discoverClaudeCommands(await load(), executable(), cwd);
+      return discoverClaudeCommands(await load(), cwd);
     },
     async probe() {
       try {
@@ -209,7 +212,7 @@ export function claudeProvider(options: {
       const ended = Promise.withResolvers<void>();
       async function* input(): AsyncGenerator<SDKUserMessage> { await ended.promise; }
       const query = launch({ prompt: input(), options: { cwd, persistSession: false, tools: [],
-        settings: { disableAllHooks: true }, pathToClaudeCodeExecutable: executable() } });
+        settings: { disableAllHooks: true } } });
       const source = new ClaudeConnections(query);
       let closed = false;
       const done = (async () => { for await (const _ of query) {} })().catch(() => {}).finally(() => { closed = true; source.dispose(); });
@@ -222,7 +225,7 @@ export function claudeProvider(options: {
       } };
     },
     async open(config) {
-      return new ClaudeSession(config, executable(), await load(), () => readSettings(config.cwd), context && verifyRuntime);
+      return new ClaudeSession(config, await load(), () => readSettings(config.cwd), context && verifyRuntime);
     },
   };
 }
@@ -250,7 +253,6 @@ class ClaudeSession implements ProviderSession {
 
   constructor(
     private readonly config: ProviderConfig,
-    private readonly executable: string,
     private readonly launch: QueryFactory,
     private readonly readSettings: () => Promise<ResolvedSettings | undefined>,
     private readonly verify?: (query: ClaudeQuery) => Promise<void>,
@@ -278,7 +280,7 @@ class ClaudeSession implements ProviderSession {
     let available: ProviderCommand[];
     try {
       available = this.query ? await claudeCommands(this.query, context.signal) :
-        await discoverClaudeCommands(this.launch, this.executable, this.config.cwd, context.signal);
+        await discoverClaudeCommands(this.launch, this.config.cwd, context.signal);
     } catch {
       if (context.signal.aborted) return { outcome: "interrupted" };
       return { outcome: "failed", error: "Claude could not load the command list." };
@@ -505,7 +507,6 @@ class ClaudeSession implements ProviderSession {
           env: { CLAUDE_CODE_ARTIFACT: "1", ...this.config.shellEnv },
           model: this.config.model,
           resume: this.config.nativeSessionId,
-          pathToClaudeCodeExecutable: this.executable,
           abortController: this.lifetime,
           includePartialMessages: true,
           systemPrompt: { type: "preset", preset: "claude_code", append: this.config.instructions },
@@ -680,7 +681,7 @@ class ClaudeSession implements ProviderSession {
         // if no correlated acknowledgement follows, since the result could
         // belong to a wake-up rather than to the submitted prompt.
         active.correlationTimer = setTimeout(() => {
-          active.done.resolve({ outcome: "failed", error: "Claude did not identify the submitted prompt. Use the bundled Claude Code executable." });
+          active.done.resolve({ outcome: "failed", error: "Claude did not identify the submitted prompt. Update Claude Code and try again." });
           this.lifetime.abort();
           this.query?.close();
         }, CORRELATION_GRACE_MS);
@@ -937,7 +938,7 @@ async function* emptyInput(signal?: AbortSignal): AsyncGenerator<SDKUserMessage>
 }
 
 async function discoverClaudeCommands(
-  launch: QueryFactory, executable: string, cwd: string, signal?: AbortSignal,
+  launch: QueryFactory, cwd: string, signal?: AbortSignal,
 ): Promise<ProviderCommand[]> {
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -949,7 +950,7 @@ async function discoverClaudeCommands(
     query = launch({
       prompt: emptyInput(),
       options: {
-        cwd, pathToClaudeCodeExecutable: executable, abortController: controller,
+        cwd, abortController: controller,
         persistSession: false, tools: [], canUseTool: async () => ({ behavior: "deny", message: "Command discovery" }),
       },
     });
@@ -995,7 +996,7 @@ interface CommandLifecycle {
 
 function commandLifecycle(message: SDKMessage): CommandLifecycle | undefined {
   // The native CLI sends lifecycle frames through the SDK iterator even though
-  // the published SDKMessage union does not yet include them. Verified against the bundled CLI.
+  // the published SDKMessage union does not yet include them.
   const frame = message as SDKMessage | CommandLifecycle;
   return frame.type === "command_lifecycle" && typeof frame.command_uuid === "string" ? frame : undefined;
 }

@@ -44,7 +44,7 @@ export function claudeFlagChanges(previous: ChatSettings, next: ChatSettings): C
   return flags;
 }
 
-// The bundled CLI exposes this control before the public Query type does.
+// Claude Code exposes this control before the public Query type does.
 // Only return allowlisted observations. The rest can contain private settings.
 export interface ClaudeSettingsQuery {
   getSettings?(): Promise<unknown>;

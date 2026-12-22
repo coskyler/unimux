@@ -17,7 +17,7 @@
 ## Getting started
 
 1. Install the macOS disk image (Apple silicon) or Windows installer (x64) from the [latest release](https://github.com/coskyler/unimux/releases/latest).
-2. Create a workspace and choose a login. **Claude Code** comes bundled. For **Codex**, install the [Codex CLI](https://github.com/openai/codex). Both support sign-in from the app.
+2. Install [Claude Code](https://code.claude.com/docs/en/setup) or the [Codex CLI](https://github.com/openai/codex) on the host that runs your sessions. Create a workspace and sign in from the app.
 3. Pick a model and project folder, then send your first message. Drag a second tab to a pane edge to work side by side.
 
 Open the folder picker with the folder button or `/folder`. Press **←** to go up, **→** to open the highlighted folder, or **Enter** to select it and close the picker. Type to search. While searching, **←** and **→** move the text cursor.
@@ -118,7 +118,9 @@ Before the first UI test run, install the browsers with `pnpm --filter @unimux/u
 
 Mobile tests run two isolated daemons with test providers on a private tailnet. WebKit drives the mobile frontend on port 1421. The native test requires an installed iPhone simulator runtime. It runs the app with its own embedded identity, checks the system file menu and keyboard, sends a message, backgrounds and relaunches the app, swipes back and signs out. Both tests run without personal accounts.
 
-Set `UNIMUX_DATA_DIR` to the same absolute path for the development daemon and desktop app to override their data location. Use `UNIMUX_PORT` for a fixed port, `UNIMUX_ORIGIN` for a browser origin, or `UNIMUX_CODEX_PATH` and `UNIMUX_CLAUDE_PATH` to select provider executables. Set `UNIMUX_DISABLE_TAILSCALE=1` to run an isolated daemon without discovery, network sharing or login registration.
+Set `UNIMUX_DATA_DIR` to the same absolute path for the development daemon and desktop app to override their data location. Use `UNIMUX_PORT` for a fixed port or `UNIMUX_ORIGIN` for a browser origin. Set `UNIMUX_DISABLE_TAILSCALE=1` to run an isolated daemon without discovery, network sharing or login registration.
+
+The daemon looks for Claude Code on the host’s `PATH`, then in `~/.local/bin`. Set `UNIMUX_CLAUDE_PATH` to an absolute executable path to override discovery. Use `UNIMUX_CODEX_PATH` to select a Codex executable.
 
 </details>
 

@@ -8,7 +8,8 @@ const native = join(root, "packages/ui/src-tauri");
 const output = join(native, "runtime");
 await rm(output, { recursive: true, force: true });
 execSync("pnpm build", { cwd: root, stdio: "inherit" });
-execSync("pnpm --config.inject-workspace-packages=true --config.node-linker=hoisted --filter @unimux/daemon deploy --prod packages/ui/src-tauri/runtime", { cwd: root, stdio: "inherit" });
+// The Agent SDK ships optional Claude Code binaries. The host supplies the CLI.
+execSync("pnpm --config.inject-workspace-packages=true --config.node-linker=hoisted --filter @unimux/daemon deploy --prod --no-optional packages/ui/src-tauri/runtime", { cwd: root, stdio: "inherit" });
 
 const { name, type, imports } = JSON.parse(await readFile(join(output, "package.json"), "utf8"));
 const { identifier } = JSON.parse(await readFile(join(native, "tauri.official.conf.json"), "utf8"));
