@@ -1,0 +1,82 @@
+package network
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"os"
+	"testing"
+
+	"github.com/coskyler/unimux/packages/tailnet"
+	"tailscale.com/tsnet"
+	"tailscale.com/tstest/integration"
+	"tailscale.com/tstest/integration/testcontrol"
+	"tailscale.com/types/logger"
+)
+
+// Playwright supplies isolated daemon fixture ports. Only the final hop into
+// each daemon's test listener is simulated. Discovery, tsnet, the mobile
+// gateway, WebSockets and signed media all run as they do in the app.
+func TestBrowserTailnet(t *testing.T) {
+	var setup struct {
+		Version int
+		Hosts   map[string]uint16
+	}
+	config := os.Getenv("UNIMUX_BROWSER_TAILNET")
+	if config == "" {
+		t.Skip("started by Playwright")
+	}
+	if err := json.Unmarshal([]byte(config), &setup); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"TS_AUTHKEY", "TS_AUTH_KEY", "TSNET_FORCE_LOGIN", "TS_CLIENT_ID", "TS_CLIENT_SECRET", "TS_ID_TOKEN", "TS_AUDIENCE"} {
+		t.Setenv(name, "")
+	}
+	control := &testcontrol.Server{AllNodesSameUser: true, AllOnline: true, MagicDNSDomain: "test.test",
+		DERPMap: integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1"), Logf: logger.Discard}
+	control.HTTPTestServer = httptest.NewServer(control)
+	t.Cleanup(control.HTTPTestServer.Close)
+	server := func(name string) *tsnet.Server {
+		return &tsnet.Server{Dir: t.TempDir(), Hostname: name, ControlURL: control.HTTPTestServer.URL,
+			Logf: logger.Discard, UserLogf: logger.Discard}
+	}
+	for name, port := range setup.Hosts {
+		host := server(name)
+		listener, err := host.Listen("tcp", ":46897")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { host.Close() })
+		target := fmt.Sprintf("127.0.0.1:%d", port)
+		proxy := &httputil.ReverseProxy{Rewrite: func(request *httputil.ProxyRequest) {
+			request.Out.Host = target
+			request.Out.URL.Scheme = "http"
+			request.Out.URL.Host = target
+		}, ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { w.WriteHeader(http.StatusBadGateway) }}
+		srv := &http.Server{Handler: proxy}
+		t.Cleanup(func() { srv.Close() })
+		go srv.Serve(listener)
+	}
+	phone, err := tailnet.Start(server("phone"), 46897)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := start(phone, setup.Version, 46897)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Stop(false)
+	input := bufio.NewScanner(os.Stdin)
+	output := json.NewEncoder(os.Stdout)
+	for input.Scan() {
+		if input.Text() == "refresh" {
+			service.Refresh()
+		}
+		if err := output.Encode(service.Status()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

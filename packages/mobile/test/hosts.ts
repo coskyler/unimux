@@ -1,0 +1,64 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { test as base, expect } from "@playwright/test";
+import { PROTOCOL_VERSION } from "@unimux/daemon-protocol";
+import { machine } from "../../ui/test/fixtures/hosts";
+import type { NetworkView } from "../src/network/native";
+import { testNode } from "./setup";
+
+type Host = Awaited<ReturnType<typeof machine>>;
+
+export const test = base.extend<{ hosts: {
+  laptop: Host;
+  studio: Host;
+  read(action?: string): Promise<NetworkView>;
+} }>({
+  hosts: async ({ page }, use) => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "unimux-mobile-")));
+    await using resources = new AsyncDisposableStack();
+    resources.defer(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
+    const share = async (name: string) => {
+      const host = await machine(root, name);
+      resources.defer(() => host.close());
+      await host.rpc("hosts.update", { enabled: true }, [{
+        id: "phone", userId: "10", name: "phone", online: true, addresses: ["127.0.0.1"], port: 46897,
+      }]);
+      await host.rpc("hosts.update", { sharing: true });
+      return host;
+    };
+    const laptop = await share("Laptop");
+    const studio = await share("Studio");
+    const config = { version: PROTOCOL_VERSION, hosts: { laptop: laptop.device.port, studio: studio.device.port } };
+    const child = spawn(testNode, ["-test.run=^TestBrowserTailnet$"], {
+      stdio: ["pipe", "pipe", "inherit"],
+      env: { ...process.env, UNIMUX_BROWSER_TAILNET: JSON.stringify(config) },
+    });
+    const exited = once(child, "exit");
+    resources.defer(async () => {
+      child.stdin.end();
+      expect((await exited)[0]).toBe(0);
+    });
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    async function read(action = "status"): Promise<NetworkView> {
+      child.stdin.write(action + "\n");
+      const line = await lines.next();
+      if (line.done) throw new Error("Test network exited");
+      return JSON.parse(line.value);
+    }
+    await expect.poll(async () => (await read("refresh")).peers.length, { timeout: 20_000 }).toBe(2);
+    await page.exposeFunction("native", async (name: string, args: { action: string; version: number }) => {
+      expect(name).toBe("network");
+      expect(args.version).toBe(PROTOCOL_VERSION);
+      return read(args.action);
+    });
+    await page.addInitScript(() => {
+      Object.assign(window, { __TAURI__: { core: { invoke: Reflect.get(window, "native") } } });
+      localStorage.setItem("unimux.mobile.tailscale", "on");
+    });
+    await use({ laptop, studio, read });
+  },
+});
