@@ -7062,8 +7062,9 @@ test.describe("transcript stability", () => {
 
   test("starting a list while streaming keeps an earlier local image painted", async ({ page }) => {
     await page.route("**/fixture-media/chart.png", route => route.fulfill({ contentType: "image/png", body: previewImage }));
-    const options: { fileReady?: Promise<void> } = {};
+    const options: { fileReady?: Promise<void>; fileBase?: string } = {};
     const { daemon, list } = await start(page, options);
+    const startSequence = daemon.nextSequence();
     const delta = (text: string) => daemon.emit({ type: "message.delta", turnId, itemId: "chart", delta: text });
     await delta("Introduction\n\n![Chart](chart.png)\n\nFollowing text.\n\n");
     const painted = () => list.evaluate(el => {
@@ -7071,16 +7072,28 @@ test.describe("transcript stability", () => {
       return !!img?.naturalWidth && getComputedStyle(img).visibility === "visible";
     });
     await expect.poll(painted).toBe(true);
+    const original = await list.locator("img").elementHandle();
     const gate = Promise.withResolvers<void>();
     options.fileReady = gate.promise;
     try {
       await delta("- First list item");
       await expect(list.getByRole("listitem")).toHaveText("First list item");
       await nextPaint(page);
-      expect(await painted()).toBe(true);
+      expect.soft(await painted()).toBe(true);
+      expect.soft(await original.evaluate(image => image.isConnected)).toBe(true);
+      expect.soft(daemon.calls.filter(c => c.method === "session.file.url")).toHaveLength(1);
     } finally {
       gate.resolve();
     }
+    await page.route("**/reconnected/chart.png", route => route.fulfill({ contentType: "image/png", body: previewImage }));
+    options.fileBase = new URL("/reconnected/", page.url()).href;
+    await daemon.disconnect();
+    await expect(list.locator("img")).toHaveAttribute("src", /reconnected\/chart\.png$/);
+    await page.route("**/reconnected/missing.png", route => route.fulfill({ status: 404 }));
+    await daemon.emit({ type: "message.assistant", turnId, itemId: "chart",
+      text: "![Corrected](missing.png)", startSequence, startedAt: startAt });
+    await expect(list.getByText("Open file", { exact: true })).toBeVisible();
+    await expect(list.locator("img")).toHaveCount(0);
   });
 
   test("the inert HTML preview stays painted while the final document loads", async ({ page }) => {

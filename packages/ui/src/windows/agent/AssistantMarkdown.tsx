@@ -160,6 +160,9 @@ const MarkdownBlock = memo(function MarkdownBlock({text, sessionId, online, sett
 function markdownBlocks(text:string): string[] {
   if (htmlStart.test(text) || /\$\$|\\\[/.test(text)) return [text];
   if (/^ {0,3}(?:\[.*?\]:|>|<|[-+*] |[0-9]+[.)] |\t| {4})|\[\^|\r/m.test(text)) return [text];
+  // Keep media in the first block so switching to a single document later
+  // doesn't remount it. Plain text after the last image still streams in blocks.
+  const lastImage = text.lastIndexOf("![");
   const blocks:string[] = [];
   let start=0, offset=0, blank=false, fence:string|undefined;
   for (const line of text.split("\n")) {
@@ -168,7 +171,7 @@ function markdownBlocks(text:string): string[] {
       if (marker && marker[1]![0]===fence[0] && marker[1]!.length>=fence.length && !marker[2]!.trim()) fence=undefined;
     } else if (!line.trim()) blank=true;
     else {
-      if (blank && offset>start && !/^\s/.test(line)) {blocks.push(text.slice(start,offset));start=offset;}
+      if (blank && offset > lastImage && offset > start && !/^\s/.test(line)) {blocks.push(text.slice(start,offset));start=offset;}
       blank=false;
       if (marker && (marker[1]![0]==="~" || !marker[2]!.includes("`"))) fence=marker[1];
     }
