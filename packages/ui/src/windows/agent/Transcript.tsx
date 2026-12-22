@@ -15,6 +15,7 @@ import { Button } from "../../design/Button";
 import { projectTranscriptWindow } from "./transcriptWindow";
 import { createTranscriptLayoutSizes, ItemLayoutSizesContext } from "./transcriptLayout";
 import { TimelineItem } from "./TimelineItem";
+import { OpenWorkDetails } from "./WorkRow";
 import { WorkDisclosure } from "./WorkDisclosure";
 import { TranscriptHistory } from "./transcriptHistory";
 import { useTranscriptReveal } from "./useTranscriptReveal";
@@ -57,6 +58,7 @@ export function Transcript({
   );
   useLayoutEffect(() => history?.follow(), [history]);
   const revision = useSyncExternalStore(history?.subscribe ?? emptySubscription, history?.snapshot ?? emptySnapshot);
+  const [openDetails] = useState(() => new Set<string>());
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const { rows, pendingIds, retainedItems } = useMemo(() => {
     return projectTranscriptWindow(data, history?.pages ?? [], expanded, { live, stopping, sending });
@@ -111,8 +113,9 @@ export function Transcript({
         .filter(node => !incomplete.has(node.dataset.chatRow))
         .map(node => [node.dataset.chatRow!, node.innerText]),
     );
+    const details = new Set(openDetails);
     const text = import("./copyTranscript").then((module) =>
-      module.copyRevealedText(history, client, data, expanded, rendered),
+      module.copyRevealedText(history, client, data, expanded, rendered, details),
     );
     // WebKit requires clipboard.write to run during the original copy gesture.
     void navigator.clipboard
@@ -137,7 +140,7 @@ export function Transcript({
             tabIndex={-1}
             style={{ visibility: revealed ? undefined : "hidden", height: scroll.total }}
           >
-            {scroll.mounted.map((item) => {
+            <OpenWorkDetails value={openDetails}>{scroll.mounted.map((item) => {
               const row = rows[item.index]!,
                 entry = row.entry;
               const activeRequest =
@@ -179,7 +182,7 @@ export function Transcript({
                   {content}
                 </div>
               ) : content;
-            })}
+            })}</OpenWorkDetails>
           </div>
         )}
       </div>

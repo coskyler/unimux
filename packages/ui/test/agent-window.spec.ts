@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { LoginStatus, AppCommand, PeerHost, ProviderCommand, SessionTelemetry } from "@unimux/daemon-protocol";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { parseSlash, projectConversation, PROTOCOL_VERSION } from "@unimux/daemon-protocol";
 import type { Attachment, InteractionResponse, QueuedMessage, PendingRequest, UsageReport, QuotaWindow, ProviderAuthState, SessionEvent, SessionEventBody, SessionSummary } from "@unimux/daemon-protocol";
 
@@ -3484,6 +3484,18 @@ test("an inline form retains unsent fields while its row is offscreen", async ({
   await expect(account).toHaveValue("unsent account");
 });
 
+async function copyAllRows(page: Page, list: Locator) {
+  await list.press(await page.evaluate(()=>/Mac/.test(navigator.platform)?"Meta+a":"Control+a"));
+  return list.evaluate(async el=>{
+    let result: Promise<string> | undefined;
+    Object.defineProperty(navigator.clipboard,"write",{configurable:true,value:async (items:ClipboardItem[])=>{
+      result=items[0]!.getType("text/plain").then(blob=>blob.text());
+    }});
+    el.querySelector("[data-selectable]")!.dispatchEvent(new Event("copy",{bubbles:true,cancelable:true}));
+    return result;
+  });
+}
+
 test("virtualized rows keep text selection and copy the entire revealed transcript", async ({page}) => {
   const daemon = await agentDaemon(page);
   await page.setViewportSize({width:650,height:440});
@@ -3507,15 +3519,7 @@ test("virtualized rows keep text selection and copy the entire revealed transcri
   await list.evaluate(el=>{el.scrollTop = -el.scrollHeight;});
   await expect(list.getByText("First copy row",{exact:true})).toBeInViewport();
   expect(await page.evaluate(()=>document.getSelection()?.toString())).toBe("Copy row 40");
-  await list.press(await page.evaluate(()=>/Mac/.test(navigator.platform)?"Meta+a":"Control+a"));
-  const copied=await list.evaluate(async el=>{
-    let result: Promise<string> | undefined;
-    Object.defineProperty(navigator.clipboard,"write",{configurable:true,value:async (items:ClipboardItem[])=>{
-      result=items[0]!.getType("text/plain").then(blob=>blob.text());
-    }});
-    el.querySelector("[data-selectable]")!.dispatchEvent(new Event("copy",{bubbles:true,cancelable:true}));
-    return result;
-  });
+  const copied = await copyAllRows(page, list);
   expect(copied).toContain("First copy row");
   expect(copied).toContain("Copy row 20");
   expect(copied).toContain("Copy row 40");
@@ -3595,7 +3599,7 @@ test("copying deferred activity from an older page preserves the mounted turn la
     const bytes = JSON.stringify({paths:["first.txt","second.txt"]});
     const client = {request: async () => ({size:bytes.length, data:btoa(bytes)})};
     const data = {session:{id:"session", turnId:"turn"}, activeTurn:{id:"turn", startedAt:scope.at}, items:[activity,answer]};
-    const body = await copyRevealedText(history, client, data, new Set(["work:turn"]), new Map([["work:turn", "Worked for 0s"]]));
+    const body = await copyRevealedText(history, client, data, new Set(["work:turn"]), new Map([["work:turn", "Worked for 0s"]]), new Set());
     return body.text();
   });
   expect(copied).toContain("Worked for 0s");
@@ -3616,7 +3620,7 @@ test("transcript copy folds and labels a turn across page boundaries", async ({p
     async function copy(live: boolean) {
       const history = {revealedPages: () => async function* () { yield [user]; yield [thought]; yield [answer]; if (!live) yield [outcome]; }};
       const data = {session:{id:"session", turnId:live ? "turn" : null}, items:[]};
-      return (await copyRevealedText(history, {}, data, new Set(), new Map())).text();
+      return (await copyRevealedText(history, {}, data, new Set(), new Map(), new Set())).text();
     }
     return Promise.all([copy(false), copy(true)]);
   });
@@ -6980,6 +6984,8 @@ test.describe("transcript stability", () => {
     for (const row of userRows(86)) await daemon.emit(row);
     await list.evaluate(el => { el.scrollTop = 0; });
     await expect(list.locator("details")).toHaveCount(0);
+    expect.soft(await copyAllRows(page, list)).toContain("Command output");
+    await page.evaluate(() => document.getSelection()?.removeAllRanges());
     await list.evaluate(el => { el.scrollTop = -el.scrollHeight; });
     await expect(fold).toHaveAttribute("aria-expanded", "true");
     await expect(list.locator("details")).toBeVisible();

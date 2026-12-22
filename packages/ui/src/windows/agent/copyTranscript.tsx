@@ -7,6 +7,7 @@ import { AgentClientContext } from "../../agentClient/context";
 import { readCompleteItem } from "../../agentClient/content";
 import type { SessionState } from "../../agentClient/session";
 import { TranscriptCopyContext } from "./AssistantProse";
+import { OpenWorkDetails } from "./WorkRow";
 import { TimelineItem } from "./TimelineItem";
 import { collectTurnFacts, itemTurn, projectTimeline } from "./timelineModel";
 import type { TranscriptHistory } from "./transcriptHistory";
@@ -19,6 +20,7 @@ export async function copyRevealedText(
   data: SessionState,
   expanded: ReadonlySet<string>,
   rendered: ReadonlyMap<string, string>,
+  openDetails: Set<string>,
 ) {
   const host = document.createElement("div");
   host.className = "agent-transcript-copy";
@@ -81,7 +83,11 @@ export async function copyRevealedText(
           );
         }
       }
-      flushSync(() => root.render(<AgentClientContext value={client}><TranscriptCopyContext value>{nodes}</TranscriptCopyContext></AgentClientContext>));
+      flushSync(() => root.render(
+        <AgentClientContext value={client}>
+          <TranscriptCopyContext value><OpenWorkDetails value={openDetails}>{nodes}</OpenWorkDetails></TranscriptCopyContext>
+        </AgentClientContext>,
+      ));
       if (host.innerText) parts.push(new Blob([host.innerText, "\n"]));
     }
     return new Blob(parts, { type: "text/plain" });

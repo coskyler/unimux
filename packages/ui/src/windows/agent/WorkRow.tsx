@@ -1,6 +1,6 @@
 import { Brain, Check, Circle, ClipboardList, FileText, Globe, Image, List, LoaderCircle, Minimize2, Pencil, Plug, Search, Shield, Terminal, Users, type LucideIcon } from "lucide-react";
 import { attachmentKey, activityCategory, type ActivityCategory, type ActivityUpdate } from "@unimux/daemon-protocol";
-import { memo, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useState, type ReactNode } from "react";
 import { activityLabel, type ActivityItem, type RequestItem } from "./timelineModel";
 import { ApprovalActions, ApprovalContext } from "./ApprovalContent";
 import { InteractionForm } from "./InteractionForm";
@@ -13,9 +13,18 @@ const icons = {
   search: Search, webSearch: Globe, command: Terminal, mcp: Plug, subagent: Users, tool: Terminal, image: Image, media: Image,
 } satisfies Record<ActivityCategory, LucideIcon>;
 
-function WorkDetail({summary,children}:{summary:ReactNode;children:()=>ReactNode}) {
-  const [open,setOpen] = useState(false);
-  return <details className="agent-work-detail" onToggle={event=>setOpen(event.currentTarget.open)}>
+// Only user-opened section IDs outlive the mounted window, never their bodies.
+export const OpenWorkDetails = createContext<Set<string> | undefined>(undefined);
+
+function WorkDetail({id,summary,children}:{id:string;summary:ReactNode;children:()=>ReactNode}) {
+  const details = useContext(OpenWorkDetails);
+  const [open, setOpen] = useState(() => details?.has(id) ?? false);
+  return <details className="agent-work-detail" open={open} onToggle={event => {
+    const next = event.currentTarget.open;
+    if (next) details?.add(id);
+    else details?.delete(id);
+    setOpen(next);
+  }}>
     <summary>{summary}</summary>
     {open && children()}
   </details>;
@@ -58,10 +67,13 @@ export const ActivityRow = memo(function ActivityRow({item,nested,blocked,embedd
     {item.progress && <p className="agent-muted">{item.progress}</p>}
     {item.detail && (item.category === "reasoning" || item.category === "plan" ?
       <div className="agent-work-prose"><AssistantProse text={item.detail}/></div> : <pre className="agent-work-block scroll-y" data-selectable>{item.detail}</pre>)}
-    {item.fileChanges?.map((change,index)=><WorkDetail key={index} summary={<>{change.operation === "add" ? "Added" : change.operation === "delete" ? "Deleted" : "Changed"} {change.path}{change.movePath && ` → ${change.movePath}`}</>}>
-      {()=><pre className="agent-work-block agent-diff scroll-y" data-selectable>{change.diff.split("\n").map((line,index)=><span key={index} data-diff={line.startsWith("+") ? "add" : line.startsWith("-") ? "delete" : undefined}>{line}{"\n"}</span>)}</pre>}
-    </WorkDetail>)}
-    {(item.output || !!files?.length) && <WorkDetail summary="Output">{() => <>
+    {item.fileChanges?.map(change => {
+      const id = JSON.stringify([item.id, "file", change.path, change.movePath, change.operation]);
+      return <WorkDetail key={id} id={id} summary={<>{change.operation === "add" ? "Added" : change.operation === "delete" ? "Deleted" : "Changed"} {change.path}{change.movePath && ` → ${change.movePath}`}</>}>
+        {()=><pre className="agent-work-block agent-diff scroll-y" data-selectable>{change.diff.split("\n").map((line,index)=><span key={index} data-diff={line.startsWith("+") ? "add" : line.startsWith("-") ? "delete" : undefined}>{line}{"\n"}</span>)}</pre>}
+      </WorkDetail>;
+    })}
+    {(item.output || !!files?.length) && <WorkDetail id={JSON.stringify([item.id, "output"])} summary="Output">{() => <>
       {item.output && <pre className="agent-work-block scroll-y" data-selectable>{item.output}</pre>}
       {files?.map(file => <AttachmentPreview key={attachmentKey(file)} file={file} sessionId={item.sessionId} online={online}/>)}
     </>}</WorkDetail>}
@@ -100,7 +112,7 @@ export const RequestRow = memo(function RequestRow({item,nested,online,stopping,
     title={title} status={status} pending={pending} region={pending ? region : undefined}>
     {request.kind === "approval" ? <>
       {pending ? <ApprovalContext request={request}/> :
-        (request.detail || request.description || request.reason || request.blockedPath) && <WorkDetail summary="Request details">{()=><div className="agent-work-body"><ApprovalContext request={request}/></div>}</WorkDetail>}
+        (request.detail || request.description || request.reason || request.blockedPath) && <WorkDetail id={JSON.stringify([item.id, "request"])} summary="Request details">{()=><div className="agent-work-body"><ApprovalContext request={request}/></div>}</WorkDetail>}
       {pending && <ApprovalActions sessionId={item.sessionId} request={request} online={online} stopping={stopping} stopTurn={stopTurn}/>}
     </> : pending && request.kind !== "question" ?
       <InteractionForm sessionId={item.sessionId} request={request} online={online}/> : <>
