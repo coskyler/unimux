@@ -378,7 +378,12 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
           { kind: "skill", id: "skill:codex-skill", name: "codex-skill", description: "Use a Codex skill", argumentHint: "[task]" },
           { kind: "skill", id: "skill:clear", name: "clear", description: "A skill, not a new conversation" },
         ]));
-      case "sessions.list": return respond(!params.before ? [...sessions.values()].reverse().map(value => value.summary) : []);
+      case "sessions.list": {
+        const all = [...sessions.values()].reverse().map(value => value.summary);
+        const before = params.before as { id: string } | undefined;
+        const offset = before ? all.findIndex(s => s.id === before.id) + 1 : 0;
+        return respond(all.slice(offset, offset + Number(params.limit ?? 100)));
+      }
       case "session.create": {
         const sessionId = String(params.sessionId);
         latest = sessions.get(sessionId) ?? { summary: { ...params, id: sessionId, loginId: String(params.loginId), cwd: String(params.cwd),
@@ -542,6 +547,9 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
 
   return {
     nextSequence: () => latest!.sequence + 1,
+    seedSession(summary: SessionSummary) {
+      sessions.set(summary.id, { summary, sequence: 0, timeline: [], pendingRequests: [], queued: [] });
+    },
     seedEvents(events: Iterable<SeedEvent>) {
       const target = latest!;
       target.timeline = [...target.timeline];
@@ -973,6 +981,50 @@ test("selected and restored queued commands retain their native identity across 
   expect(commands.map(call => call.params.commandId)).toEqual(["skill:clear", "skill:clear"]);
 });
 
+test("resume searches titled chats and orders all pages by activity across folders", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  const lastUpdate = "2026-03-01T09:00:00.000Z";
+  for (let i = 0; i < 105; i++) {
+    const createdAt = new Date(Date.parse(startAt) + i * 1000).toISOString();
+    daemon.seedSession({ id: "chat-" + i, title: i === 0 ? "Refresh animation" : i === 104 ? undefined : "Task " + i,
+      cwd: i === 104 ? "C:/other" : directory, loginId: "codex", model: "codex-test",
+      createdAt, updatedAt: i === 0 ? lastUpdate : createdAt, status: "idle", turnId: null });
+  }
+  await page.goto("/");
+  const input = composer(page);
+  const recent = page.getByRole("dialog", { name: "Recent sessions" });
+  const items = recent.getByRole("menuitem");
+  const open = async () => {
+    await input.fill("/resume");
+    await input.press("Enter");
+    await expect(items.first()).toHaveAccessibleName(/Refresh animation.*checkout.*Codex/);
+  };
+  await open();
+  await expect(items.first().locator("time")).toHaveAttribute("datetime", lastUpdate);
+  await expect(items.nth(1)).toHaveAccessibleName(/Untitled chat.*other/);
+  await expect(items.nth(2)).toHaveAccessibleName(/Task 103.*checkout/);
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await recent.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/resume.png" });
+  await expect(items).toHaveCount(100);
+  await recent.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(items).toHaveCount(105);
+  await page.keyboard.press("End");
+  await expect(items.last()).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(items.nth(1)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(input).toBeFocused();
+  await open();
+  await page.keyboard.type("other");
+  await expect(items).toHaveCount(1);
+  await recent.getByRole("textbox").fill("animation");
+  await expect(items).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(recent).toHaveCount(0);
+  await expect.poll(() => daemon.calls.some(c => c.method === "session.subscribe" && c.params.sessionId === "chat-0")).toBe(true);
+});
+
 test("clear leaves a shared conversation and its work intact, and the next prompt creates a fresh session", async ({ page }) => {
   const daemon = await agentDaemon(page, { parity: true });
   await page.goto("/");
@@ -990,7 +1042,7 @@ test("clear leaves a shared conversation and its work intact, and the next promp
   await page.getByRole("menuitem", { name: "Split right" }).click();
   await composer(page).nth(1).fill("/resume");
   await composer(page).nth(1).press("Enter");
-  await page.getByRole("dialog", { name: "Recent sessions" }).getByRole("button", { name: /Codex · running/ }).click();
+  await page.getByRole("dialog", { name: "Recent sessions" }).getByRole("menuitem", { name: /Codex · running/ }).click();
   const left = page.locator(".agent-window").first();
   const right = page.locator(".agent-window").last();
   await expect(right.getByRole("article", { name: "You" })).toHaveText("Original conversation");
@@ -2397,7 +2449,7 @@ test("working counts follow a running session between workspaces as tabs are ret
   await destination.click();
   await composer(page).fill("/resume");
   await composer(page).press("Enter");
-  await page.getByRole("dialog", { name: "Recent sessions" }).getByRole("button", { name: /Claude Code · running/ }).click();
+  await page.getByRole("dialog", { name: "Recent sessions" }).getByRole("menuitem", { name: /Claude Code · running/ }).click();
   await expect(destination).toHaveAccessibleDescription("1 working agent");
   await original.click();
   await page.getByRole("button", { name: "New tab in Agent pane" }).click();
@@ -2482,7 +2534,7 @@ test("two panes follow one session, resolve a shared approval, stop, and restore
   const second = composer(page).nth(1);
   await second.fill("/resume");
   await second.press("Enter");
-  await page.getByRole("dialog", { name: "Recent sessions" }).getByRole("button", { name: /Claude Code · running/ }).click();
+  await page.getByRole("dialog", { name: "Recent sessions" }).getByRole("menuitem", { name: /Claude Code · running/ }).click();
   await expect(composer(page)).toHaveCount(2);
   await expect(page.getByText("Explain the layout.", { exact: true })).toHaveCount(2);
   await expect(working).toHaveText("1");

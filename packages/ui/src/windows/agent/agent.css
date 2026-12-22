@@ -369,18 +369,24 @@
 .agent-feedback [role="alert"] { color: var(--text); }
 
 .agent-recent {
-  width: 300px;
-  --popup-max-width: 300px;
-  --popup-max-height: min(330px, 55vh);
-  padding: 5px;
+  width: 360px;
+  --popup-max-width: 360px;
+  --popup-max-height: min(400px, 55vh);
 }
-.agent-recent h2 { margin: 0; padding: 5px 6px; font-size: var(--font-size-compact); }
 .agent-recent > p { padding: 6px; color: var(--text-muted); }
-.agent-recent ul { display: grid; gap: 1px; list-style: none; margin: 0; padding: 0; }
-.agent-recent .popup-action { display: grid; gap: 3px; padding: 6px; }
-.agent-recent .popup-action > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-recent-meta { display: flex; justify-content: space-between; gap: 5px; color: var(--text-muted); }
-.agent-recent-meta time { flex: none; }
+.agent-recent .popup-row { height: auto; padding: 7px 8px; }
+.session-row { display: flex; align-items: center; gap: 12px; width: 100%; text-align: start; font-weight: 500; }
+.session-row time { color: var(--text-muted); font-size: var(--font-size-small); font-weight: 400; flex: none; }
+.session-main { flex: 1; min-width: 0; display: grid; gap: 5px; }
+.session-title { line-height: 1.32; }
+.session-title, .session-detail span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-detail {
+  display: flex; align-items: center; gap: 5px; min-width: 0;
+  font-size: var(--font-size-small); font-weight: 400; color: var(--text-muted);
+}
+.session-detail svg { flex: none; }
+.session-detail strong, .session-detail .lucide-circle-help, .session-detail .lucide-circle-dashed { color: var(--accent); }
+.session-detail strong { font-weight: 500; margin-right: 4px; }
 
 /* Specialized permission content uses the same detail and action primitives. */
 .agent-approval-value, .agent-approval-block, .agent-approval-file { display: grid; gap: 5px; min-width: 0; }

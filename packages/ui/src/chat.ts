@@ -8,3 +8,5 @@ export { MediaViewerProvider } from "./media/MediaViewer";
 export { ChatView } from "./windows/agent/ChatView";
 export { readAgentState } from "./windows/agent/agentState";
 export { directoryName, newAgentSetup, useAgentChat, type AgentState, type ChatBinding } from "./windows/agent/useAgentChat";
+export { SessionRow, sessionTitle } from "./windows/agent/SessionRow";
+export { useSessionList } from "./windows/agent/useSessionList";

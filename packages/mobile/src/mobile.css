@@ -97,7 +97,7 @@ h3 { font-size: 17px; margin: 0; letter-spacing: -.2px; }
   display: flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%;
   min-height: var(--button-height); padding: 0; color: var(--text-muted); font-size: 16px;
 }
-.current-host span, .chat-label, .chat-detail span, .chat-title > * {
+.current-host span, .chat-title > * {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .current-host svg { flex: none; }
@@ -116,12 +116,9 @@ h3 { font-size: 17px; margin: 0; letter-spacing: -.2px; }
   justify-content: space-between; font-weight: 500; border-radius: 0;
 }
 .chat-row:active { background: var(--surface-selected); }
-.chat-row time { color: var(--text-muted); font-size: 13px; font-weight: 400; flex: none; }
-.row-main { flex: 1; min-width: 0; display: grid; gap: 5px; }
-.chat-label { font-size: 17px; line-height: 1.32; }
-.chat-detail { display: flex; align-items: center; gap: 5px; font-size: 14px; font-weight: 400; color: var(--text-muted); }
-.chat-detail strong, .chat-detail .lucide-circle-help, .chat-detail .lucide-circle-dashed { color: var(--accent); }
-.chat-detail strong { font-weight: 500; margin-right: 4px; }
+.session-row time { font-size: 13px; }
+.session-title { font-size: 17px; }
+.session-detail { font-size: 14px; }
 .connection {
   display: flex; align-items: center; justify-content: space-between;
   padding: 8px var(--gutter); color: var(--text-muted); font-size: 15px; gap: 10px;

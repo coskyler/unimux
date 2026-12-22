@@ -108,7 +108,7 @@ function Hosts({ net, owner, settings }: { net: Network; owner: string; settings
   return <AgentClientContext key={host.id} value={client}>
     <Providers>
       <MediaViewerProvider>
-        <ChatList ref={list} client={client} choice={choice} drafts={drafts} visible={net.visible && !drafts.active}
+        <ChatList ref={list} choice={choice} drafts={drafts} visible={net.visible && !drafts.active}
           settings={settings} create={create} retry={() => { net.refresh(); client.retry(); }}
           open={({ draft, session }) => {
             if (draft) { drafts.open(draft.state, draft.key); changed(); }

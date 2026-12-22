@@ -278,7 +278,11 @@ test("/resume opens the selected host's chat and /clear does not modify it", asy
   await button(page, "New chat").tap();
   await message(page).fill("/resume");
   await button(page, "Run command").tap();
-  await page.getByRole("dialog").getByRole("button", { name: /checkout/ }).tap();
+  const recent = page.getByRole("dialog", { name: "Recent sessions" });
+  await expect(recent.getByRole("menuitem")).toBeVisible();
+  await capture(page, "resume-mobile");
+  await recent.getByRole("textbox").fill("check");
+  await recent.getByRole("menuitem", { name: /checkout/ }).tap();
   await expect(page.getByText("Studio received previously")).toBeVisible();
   await message(page).fill("/clear");
   await button(page, "Run command").tap();

@@ -1,48 +1,12 @@
-import { memo, type Ref, useEffect, useMemo, useState } from "react";
-import { CircleDashed, CircleHelp, Folder, Search, Settings, SquarePen, X } from "lucide-react";
-import type { SessionListCursor, SessionSummary } from "@unimux/daemon-protocol";
-import { type AgentClient, directoryName, errorText, useAgentConnection } from "@unimux/ui/chat";
+import { type Ref, useMemo, useState } from "react";
+import { Search, Settings, SquarePen, X } from "lucide-react";
+import type { SessionSummary } from "@unimux/daemon-protocol";
+import { SessionRow, sessionTitle, useAgentConnection, useSessionList } from "@unimux/ui/chat";
 import { Button, IconButton, Input } from "@unimux/ui/design";
 import { HostPicker, type HostChoice } from "./HostPicker";
 import { type Draft, type Drafts, sessionId } from "./drafts";
 
 const pageSize = 100;
-
-// The daemon pages by creation time. Sort the metadata by activity only
-// after following its cursor, so an old conversation can resurface.
-function useSessions(client: AgentClient, enabled: boolean) {
-  const [sessions, setSessions] = useState<SessionSummary[]>();
-  const [error, setError] = useState<string>();
-  const [revision, reload] = useState(0);
-  useEffect(() => {
-    if (!enabled) return;
-    let cancelled = false;
-    let next: ReturnType<typeof setTimeout>;
-    async function load() {
-      const all: SessionSummary[] = [];
-      let before: SessionListCursor | undefined;
-      try {
-        do {
-          const page = await client.request("sessions.list", { before, limit: pageSize });
-          if (cancelled) return;
-          all.push(...page);
-          if (page.length < pageSize) break;
-          if (!before) setSessions(current => current ?? page);
-          const { id, createdAt } = page.at(-1)!;
-          before = { id, createdAt };
-        } while (!cancelled);
-        setSessions(all.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
-        setError(undefined);
-      } catch (e) {
-        if (!cancelled) setError(errorText(e));
-      }
-      if (!cancelled) next = setTimeout(load, 15_000);
-    }
-    void load();
-    return () => { cancelled = true; clearTimeout(next); };
-  }, [client, enabled, revision]);
-  return { sessions, error, refresh: () => reload(n => n + 1) };
-}
 
 type Row = { draft?: Draft; session?: SessionSummary; key: string; title: string; cwd?: string };
 
@@ -53,7 +17,7 @@ function rows(sessions: SessionSummary[], drafts: Drafts) {
   const saved: Row[] = sessions.map(session => {
     const draft = bySession.get(session.id);
     if (draft) pending.delete(draft);
-    return { key: "session." + session.id, title: session.title || "Untitled chat", cwd: session.cwd, session, draft };
+    return { key: "session." + session.id, title: sessionTitle(session), cwd: session.cwd, session, draft };
   });
   const unsent: Row[] = Array.from(pending, draft => ({
     key: draft.key, draft, cwd: draft.state.mode === "setup" ? draft.state.cwd : undefined,
@@ -62,39 +26,14 @@ function rows(sessions: SessionSummary[], drafts: Drafts) {
   return [...unsent, ...saved];
 }
 
-function when(iso: string, today: string) {
-  const date = new Date(iso);
-  return date.toDateString() === today
-    ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
-    : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
-// Polls replace session objects even when the visible fields are unchanged.
-const RowContent = memo(function RowContent({ title, cwd, draft, status, updatedAt, today }: {
-  title: string; cwd?: string; draft: boolean; status?: SessionSummary["status"]; updatedAt?: string; today: string;
-}) {
-  return <>
-    <span className="row-main">
-      <span className="chat-label">{title}</span>
-      <span className="chat-detail">
-        {draft && <strong>Draft</strong>}
-        {status === "waiting" ? <><CircleHelp size={15}/>Needs input</> :
-          status === "running" ? <><CircleDashed size={15}/>Working</> :
-            cwd && <><Folder size={14}/><span>{directoryName(cwd)}</span></>}
-      </span>
-    </span>
-    {updatedAt && <time dateTime={updatedAt}>{when(updatedAt, today)}</time>}
-  </>;
-});
-
-export function ChatList({ ref, client, choice, drafts, visible, open, settings, create, retry }: {
+export function ChatList({ ref, choice, drafts, visible, open, settings, create, retry }: {
   ref: Ref<HTMLElement>;
-  client: AgentClient; choice: HostChoice; drafts: Drafts; visible: boolean;
+  choice: HostChoice; drafts: Drafts; visible: boolean;
   open(row: Row): void; settings(): void; create(): void; retry(): void;
 }) {
   const connection = useAgentConnection();
   const ready = connection.phase === "ready";
-  const { sessions, error, refresh } = useSessions(client, visible && ready);
+  const { sessions, error, refresh } = useSessionList({ enabled: visible && ready, poll: true });
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(pageSize);
   const items = useMemo(() => rows(sessions ?? [], drafts), [drafts, sessions, visible]);
@@ -129,7 +68,7 @@ export function ChatList({ ref, client, choice, drafts, visible, open, settings,
     }}>
       {filtered.slice(0, limit).map(row => <div role="listitem" key={row.key}>
         <Button variant="ghost" className="chat-row" onClick={() => open(row)}>
-          <RowContent title={row.title} cwd={row.cwd} draft={!!row.draft} status={row.session?.status}
+          <SessionRow title={row.title} cwd={row.cwd} draft={!!row.draft} status={row.session?.status}
             updatedAt={row.session?.updatedAt} today={today}/>
         </Button>
       </div>)}

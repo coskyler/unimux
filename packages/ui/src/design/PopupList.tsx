@@ -8,11 +8,13 @@ import { Tooltip } from "./Tooltip";
 
 export type PopupItem = {
   id: string; name: string; leading?: ReactNode; group?: string; groupId?: string; groupIcon?: ReactNode; description?: string; caution?: true;
+  /** Rich content for the row. The plain name remains searchable. */
+  label?: ReactNode;
   /** Click or Right opens a child list. Enter still picks this item. */
   open?(): void;
 };
 
-export function PopupList({ title, items, selected, multiple, onPick, onDismiss, empty }: {
+export function PopupList({ title, items, selected, multiple, onPick, onDismiss, empty, pageSize }: {
   title?: string;
   items: readonly PopupItem[];
   selected?: readonly string[];
@@ -20,14 +22,27 @@ export function PopupList({ title, items, selected, multiple, onPick, onDismiss,
   onPick(id: string): void;
   onDismiss?(): void;
   empty?: string;
+  pageSize?: number;
 }) {
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
+  const [limit, setLimit] = useState(pageSize);
   const shown = searchPopupItems(items, query);
   const active = index < shown.length ? index : 0;
+  const visible = limit ? shown.slice(0, Math.max(active + 1, limit)) : shown;
+
+  useLayoutEffect(() => {
+    const menu = list.current?.closest(".popup-menu");
+    if (!menu || !pageSize || visible.length === shown.length) return;
+    const scroll = () => {
+      if (menu.scrollHeight - menu.scrollTop - menu.clientHeight < 300) setLimit(visible.length + pageSize);
+    };
+    menu.addEventListener("scroll", scroll);
+    return () => menu.removeEventListener("scroll", scroll);
+  }, [pageSize, visible.length, shown.length]);
 
   useLayoutEffect(() => {
     const current = list.current?.querySelector<HTMLButtonElement>("[data-active]");
@@ -85,14 +100,14 @@ export function PopupList({ title, items, selected, multiple, onPick, onDismiss,
       placeholder="Search…" value={query} aria-controls={id} aria-activedescendant={shown.length ? `${id}-${active}` : undefined}
       onChange={event => { setQuery(event.currentTarget.value); setIndex(0); }} />}
     <div id={id} ref={list} role={title ? "menu" : undefined} aria-label={title}>
-      {shown.map((item, i) => <div key={item.id}>
+      {visible.map((item, i) => <div key={item.id}>
         {item.group && (item.groupId ?? item.group) !== (shown[i-1]?.groupId ?? shown[i-1]?.group) && <div className="choice-group">{item.groupIcon}{item.group}</div>}
         <Tooltip content={item.description}>
           <Button variant="ghost" id={`${id}-${i}`} data-active={active === i || undefined}
             role={!selected ? "menuitem" : multiple ? "menuitemcheckbox" : "menuitemradio"}
             aria-checked={selected?.includes(item.id)} tabIndex={title && active === i ? 0 : -1}
             className="popup-action" onFocus={() => setIndex(i)} onClick={item.open ?? (() => onPick(item.id))}>
-            <PopupRow leading={item.leading} label={item.name} trailing={<>
+            <PopupRow leading={item.leading} label={item.label ?? item.name} trailing={<>
               {item.caution && <TriangleAlert size={13} aria-hidden="true" />}
               {selected?.includes(item.id) && <Check size={13} aria-hidden="true" />}
             </>} />

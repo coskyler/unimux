@@ -266,7 +266,7 @@ test("the composer hides a solitary host, switches only before sending and keeps
   await expect(page.getByRole("button", { name: "Folder: checkout" })).toBeEnabled();
   await message.fill("/resume");
   await message.press("Enter");
-  await recent.getByRole("button", { name: /Server login/ }).click();
+  await recent.getByRole("menuitem", { name: /Server login/ }).click();
   await expect(page.getByRole("article", { name: "Assistant" }).getByText("Server received my draft")).toBeVisible();
   await expect(host).toBeDisabled();
   await message.fill("/clear");
@@ -344,7 +344,7 @@ test("working counts, stop, and approval use both host and session identity", as
   await expect(page.getByRole("button", { name: "Model: Laptop One" })).toBeVisible();
   await message.fill("/resume");
   await message.press("Enter");
-  await recent.getByRole("button", { name: /Laptop login/ }).click();
+  await recent.getByRole("menuitem", { name: /Laptop login/ }).click();
   await expect(original).toHaveAccessibleDescription(/1 working agent/);
   await page.getByRole("button", { name: "New tab in Agent pane" }).click();
   await page.getByRole("button", { name: "Host: Laptop" }).click();
@@ -352,7 +352,7 @@ test("working counts, stop, and approval use both host and session identity", as
   await expect(page.getByRole("button", { name: "Model: Server One" })).toBeVisible();
   await message.fill("/resume");
   await message.press("Enter");
-  await recent.getByRole("button", { name: /Server login/ }).click();
+  await recent.getByRole("menuitem", { name: /Server login/ }).click();
   await expect(original).toHaveAccessibleDescription(/2 working agents/);
   await page.reload();
   await expect(original).toHaveAccessibleDescription(/2 working agents/);
