@@ -127,13 +127,17 @@ sessions started through unimux and can resume saved conversations.
   alongside setup or session ID through the Window API. Tab lifetimes
   control transcript subscriptions; the shared window attention controller follows window records
   so completion signals survive tab and workspace changes. The agent service owns session lifetimes.
-  The Agent window projects canonical conversation items into one ordered timeline. A turn
-  disclosure controls visibility, not chronology. Each Agent tab owns its virtualized reading
-  window and historical page cursors. The shared session subscription retains recent items and
-  unfinished operations independently of readers. Pending questions are presented one request at
-  a time above the composer; resolved questions appear at their original timeline positions. Other
-  unresolved interactions remain inline. Response locks are shared by panes until the daemon
-  closes the request.
+  The Agent window projects canonical conversation items into one ordered timeline. The
+  [timeline model](packages/ui/src/windows/agent/timelineModel.ts) applies the same turn
+  disclosure rules to loaded rows and evicted pages, preserving chronology. Each tab's
+  [history](packages/ui/src/windows/agent/transcriptHistory.ts) owns page requests, retention
+  and recovery. [Transcript geometry](packages/ui/src/windows/agent/transcriptGeometry.ts)
+  computes the visible rows and nearby pages. Only the
+  [scroll hook](packages/ui/src/windows/agent/useTimelineScroll.ts) writes the transcript offset.
+  The shared session subscription retains recent items and unfinished operations independently
+  of readers. Pending questions appear one at a time above the composer. Resolved questions
+  appear at their original timeline positions. Other unresolved interactions remain inline.
+  Response locks are shared by panes until the daemon closes the request.
 
 ## Repository conventions
 
