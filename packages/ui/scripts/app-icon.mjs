@@ -19,10 +19,13 @@ function iconPalette() {
   };
 }
 
-export function desktopIconSvg(artwork) {
+export function appIconSvg(platform) {
+  const artwork = "data:image/png;base64," + readFileSync(new URL("../src-tauri/icons/source.png", import.meta.url)).toString("base64");
   const { light, tint, shade, shadow, shadowOpacity } = iconPalette();
+  // iOS masks the opaque, full-bleed artwork. The Dock needs its own mask, margin and shadow.
+  const ios = platform === "ios";
   return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
-    width="1024" height="1024" viewBox="-12 -12 124 124">
+    width="1024" height="1024" viewBox="${ios ? "0 0 100 100" : "-12 -12 124 124"}">
     <defs>
       <!-- Approximate the rounder continuous corners in Apple's current icon grid:
         https://developer.apple.com/design/resources/ -->
@@ -64,8 +67,8 @@ export function desktopIconSvg(artwork) {
         <stop offset="1" stop-color="${light}" stop-opacity=".23"/>
       </linearGradient>
     </defs>
-    <use xlink:href="#tile-shape" fill="${shadow}" opacity="${shadowOpacity * .75}" transform="translate(0 2)" filter="url(#tile-shadow)"/>
-    <g clip-path="url(#tile)">
+    ${ios ? "<g>" : `<use xlink:href="#tile-shape" fill="${shadow}" opacity="${shadowOpacity * .75}" transform="translate(0 2)" filter="url(#tile-shadow)"/>
+    <g clip-path="url(#tile)">`}
       <image width="100" height="100" xlink:href="${artwork}"/>
       <use xlink:href="#tile-shape" fill="url(#face-light)"/>
       <use xlink:href="#tile-shape" fill-opacity="0" stroke="url(#rim-shade)" stroke-width="3.8" filter="url(#bevel-softness)"/>

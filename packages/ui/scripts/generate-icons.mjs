@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
-import { desktopIconSvg } from "./desktop-icon.mjs";
+import { appIconSvg } from "./app-icon.mjs";
 
 function normalizeIcon(name, bytes) {
   if (name !== "icon.icns") return bytes;
@@ -22,15 +22,13 @@ function normalizeIcon(name, bytes) {
 }
 
 const icons = new URL("../src-tauri/icons/", import.meta.url);
-const artwork = `data:image/png;base64,${readFileSync(new URL("source.png", icons)).toString("base64")}`;
 const cli = createRequire(import.meta.url).resolve("@tauri-apps/cli/tauri.js");
 const temp = realpathSync(tmpdir());
 const output = mkdtempSync(join(temp, "unimux-icons-"));
 const check = process.argv.includes("--check");
 try {
-  // The transparent margin keeps the tile at the optical size of other Dock icons.
   const source = join(output, "desktop.svg");
-  writeFileSync(source, desktopIconSvg(artwork));
+  writeFileSync(source, appIconSvg("desktop"));
   execFileSync(process.execPath, [cli, "icon", source, "--output", output], { stdio: check ? "pipe" : "inherit" });
   for (const name of ["icon.png", "icon.ico", "icon.icns"]) {
     const generated = normalizeIcon(name, readFileSync(join(output, name)));

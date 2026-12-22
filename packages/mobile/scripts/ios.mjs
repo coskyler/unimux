@@ -1,8 +1,9 @@
 // Keep generated Xcode files, signing identities and SDK paths out of git.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { writeNotices } from "../../../scripts/tailnet-notices.mjs";
+import { appIconSvg } from "../../ui/scripts/app-icon.mjs";
 
 const mode = process.argv[2] ?? "simulator";
 const variant = process.argv[3] ?? (mode === "ipa" ? "official" : "dev");
@@ -28,7 +29,8 @@ await writeNotices({
   cwd: "network", target: "./ios", bin: "build",
   env: { ...process.env, GOOS: "ios", GOARCH: "arm64", CGO_ENABLED: "1" },
 });
-tauri("icon", "../ui/src-tauri/icons/source.png");
+writeFileSync("build/ios-icon.svg", appIconSvg("ios"));
+tauri("icon", "build/ios-icon.svg");
 
 function build(variant) {
   const official = variant === "official";
