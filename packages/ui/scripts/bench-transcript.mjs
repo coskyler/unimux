@@ -59,7 +59,7 @@ async function seed() {
       store.create({
         id: engine + "-" + size,
         cwd,
-        provider: "codex",
+        loginId: "codex",
         model: "bench",
         status: "idle",
         turnId: null,
@@ -191,13 +191,16 @@ async function measure(engine, origin, daemon, size, rpc) {
       const t = performance.now(),
         expected = size - 100 * (i + 1);
       await list.evaluate((el) => {
-        el.scrollTop = 150;
+        el.scrollTop = el.clientHeight - el.scrollHeight + 150;
       });
       await page.waitForFunction(
         (seq) => window.benchHistory.some((p) => p.before === seq + 1 && p.after === undefined),
         expected,
       );
-      await page.waitForFunction(() => document.querySelector(".agent-transcript").scrollTop > 300);
+      await page.waitForFunction(() => {
+        const el = document.querySelector(".agent-transcript");
+        return el.scrollHeight - el.clientHeight + el.scrollTop > 300;
+      });
       times.push(performance.now() - t);
       maxItems = Math.max(maxItems, await retained());
       maxRows = Math.max(maxRows, await list.locator("[data-transcript-key]").count());
@@ -227,7 +230,7 @@ async function measure(engine, origin, daemon, size, rpc) {
       .locator(`[data-chat-row="${anchor.id}"]`)
       .evaluate((el, y) => Math.abs(el.getBoundingClientRect().top - y), anchor.y);
     maxItems = Math.max(maxItems, await retained());
-    assert(maxItems <= 600);
+    assert(maxItems <= 600, `streaming retained ${maxItems} items`);
     assert(drift < 2, `reading position moved by ${drift}px`);
     const jump = performance.now();
     await page.getByRole("button", { name: "Jump to latest" }).click();
@@ -236,7 +239,7 @@ async function measure(engine, origin, daemon, size, rpc) {
     // Revisit a previously evicted page using the scrollbar.
     const previousRequests = await page.evaluate(() => window.benchHistory.length);
     await list.evaluate((el) => {
-      el.scrollTop = el.scrollHeight * 0.35;
+      el.scrollTop = -(el.scrollHeight - el.clientHeight) * 0.65;
     });
     await expect
       .poll(() =>
@@ -257,7 +260,7 @@ async function measure(engine, origin, daemon, size, rpc) {
       .toBe(true);
     maxItems = Math.max(maxItems, await retained());
     maxRows = Math.max(maxRows, await list.locator("[data-transcript-key]").count());
-    assert(maxItems <= 600 && maxRows <= 80);
+    assert(maxItems <= 600 && maxRows <= 80, `seeking retained ${maxItems} items and mounted ${maxRows} rows`);
     console.log(
       JSON.stringify({
         engine: engine.name(),
