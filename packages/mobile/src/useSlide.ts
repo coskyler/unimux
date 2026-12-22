@@ -1,7 +1,6 @@
 import { type RefObject, useCallback, useLayoutEffect, useRef } from "react";
 
-// Only the sheet header or the leading edge of a page can claim a swipe.
-// All other touches stay with WebKit for scrolling and selection.
+// The sheet slides down. A chat can slide left, or right from its leading edge.
 export function useSlide(kind: "page" | "sheet", back: () => void, blocked = false, list?: RefObject<HTMLElement | null>) {
   const handle = useRef<HTMLElement>(null);
   const dismiss = useRef<() => void>(undefined);
@@ -19,11 +18,11 @@ export function useSlide(kind: "page" | "sheet", back: () => void, blocked = fal
     let closing = false;
     let slide: Animation | undefined;
     let reveal: Animation | undefined;
-    let drag: { x: number; y: number; time: number; size: number; distance: number; velocity: number } | undefined;
+    let drag: { x: number; y: number; time: number; size: number; direction?: 1 | -1; distance: number; velocity: number } | undefined;
 
     // Only sample presentation styles when settling. Ordinary moves write
     // compositor properties without reading layout or re-rendering the chat.
-    function position(progress: number, duration = 0) {
+    function position(progress: number, duration = 0, direction = 1) {
       const options = { duration, easing: "cubic-bezier(.22,.74,.24,1)" };
       const animate = duration && !reduced;
       const from = animate && getComputedStyle(el).transform;
@@ -31,10 +30,10 @@ export function useSlide(kind: "page" | "sheet", back: () => void, blocked = fal
       const previous = under && { transform: under.transform, opacity: under.opacity };
       slide?.cancel();
       reveal?.cancel();
-      el.style.transform = progress ? axis + "(" + progress * 100 + "%)" : "";
+      el.style.transform = progress ? axis + "(" + direction * progress * 100 + "%)" : "";
       slide = from ? el.animate([{ transform: from }, { transform: el.style.transform || "none" }], options) : undefined;
       if (behind && !reduced) {
-        const transform = "translateX(" + (progress - 1) * 25 + "%)";
+        const transform = "translateX(" + direction * (progress - 1) * 25 + "%)";
         const opacity = String(.72 + .28 * progress);
         Object.assign(behind.style, { transform, opacity });
         reveal = previous ? behind.animate([previous, { transform, opacity }], options) : undefined;
@@ -48,7 +47,7 @@ export function useSlide(kind: "page" | "sheet", back: () => void, blocked = fal
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       const remaining = drag ? 1 - drag.distance / drag.size : 1;
       if (sheet) el.dataset.closing = "";
-      const animation = position(1, 110 + remaining * 130);
+      const animation = position(1, 110 + remaining * 130, drag?.direction);
       if (animation) animation.onfinish = () => { if (handle.current === trigger) back(); };
       else back();
     };
@@ -57,8 +56,9 @@ export function useSlide(kind: "page" | "sheet", back: () => void, blocked = fal
       if (drag) cancel();
       if (disabled.current || closing || e.touches.length !== 1) return;
       const { clientX: x, clientY: y } = e.touches[0]!;
-      if (!sheet && x > 34) return;
-      if ((e.target as Element).closest("button, input, textarea, select, a, [contenteditable]")) return;
+      const target = e.target as Element;
+      if (target.closest("button, input, textarea, select, a, [contenteditable], .scroll-x, .agent-dock")) return;
+      if (!sheet && document.getSelection()?.isCollapsed === false) return;
       drag = { x, y, time: e.timeStamp, size: sheet ? el.clientHeight : el.clientWidth, distance: 0, velocity: 0 };
       trigger.addEventListener("touchmove", move, { passive: false });
     }
@@ -68,22 +68,23 @@ export function useSlide(kind: "page" | "sheet", back: () => void, blocked = fal
       const dx = e.touches[0]!.clientX - drag.x;
       const dy = e.touches[0]!.clientY - drag.y;
       const delta = sheet ? dy : dx;
-      if (!drag.distance) {
+      if (!drag.direction) {
         const cross = Math.abs(sheet ? dx : dy);
         if (Math.max(Math.abs(delta), cross) < 8) return;
-        if (delta <= cross) return cancel();
+        if (Math.abs(delta) <= cross || (sheet ? dy < 0 : dx > 0 && drag.x > 34)) return cancel();
+        drag.direction = delta < 0 ? -1 : 1;
       }
       // With touch-action: none, iOS can deliver non-cancelable sheet moves.
       if (e.cancelable) e.preventDefault();
-      const distance = Math.min(drag.size, Math.max(delta, 0));
+      const distance = Math.min(drag.size, Math.max(delta * drag.direction, 0));
       drag.velocity = (distance - drag.distance) / Math.max(e.timeStamp - drag.time, 8);
       drag.time = e.timeStamp;
       drag.distance = distance;
-      position(distance / drag.size);
+      position(distance / drag.size, 0, drag.direction);
     }
     function cancel() {
       trigger.removeEventListener("touchmove", move);
-      if (drag?.distance && !closing) position(0, 200);
+      if (drag?.distance && !closing) position(0, 200, drag.direction);
       drag = undefined;
     }
     function finish(e: TouchEvent) {

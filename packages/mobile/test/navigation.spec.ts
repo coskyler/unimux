@@ -61,6 +61,39 @@ test("interactive back follows the finger, reverses and releases the chat list",
   await expect(input).toHaveValue("keep this draft");
 });
 
+test("a left swipe returns to chats without taking over code, text editing or vertical scrolling", async ({ page, hosts }) => {
+  const host = hosts.laptop;
+  await host.rpc("session.create", { sessionId: "old", loginId: "codex", cwd: host.home });
+  await host.rpc("session.send", { sessionId: "old", clientMessageId: "1", text: "\n\n```\n" + "long".repeat(90) + "\n```" });
+  await page.goto("/");
+  await page.getByRole("listitem").getByRole("button").tap();
+  const chat = page.locator(".chat-page");
+  const list = page.locator(".chat-list");
+  const transcript = chat.locator(".agent-transcript");
+  const input = chat.getByRole("textbox", { name: "Message", exact: true });
+  await input.fill("draft after swipe");
+  await expect.poll(() => left(chat)).toBe(0);
+  for (const [target, y] of [[input, 311], [transcript.locator("pre.scroll-x").first(), 302], [transcript, 570]] as const) {
+    await touch(target, "touchstart", [295, 300, 0]);
+    expect(await touch(target, "touchmove", [96, y, 160])).toBe(false);
+    await touch(target, "touchend", [96, y, 199]);
+  }
+  await touch(transcript, "touchstart", [296, 320, 0]);
+  expect(await touch(transcript, "touchmove", [190, 328, 170])).toBe(true);
+  expect(await left(chat)).toBeCloseTo(-106, 0);
+  expect(await left(list)).toBeGreaterThan(0);
+  await touch(transcript, "touchmove", [258, 325, 230]);
+  await touch(transcript, "touchend", [258, 325, 240]);
+  await expect.poll(() => left(chat)).toBe(0);
+  await touch(transcript, "touchstart", [292, 313, 300]);
+  await touch(transcript, "touchmove", [64, 326, 520]);
+  await touch(transcript, "touchend", [64, 326, 530]);
+  await expect(chat).toHaveCount(0);
+  await expect(page.getByRole("listitem")).toContainText("Draft");
+  await page.getByRole("listitem").getByRole("button").tap();
+  await expect(input).toHaveValue("draft after swipe");
+});
+
 test("reduced motion keeps navigation and settings usable without transitions", async ({ page, hosts }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
