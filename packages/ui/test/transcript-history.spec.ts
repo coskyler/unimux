@@ -158,6 +158,29 @@ function runningTranscript() {
   };
 }
 
+test("streaming the live tail does not rescan turn outcomes on evicted pages", () => {
+  const { turnId, history, emit, project, stop } = runningTranscript();
+  for (let i = 0; i < 1000; i++) {
+    emit({ type: "message.user", turnId: "past" + i, text: "Earlier" });
+    emit({ type: "session.status", turnId: "past" + i, status: "idle", outcome: "completed", overlapping: true });
+  }
+  let visits = 0;
+  const evicted = history.pages.filter(page => !page.items);
+  expect(evicted.length).toBeGreaterThan(10);
+  for (const page of evicted) {
+    const { outcomes } = page;
+    Object.defineProperty(page, "outcomes", { get() { visits++; return outcomes; } });
+  }
+  project();
+  visits = 0;
+  for (let i = 0; i < 20; i++) {
+    emit({ type: "message.delta", turnId, itemId: "current", phase: "final", delta: " word" });
+    expect(project().rows.at(-1)?.id).toBe("assistant:current:current");
+  }
+  expect(visits).toBe(0);
+  stop();
+});
+
 for (const mixed of [false, true]) {
   test("evicted pages follow the same work visibility as loaded rows" + (mixed ? " across turns" : ""), () => {
     const { at, turnId, history, emit, project, stop } = runningTranscript();
