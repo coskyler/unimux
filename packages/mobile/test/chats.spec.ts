@@ -156,20 +156,14 @@ test("the keyboard leaves the composer and slash picker on screen, back restores
     expect(Math.min(width, height), name).toBeGreaterThanOrEqual(44);
   }
   await message(page).tap();
-  await page.evaluate(() => {
-    const viewport = window.visualViewport!;
-    Object.defineProperties(viewport, {
-      height: { configurable: true, value: 345 },
-      pageTop: { configurable: true, value: 74 },
-    });
-    viewport.dispatchEvent(new Event("resize"));
-  });
+  // UIKit fits the web view to the available space above the keyboard.
+  await page.setViewportSize({ width: 320, height: 345 });
   await message(page).fill("/folder");
   const option = page.getByRole("option", { name: /\/folder/ });
   await expect(option).toBeVisible();
   const composer = page.locator(".agent-composer");
-  await expect.poll(async () => (await composer.boundingBox())!.y + (await composer.boundingBox())!.height).toBeLessThanOrEqual(419);
-  expect((await option.boundingBox())!.y).toBeGreaterThanOrEqual(74);
+  await expect.poll(async () => (await composer.boundingBox())!.y + (await composer.boundingBox())!.height).toBeLessThanOrEqual(345);
+  await expect(option).toBeInViewport({ ratio: 1 });
   await option.tap();
   await button(page, "Run command").tap();
   await expect(page.getByRole("menuitem", { name: "checkout" })).toBeVisible();

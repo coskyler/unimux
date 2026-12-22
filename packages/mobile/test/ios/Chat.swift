@@ -66,6 +66,25 @@ final class Chat: XCTestCase {
         let devReply = reply("Laptop received hi")
         XCTAssertTrue(devReply.waitForExistence(timeout: 15), app.debugDescription)
 
+        // With no history to scroll, the drag must not pan the host web view.
+        let keyboard = app.keyboards.firstMatch
+        if !keyboard.exists { message.tap() }
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        let back = app.buttons["Back to chats"]
+        let headerY = back.frame.minY
+        let replyY = devReply.frame.minY
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.18))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.40))
+        end.press(forDuration: 0.07, thenDragTo: start)
+        start.press(forDuration: 0.07, thenDragTo: end)
+        XCTAssertEqual(back.frame.minY, headerY, accuracy: 2)
+        XCTAssertEqual(devReply.frame.minY, replyY, accuracy: 2)
+        XCTAssertTrue(keyboard.exists)
+        message.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.07, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.93)))
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(back.isHittable)
+
         XCUIDevice.shared.press(.home)
         app.activate()
         XCTAssertTrue(devReply.waitForExistence(timeout: 20))
