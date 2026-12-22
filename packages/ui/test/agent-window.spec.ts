@@ -7075,4 +7075,65 @@ test.describe("transcript stability", () => {
     await expect.poll(() => readingPosition(page)).not.toBeNull();
   });
 
+  for (const motion of ["no-preference", "reduce"] as const) {
+    test("activity label changes keep row geometry stable with motion " + motion, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: motion });
+      const { daemon, list } = await start(page);
+      const label = list.locator(".agent-work-summary-label");
+      const history = await list.evaluateHandle(el => {
+        const seen: number[] = [];
+        const observer = new MutationObserver(() => {
+          const text = el.querySelector(".agent-work-summary-label");
+          if (!text) return;
+          for (const animation of text.getAnimations()) {
+            const effect = animation.effect;
+            if (effect instanceof KeyframeEffect) seen.push(Number(effect.getKeyframes()[0]?.opacity));
+          }
+        });
+        observer.observe(el, { characterData: true, childList: true, subtree: true });
+        return { observer, seen };
+      });
+      const top = () => label.evaluate(el => el.getBoundingClientRect().top);
+      const y = await top();
+      for (let i = 0; i < 2; i++) {
+        const item = { type: "tool.updated", turnId, itemId: "read-" + i, name: "Read", category: "read", paths: ["file" + i] } as const;
+        await daemon.emit({ ...item, paths: [...item.paths], status: "running" });
+        await expect(label).toHaveText("Reading file" + i);
+        expect(await top()).toBeCloseTo(y, 0);
+        await daemon.emit({ ...item, paths: [...item.paths], status: "completed" });
+        await expect(label).toHaveText("Working");
+      }
+      const opacity = await history.evaluate(({ observer, seen }) => { observer.disconnect(); return seen; });
+      test.info().annotations.push({ type: "label opacity", description: JSON.stringify(opacity) });
+      if (motion === "reduce") expect(opacity).toEqual([]);
+    });
+  }
+
+  test("slow initial history reveals the available page once and holds the bottom", async ({ page }) => {
+    const gate = Promise.withResolvers<void>();
+    const { daemon, list } = await start(page, { history: { pageSize: 12, ready: gate.promise } });
+    daemon.seedEvents(longTurn(48, turnId));
+    await page.reload();
+    const messages = list.locator(".agent-transcript-messages");
+    await expect(list.getByText("Checking file 40", { exact: true })).toBeAttached();
+    await expect(messages).toHaveCSS("visibility", "hidden");
+    await expect(messages).toBeVisible();
+    const tail = list.getByText("Checking file 40", { exact: true });
+    await expect(tail).toBeInViewport();
+    const monitor = await messages.evaluateHandle(el => {
+      let hidden = false;
+      let frame = 0;
+      function sample() {
+        hidden ||= !el.isConnected || getComputedStyle(el).visibility !== "visible";
+        frame = requestAnimationFrame(sample);
+      }
+      sample();
+      return () => { cancelAnimationFrame(frame); return hidden; };
+    });
+    gate.resolve();
+    await expect(list.getByText("Checking file 0", { exact: true })).toBeInViewport();
+    await expect(tail).toBeInViewport();
+    expect(await list.evaluate(el => el.scrollTop)).toBe(0);
+    expect(await monitor.evaluate(stop => stop())).toBe(false);
+  });
 });
