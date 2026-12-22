@@ -30,6 +30,12 @@ sessions started through unimux and can resume saved conversations.
   authorizes saves from the window displaying a workspace. The browser preview
   uses browser storage. The Agent window owns session setup and renders the
   transcript and controls using the shared agent client.
+- [Mobile](packages/mobile) owns the portrait iOS shell, host selection, chat lists
+  and device-local drafts. It reuses the [chat client and view](packages/ui/src/chat.ts)
+  without a local daemon or workspace. Scope drafts and pending receipts to the
+  enrolled identity and host. Only the live directory can authorize connections.
+  The [mobile gateway](packages/mobile/network) routes WebSockets and signed media
+  through the shared embedded node. The iOS bridge owns the Keychain key.
 - [Daemon](packages/daemon/src/daemon.ts) owns process lifetime and the authenticated loopback transport.
   The [host service](packages/daemon/src/hosts/service.ts) owns the global Tailscale opt-in,
   incoming grants scoped to the enrolled user and device, listener lifetime and host discovery.
