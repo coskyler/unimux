@@ -108,3 +108,88 @@ test("resume a desktop chat, resolve a request, search and keep drafts separate 
   await expect(button(page, "Allow on Studio")).toBeVisible();
   await expect(page.getByText("Laptop received confirm")).toHaveCount(0);
 });
+
+test("the keyboard leaves the composer and slash picker on screen, back restores a draft", async ({ page, hosts }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/");
+  await button(page, "New chat").tap();
+  await expect(button(page, "Model: Laptop One")).toBeVisible();
+  await message(page).tap();
+  await page.evaluate(() => {
+    const viewport = window.visualViewport!;
+    Object.defineProperties(viewport, {
+      height: { configurable: true, value: 345 },
+      pageTop: { configurable: true, value: 74 },
+    });
+    viewport.dispatchEvent(new Event("resize"));
+  });
+  await message(page).fill("/folder");
+  const option = page.getByRole("option", { name: /\/folder/ });
+  await expect(option).toBeVisible();
+  const composer = page.locator(".agent-composer");
+  await expect.poll(async () => (await composer.boundingBox())!.y + (await composer.boundingBox())!.height).toBeLessThanOrEqual(419);
+  expect((await option.boundingBox())!.y).toBeGreaterThanOrEqual(74);
+  await option.tap();
+  await button(page, "Run command").tap();
+  await expect(page.getByRole("menuitem", { name: "checkout" })).toBeVisible();
+  const search = page.getByRole("textbox", { name: "Search choose folder" });
+  await search.fill("checkout");
+  await page.getByRole("menuitem", { name: "checkout" }).tap();
+  await page.getByRole("menuitem", { name: "Select folder" }).tap();
+  await message(page).fill("draft");
+  await message(page).press("Enter");
+  await expect(message(page)).toHaveValue("draft\n");
+  await button(page, "Back to chats").tap();
+  await page.getByRole("listitem").filter({ hasText: "draft" }).getByRole("button").tap();
+  await expect(message(page)).toHaveValue("draft\n");
+  await expect(button(page, "Folder: checkout")).toBeVisible();
+  expect(await hosts.laptop.rpc("sessions.list")).toEqual([]);
+});
+
+test("image previews use the signed host route, including byte ranges after reload", async ({ page, hosts }) => {
+  const view = await hosts.read();
+  const laptop = view.peers.find(p => p.name === "laptop")!;
+  await page.goto("/");
+  await button(page, "New chat").tap();
+  const picking = page.waitForEvent("filechooser");
+  await button(page, "Attach files").tap();
+  const buffer = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+iBsEAAAAASUVORK5CYII=", "base64");
+  await (await picking).setFiles({ name: "photo.png", mimeType: "image/png", buffer });
+  const preview = button(page, "View photo.png");
+  await expect(preview).toBeVisible();
+  await page.reload();
+  const image = preview.locator("img");
+  await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1);
+  const url = (await image.getAttribute("src"))!;
+  expect(url.startsWith("http://127.0.0.1:" + view.port + "/hosts/" + laptop.id + "/media/")).toBeTruthy();
+  const response = await page.request.get(url, { headers: { Range: "bytes=0-7" } });
+  expect(response.status()).toBe(206);
+  expect(await response.body()).toEqual(buffer.subarray(0, 8));
+  await preview.tap();
+  await button(page, "Close viewer").tap();
+  await button(page, "Remove photo.png").tap();
+  await expect(preview).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(view.token);
+});
+
+test("search reaches older conversations beyond the first page and stays on its host", async ({ page, hosts }) => {
+  const host = hosts.laptop;
+  await host.rpc("session.create", { sessionId: "old", loginId: "codex", cwd: host.home + "/checkout" });
+  for (let n = 0; n < 103; n++) {
+    await host.rpc("session.create", { sessionId: "n" + n, loginId: "codex", cwd: host.home });
+  }
+  await page.goto("/");
+  const search = page.getByRole("searchbox", { name: "Search chats" });
+  await search.fill("checkout");
+  await expect(page.getByRole("listitem")).toHaveCount(1);
+  await page.getByRole("listitem").getByRole("button").tap();
+  await expect(button(page, "Folder: checkout")).toBeVisible();
+  await message(page).fill("old session");
+  await button(page, "Send").tap();
+  await expect(page.getByText("Laptop received old session")).toBeVisible();
+  await button(page, "Back to chats").tap();
+  await expect(search).toHaveValue("checkout");
+  await button(page, "Clear search").tap();
+  await expect(page.getByRole("listitem").first()).toContainText("checkout");
+  expect(await hosts.studio.rpc("sessions.list")).toEqual([]);
+});

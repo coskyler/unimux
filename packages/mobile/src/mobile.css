@@ -10,6 +10,8 @@
   -webkit-tap-highlight-color: var(--transparent);
 }
 body { font-size: 16px; }
+#root { position: absolute; left: 0; }
+#root[data-keyboard] { --bottom: 0px; }
 .button, .button--compact { font-size: 15px; }
 .button--ghost { color: var(--text); }
 .icon-button { width: 44px; height: 44px; }
