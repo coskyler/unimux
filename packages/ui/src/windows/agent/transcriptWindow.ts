@@ -1,6 +1,6 @@
 import { mergeConversationItems } from "@unimux/daemon-protocol";
 import type { SessionState } from "../../agentClient/session";
-import { foldedWorkId, itemTurn, projectTimeline, type TimelineEntry } from "./timelineModel";
+import { itemTurn, projectTimeline, summarizePageWork, type TimelineEntry } from "./timelineModel";
 import type { HistoryRange } from "./transcriptHistory";
 
 const ESTIMATED_DISCLOSURE_HEIGHT = 22;
@@ -16,7 +16,7 @@ export interface TranscriptRow {
 // Preserve the expanded estimate when a whole page reduces to its disclosure.
 export function contributesToPageHeight({ entry, page }: TranscriptRow) {
   if (!entry || !page?.items) return false;
-  return entry.kind !== "work" || entry.expanded || !foldedWorkId(page.items, null);
+  return entry.kind !== "work" || entry.expanded || !summarizePageWork(page.items);
 }
 
 export function projectTranscriptWindow(
@@ -39,10 +39,16 @@ export function projectTranscriptWindow(
   let omittedHeight = 0;
   for (const page of pages) {
     if (page.items) continue;
-    const folded = page.foldedInto && !expanded.has(page.foldedInto) ? page.foldedInto : undefined;
-    if (folded && covered.has(folded)) continue;
-    if (folded) covered.add(folded);
-    const height = folded ? ESTIMATED_DISCLOSURE_HEIGHT : page.height;
+    let height = page.height;
+    if (page.work && timeline.isFolded(page.work)) {
+      height = 0;
+      for (const id of page.work.keys()) {
+        if (covered.has(id)) continue;
+        covered.add(id);
+        height += ESTIMATED_DISCLOSURE_HEIGHT;
+      }
+      if (!height) continue;
+    }
     gaps.set(page, height);
     omittedHeight += height;
   }
@@ -74,8 +80,8 @@ export function projectTranscriptWindow(
     if (entry?.kind === "work") {
       disclosure = entry.expanded ? row : undefined;
     } else if (disclosure) {
-      const owner = entry ? entry.nested && `work:${itemTurn(entry.item)}` : page?.foldedInto;
-      if (owner === disclosure.id) disclosure.stickyThrough = index;
+      const nested = entry ? entry.nested && `work:${itemTurn(entry.item)}` === disclosure.id : page?.work?.has(disclosure.id);
+      if (nested) disclosure.stickyThrough = index;
     }
   }
   return { rows, pendingIds: timeline.pendingIds, retainedItems: items.length };

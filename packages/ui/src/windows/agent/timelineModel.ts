@@ -33,6 +33,7 @@ export interface Timeline {
   entries: TimelineEntry[];
   hiddenHosts: ReadonlyMap<string, string>;
   pendingIds: string[];
+  isFolded(work: PageWork): boolean;
 }
 
 export function isActivity(item: ConversationItem): item is ActivityItem {
@@ -53,22 +54,34 @@ export function mediaOutput(item: ConversationItem) {
     ? item.attachments : undefined;
 }
 
-function isWork(item: ConversationItem): boolean {
-  return item.type === "background.updated" || isActivity(item) ||
-    item.type === "request.opened" && !isPendingQuestion(item) ||
-    item.type === "message.assistant" && (item.phase === "commentary" || !!item.superseded) && !item.attachments?.length;
+type WorkKind = "inline" | "progress" | "detail";
+export type PageWork = ReadonlyMap<string, WorkKind>;
+
+function workKind(item: ConversationItem): WorkKind | undefined {
+  if (isActivity(item)) {
+    if (mediaOutput(item)) return "inline";
+    return item.category === "plan" ? "progress" : "detail";
+  }
+  if (item.type === "message.assistant" && !item.attachments?.length) {
+    if (item.superseded) return "detail";
+    if (item.phase === "commentary") return "progress";
+  }
+  if (item.type === "request.opened" && !isPendingQuestion(item)) return item.resolution ? "detail" : "inline";
+  if (item.type === "background.updated") return "detail";
 }
 
-function staysVisible(item: ConversationItem, liveWork: boolean) {
-  return !!mediaOutput(item) || item.type === "request.opened" && !item.resolution ||
-    liveWork && (item.type === "message.assistant" && !item.superseded || isActivity(item) && item.category === "plan");
-}
-
-// A range wholly inside one disclosure has no independent height while folded.
-export function foldedWorkId(items: readonly ConversationItem[], activeTurn: string | null) {
-  const turnId = items[0] && itemTurn(items[0]);
-  if (turnId && items.every(item => itemTurn(item) === turnId && isWork(item) && !staysVisible(item, turnId === activeTurn)))
-    return `work:${turnId}`;
+// Only pages made entirely of foldable work can disappear. Keep the
+// strongest visibility requirement per turn, never the current fold state.
+export function summarizePageWork(items: readonly ConversationItem[]): PageWork | undefined {
+  const work = new Map<string, WorkKind>();
+  for (const item of items) {
+    const turnId = itemTurn(item);
+    const kind = workKind(item);
+    if (!turnId || !kind || kind === "inline") return;
+    const id = `work:${turnId}`;
+    if (kind === "progress" || !work.has(id)) work.set(id, kind);
+  }
+  return work;
 }
 
 function isAnswer(item: Extract<MessageItem, {type:"message.assistant"}>) {
@@ -131,7 +144,7 @@ export function collectTurnFacts(items: readonly ConversationItem[], turns = new
     let turn = turns.get(turnId);
     if (!turn) turns.set(turnId, turn = {});
     const {id, sequence} = item;
-    if (!turn.work && isWork(item)) turn.work = {id, sequence};
+    if (!turn.work && workKind(item)) turn.work = {id, sequence};
     if (item.type === "message.user") turn.userAt ??= item.at;
     if (item.type === "session.status" && item.outcome) {
       turn.outcome = {id, sequence, at: item.at, startedAt: item.startedAt, outcome: item.outcome};
@@ -190,6 +203,18 @@ function turnHeader(data: SessionState | undefined, turnId: string, turn: TurnFa
  * only historical timeline position. Pending questions live in the composer. */
 export function projectTimeline(data: SessionState | undefined, expanded: ReadonlySet<string>, flags: Flags, facts = collectTurnFacts(data?.items ?? EMPTY_ITEMS)): Timeline {
   const items = data?.items ?? EMPTY_ITEMS;
+  const activeId = data?.session.turnId;
+  const activeTurn = activeId ? facts.get(activeId) : undefined;
+  const progressId = activeId && !activeTurn?.outcome && !activeTurn?.answer?.final ? `work:${activeId}` : undefined;
+  function showsWork(id: string, kind: WorkKind) {
+    return expanded.has(id) || kind === "inline" || (kind === "progress" && id === progressId);
+  }
+
+  function isFolded(work: PageWork) {
+    for (const [id, kind] of work) if (showsWork(id, kind)) return false;
+    return true;
+  }
+
   const turns = new Set<string>();
   const pendingIds: string[] = [];
   const blockedIds = new Set<string>();
@@ -227,12 +252,11 @@ export function projectTimeline(data: SessionState | undefined, expanded: Readon
     if (item.type === "session.status" && !(item.outcome === "failed" || item.error)) continue;
     const turnId = itemTurn(item);
     let nested = false;
-    if (turnId && isWork(item)) {
+    const kind = workKind(item);
+    if (turnId && kind) {
       const id = `work:${turnId}`;
-      const turn = facts.get(turnId);
-      const liveWork = turnId === data?.session.turnId && !turn?.outcome && !turn?.answer?.final;
       nested = expanded.has(id);
-      if (!nested && !staysVisible(item, liveWork)) {
+      if (!showsWork(id, kind)) {
         hiddenHosts.set(item.id, id);
         continue;
       }
@@ -241,5 +265,5 @@ export function projectTimeline(data: SessionState | undefined, expanded: Readon
   }
   entries.push(...trailing);
   if (!data?.session.turnId && flags.sending) entries.push({kind:"work",id:"sending",sequence:Number.MAX_SAFE_INTEGER,label:"Sending",working:true,expandable:false,expanded:false});
-  return {entries,hiddenHosts,pendingIds};
+  return { entries, hiddenHosts, pendingIds, isFolded };
 }

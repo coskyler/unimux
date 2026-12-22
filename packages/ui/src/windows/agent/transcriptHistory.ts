@@ -1,7 +1,7 @@
 import { mergeConversationItems, type ConversationItem } from "@unimux/daemon-protocol";
 import type { AgentClient } from "../../agentClient/client";
 import type { HistoryPage, SessionState } from "../../agentClient/session";
-import { foldedWorkId } from "./timelineModel";
+import { summarizePageWork, type PageWork } from "./timelineModel";
 
 const OFFLINE_PAGE = 100;
 
@@ -9,7 +9,7 @@ export interface HistoryRange {
   first: number;
   before: number;
   height: number;
-  foldedInto?: string;
+  work?: PageWork;
   items?: readonly ConversationItem[];
   refresh?: boolean;
   offline?: boolean;
@@ -249,7 +249,7 @@ export class TranscriptHistory {
     for (const page of this.ranges) {
       const holdsReader = sequence !== undefined && page.first <= sequence && sequence < page.before;
       if (page.items && page !== newest && !this.protectedPages.has(page) && !holdsReader) {
-        page.foldedInto = foldedWorkId(page.items, this.tail.session.turnId);
+        page.work = summarizePageWork(page.items);
         page.items = undefined;
         changed = true;
       }

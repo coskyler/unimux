@@ -115,7 +115,7 @@ test("very deep revealed histories keep spacer geometry within browser scroll li
 
 test("evicted activity reserves one disclosure until expanded and leaves other turns alone", () => {
   const pages = ["a", "a", "b", "b"].map((turn, i) => ({
-    first: i * 100 + 1, before: (i + 1) * 100 + 1, height: 5000, foldedInto: "work:" + turn,
+    first: i * 100 + 1, before: (i + 1) * 100 + 1, height: 5000, work: new Map([["work:" + turn, "detail" as const]]),
   }));
   const project = (...expanded: string[]) => projectTranscriptWindow(undefined, pages, new Set(expanded), {
     live: false, stopping: false, sending: false,
