@@ -45,7 +45,11 @@ export function useNetwork() {
         const next = await network(action);
         if (!active) return;
         started = true;
-        setView(next);
+        // Keep the last list and active draft mounted across an outage, but
+        // never reuse the old gateway or display chats after an account change.
+        setView(previous => next.state === "connecting" && previous?.owner ? {
+          ...next, owner: previous.owner, peers: previous.peers.map(peer => ({ ...peer, online: false })),
+        } : next);
         if (action !== "status") setError(undefined);
         if (next.state !== "signIn") setOpened(false);
         if (next.state !== "connected" || action !== "status") delay = 750;

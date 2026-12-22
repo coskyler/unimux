@@ -1,0 +1,33 @@
+import { useState } from "react";
+import type { PeerHost } from "@unimux/daemon-protocol";
+import { ChevronDown, Laptop } from "lucide-react";
+import { peerIssue } from "@unimux/ui/chat";
+import { Button, ChoicePicker } from "@unimux/ui/design";
+
+export type HostChoice = {
+  host: PeerHost;
+  peers: PeerHost[];
+  select(id: string): void;
+};
+
+export function HostPicker({ host, peers, select, compact, locked }: HostChoice & {
+  compact?: boolean;
+  locked?: boolean;
+}) {
+  const [anchor, setAnchor] = useState<HTMLElement>();
+  const choices = compact ? peers.filter(peer => peer.id === host.id || !peerIssue(peer)) : peers;
+  if (choices.length <= 1) return compact ? null : <div className="current-host"><Laptop size={17}/><span>{host.name}</span></div>;
+  return <>
+    <Button variant="ghost" className={compact ? "agent-control host-control" : "current-host"}
+      aria-label={"Host: " + host.name} aria-haspopup="dialog" aria-expanded={!!anchor} disabled={locked}
+      onClick={e => setAnchor(anchor ? undefined : e.currentTarget)}>
+      <Laptop size={compact ? 19 : 17}/>{!compact && <><span>{host.name}</span><ChevronDown size={15}/></>}
+    </Button>
+    {anchor && !locked && <ChoicePicker title="Host" anchor={{ element: anchor, placement: compact ? "above" : "below" }}
+      selected={[host.id]} choices={choices.map(peer => ({
+        id: peer.id, name: peer.name + (peerIssue(peer) ? (peer.online ? " · Update required" : " · Offline") : ""),
+        leading: <Laptop size={17}/>,
+      }))} onPick={id => { setAnchor(undefined); if (id !== host.id) select(id); }}
+      onClose={() => setAnchor(undefined)}/>}
+  </>;
+}
