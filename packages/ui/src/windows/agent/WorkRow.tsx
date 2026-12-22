@@ -32,10 +32,11 @@ function WorkDetail({id,summary,children}:{id:string;summary:ReactNode;children:
 
 type WorkRowProps = {
   id?: string; nested?: boolean; icon?: LucideIcon; title: string; status?: string; running?: boolean;
-  pending?: boolean; region?: string; children?: ReactNode;
+  pending?: boolean; region?: string; updating?: boolean; children?: ReactNode;
 };
-export function WorkRow({id,nested,icon:Icon,title,status,running,pending,region,children}: WorkRowProps) {
+export function WorkRow({id,nested,icon:Icon,title,status,running,pending,region,updating,children}: WorkRowProps) {
   return <section className="agent-work-row" data-chat-row={id} data-nested={nested || undefined}
+      aria-busy={updating} data-incomplete-body={updating}
       data-pending={pending || undefined} data-caption={!Icon || undefined} aria-label={region} tabIndex={pending ? -1 : undefined}>
     {Icon && <Icon size={16} className="agent-work-icon" aria-hidden="true"/>}
     <div className="agent-work-main">
@@ -59,22 +60,24 @@ function PlanSteps({activity}: {activity:ActivityUpdate}) {
 
 const STATUS = {running:"Running",completed:undefined,failed:"Failed",interrupted:"Stopped",unconfirmed:"Completion unconfirmed"} as const;
 
-export const ActivityRow = memo(function ActivityRow({item,nested,blocked,embedded,online}: {item:ActivityItem;online?:boolean;nested?:boolean;blocked?:boolean;embedded?:boolean}) {
+export const ActivityRow = memo(function ActivityRow({item,preview,nested,blocked,embedded,online}: {item:ActivityItem;preview?:ActivityItem;online?:boolean;nested?:boolean;blocked?:boolean;embedded?:boolean}) {
   const files = embedded ? undefined : item.attachments;
+  const content = preview ?? item;
   return <WorkRow id={embedded ? undefined : item.id} nested={nested} icon={icons[activityCategory(item)]} title={activityLabel(item)}
-    status={blocked && item.status === "running" ? "Awaiting approval" : STATUS[item.status]} running={!blocked && item.status === "running"}>
-    {item.steps?.length ? <PlanSteps activity={item}/> : null}
+    updating={preview && true} running={!blocked && item.status === "running"}
+    status={blocked && item.status === "running" ? "Awaiting approval" : preview && item.status !== "running" ? "Updating output…" : STATUS[item.status]}>
+    {content.steps?.length ? <PlanSteps activity={content}/> : null}
     {item.progress && <p className="agent-muted">{item.progress}</p>}
-    {item.detail && (item.category === "reasoning" || item.category === "plan" ?
-      <div className="agent-work-prose"><AssistantProse text={item.detail}/></div> : <pre className="agent-work-block scroll-y" data-selectable>{item.detail}</pre>)}
-    {item.fileChanges?.map(change => {
+    {content.detail && (item.category === "reasoning" || item.category === "plan" ?
+      <div className="agent-work-prose"><AssistantProse text={content.detail}/></div> : <pre className="agent-work-block scroll-y" data-selectable>{content.detail}</pre>)}
+    {content.fileChanges?.map(change => {
       const id = JSON.stringify([item.id, "file", change.path, change.movePath, change.operation]);
       return <WorkDetail key={id} id={id} summary={<>{change.operation === "add" ? "Added" : change.operation === "delete" ? "Deleted" : "Changed"} {change.path}{change.movePath && ` → ${change.movePath}`}</>}>
         {()=><pre className="agent-work-block agent-diff scroll-y" data-selectable>{change.diff.split("\n").map((line,index)=><span key={index} data-diff={line.startsWith("+") ? "add" : line.startsWith("-") ? "delete" : undefined}>{line}{"\n"}</span>)}</pre>}
       </WorkDetail>;
     })}
-    {(item.output || !!files?.length) && <WorkDetail id={JSON.stringify([item.id, "output"])} summary="Output">{() => <>
-      {item.output && <pre className="agent-work-block scroll-y" data-selectable>{item.output}</pre>}
+    {(content.output || !!files?.length) && <WorkDetail id={JSON.stringify([item.id, "output"])} summary="Output">{() => <>
+      {content.output && <pre className="agent-work-block scroll-y" data-selectable>{content.output}</pre>}
       {files?.map(file => <AttachmentPreview key={attachmentKey(file)} file={file} sessionId={item.sessionId} online={online}/>)}
     </>}</WorkDetail>}
     {item.truncated && <small className="agent-muted">Activity detail truncated</small>}

@@ -6882,9 +6882,9 @@ test.describe("transcript stability", () => {
         type: "tool.updated", id: "activity:turn-1:command", sessionId: "session",
         sequence, revision: daemon.nextSequence(), at: startAt, turnId, itemId: "command",
         name: "Command", category: "command", status: "running",
-        detail: "Command details\n".repeat(22), output: "Version " + version + "\n" + "result\n".repeat(3000),
+        detail: "Command details\n".repeat(22), output: "Version " + version + "\n" + "result\n".repeat(version === 1 ? 1500 : 3000),
       });
-      expect(metadata.deferred).toBe(true);
+      expect(!!metadata.deferred).toBe(version > 1);
       options.itemFields = body;
       await daemon.emit({ type: "conversation.item", item: metadata });
     }
@@ -6909,6 +6909,7 @@ test.describe("transcript stability", () => {
         samples.push(await height());
         expect.soft(await command.locator("details[open]").count()).toBe(1);
         expect.soft(await command.getAttribute("aria-busy")).toBe("true");
+        expect.soft(await command.textContent()).toContain("Version " + (version - 1));
       } finally {
         pending.resolve();
       }

@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, type ReactNode } from "react";
 import { attachmentKey } from "@unimux/daemon-protocol";
 import { CircleAlert, CloudOff, LoaderCircle, MessageSquare, RotateCcw } from "lucide-react";
 import { AssistantProse } from "./AssistantProse";
@@ -8,7 +8,7 @@ import { Button } from "../../design/Button";
 import { TurnFailure } from "./TurnFailure";
 import { BackgroundHistoryRow } from "./BackgroundWork";
 import { ActivityRow, RequestRow } from "./WorkRow";
-import { mediaOutput, type MessageItem, type ItemEntry } from "./timelineModel";
+import { isActivity, mediaOutput, type ActivityItem, type MessageItem, type ItemEntry } from "./timelineModel";
 import { MessageStatus, SteeringStatus } from "./MessageStatus";
 
 function Message({item,online,nested,bodyStatus}: {item:MessageItem;online:boolean;nested?:boolean;bodyStatus?:ReactNode}) {
@@ -40,6 +40,13 @@ type RowProps = Omit<ItemEntry,"kind"|"id"> & {
 };
 export const TimelineItem = memo(function TimelineItem(props: RowProps) {
   const body = useConversationBody(props.item,props.online);
+  // Only the mounted row can preview its last complete activity body. Never
+  // carry forward interaction controls, status, or attachments.
+  const previous = useRef<ActivityItem>(undefined);
+  useLayoutEffect(() => {
+    if (!isActivity(body.item) || body.failed) previous.current = undefined;
+    else if (!body.loading) previous.current = body.item;
+  }, [body.item, body.loading, body.failed]);
   if (body.item.type === "message.user" || body.item.type === "message.assistant") {
     const hidden = props.online && body.item.type === "message.assistant" && body.item.streaming;
     const status = body.failed ? <span data-incomplete-body><MessageStatus icon={RotateCcw} label="Retry loading content" retry={body.retry}/></span>
@@ -49,20 +56,24 @@ export const TimelineItem = memo(function TimelineItem(props: RowProps) {
         </span> : undefined;
     return <Message item={body.item} online={props.online} nested={props.nested} bodyStatus={status}/>;
   }
+  const last = previous.current;
+  const preview = body.loading && props.online && isActivity(body.item) && !mediaOutput(body.item) &&
+    last?.id === body.item.id && last.revision < body.item.revision && last.category === body.item.category
+    ? last : undefined;
   return <>
-    <ItemRow {...props} item={body.item}/>
-    {body.loading && <p className="agent-muted" data-incomplete-body data-layout-pending={props.online || undefined}>
+    <ItemRow {...props} item={body.item} preview={preview}/>
+    {body.loading && !preview && <p className="agent-muted" data-incomplete-body data-layout-pending={props.online || undefined}>
       {props.online ? "Loading full content…" : "Full content unavailable while disconnected."}
     </p>}
     {body.failed && <Button data-incomplete-body variant="ghost" onClick={body.retry}>Retry loading content</Button>}
   </>;
 });
-const ItemRow = memo(function ItemRow({item,nested,blocked,online,stopping,stopTurn,activeSignInFailure}: Omit<RowProps, "item"> & {item: Exclude<RowProps["item"], MessageItem>}) {
+const ItemRow = memo(function ItemRow({item,preview,nested,blocked,online,stopping,stopTurn,activeSignInFailure}: Omit<RowProps, "item"> & {item: Exclude<RowProps["item"], MessageItem>; preview?: ActivityItem}) {
   switch (item.type) {
     case "tool.updated":
     case "activity.updated": {
       const media = mediaOutput(item);
-      if (!media) return <ActivityRow item={item} nested={nested} blocked={blocked} online={online}/>;
+      if (!media) return <ActivityRow item={item} preview={preview} nested={nested} blocked={blocked} online={online}/>;
       return <div data-chat-row={item.id}>
         {nested && <ActivityRow item={item} nested blocked={blocked} embedded/>}
         {media.map(file=><AttachmentPreview key={attachmentKey(file)} sessionId={item.sessionId} file={file} online={online}/>)}
