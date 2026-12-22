@@ -3,10 +3,18 @@
 
 static UIImpactFeedbackGenerator *refreshFeedback;
 
-@interface UnimuxKeyboardContainer : UIScrollView <UIScrollViewDelegate>
+@interface UnimuxKeyboardContainer : UIScrollView <UIScrollViewDelegate, UIGestureRecognizerDelegate>
 @end
 
 @implementation UnimuxKeyboardContainer
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture
+        shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    // A long transcript has its own WebKit scroll view. Let the same pan
+    // continue into the keyboard without taking over selection or navigation.
+    return gesture == self.panGestureRecognizer && [other.view isKindOfClass:UIScrollView.class] &&
+        other == ((UIScrollView *)other.view).panGestureRecognizer && [other.view isDescendantOfView:self];
+}
+
 - (void)scrollViewDidScroll:(UIScrollView *)scroll {
     // WebKit can animate the page to reveal a focused field even with scrolling
     // disabled. The keyboard guide already keeps the entire web view visible.

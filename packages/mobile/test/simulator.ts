@@ -30,6 +30,9 @@ test("dev and official iPhone apps keep separate hosts, credentials and chats af
   // Let XCTest create a chat on the host after the list is already visible.
   await using seed = createServer((_, response) => {
     hosts.laptop.rpc("session.create", { sessionId: "incoming", loginId: "codex", cwd: join(hosts.laptop.home, "checkout") })
+      .then(() => hosts.laptop.rpc("session.send", {
+        sessionId: "incoming", clientMessageId: "history", text: "A long transcript.\n\n".repeat(60) + "End of history",
+      }))
       .then(() => response.end("ready"), () => response.writeHead(500).end());
   });
   seed.listen(0, "127.0.0.1");
