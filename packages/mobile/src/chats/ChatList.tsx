@@ -1,4 +1,4 @@
-import { type Ref, useEffect, useMemo, useState } from "react";
+import { memo, type Ref, useEffect, useMemo, useState } from "react";
 import { CircleDashed, CircleHelp, Folder, Search, Settings, SquarePen, X } from "lucide-react";
 import type { SessionListCursor, SessionSummary } from "@unimux/daemon-protocol";
 import { type AgentClient, directoryName, errorText, useAgentConnection } from "@unimux/ui/chat";
@@ -62,12 +62,30 @@ function rows(sessions: SessionSummary[], drafts: Drafts) {
   return [...unsent, ...saved];
 }
 
-function when(iso: string) {
+function when(iso: string, today: string) {
   const date = new Date(iso);
-  return date.toDateString() === new Date().toDateString()
+  return date.toDateString() === today
     ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
     : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
+
+// Polls replace session objects even when the visible fields are unchanged.
+const RowContent = memo(function RowContent({ title, cwd, draft, status, updatedAt, today }: {
+  title: string; cwd?: string; draft: boolean; status?: SessionSummary["status"]; updatedAt?: string; today: string;
+}) {
+  return <>
+    <span className="row-main">
+      <span className="chat-label">{title}</span>
+      <span className="chat-detail">
+        {draft && <strong>Draft</strong>}
+        {status === "waiting" ? <><CircleHelp size={15}/>Needs input</> :
+          status === "running" ? <><CircleDashed size={15}/>Working</> :
+            cwd && <><Folder size={14}/><span>{directoryName(cwd)}</span></>}
+      </span>
+    </span>
+    {updatedAt && <time dateTime={updatedAt}>{when(updatedAt, today)}</time>}
+  </>;
+});
 
 export function ChatList({ ref, client, choice, drafts, visible, open, settings, create, retry }: {
   ref: Ref<HTMLElement>;
@@ -84,6 +102,7 @@ export function ChatList({ ref, client, choice, drafts, visible, open, settings,
   const filtered = term ? items.filter(row =>
     [row.title, row.cwd, row.session?.model, row.draft?.state.draft].some(text => text?.toLowerCase().includes(term))) : items;
   const issue = ready ? error : connection.error;
+  const today = new Date().toDateString();
   return <main ref={ref} className="screen chat-list" inert={!visible} aria-hidden={!visible}>
     <header className="bar">
       <h1>Chats</h1>
@@ -108,25 +127,12 @@ export function ChatList({ ref, client, choice, drafts, visible, open, settings,
       const el = e.currentTarget;
       if (el.scrollHeight - el.scrollTop - el.clientHeight < 300 && limit < filtered.length) setLimit(limit + pageSize);
     }}>
-      {filtered.slice(0, limit).map(row => {
-        const { session, draft, title, cwd } = row;
-        const working = session?.status === "running";
-        const waiting = session?.status === "waiting";
-        return <div role="listitem" key={row.key}>
-          <Button variant="ghost" className="chat-row" onClick={() => open(row)}>
-            <span className="row-main">
-              <span className="chat-label">{title}</span>
-              <span className="chat-detail">
-                {draft && <strong>Draft</strong>}
-                {waiting ? <><CircleHelp size={15}/>Needs input</> :
-                  working ? <><CircleDashed size={15}/>Working</> :
-                  cwd && <><Folder size={14}/><span>{directoryName(cwd)}</span></>}
-              </span>
-            </span>
-            {session && <time dateTime={session.updatedAt}>{when(session.updatedAt)}</time>}
-          </Button>
-        </div>;
-      })}
+      {filtered.slice(0, limit).map(row => <div role="listitem" key={row.key}>
+        <Button variant="ghost" className="chat-row" onClick={() => open(row)}>
+          <RowContent title={row.title} cwd={row.cwd} draft={!!row.draft} status={row.session?.status}
+            updatedAt={row.session?.updatedAt} today={today}/>
+        </Button>
+      </div>)}
       {!filtered.length && !issue && <div className="empty">
         {term ? <h2>No matching chats</h2> : !sessions ? <p role="status">Loading chats…</p> :
           <><h2>No chats yet</h2><p>Start a chat on {choice.host.name}.</p>

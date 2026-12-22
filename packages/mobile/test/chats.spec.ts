@@ -187,6 +187,12 @@ test("search reaches older conversations beyond the first page and stays on its 
   }
   await page.goto("/");
   const search = page.getByRole("searchbox", { name: "Search chats" });
+  const list = page.getByRole("list", { name: "Chats" });
+  await expect(page.getByRole("listitem")).toHaveCount(100);
+  await list.evaluate(el => { el.scrollTop = 640; });
+  await button(page, "New chat").tap();
+  await button(page, "Back to chats").tap();
+  await expect(list).toHaveJSProperty("scrollTop", 640);
   await search.fill("checkout");
   await expect(page.getByRole("listitem")).toHaveCount(1);
   await page.getByRole("listitem").getByRole("button").tap();
