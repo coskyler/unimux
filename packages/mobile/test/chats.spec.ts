@@ -194,3 +194,87 @@ test("search reaches older conversations beyond the first page and stays on its 
   await expect(page.getByRole("listitem").first()).toContainText("checkout");
   expect(await hosts.studio.rpc("sessions.list")).toEqual([]);
 });
+
+test("a lost admission reply survives a cold reload and retries the same receipt once", async ({ page, hosts }) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("dropped")) return;
+    window.WebSocket = class extends WebSocket {
+      private drop?: number;
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols);
+        this.addEventListener("message", event => {
+          if (this.drop === undefined || JSON.parse(event.data).id !== this.drop) return;
+          event.stopImmediatePropagation();
+          sessionStorage.setItem("dropped", "true");
+          this.close();
+        });
+      }
+      override send(data: Parameters<WebSocket["send"]>[0]) {
+        if (typeof data === "string" && data.startsWith("{")) {
+          const message = JSON.parse(data);
+          if (message.method === "session.send") this.drop = message.id;
+        }
+        super.send(data);
+      }
+    };
+  });
+  await page.goto("/");
+  await button(page, "New chat").tap();
+  await message(page).fill("do this once");
+  await button(page, "Send").tap();
+  await expect(button(page, "Retry send")).toBeVisible();
+  await page.reload();
+  await button(page, "Retry send").tap();
+  await expect(button(page, "Retry send")).toHaveCount(0);
+  await expect(page.getByRole("article", { name: "Assistant" })).toHaveCount(1);
+  await expect(page.getByText("Laptop received do this once")).toHaveCount(1);
+  expect(await hosts.laptop.rpc("sessions.list")).toHaveLength(1);
+});
+
+test("return from suspension with the host's latest turn and queued work", async ({ page, hosts }) => {
+  await page.goto("/");
+  await button(page, "New chat").tap();
+  await message(page).fill("work");
+  await button(page, "Send").tap();
+  await expect(button(page, "Stop")).toBeVisible();
+  await message(page).fill("do next");
+  await button(page, "Queue follow-up").tap();
+  await expect(page.getByRole("region", { name: "Queued follow-ups" })).toContainText("do next");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.getByRole("region", { name: "Agent" }).getByText("Connection paused.")).toBeAttached();
+  const [session] = await hosts.laptop.rpc<{ id: string; turnId: string }[]>("sessions.list");
+  await hosts.laptop.rpc("session.interrupt", { sessionId: session!.id, turnId: session!.turnId });
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(button(page, "Send next")).toBeVisible();
+  await button(page, "Send next").tap();
+  await expect(page.getByText("Laptop received do next")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Queued follow-ups" })).toHaveCount(0);
+});
+
+test("/resume opens the selected host's chat and /clear does not modify it", async ({ page, hosts }) => {
+  await hosts.studio.rpc("session.create", { sessionId: "old", loginId: "codex", cwd: hosts.studio.home + "/checkout" });
+  await hosts.studio.rpc("session.send", { sessionId: "old", clientMessageId: "1", text: "previously" });
+  await page.goto("/");
+  await button(page, "Host: laptop").tap();
+  await page.getByRole("menuitemradio", { name: "studio" }).tap();
+  await button(page, "New chat").tap();
+  await message(page).fill("/resume");
+  await button(page, "Run command").tap();
+  await page.getByRole("dialog").getByRole("button", { name: /checkout/ }).tap();
+  await expect(page.getByText("Studio received previously")).toBeVisible();
+  await message(page).fill("/clear");
+  await button(page, "Run command").tap();
+  await expect(button(page, "Folder: checkout")).toBeEnabled();
+  await expect(page.getByText("Studio received previously")).toHaveCount(0);
+  await message(page).fill("new chat");
+  await button(page, "Send").tap();
+  await expect(page.getByText("Studio received new chat")).toBeVisible();
+  expect(await hosts.studio.rpc("sessions.list")).toHaveLength(2);
+  expect(await hosts.laptop.rpc("sessions.list")).toEqual([]);
+});
