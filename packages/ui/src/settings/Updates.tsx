@@ -1,9 +1,9 @@
-import { SettingsSection, SettingsGroup, SettingsRow } from "./Layout";
+import { SettingsGroup, SettingsRow } from "./Layout";
 import { useEffect, useState } from "react";
 import { Button } from "../design/Button";
 import { getDesktopShell } from "../desktopShell";
 
-export function Updates() {
+export default function Updates() {
   const [version, setVersion] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [checked, setChecked] = useState(false);
@@ -39,7 +39,7 @@ export function Updates() {
     } catch (e) { setError(String(e)); }
     finally { setBusy(undefined); }
   }
-  return <SettingsSection title="App updates">
+  return <>
     <SettingsGroup>
       <SettingsRow label="Unimux" description={version && `Version ${version} is ready. Restarting ends active agent work.`}>
         <Button variant={version ? "primary" : "secondary"} disabled={!enabled || !!busy} onClick={() => void act()}>
@@ -49,5 +49,5 @@ export function Updates() {
     </SettingsGroup>
     {error && <p role="alert">{error}</p>}
     {checked && !version && <p role="status">You’re up to date.</p>}
-  </SettingsSection>;
+  </>;
 }

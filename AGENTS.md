@@ -30,6 +30,10 @@ sessions started through unimux and can resume saved conversations.
   authorizes saves from the window displaying a workspace. The browser preview
   uses browser storage. The Agent window owns session setup and renders the
   transcript and controls using the shared agent client.
+- [Settings](packages/ui/src/settings/Settings.tsx) opens on demand. The window reveals its
+  navigation independently of the selected tab. The [section registry](packages/ui/src/settings/Sections.tsx)
+  loads controls on activation. Mounted sections own their subscriptions and loading feedback.
+  Only expanded provider rows in Settings monitor login status.
 - [Mobile](packages/mobile) owns the portrait iOS shell, host selection, chat lists
   and device-local drafts. It reuses the [chat client and view](packages/ui/src/chat.ts)
   without a local daemon or workspace. Scope drafts and pending receipts to the

@@ -1,21 +1,28 @@
-import { AgentClientContext } from "../agentClient/context";
+import type { ReactNode } from "react";
+import { AgentClientContext, useAgentConnection } from "../agentClient/context";
 import { TooltipProvider } from "../design/Tooltip";
-import "../design/popup.css";
-import { ProviderChecklist } from "../providers/ProviderChecklist";
-import { Providers } from "../providers/Providers";
-import { AgentSettings } from "./AgentSettings";
+import { Providers, useAccounts } from "../providers/Providers";
 import { clients } from "./clients";
-import { SettingsSection } from "./Layout";
+import { SettingsLoading } from "./Layout";
+import "../design/dialog.css";
 
-export function AccountSettings({ section }: { section: "providers" | "agents" }) {
+export function AccountSettings({ children }: { children: ReactNode }) {
   return <AgentClientContext value={clients.local}>
     <TooltipProvider>
-      <Providers>
-        {section === "agents" ? <AgentSettings /> : <SettingsSection title="Enabled providers and logins"
-          description="Each provider’s default login shares your CLI account. Added logins have their own settings and sign-in.">
-          <ProviderChecklist />
-        </SettingsSection>}
+      <Providers watchEnabledLogins={false}>
+        <Catalog>{children}</Catalog>
       </Providers>
     </TooltipProvider>
   </AgentClientContext>;
+}
+
+function Catalog({ children }: { children: ReactNode }) {
+  const { listSettled, listError, entries } = useAccounts();
+  const connection = useAgentConnection();
+  const error = connection.error ?? listError;
+  if (!error && (!listSettled || connection.phase !== "ready")) return <SettingsLoading/>;
+  return <>
+    {(!error || entries.length > 0) && children}
+    {error && <p role="alert">{error}</p>}
+  </>;
 }

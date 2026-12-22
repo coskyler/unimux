@@ -1,9 +1,151 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { bindingLabel } from "../src/shortcuts/commands";
 import { shortcutGroups } from "../src/shortcuts/catalog";
 import { workspaceStorage } from "./fixtures/workspaceStorage";
 
 test.use({ storageState: workspaceStorage });
+
+test("navigation is ready before the active section loads and switching abandons that section", async ({ page }) => {
+  const release = Promise.withResolvers<void>();
+  let requested = false;
+  await page.route(url => url.pathname.endsWith("/settings/Updates.tsx"), async route => {
+    requested = true;
+    await release.promise;
+    await route.continue();
+  });
+  const commands: string[] = [];
+  await page.exposeFunction("record", (command: string) => commands.push(command));
+  await page.addInitScript(() => {
+    Object.assign(window, { __TAURI__: {
+      window: { getCurrentWindow: () => ({ label: "settings" }) },
+      event: { listen: async () => () => {} },
+      core: { invoke: (window as unknown as { record: (command: string) => void }).record },
+    } });
+  });
+  try {
+    await page.goto("/settings.html", { waitUntil: "commit" });
+    await expect.poll(() => requested).toBe(true);
+    await expect.poll(() => commands).toContain("desktop_settings_ready");
+    const heading = page.getByRole("heading", { name: "General" });
+    await expect(heading).toBeVisible();
+    await expect(page.getByRole("heading", { name: "App updates" })).toBeVisible();
+    await page.getByRole("button", { name: "Appearance" }).click();
+    await expect(page.getByRole("radio").first()).toBeAttached();
+  } finally { release.resolve(); }
+  await page.getByRole("button", { name: "Shortcuts" }).click();
+  await expect(page.getByRole("heading", { name: "Global" })).toBeVisible();
+  expect(commands).not.toContain("desktop_update_status");
+  await page.getByRole("button", { name: "General", exact: true }).click();
+  await expect.poll(() => commands).toContain("desktop_update_status");
+});
+
+async function heldSettings(page: Page) {
+  await page.clock.install({ time: new Date("2026-05-04T10:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-05-04T10:00:01Z"));
+  await page.addInitScript(() => {
+    class Channel {
+      constructor(readonly receive: (message: unknown) => void) {}
+    }
+    let channel: Channel;
+    const pending = new Map<string, (result: unknown) => void>();
+    const calls: string[] = [];
+    Object.assign(window, { pending, __TAURI__: {
+      window: { getCurrentWindow: () => ({ label: "settings" }) },
+      event: { listen: async () => () => {} },
+      core: { Channel, invoke: async (command: string, args: { frame: string; messages: Channel }) => {
+        if (command === "agent_send") {
+          const { id, method, params } = JSON.parse(args.frame);
+          const receive = channel.receive;
+          pending.set(params.loginId ?? method, result =>
+            receive({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", id, result }) }));
+          calls.push(method);
+        } else if (command === "desktop_settings_ready" || command.startsWith("agent_")) calls.push(command);
+        document.body.dataset.calls = calls.join(" ");
+        if (command === "agent_connect") {
+          channel = args.messages;
+          return { connectionId: calls.length };
+        }
+      } },
+    } });
+  });
+  return async function reply(key: string, result: unknown) {
+    await expect.poll(() => page.evaluate(key => Reflect.get(window, "pending").has(key), key)).toBe(true);
+    await page.evaluate(({ key, result }) => Reflect.get(window, "pending").get(key)(result), { key, result });
+  };
+}
+
+test("fast Hosts responses never show loading, even for one render", async ({ page }) => {
+  const reply = await heldSettings(page);
+  await page.addInitScript(() => {
+    new MutationObserver(() => {
+      if (document.querySelector(".settings-loading, [role=status]")) document.body.dataset.flash = "yes";
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.goto("/settings.html#hosts");
+  await reply("hosts.list", { enabled: false, available: true, peers: [] });
+  await expect(page.getByRole("checkbox", { name: /Use Tailscale/ })).toBeEnabled();
+  await page.clock.runFor(1000);
+  await expect(page.locator("body")).not.toHaveAttribute("data-flash", "yes");
+});
+
+test("a slow host lookup keeps the device row in place", async ({ page }) => {
+  const reply = await heldSettings(page);
+  await page.setViewportSize({ width: 420, height: 320 });
+  await page.goto("/settings.html#hosts");
+  const row = page.locator(".settings-key").filter({ hasText: "Use Tailscale" });
+  await expect(row).toBeVisible();
+  const initial = await row.boundingBox();
+  await page.clock.runFor(1000);
+  await expect(page.getByRole("status")).toContainText("Loading");
+  expect(await row.boundingBox()).toEqual(initial);
+  await reply("hosts.list", { enabled: false, available: true, peers: [] });
+  await expect(page.getByRole("checkbox", { name: /Use Tailscale/ })).toBeEnabled();
+  expect(await row.boundingBox()).toEqual(initial);
+  await expect(page.getByRole("status")).toHaveCount(0);
+});
+
+test("title models load independently and a slow login never moves the next row", async ({ page }) => {
+  const reply = await heldSettings(page);
+  await page.setViewportSize({ width: 420, height: 320 });
+  await page.goto("/settings.html#agents");
+  await reply("logins.list", ["first", "second"].map(id => ({
+    id, name: id, providerId: id, providerName: id, providerEnabled: true, available: true, kind: "default", enabled: true,
+  })));
+  const model = (name: string) => ({ model: name, models: [{ id: name, name }] });
+  await reply("second", model("Ready"));
+  const second = page.getByRole("button", { name: "second title model" });
+  await expect(second).toHaveText("Ready");
+  await expect(second).toBeEnabled();
+  const bounds = await second.boundingBox();
+  await expect(page.getByRole("status")).toHaveCount(0);
+  await page.clock.runFor(1000);
+  await expect(page.getByRole("status")).toHaveText(/Loading/);
+  expect(await second.boundingBox()).toEqual(bounds);
+  await reply("first", model("A very long title model name at the narrowest window size"));
+  await expect(page.getByRole("button", { name: "first title model" })).toBeEnabled();
+  await expect(page.getByRole("status")).toHaveCount(0);
+  expect(await second.boundingBox()).toEqual(bounds);
+});
+
+test("Providers waits for the expanded login before offering an account action", async ({ page }) => {
+  const reply = await heldSettings(page);
+  await page.setViewportSize({ width: 680, height: 480 });
+  await page.goto("/settings.html#providers");
+  await reply("logins.list", [{
+    id: "test", name: "Test", providerId: "test", providerName: "Test", canSignIn: true,
+    providerEnabled: true, available: true, kind: "default", enabled: true,
+  }]);
+  await page.getByRole("button", { name: "Manage Test logins" }).click();
+  const toggle = page.getByRole("checkbox", { name: "Enable Test" });
+  await expect(toggle).toBeVisible();
+  const bounds = await toggle.boundingBox();
+  expect(await page.getByRole("button", { name: "Sign in" }).count()).toBe(0);
+  await page.clock.runFor(1000);
+  await expect(page.getByRole("status")).toHaveText(/Loading/);
+  await reply("test", { status: "signed_in" });
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeEnabled();
+  expect(await toggle.boundingBox()).toEqual(bounds);
+});
 
 test("Settings reveals its navigation even when the remembered Hosts tab cannot load yet", async ({ page }) => {
   const release = Promise.withResolvers<void>();
@@ -45,23 +187,7 @@ test("a failed Hosts module leaves the other Settings tabs usable", async ({ pag
 });
 
 test("only the selected Settings tab requests daemon data and a stalled host list never blocks navigation", async ({ page }) => {
-  await page.addInitScript(() => {
-    const calls: string[] = [];
-    Object.assign(window, { __TAURI__: {
-      window: { getCurrentWindow: () => ({ label: "settings" }) },
-      event: { listen: async () => () => {} },
-      core: {
-        Channel: class {},
-        invoke: async (command: string, args: { frame: string }) => {
-          if (command === "desktop_settings_ready" || command.startsWith("agent_")) {
-            calls.push(command === "agent_send" ? JSON.parse(args.frame).method : command);
-            document.body.dataset.calls = calls.join(" ");
-          }
-          if (command === "agent_connect") return { connectionId: calls.length };
-        },
-      },
-    } });
-  });
+  await heldSettings(page);
   const calls = (expected: string) => expect(page.locator("body")).toHaveAttribute("data-calls", expected);
   const select = (name: string) => page.getByRole("button", { name, exact: true }).click();
   await page.goto("/settings.html");
@@ -70,6 +196,7 @@ test("only the selected Settings tab requests daemon data and a stalled host lis
   await calls("desktop_settings_ready");
   await select("Hosts");
   await calls("desktop_settings_ready agent_connect hosts.list");
+  await page.clock.runFor(1000);
   await expect(page.getByRole("status")).toContainText("Loading");
   await select("Appearance");
   await expect(page.getByRole("heading", { name: "Themes" })).toBeVisible();

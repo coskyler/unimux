@@ -6191,6 +6191,29 @@ test("composer and Settings model pickers share compact trigger and row styling"
   expect(await pickerStyles("/settings.html#agents", /^Claude Code title model$/)).toEqual(composer);
 });
 
+test("Agents waits for the catalog without flashing an empty result or starting login checks", async ({ page }) => {
+  const list = Promise.withResolvers<void>();
+  const daemon = await agentDaemon(page, { providerListReady: list.promise });
+  await page.goto("/settings.html#agents");
+  const section = page.getByRole("region", { name: "Session title model" });
+  await expect(section).toBeVisible();
+  await expect.poll(() => daemon.calls.some(call => call.method === "logins.list")).toBe(true);
+  try {
+    await expect(section.getByText("No providers selected.")).toHaveCount(0);
+    await expect(section.getByRole("status")).toContainText("Loading");
+  } finally { list.resolve(); }
+  await expect(section.getByRole("button", { name: "Claude Code title model" })).toHaveText("haiku");
+  const auth = () => daemon.calls.filter(call => call.method === "login.auth");
+  expect(auth()).toHaveLength(0);
+  await page.getByRole("button", { name: "Providers", exact: true }).click();
+  const manage = page.getByRole("button", { name: "Manage Claude Code logins" });
+  await expect(manage).toBeEnabled();
+  expect(auth()).toHaveLength(0);
+  await manage.click();
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeEnabled();
+  expect(auth().map(call => call.params.loginId)).toEqual(["claude"]);
+});
+
 test("Agents settings isolates each provider’s title models and remembers the selection", async ({ page }) => {
   const daemon = await agentDaemon(page);
   await page.goto("/settings.html#agents");

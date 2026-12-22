@@ -1,5 +1,5 @@
 import type { HostCatalog } from "@unimux/daemon-protocol";
-import { RefreshCw } from "lucide-react";
+import RefreshCw from "lucide-react/icons/refresh-cw";
 import { useState } from "react";
 import { errorText } from "../agentClient/client";
 import { useAgentConnection } from "../agentClient/context";
@@ -7,14 +7,14 @@ import { HostProvider, useHosts, useHostView } from "../agentClient/HostContext"
 import { peerIssue } from "../agentClient/hosts";
 import { Button } from "../design/Button";
 import { clients } from "./clients";
-import { SettingsGroup, SettingsRow, SettingsSection } from "./Layout";
+import { SettingsGroup, SettingsLoading, SettingsRow, SettingsSection } from "./Layout";
 
 function feedback(error?: string, issue?: string) {
   if (error) return <span role="alert">{error}</span>;
   if (issue) return <span role="status">{issue}</span>;
 }
 
-export function HostSettings() {
+export default function HostSettings() {
   return <HostProvider hosts={clients}><Hosts /></HostProvider>;
 }
 
@@ -34,16 +34,17 @@ function Hosts() {
     finally { setBusy(false); }
   }
   const online = catalog?.connection === "connected";
-  if (!catalog && !error) return <p role="status">Loading hosts…</p>;
+  const pending = !catalog && !error;
   return <>
-    <SettingsSection title="This device" action={online && <span className="settings-device-name">{catalog.local.name}</span>}>
+    <SettingsSection title="This device" action={pending ? <SettingsLoading>Loading hosts…</SettingsLoading> :
+      online && <span className="settings-device-name">{catalog.local.name}</span>}>
       <SettingsGroup>
         <SettingsRow field label="Use Tailscale" description={<>
           Discover and connect to your other devices.
           {feedback(actionError ?? error, catalog?.issue)}
           {!catalog?.enabled && feedback(undefined, catalog?.sharingIssue)}
         </>}>
-          <input type="checkbox" disabled={disabled} checked={!!catalog?.enabled}
+          <input type="checkbox" aria-busy={pending} disabled={disabled} checked={!!catalog?.enabled}
             onChange={event => {
               setActionError(undefined);
               void hosts.setEnabled(event.currentTarget.checked);

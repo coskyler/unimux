@@ -1,22 +1,10 @@
-import { SettingsPage, SettingsGroup, SettingsSection, SettingsRow } from "./Layout";
-import { Bot, Keyboard, Palette, Plug, Server, SlidersHorizontal } from "lucide-react";
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "../design/Button";
-import { shortcutGroups } from "../shortcuts/catalog";
-import { bindingLabel, bindShortcuts } from "../shortcuts/commands";
 import { getDesktopShell } from "../desktopShell";
+import { bindShortcuts } from "../shortcuts/commands";
 import { rememberSection } from "./host";
-import { Updates } from "./Updates";
-import { ThemePicker } from "./ThemePicker";
-
-const sections = [
-  { id: "general", label: "General", icon: SlidersHorizontal },
-  { id: "appearance", label: "Appearance", icon: Palette },
-  { id: "providers", label: "Providers", icon: Plug },
-  { id: "agents", label: "Agents", icon: Bot },
-  { id: "hosts", label: "Hosts", icon: Server },
-  { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
-] as const;
+import { SettingsPage } from "./Layout";
+import { sections } from "./Sections";
 
 function observeSection(listener: () => void) {
   window.addEventListener("hashchange", listener);
@@ -25,26 +13,6 @@ function observeSection(listener: () => void) {
 
 function currentSection() {
   return sections.find(item => item.id === location.hash.slice(1)) ?? sections[0];
-}
-
-function Shortcuts() {
-  return shortcutGroups.map(group =>
-    <SettingsSection title={group.label} key={group.label}>
-      <SettingsGroup>{Object.entries(group.commands).map(([id, command]) =>
-        <SettingsRow key={id} label={command.label}><kbd>{bindingLabel(command.binding)}</kbd></SettingsRow>
-      )}</SettingsGroup>
-    </SettingsSection>);
-}
-
-function DaemonSettings({ section }: { section: "agents" | "providers" | "hosts" }) {
-  const [panel, setPanel] = useState<ReactNode>();
-  useEffect(() => {
-    const load = section === "hosts"
-      ? import("./Hosts").then(({ HostSettings }) => <HostSettings />)
-      : import("./AccountSettings").then(({ AccountSettings }) => <AccountSettings section={section} />);
-    void load.then(setPanel, error => setPanel(<p role="alert">Could not load this section. {String(error)}</p>));
-  }, [section]);
-  return panel ?? <p role="status">Loading…</p>;
 }
 
 export function Settings() {
@@ -68,11 +36,7 @@ export function Settings() {
       </Button>)}
     </nav>
     <SettingsPage key={section.id} title={section.label}>
-      {section.id === "general" && <Updates />}
-      {section.id === "appearance" && <SettingsSection title="Themes"><ThemePicker /></SettingsSection>}
-      {(section.id === "providers" || section.id === "agents" || section.id === "hosts") &&
-        <DaemonSettings section={section.id} />}
-      {section.id === "shortcuts" && <Shortcuts />}
+      {section.content}
       {error && <p role="alert">{error}</p>}
     </SettingsPage>
   </main>;

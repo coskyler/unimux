@@ -6,9 +6,10 @@ import { Button, IconButton } from "../design/Button";
 import { Dialog } from "../design/Dialog";
 import { InlineNameInput } from "../design/InlineNameInput";
 import { Tooltip } from "../design/Tooltip";
-import { SettingsDisclosure, SettingsGroup, SettingsRow } from "../settings/Layout";
-import { LoginIcon, ProviderIcon, readLoginIcon } from "./icons";
-import { useAccounts, type Catalog } from "./Providers";
+import { AccountSettings } from "./AccountSettings";
+import { SettingsDisclosure, SettingsGroup, SettingsLoading, SettingsRow } from "./Layout";
+import { LoginIcon, ProviderIcon, readLoginIcon } from "../providers/icons";
+import { useAccounts, type Catalog } from "../providers/Providers";
 
 function useMutation() {
   const [busy, setBusy] = useState(false);
@@ -23,16 +24,17 @@ function useMutation() {
   return { busy, run, alert: error && <p role="alert">{error}</p> };
 }
 
-export function ProviderChecklist() {
-  const { entries, ready, listError } = useAccounts();
-  return <>
-    <SettingsGroup>
-      {entries.filter(entry => entry.kind === "default").map(provider =>
-        <ProviderRow key={provider.id} provider={provider}
-          logins={entries.filter(login => login.providerId === provider.id && !login.retired)} />)}
-    </SettingsGroup>
-    {!ready ? <p>Connect to the daemon to manage logins.</p> : listError && <p role="alert">{listError}</p>}
-  </>;
+export default function ProviderSettings() {
+  return <AccountSettings><ProviderChecklist/></AccountSettings>;
+}
+
+function ProviderChecklist() {
+  const { entries } = useAccounts();
+  return <SettingsGroup>
+    {entries.filter(entry => entry.kind === "default").map(provider =>
+      <ProviderRow key={provider.id} provider={provider}
+        logins={entries.filter(login => login.providerId === provider.id && !login.retired)} />)}
+  </SettingsGroup>;
 }
 
 function LoginRow({ login, editing, onEdit, remove, signOut, toggle, disabled }: {
@@ -84,10 +86,13 @@ function LoginRow({ login, editing, onEdit, remove, signOut, toggle, disabled }:
     <SettingsRow icon={icon} label={title}
       description={[login.kind === "default" ? "Default" : "Managed", status].filter(Boolean).join(" · ")}
       actions={<>
-        {login.canSignIn && login.available &&
-          <Button size="compact" variant={signedIn ? "ghost" : "secondary"} disabled={disabled || !login.auth} onClick={signedIn ? signOut : () => signIn(login.id)}>
-            {signedIn ? "Sign out" : "Sign in"}
-          </Button>}
+        {login.canSignIn && login.available && <span className="login-auth">
+          {login.auth ?
+            <Button size="compact" variant={signedIn ? "ghost" : "secondary"} disabled={disabled}
+              onClick={signedIn ? signOut : () => signIn(login.id)}>
+              {signedIn ? "Sign out" : "Sign in"}
+            </Button> : <SettingsLoading/>}
+        </span>}
         {login.kind === "managed" && <IconButton aria-label={`Remove ${login.name}`} onClick={remove}><Trash2 size={14}/></IconButton>}
       </>}>
       <input type="checkbox" aria-label={`Enable ${login.name}`} checked={login.enabled} disabled={disabled} onChange={toggle}/>

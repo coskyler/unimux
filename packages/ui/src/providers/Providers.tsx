@@ -49,7 +49,7 @@ function ProviderMonitor({ id, refreshAuth }: { id: string; refreshAuth: Account
   return null;
 }
 
-export function Providers({ children }: { children: ReactNode }) {
+export function Providers({ children, watchEnabledLogins = true }: { children: ReactNode; watchEnabledLogins?: boolean }) {
   const client = useAgentClient();
   const ready = useAgentConnection().phase === "ready";
   useEffect(() => client.retain(), [client]);
@@ -82,7 +82,7 @@ export function Providers({ children }: { children: ReactNode }) {
     revisions.current.set(id, (revisions.current.get(id) ?? 0) + 1);
     update(id, state);
   }), [client, update]);
-  const watched = entries.filter(e => e.available && (selected.includes(e.id) || observed[e.id] || dialog === e.id));
+  const watched = entries.filter(e => e.available && ((watchEnabledLogins && selected.includes(e.id)) || observed[e.id] || dialog === e.id));
   const account = entries.find(e => e.id === dialog);
   useEffect(() => {
     if (dialog && (account?.retired || account?.auth?.status === "signed_in")) setDialog(undefined);

@@ -23,7 +23,11 @@
 }
 .settings-page { min-width: 0; padding: 24px clamp(16px, 4vw, 32px); }
 .settings-page h1 { font-size: 20px; font-weight: 600; margin-block-end: 20px; }
-.settings-page > [role="status"] { color: var(--text-muted); }
+.settings-loading { color: var(--text-muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .settings-loading { animation: settings-loading-in 160ms ease-in; }
+  @keyframes settings-loading-in { from { opacity: 0; } }
+}
 .settings-section + .settings-section { margin-block-start: 24px; }
 .settings-section-heading {
   display: flex;
@@ -54,6 +58,7 @@
 label.settings-row { cursor: pointer; }
 label.settings-row:hover .settings-description { color: var(--text); }
 label.settings-row > input { margin: 0; }
+label.settings-row > input[aria-busy="true"] { visibility: hidden; }
 .settings-description :is([role="status"], [role="alert"]) { display: block; color: var(--text); }
 .settings-row-label { display: flex; gap: 10px; align-items: center; }
 .settings-row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -100,6 +105,11 @@ label.settings-row > input { margin: 0; }
   border: 1px solid var(--accent); border-radius: var(--radius-control); color: var(--text-muted);
 }
 
+.settings-row:has(.title-model) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.title-model { min-width: 0; justify-self: end; }
+.title-model > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.login-auth { display: flex; justify-content: end; align-items: center; min-width: 9ch; min-height: var(--button-compact-height); }
 .login-icon { margin-inline: -2px; }
 .login-icon .provider-icon { color: inherit; }
 .login-name {

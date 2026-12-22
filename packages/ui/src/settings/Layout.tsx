@@ -1,8 +1,17 @@
-import { ChevronRight } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import ChevronRight from "lucide-react/icons/chevron-right";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { Button } from "../design/Button";
 
 type Content = { title: string; children: ReactNode };
+
+export function SettingsLoading({ children = "Loading…" }: { children?: ReactNode }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 250);
+    return () => clearTimeout(timer);
+  }, []);
+  return slow ? <span className="settings-loading" role="status">{children}</span> : null;
+}
 
 export function SettingsPage({title, children}: Content) {
   const id = useId();

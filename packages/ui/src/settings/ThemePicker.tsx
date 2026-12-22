@@ -1,8 +1,9 @@
-import { ArrowUp, Check } from "lucide-react";
+import ArrowUp from "lucide-react/icons/arrow-up";
+import Check from "lucide-react/icons/check";
 import { useSyncExternalStore } from "react";
 import { currentTheme, selectTheme, subscribeTheme, themes } from "../design/theme";
 
-export function ThemePicker() {
+export default function ThemePicker() {
   const selected = useSyncExternalStore(subscribeTheme, currentTheme);
   return <fieldset className="theme-picker" aria-label="Themes">
     <div className="theme-grid">{themes.map(theme =>
