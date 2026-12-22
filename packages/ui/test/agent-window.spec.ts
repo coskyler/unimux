@@ -7295,10 +7295,22 @@ test.describe("transcript stability", () => {
         await expect(anchor).toBeInViewport();
         await nextPaint(page);
         const before = await y();
+        // A correction one frame later would still pass the final position check.
+        const sample = await anchor.evaluateHandle(node => {
+          const top = node.getBoundingClientRect().top;
+          let peak = 0, frame = 0;
+          function measure() {
+            peak = Math.max(peak, Math.abs(node.getBoundingClientRect().top - top));
+            frame = requestAnimationFrame(measure);
+          }
+          measure();
+          return () => { cancelAnimationFrame(frame); return peak; };
+        });
         gate.resolve();
         await expect.poll(() => list.locator("img").evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(320);
         await nextPaint(page);
         expect(Math.abs(await y() - before)).toBeLessThanOrEqual(1);
+        expect(await sample.evaluate(stop => stop())).toBeLessThanOrEqual(1);
       });
     }
   }
