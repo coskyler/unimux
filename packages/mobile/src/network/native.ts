@@ -1,0 +1,31 @@
+import { PROTOCOL_VERSION, webLinkUrl, type PeerHost } from "@unimux/daemon-protocol";
+
+export type NetworkView = {
+  state: "connecting" | "signIn" | "approval" | "restricted" | "connected";
+  account?: string;
+  owner?: string;
+  issue?: string;
+  peers: PeerHost[];
+  port?: number;
+  token?: string;
+};
+
+type Bridge = { core: { invoke<T>(name: string, params: object): Promise<T> } };
+function invoke<T>(name: string, params: object) {
+  const bridge = (window as Window & { __TAURI__?: Bridge }).__TAURI__;
+  if (!bridge) return Promise.reject(new Error("Open the installed Unimux app to connect to Tailscale."));
+  return bridge.core.invoke<T>(name, params);
+}
+
+export function network(action: "start" | "refresh" | "status"): Promise<NetworkView>;
+export function network(action: "stop" | "logout"): Promise<void>;
+export function network(action: "login"): Promise<string>;
+export function network(action: string) {
+  return invoke("network", { action, version: PROTOCOL_VERSION });
+}
+
+export async function openLink(value: string) {
+  const url = webLinkUrl(value);
+  if (!url) throw new Error("Unsupported link.");
+  await invoke("open_link", { url: url.href });
+}
