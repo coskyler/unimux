@@ -6806,8 +6806,20 @@ test.describe("transcript stability", () => {
       const startSequence = daemon.nextSequence();
       const delta = (text: string) => daemon.emit({ type: "message.delta", turnId, itemId, phase: "final", delta: text });
       await delta("Answer");
-      await expect(list.getByText("Answer", { exact: true })).toBeInViewport();
+      const answer = list.getByText("Answer", { exact: true });
+      await expect(answer).toBeInViewport();
       await expect(first).toHaveCount(0);
+      // Sample the original screen location. A locator screenshot would follow
+      // a moving word and could scroll the transcript back into place.
+      const clip = await answer.evaluate(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const { x, y, width, height } = range.getBoundingClientRect();
+        return { x, y, width, height };
+      });
+      const paint = () => page.screenshot({ clip, scale: "css" });
+      const initial = await paint();
+
       // The answer stays on one line. No frame should replace the prompt above
       // it with an unloaded page, even while the session is still running.
       const sample = await list.evaluateHandle(viewport => {
@@ -6828,6 +6840,7 @@ test.describe("transcript stability", () => {
       for (let i = 0; i < 10; i++) {
         await delta(" word");
         await nextPaint(page);
+        expect.soft((await paint()).equals(initial), `Changed first word after fragment ${i + 1}`).toBe(true);
       }
       const positions = await sample.evaluate(stop => stop());
       expect.soft(positions).toEqual([expect.stringMatching(/^\d+,\d+$/)]);
