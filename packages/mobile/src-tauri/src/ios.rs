@@ -1,5 +1,5 @@
 use serde_json::Value;
-use std::ffi::{c_char, CStr, CString};
+use std::ffi::{c_char, c_void, CStr, CString};
 use tauri::Manager;
 
 extern "C" {
@@ -10,6 +10,15 @@ extern "C" {
         version: i32,
     ) -> *mut c_char;
     fn unimuxOpenLink(url: *const c_char);
+    fn unimuxLayoutWebView(view: *mut c_void);
+}
+
+pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or("Missing main window")?;
+    window.with_webview(|view| unsafe { unimuxLayoutWebView(view.inner()) })?;
+    Ok(())
 }
 
 #[tauri::command]

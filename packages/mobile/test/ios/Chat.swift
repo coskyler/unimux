@@ -23,6 +23,9 @@ final class Chat: XCTestCase {
             tap("Set up Tailscale")
             let toggle = app.switches["Use Tailscale"]
             XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            // The native web view can fill the screen even when the page is inset twice.
+            let sheet = app.otherElements.matching(NSPredicate(format: "label BEGINSWITH 'Settings,'")).firstMatch
+            XCTAssertEqual(sheet.frame.maxY, app.frame.maxY, accuracy: 1)
             toggle.tap()
             XCTAssertTrue(app.staticTexts["Hosts"].waitForExistence(timeout: 25))
             XCTAssertTrue(app.staticTexts[host].waitForExistence(timeout: 25))

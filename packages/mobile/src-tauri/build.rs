@@ -57,18 +57,13 @@ fn build_network() {
     println!("cargo:rustc-link-lib=framework=Security");
     println!("cargo:rustc-link-lib=framework=SystemConfiguration");
     println!("cargo:rustc-link-lib=resolv");
-    for path in [
-        "../network",
-        "../../tailnet",
-        "src/links.m",
-        "Info.ios.plist",
-    ] {
+    for path in ["../network", "../../tailnet", "src/ios.m", "Info.ios.plist"] {
         println!("cargo:rerun-if-changed={path}");
     }
     cc::Build::new()
-        .file("src/links.m")
+        .file("src/ios.m")
         .flag("-fobjc-arc")
-        .compile("links");
+        .compile("ios");
 }
 fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
