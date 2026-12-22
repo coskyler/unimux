@@ -115,6 +115,12 @@ test("the keyboard leaves the composer and slash picker on screen, back restores
   await page.goto("/");
   await button(page, "New chat").tap();
   await expect(button(page, "Model: Laptop One")).toBeVisible();
+  for (const name of ["Attach files", "Model: Laptop One", "Host: laptop", "Folder: ~", "Send"]) {
+    const target = button(page, name);
+    await expect(target).toBeInViewport({ ratio: 1 });
+    const { width, height } = (await target.boundingBox())!;
+    expect(Math.min(width, height), name).toBeGreaterThanOrEqual(44);
+  }
   await message(page).tap();
   await page.evaluate(() => {
     const viewport = window.visualViewport!;

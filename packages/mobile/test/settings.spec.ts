@@ -17,7 +17,7 @@ test("no network before opt-in, private login handoff, approval, reconnect, them
   await page.goto("/");
   const button = (name: string) => page.getByRole("button", { name, exact:true });
   await button("Settings").tap();
-  const toggle = page.getByRole("checkbox", { name: /Use Tailscale/ });
+  const toggle = page.getByRole("switch", { name: /Use Tailscale/ });
   await expect(toggle).not.toBeChecked();
   await expect(button("Sign in")).toHaveCount(0);
   await page.getByRole("combobox", { name: "Theme" }).selectOption("Grove");
@@ -55,7 +55,7 @@ test("a missing Keychain credential can be cleared explicitly without replacing 
   await page.addInitScript("window.__TAURI__ = {core:{invoke:window.native}}");
   await page.goto("/");
   await page.getByRole("button", { name: "Settings", exact: true }).tap();
-  const toggle = page.getByRole("checkbox", { name: /Use Tailscale/ });
+  const toggle = page.getByRole("switch", { name: /Use Tailscale/ });
   await toggle.tap();
   await expect(page.getByRole("alert")).toContainText("Cannot unlock");
   expect(calls).toEqual(["start"]);

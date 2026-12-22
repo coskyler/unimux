@@ -35,7 +35,7 @@ export function Settings({ net, close: dismiss }: { net: Network; close(): void 
     <section>
       <h3>Connection</h3>
       <label className="setting-row">Use Tailscale
-        <input type="checkbox" checked={enabled} disabled={busy}
+        <input type="checkbox" role="switch" {...{ switch: "" }} checked={enabled} disabled={busy}
           onChange={e => void run(e.target.checked ? "on" : "stop")}/>
       </label>
       {enabled && <div className="setting-row">
