@@ -1,3 +1,4 @@
+import { splitItem } from "../../daemon/src/services/agent/sessions/content";
 import { htmlPreviewPage, htmlPreviewPolicy } from "../../daemon/src/services/agent/media/html-preview";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
@@ -6828,4 +6829,104 @@ test.describe("transcript stability", () => {
       expect(await readingPosition(page)).toEqual(before);
     });
   }
+
+  test("an expanded command holds its layout while a newer revision loads", async ({ page }) => {
+    const options: { itemFields?: Record<string, unknown>; itemReadReady?: Promise<void> } = {};
+    const { daemon, list } = await start(page, options);
+    const sequence = daemon.nextSequence();
+    async function revise(version: number) {
+      const { metadata, body } = splitItem({
+        type: "tool.updated", id: "activity:turn-1:command", sessionId: "session",
+        sequence, revision: daemon.nextSequence(), at: startAt, turnId, itemId: "command",
+        name: "Command", category: "command", status: "running",
+        detail: "Command details\n".repeat(22), output: "Version " + version + "\n" + "result\n".repeat(3000),
+      });
+      expect(metadata.deferred).toBe(true);
+      options.itemFields = body;
+      await daemon.emit({ type: "conversation.item", item: metadata });
+    }
+    await revise(1);
+    await list.locator(".agent-work-summary-control").click();
+    await list.getByText("Output", { exact: true }).click();
+    const command = list.locator('[data-chat-row="activity:turn-1:command"]');
+    await expect(command).toContainText("Version 1");
+    await nextPaint(page);
+    const height = () => command.evaluate(el => el.getBoundingClientRect().height);
+    const before = await height();
+    const reads = () => daemon.calls.filter(call => call.method === "session.item.read").length;
+    const samples = [];
+    for (const version of [2, 3, 4]) {
+      const count = reads();
+      const pending = Promise.withResolvers<void>();
+      options.itemReadReady = pending.promise;
+      try {
+        await revise(version);
+        await expect.poll(reads).toBeGreaterThan(count);
+        await nextPaint(page);
+        samples.push(await height());
+      } finally {
+        pending.resolve();
+      }
+      await expect(command.locator("summary")).toBeVisible();
+      await expect(command.locator("[data-incomplete-body]")).toHaveCount(0);
+      const open = await command.locator("details").evaluate((el: HTMLDetailsElement) => el.open);
+      if (!open) await command.locator("summary").click();
+      await expect(command).toContainText("Version " + version);
+      expect.soft(open, "Output stayed open across revision " + version).toBe(true);
+    }
+    for (const sample of samples) expect(Math.abs(sample - before)).toBeLessThanOrEqual(1);
+  });
+
+  test("a remounted large reply reserves its measured space until the full body returns", async ({ page }) => {
+    const options: { itemFields?: Record<string, unknown>; itemReadReady?: Promise<void> } = {};
+    const { daemon, list } = await start(page, options);
+    const text = Array.from({ length: 225 }, (_, i) => "Paragraph " + i + ". " + "body ".repeat(16)).join("\n\n");
+    const sequence = daemon.nextSequence();
+    const { metadata, body } = splitItem({
+      type: "message.assistant", turnId, itemId: "large", id: "assistant:turn-1:large", text,
+      sessionId: "session", sequence, revision: sequence, startSequence: sequence, startedAt: startAt, at: startAt,
+    });
+    expect(metadata.deferred).toBe(true);
+    options.itemFields = body;
+    await daemon.emit({ type: "conversation.item", item: metadata });
+    const reply = list.locator('[data-transcript-key="assistant:turn-1:large"]');
+    await expect(reply.getByText(/^Paragraph 224\./)).toBeAttached();
+    await nextPaint(page);
+    const full = await reply.evaluate(el => el.getBoundingClientRect().height);
+    for (const row of userRows(85)) await daemon.emit(row);
+    await expect(reply).toHaveCount(0);
+    const pending = Promise.withResolvers<void>();
+    options.itemReadReady = pending.promise;
+    let during;
+    try {
+      await list.evaluate(el => { el.scrollTop = -el.scrollHeight; });
+      await expect(reply).toBeInViewport();
+      await nextPaint(page);
+      during = await reply.evaluate(el => el.getBoundingClientRect().height);
+    } finally {
+      pending.resolve();
+    }
+    await expect(reply.getByText(/^Paragraph 224\./)).toBeAttached();
+    expect(Math.abs(during - full)).toBeLessThanOrEqual(1);
+  });
+
+  test("an opened tool detail survives leaving the mounted window", async ({ page }) => {
+    const { daemon, list } = await start(page);
+    await daemon.emit({ type: "tool.updated", turnId, itemId: "cmd", name: "Command",
+      status: "completed", category: "command", output: "Command output" });
+    const fold = list.locator(".agent-work-summary-control");
+    await fold.click();
+    await list.getByText("Output", { exact: true }).click();
+    const result = list.getByText("Command output", { exact: true });
+    await expect(result).toBeVisible();
+    await composer(page).focus();
+    for (const row of userRows(86)) await daemon.emit(row);
+    await list.evaluate(el => { el.scrollTop = 0; });
+    await expect(list.locator("details")).toHaveCount(0);
+    await list.evaluate(el => { el.scrollTop = -el.scrollHeight; });
+    await expect(fold).toHaveAttribute("aria-expanded", "true");
+    await expect(list.locator("details")).toBeVisible();
+    await nextPaint(page);
+    expect(await result.isVisible()).toBe(true);
+  });
 });
