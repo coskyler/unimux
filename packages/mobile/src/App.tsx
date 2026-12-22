@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useReducer, useState } from "react";
+import { useCallback, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { Laptop, Settings as Gear } from "lucide-react";
 import { hostIdentity, type PeerHost } from "@unimux/daemon-protocol";
 import { AgentClientContext, MediaViewerProvider, newAgentSetup, peerIssue, Providers } from "@unimux/ui/chat";
@@ -62,6 +62,7 @@ function Hosts({ net, owner, settings }: { net: Network; owner: string; settings
   const peers = net.view!.peers;
   const preference = "unimux.mobile.host." + owner;
   const [selection, setSelection] = useState(() => restore(owner, preference, peers));
+  const list = useRef<HTMLElement>(null);
   const [, changed] = useReducer(n => n + 1, 0);
   useLayoutEffect(() => {
     if (!selection && peers.length) setSelection(restore(owner, preference, peers));
@@ -107,13 +108,13 @@ function Hosts({ net, owner, settings }: { net: Network; owner: string; settings
   return <AgentClientContext key={host.id} value={client}>
     <Providers>
       <MediaViewerProvider>
-        <ChatList client={client} choice={choice} drafts={drafts} visible={net.visible && !drafts.active}
+        <ChatList ref={list} client={client} choice={choice} drafts={drafts} visible={net.visible && !drafts.active}
           settings={settings} create={create} retry={() => { net.refresh(); client.retry(); }}
           open={({ draft, session }) => {
             if (draft) { drafts.open(draft.state, draft.key); changed(); }
             else if (session) resume(session.id);
           }}/>
-        {drafts.active && <ChatPage key={drafts.active.key} choice={choice} drafts={drafts} visible={net.visible}
+        {drafts.active && <ChatPage key={drafts.active.key} list={list} choice={choice} drafts={drafts} visible={net.visible}
           create={create} back={back} resume={resume}/>}
       </MediaViewerProvider>
     </Providers>

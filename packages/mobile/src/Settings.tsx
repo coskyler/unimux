@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
 import { ChevronsUpDown, Palette, RefreshCw } from "lucide-react";
 import { Button, ModalDialog, currentTheme, selectTheme, subscribeTheme, themes } from "@unimux/ui/design";
 import { peerIssue } from "@unimux/ui/chat";
@@ -7,6 +7,7 @@ import type { Network } from "./network/useNetwork";
 
 export function Settings({ net, close: dismiss }: { net: Network; close(): void }) {
   const { handle, close } = useSlide("sheet", dismiss);
+  const title = useRef<HTMLHeadingElement>(null);
   const theme = useSyncExternalStore(subscribeTheme, currentTheme);
   const { enabled, view, busy, run, error, opened } = net;
   const online = view?.state === "connected";
@@ -15,9 +16,12 @@ export function Settings({ net, close: dismiss }: { net: Network; close(): void 
     : view?.state === "approval" ? "Waiting for an admin to approve this device."
     : view?.state === "restricted" ? "Sign out and use a personal, untagged device."
     : online ? view.account || "Signed in" : error && !view ? "Unable to connect" : "Connecting…";
-  return <ModalDialog aria-label="Settings" className="settings-sheet scroll-y" onDismiss={close}
+  return <ModalDialog aria-label="Settings" className="settings-sheet scroll-y" onDismiss={close} initialFocus={title}
     onClick={e => { if (e.target === e.currentTarget && e.clientY < e.currentTarget.getBoundingClientRect().top) close(); }}>
-    <header className="bar" ref={handle}><h2>Settings</h2><Button variant="ghost" onClick={close}>Done</Button></header>
+    <header className="bar" ref={handle}>
+      <h2 ref={title} tabIndex={-1}>Settings</h2>
+      <Button variant="ghost" onClick={close}>Done</Button>
+    </header>
     <section>
       <label className="setting-row">
         <Palette size={19}/>Theme

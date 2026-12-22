@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { type Ref, useEffect, useMemo, useState } from "react";
 import { CircleDashed, CircleHelp, Folder, Search, Settings, SquarePen, X } from "lucide-react";
 import type { SessionListCursor, SessionSummary } from "@unimux/daemon-protocol";
 import { type AgentClient, directoryName, errorText, useAgentConnection } from "@unimux/ui/chat";
@@ -69,7 +69,8 @@ function when(iso: string) {
     : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-export function ChatList({ client, choice, drafts, visible, open, settings, create, retry }: {
+export function ChatList({ ref, client, choice, drafts, visible, open, settings, create, retry }: {
+  ref: Ref<HTMLElement>;
   client: AgentClient; choice: HostChoice; drafts: Drafts; visible: boolean;
   open(row: Row): void; settings(): void; create(): void; retry(): void;
 }) {
@@ -83,7 +84,7 @@ export function ChatList({ client, choice, drafts, visible, open, settings, crea
   const filtered = term ? items.filter(row =>
     [row.title, row.cwd, row.session?.model, row.draft?.state.draft].some(text => text?.toLowerCase().includes(term))) : items;
   const issue = ready ? error : connection.error;
-  return <main className="screen chat-list" inert={!visible} aria-hidden={!visible}>
+  return <main ref={ref} className="screen chat-list" inert={!visible} aria-hidden={!visible}>
     <header className="bar">
       <h1>Chats</h1>
       <IconButton aria-label="Settings" onClick={settings}><Settings/></IconButton>

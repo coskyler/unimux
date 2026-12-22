@@ -68,6 +68,14 @@ h3 { font-size: 17px; margin: 0; letter-spacing: -.2px; }
   content: ""; width: 36px; height: 5px; background: var(--border-strong); border-radius: var(--radius-round);
 }
 .settings-sheet::backdrop { background: var(--scrim); }
+@media (prefers-reduced-motion: no-preference) {
+  .settings-sheet::backdrop { transition: opacity 180ms ease-out; }
+  .settings-sheet[data-closing]::backdrop { opacity: 0; }
+  @starting-style {
+    .settings-sheet[open]::backdrop { opacity: 0; }
+  }
+}
+.settings-sheet .bar h2 { outline: none; }
 .settings-sheet .bar .button { color: var(--accent); margin-right: -8px; }
 .settings-sheet section { padding-top: 24px; }
 .settings-sheet section:first-of-type { padding-top: 6px; }

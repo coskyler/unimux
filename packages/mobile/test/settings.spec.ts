@@ -74,9 +74,10 @@ test("a short settings drag cancels, a downward swipe dismisses, and Done still 
   await open.tap();
   const sheet = page.getByRole("dialog", { name: "Settings" });
   const title = sheet.getByRole("heading", { name: "Settings" });
+  await expect(title).toBeFocused();
   const drag = (dy: number) => title.evaluate((el, distance) => {
     function touch(name: string, y: number) {
-      const event = new Event(name, { bubbles: true, cancelable: true });
+      const event = new Event(name, { bubbles: true });
       Object.defineProperty(event, "touches", { value: name === "touchend" ? [] : [{ clientX: 100, clientY: y }] });
       el.dispatchEvent(event);
     }

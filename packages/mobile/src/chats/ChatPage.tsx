@@ -1,4 +1,4 @@
-import { useLayoutEffect, useReducer, useRef } from "react";
+import { type RefObject, useLayoutEffect, useReducer, useRef } from "react";
 import { ChevronLeft, SquarePen } from "lucide-react";
 import { ChatView, useAgentChat } from "@unimux/ui/chat";
 import { IconButton } from "@unimux/ui/design";
@@ -6,7 +6,8 @@ import type { Drafts } from "./drafts";
 import { HostPicker, type HostChoice } from "./HostPicker";
 import { useSlide } from "../useSlide";
 
-export function ChatPage({ choice, drafts, visible, back, create, resume }: {
+export function ChatPage({ list, choice, drafts, visible, back, create, resume }: {
+  list: RefObject<HTMLElement | null>;
   choice: HostChoice;
   drafts: Drafts;
   visible: boolean;
@@ -21,7 +22,7 @@ export function ChatPage({ choice, drafts, visible, back, create, resume }: {
   const input = useRef<HTMLTextAreaElement>(null);
   const messages = useRef<HTMLDivElement>(null);
   const pending = !!chat.operation || chat.attaching;
-  const { handle, close } = useSlide("page", back, pending);
+  const { handle, close } = useSlide("page", back, pending, list);
   const title = chat.data?.session.title || (chat.id ? "Chat" : "New chat");
 
   useLayoutEffect(() => {
