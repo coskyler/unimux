@@ -37,6 +37,7 @@ final class Chat: XCTestCase {
             // typeText can switch to a hardware keyboard, moving Send during the tap.
             let keyboard = app.keyboards.firstMatch
             XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["Previous"].exists, "Unexpected web form toolbar")
             for letter in text {
                 keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", String(letter))).firstMatch.tap()
             }
@@ -52,6 +53,9 @@ final class Chat: XCTestCase {
         connect(to: "laptop", excluding: "studio")
         let message = app.textViews.firstMatch
         XCTAssertTrue(message.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         tap("Attach files")
         XCTAssertTrue(app.buttons["Photo Library"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Choose Files"].exists)

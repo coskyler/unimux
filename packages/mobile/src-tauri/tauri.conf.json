@@ -9,7 +9,7 @@
   },
   "app": {
     "withGlobalTauri": true,
-    "windows": [{ "label": "main", "title": "Unimux", "theme": "Dark" }],
+    "windows": [{ "label": "main", "title": "Unimux", "theme": "Dark", "disableInputAccessoryView": true }],
     "security": {
       "csp": "default-src 'self'; base-uri 'none'; object-src 'none'; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:* http://127.0.0.1:*; img-src 'self' data: blob: https: http://127.0.0.1:*; frame-src http://127.0.0.1:*; media-src 'self' data: blob: https: http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; font-src 'self' data:"
     }
