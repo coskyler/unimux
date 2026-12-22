@@ -3733,10 +3733,14 @@ test("Markdown and grouped tools fit a narrow split and streaming respects the r
   await expect(original.getByRole("table")).toHaveCount(1);
   await expect(original.locator("script")).toHaveCount(0);
 
-  await transcript.evaluate((element) => { element.scrollTop = element.clientHeight - element.scrollHeight + 55; });
+  // The Markdown can mount before the virtualizer measures its height.
+  const inset = 55;
+  await expect.poll(() => transcript.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(inset);
+  await transcript.evaluate((el, y) => { el.scrollTop = el.clientHeight - el.scrollHeight + y; }, inset);
   const jump = original.getByRole("button", { name: "Jump to latest" });
   await expect(jump).toBeVisible();
   const position = await transcript.evaluate((element) => element.scrollHeight - element.clientHeight + element.scrollTop);
+  expect(position).toBeCloseTo(inset, 0);
   await daemon.emit({ type: "message.delta", turnId: "turn-1", itemId: "tail", delta: "A new streamed line." });
   await expect(original.getByText("A new streamed line.")).toBeAttached();
   expect(await transcript.evaluate((element) => element.scrollHeight - element.clientHeight + element.scrollTop)).toBeCloseTo(position, 0);
