@@ -3,9 +3,11 @@ import { dirname } from "node:path";
 import { splitItem, itemMetadata, hydrateItem, ConversationBodies } from "./content.js";
 import { DatabaseSync } from "node:sqlite";
 import { isConversationItemActive, holdsCompletion, applyConversationEvent, conversationActivity, conversationItemId, mergeConversationItems, type ConversationItem, type PendingRequest, type Attachment } from "@unimux/daemon-protocol";
+import { finishedTurn, type SessionListEntry } from "@unimux/daemon-protocol";
 import type { ContextWindow, FinishedTurn, Observation, QueuedMessage, SessionEvent, SessionListCursor, SessionSummary, SteeringDelivery, ActivityUpdate } from "@unimux/daemon-protocol";
 
-const SESSION_ROWS = "SELECT sessions.*, options FROM sessions LEFT JOIN session_options ON session_id = id";
+const SESSION_FROM = "FROM sessions LEFT JOIN session_options ON session_options.session_id = sessions.id";
+const SESSION_ROWS = "SELECT sessions.*, options " + SESSION_FROM;
 const BUSY_TIMEOUT_MS = 1000;
 const CHECKPOINT_MS = 250;
 const TEXT_PAGE_CHARS = 64 * 1024;
@@ -17,13 +19,18 @@ interface StagedItem {
   tail?: string;
 }
 const FINISHED_TURN = "json_extract(item,'$.type')='session.status' AND json_extract(item,'$.completionDeferred') IS NULL AND json_extract(item,'$.overlapping') IS NULL AND json_extract(item,'$.outcome') IN ('completed','failed')";
+const OPEN_REQUEST = "json_extract(item,'$.type')='request.opened' AND json_extract(item,'$.resolution') IS NULL";
+const LIST_ROWS = `SELECT sessions.*, options, read_through,
+  (SELECT sequence FROM conversation_items WHERE session_id=sessions.id AND ${OPEN_REQUEST} ORDER BY sequence DESC LIMIT 1) AS pending,
+  (SELECT revision FROM conversation_items WHERE session_id=sessions.id AND ${FINISHED_TURN} ORDER BY sequence DESC LIMIT 1) AS finished
+  ${SESSION_FROM} LEFT JOIN session_reads ON session_reads.session_id = sessions.id`;
 const ACTIVE_BACKGROUND = "(json_extract(item,'$.type')='background.updated' AND json_extract(item,'$.work.status') IN ('running','finishing'))";
 const PENDING_REPORT = "json_extract(item,'$.work.reportPending')=1";
 const ACTIVE_ITEM = `
   ${ACTIVE_BACKGROUND}
   OR json_extract(item,'$.streaming')=1
   OR json_extract(item,'$.status')='running'
-  OR (json_extract(item,'$.type')='request.opened' AND json_extract(item,'$.resolution') IS NULL)
+  OR (${OPEN_REQUEST})
   OR json_extract(item,'$.steering.status') IN ('pending','accepted')`;
 
 export interface HistoryQuery {
@@ -67,6 +74,20 @@ export interface StoredSession {
   summary: SessionSummary;
   nativeId?: string;
   sequence: number;
+}
+
+interface ListRow extends SessionRow {
+  read_through: number | null;
+  pending: number | null;
+  finished: number | null;
+}
+
+function readListEntry(row: ListRow): SessionListEntry {
+  return {
+    ...readSession(row).summary,
+    workState: row.pending && row.status !== "closed" ? "waiting" : "idle",
+    unread: row.read_through !== null && Math.max(row.pending ?? 0, row.finished ?? 0) > row.read_through,
+  };
 }
 
 function readSession(row: SessionRow): StoredSession {
@@ -144,6 +165,7 @@ export class SessionStore {
       this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_messages ON conversation_items(session_id,sequence)
         WHERE json_extract(item,'$.type') IN ('message.user','message.assistant')`);
       this.db.exec("CREATE TABLE IF NOT EXISTS session_options (session_id TEXT PRIMARY KEY REFERENCES sessions(id), options TEXT NOT NULL)");
+      this.db.exec("CREATE TABLE IF NOT EXISTS session_reads (session_id TEXT PRIMARY KEY REFERENCES sessions(id), read_through INTEGER NOT NULL)");
       this.db.exec("CREATE TABLE IF NOT EXISTS queued_messages (session_id TEXT NOT NULL REFERENCES sessions(id), client_message_id TEXT NOT NULL, message TEXT NOT NULL, PRIMARY KEY(session_id, client_message_id))");
       this.db.exec("CREATE TABLE IF NOT EXISTS queue_withdrawals (session_id TEXT NOT NULL REFERENCES sessions(id), client_message_id TEXT NOT NULL, withdrawal_id TEXT NOT NULL, PRIMARY KEY(session_id, client_message_id))");
       this.db.exec("CREATE TABLE IF NOT EXISTS session_context (session_id TEXT PRIMARY KEY REFERENCES sessions(id), observation TEXT NOT NULL)");
@@ -151,6 +173,7 @@ export class SessionStore {
       this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_active ON conversation_items(session_id) WHERE ${ACTIVE_ITEM}`);
       this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_background_gate ON conversation_items(session_id) WHERE ${ACTIVE_BACKGROUND} OR ${PENDING_REPORT}`);
       this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_finished ON conversation_items(session_id,sequence) WHERE ${FINISHED_TURN}`);
+      this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_pending ON conversation_items(session_id,sequence) WHERE ${OPEN_REQUEST}`);
       this.checkpoint = setInterval(() => {
         for (const id of this.pendingCheckpoints()) {
           const stored = this.get(id);
@@ -226,12 +249,22 @@ export class SessionStore {
     return row && readSession(row);
   }
 
-  *list(before?: SessionListCursor): Iterable<SessionSummary> {
+  *list(before?: SessionListCursor): Iterable<SessionListEntry> {
     const order = "ORDER BY created_at DESC, id DESC";
     const rows = (before
-      ? this.db.prepare(`${SESSION_ROWS} WHERE (created_at, id) < (?, ?) ${order}`).iterate(before.createdAt, before.id)
-      : this.db.prepare(`${SESSION_ROWS} ${order}`).iterate()) as Iterable<unknown>;
-    for (const row of rows) yield readSession(row as SessionRow).summary;
+      ? this.db.prepare(`${LIST_ROWS} WHERE (created_at, id) < (?, ?) ${order}`).iterate(before.createdAt, before.id)
+      : this.db.prepare(`${LIST_ROWS} ${order}`).iterate()) as Iterable<unknown>;
+    for (const row of rows) yield readListEntry(row as ListRow);
+  }
+
+  listEntry(id: string): SessionListEntry {
+    return readListEntry(this.db.prepare(`${LIST_ROWS} WHERE id = ?`).get(id) as unknown as ListRow);
+  }
+
+  markRead(id: string, through: number): boolean {
+    return this.db.prepare(`UPDATE session_reads SET read_through = ?
+      WHERE session_id = ? AND read_through < ? AND ? <= (SELECT sequence FROM sessions WHERE id = ?)`)
+      .run(through, id, through, through, id).changes > 0;
   }
 
   /** A new daemon cannot prove the fate of native input that was still in flight. */
@@ -449,6 +482,10 @@ export class SessionStore {
           sequence = Math.max(sequence,item.revision);
         }
         for (const event of events) this.saveEvent(event);
+        // Start tracking at the first new notice. Older history is already read.
+        if (events.some(event => event.type === "request.opened" || finishedTurn(event))) {
+          this.db.prepare("INSERT OR IGNORE INTO session_reads SELECT id, sequence FROM sessions WHERE id = ?").run(summary.id);
+        }
         this.db.prepare(`
           UPDATE sessions SET status = ?, turn_id = ?, sequence = MAX(sequence, ?), updated_at = ? WHERE id = ?
         `).run(summary.status === "waiting" && !summary.turnId ? "idle" : summary.status, summary.turnId, sequence, summary.updatedAt, summary.id);

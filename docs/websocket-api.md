@@ -9,7 +9,7 @@ Read `discovery.json` from the daemon’s data directory as the current user. Th
 Connect to the loopback URL in the file. Send a JSON-RPC 2.0 `hello` as the first request, using the client’s supported protocol version and the per-process token from discovery.
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"version":19,"token":"<token from discovery.json>"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"version":21,"token":"<token from discovery.json>"}}
 ```
 
 Small requests fit in one text frame. For larger messages, use the shared [frame encoder and reassembler](../packages/daemon-protocol/src/frames.ts). The [protocol package](../packages/daemon-protocol/src/index.ts) defines the wire types.
@@ -57,7 +57,9 @@ The remote surface includes desktop registration and replies, account and model 
 | `login.usage.reset` | `loginId`, `offer`. After user confirmation, submit the current opaque reset ID from `resets`. The daemon withdraws all offers before redemption and refreshes usage afterward. Returns `reset`, `nothingToReset`, `noCredit` or `alreadyRedeemed`. Never retry an unconfirmed redemption automatically. |
 | `login.auth` | `loginId` and `action` (`status`, `start`, `cancel`, or `code`). Authenticated clients receive `login.auth.changed` on status changes. Starting sign-in requires idle sessions and closed connection inspections. Poll `status` while `signing_in`. Send a verification `code` only when `acceptsCode` is reported. |
 | `login.commands` | `sessionId` or `loginId` and absolute `cwd`. Lists native commands and skills without submitting a turn; the adapter's explicit app overrides are excluded. Entries marked `requiresSession` need a prior conversation. |
-| `sessions.list` | Optional `limit` (1–200) and exclusive `before` with the last summary's `createdAt` and `id`. Returns summaries newest first. Continue until the page is empty. Pass a limit to read a bounded page of any catalog. |
+| `sessions.list` | Optional `limit` (1–200) and exclusive `before` with the last entry's `createdAt` and `id`. Each entry adds `workState` and `unread` to the session summary. Pages follow descending creation time. Sort the combined results by `updatedAt` for a recent chat list. |
+| `sessions.watch` | `enabled` starts or stops `sessions.changed` notifications on this connection. Each carries one complete list entry. Enable before listing, merge updates by ID during pagination, and repeat on reconnect. Returns `null`. |
+| `session.markRead` | `sessionId` and positive `through` sequence. Acknowledge the notices seen in the active chat across clients of this host. Older acknowledgments and sequences beyond the stored history have no effect. Returns `null`. |
 | `session.configure` | `sessionId` and a `settings` patch with the same optional controls as creation. Publishes `session.settings` to subscribers. Each turn validates saved selections against the current catalog at dispatch, including queued turns. An edit removes controls that disappeared entirely. Unavailable values in remaining controls must be changed before sending. The turn captures its settings at admission and the runtime reports supported live changes. |
 | `session.create` | `loginId`, absolute `cwd`, optional client-assigned `sessionId` for idempotent creation, and optional `model` and `options` (a map of option IDs to choice IDs or booleans). |
 | `session.telemetry.watch` | `sessionId`, `enabled`. Enabling returns a telemetry snapshot and starts `session.telemetry.changed` notifications with `{ sessionId, state }`. Disabling or disconnecting releases the watch. Watches never start or retain a native runtime. `requestedSettings` captures the active turn request including live edits. `appliedSettings` contains only observations from the attached runtime, which can differ from the request. Missing fields are unknown. Neither field changes the session's saved choices or confirms billing. |
@@ -90,6 +92,8 @@ The remote surface includes desktop registration and replies, account and model 
 | `session.reopen` | `sessionId`. Makes a closed session eligible for another prompt. |
 
 ## Session lifecycle
+
+- **Track unread chats.** An unread list entry has a qualifying completion or an unresolved request newer than the last acknowledgment. Use the completion revision or the request's opening sequence. Only acknowledge a visible, active conversation. Reading does not change conversation history, recency, pending requests or workspace notices.
 
 - **Subscribe and reconnect.** Start with the snapshot returned by `session.subscribe`, then apply `session.event` notifications in sequence. Resubscribe after each disconnect. Reset the live cursor when the daemon’s `instanceId` changes.
 - **Merge history.** Each item has a stable ID and initial sequence. Paginate by sequence, merge by ID, and keep the newest revision. A snapshot includes active items and outstanding interactions even when they fall outside its history page. Large item bodies are readable by revision.

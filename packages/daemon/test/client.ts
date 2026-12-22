@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
 import { messageFrames, MessageFrames } from "@unimux/daemon-protocol";
-import type { QuotaWindow, SessionEvent, SessionTelemetry } from "@unimux/daemon-protocol";
+import type { QuotaWindow, SessionEvent, SessionListEntry, SessionTelemetry } from "@unimux/daemon-protocol";
 import type { Discovery } from "../src/transport/auth.js";
 
 export function connect(discovery: Discovery, hostId?: string) {
@@ -13,6 +13,7 @@ export async function connectTo(url: string, hello: object, origin?: string) {
   const socket = new WebSocket(url, { origin });
   await once(socket, "open");
   const events: SessionEvent[] = [];
+  const changes: SessionListEntry[] = [];
   const telemetry = new Map<string, SessionTelemetry>();
   const quotas = new Map<string, QuotaWindow[]>();
   const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
@@ -24,6 +25,8 @@ export async function connectTo(url: string, hello: object, origin?: string) {
     if (value === undefined) return;
     if (value.method === "session.event") {
       events.push(value.params as SessionEvent);
+    } else if (value.method === "sessions.changed") {
+      changes.push(value.params);
     } else if (value.method === "session.telemetry.changed") {
       telemetry.set(value.params.sessionId, value.params.state);
     } else if (value.method === "login.usage.changed") {
@@ -69,5 +72,5 @@ export async function connectTo(url: string, hello: object, origin?: string) {
 
   try { await rpc("hello", hello); }
   catch (error) { socket.terminate(); throw error; }
-  return { socket, rpc, events, event, quotas, telemetry, close: () => socket.terminate() };
+  return { socket, rpc, events, event, changes, quotas, telemetry, close: () => socket.terminate() };
 }

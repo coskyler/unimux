@@ -310,10 +310,13 @@ for (const first of ["prompt", "wake"] as const) test(`overlapping turns stay wo
   await until(() => outcomes.length === 1);
   assert.equal(outcomes[0]!.workState, "working");
   assert.equal(manager.snapshot(id).latestFinishedTurn, undefined);
+  assert.equal(manager.list({})[0]?.workState, "working");
+  assert.equal(manager.list({})[0]?.unread, false);
   (first === "prompt" ? wake : prompt).resolve();
   await until(() => outcomes.length === 2);
   assert.equal(outcomes[1]!.workState, "idle");
   assert.equal(manager.snapshot(id).latestFinishedTurn?.sequence, outcomes[1]!.sequence);
+  assert.equal(manager.list({})[0]?.unread, true);
 });
 
 test("a deferred turn settles once when its last wait clears without a new turn", async t => {
@@ -338,12 +341,18 @@ test("a deferred turn settles once when its last wait clears without a new turn"
   const held = manager.snapshot(id);
   assert.equal(held.workState, "working");
   assert.equal(held.latestFinishedTurn, undefined);
+  assert.equal(manager.list({})[0]?.workState, "working");
+  assert.equal(manager.list({})[0]?.unread, false);
   runtime.onBackgroundWork!({...work, status:"completed"});
   assert.equal(manager.snapshot(id).workState, "working");
   runtime.backgroundReported!(work.id);
   const released = manager.snapshot(id);
   assert.equal(released.workState, "idle");
   assert.deepEqual(released.latestFinishedTurn, {turnId, outcome:"completed", sequence:released.sequence});
+  manager.markRead(id, held.sequence);
+  assert.equal(manager.list({})[0]?.unread, true);
+  manager.markRead(id, released.sequence);
+  assert.equal(manager.list({})[0]?.unread, false);
   assert.equal(released.timeline.filter(item => item.type === "session.status").length, 1);
   assert.equal(released.timeline.find(item => item.type === "session.status")?.sequence, held.sequence);
   runtime.backgroundReported!(work.id);

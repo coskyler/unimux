@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   holdsCompletion, isBackgroundActive, acceptsAttachmentType, attachmentKey, parseSlash, type BackgroundWork, mergeSettings, selectModel, validOption, conversationActivity, mergeConversationItems, normalizeWebCitations, rpcError, mergeActivity, type Attachment, type AttachmentInputs, type Delivery, type QueuedMessage, validForm, type ChatSettings, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
-  type ProviderCommand, type ProviderDetails, type ProviderUpdate, type SessionEvent, type SessionEventBody, type SessionListCursor, type SessionWorkState,
+  type ProviderCommand, type ProviderDetails, type ProviderUpdate, type SessionEvent, type SessionEventBody, type SessionListCursor, type SessionListEntry, type SessionWorkState,
   type SessionTelemetry, type SessionSnapshot, type SessionSummary, type SteeringDelivery, type ActivityUpdate, type ActiveTurnView, type TurnOutcome, type TurnResult, type InteractionResolution,
 } from "@unimux/daemon-protocol";
 import { errorMessage, RpcError } from "../../../errors.js";
@@ -106,6 +106,7 @@ export class SessionManager {
   private readonly sessions = new Map<string, ManagedSession>();
   private readonly configuration = new Map<string, Promise<SessionSummary>>();
   private readonly listeners = new Set<(event: SessionEvent) => void>();
+  private readonly listListeners = new Set<(entry: SessionListEntry) => void>();
   private stopping = false;
   private telemetryRevision = 0;
   private readonly idleTimer: NodeJS.Timeout;
@@ -140,14 +141,33 @@ export class SessionManager {
     return () => { this.listeners.delete(listener); };
   }
 
-  list({ before, limit }: { before?: SessionListCursor; limit?: number }): SessionSummary[] {
-    const result: SessionSummary[] = [];
+  private listEntry(stored: SessionListEntry): SessionListEntry {
+    const live = this.sessions.get(stored.id);
+    return live ? { ...live.summary, workState: this.workState(live), unread: stored.unread } : stored;
+  }
+
+  list({ before, limit }: { before?: SessionListCursor; limit?: number }): SessionListEntry[] {
+    const result: SessionListEntry[] = [];
     for (const stored of this.store.list(before)) {
-      const summary = this.sessions.get(stored.id)?.summary ?? stored;
-      result.push(summary);
+      result.push(this.listEntry(stored));
       if (result.length === limit) break;
     }
     return result;
+  }
+
+  watchList(listener: (entry: SessionListEntry) => void) {
+    this.listListeners.add(listener);
+    return () => { this.listListeners.delete(listener); };
+  }
+
+  private publishEntry(id: string) {
+    if (!this.listListeners.size) return;
+    const entry = this.listEntry(this.store.listEntry(id));
+    for (const listener of this.listListeners) listener(entry);
+  }
+
+  markRead(id: string, through: number) {
+    if (this.store.markRead(id, through)) this.publishEntry(id);
   }
 
   private readonly draftInspections = new Map<string, number>();
@@ -192,6 +212,7 @@ export class SessionManager {
       options: {}, ...settings, loginId, cwd, id: sessionId ?? randomUUID(), status: "idle", turnId: null, createdAt: now, updatedAt: now,
     };
     this.store.create(session);
+    this.publishEntry(session.id);
     return session;
   }
 
@@ -1333,6 +1354,7 @@ export class SessionManager {
 
   private publish(session: ManagedSession, ...events: SessionEvent[]): void {
     session.sequence = events.at(-1)?.sequence ?? session.sequence;
+    let listChanged = false;
     for (const event of events) {
       const wire = this.store.wireEvent(event);
       if (event.type === "request.opened") session.hasRequests = true;
@@ -1343,8 +1365,10 @@ export class SessionManager {
         wire.workState = this.workState(session);
         if (session.active || wire.workState === "waiting") session.deferredTurnId = undefined;
       }
+      if (wire.workState || event.type === "session.title" || event.type === "session.settings") listChanged = true;
       for (const listener of this.listeners) listener(wire);
     }
+    if (listChanged) this.publishEntry(session.summary.id);
     if (session.deferredTurnId && events.some(e => e.type === "background.updated" || e.type === "queue.changed")) {
       this.releaseCompletion(session);
     }

@@ -111,6 +111,69 @@ test("windows share account probes and only the initiating client opens the brow
   assert.deepEqual(changes, ["signed_out", "signing_in", "signed_out"]);
 });
 
+hostTest("list watches share host read state without following transcripts or swallowing later results", async (t, { startDaemon, connect, control }) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "unimux-read-"));
+  const provider = fakeProvider([]);
+  let daemon = await startDaemon({ dataDir, port: 0 }, [provider]);
+  t.after(async () => {
+    await daemon.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const desktop = await control(daemon.discovery);
+  const phone = await connect(daemon.discovery);
+  const session = { sessionId: "shared" };
+  const list = async (client: typeof desktop) => (await client.rpc<typeof phone.changes>("sessions.list"))[0]!;
+  await phone.rpc("sessions.watch", { enabled: true });
+  const summary = await desktop.rpc<SessionSummary>("session.create", { ...session, loginId: "fake", cwd: dataDir });
+  const first = await list(phone);
+  assert.deepEqual(first, { ...summary, workState: "idle", unread: false });
+  assert.deepEqual(phone.changes.at(-1), first);
+  await desktop.rpc("session.subscribe", session);
+  await desktop.rpc("session.send", { ...session, text: "hello", clientMessageId: "one" });
+  const request = await desktop.event(e => e.type === "request.opened");
+  const waiting = await list(phone);
+  assert.equal(waiting.workState, "waiting");
+  assert.equal(waiting.unread, true);
+  assert.ok(phone.changes.some(entry => entry.workState === "working" && !entry.unread));
+  assert.deepEqual(phone.changes.at(-1), waiting);
+  assert.equal(phone.events.length, 0);
+  const view = await desktop.rpc<SessionSnapshot>("session.subscribe", session);
+  assert.equal((await list(phone)).unread, true, "background subscriptions do not read a chat");
+  await desktop.rpc("session.markRead", { ...session, through: request.sequence });
+  assert.equal((await list(phone)).unread, false);
+  assert.equal(phone.changes.at(-1)?.unread, false);
+  await desktop.rpc("session.respond", { ...session, requestId: view.pendingRequests[0]!.id, response: { choice: "yes" } });
+  const done = await desktop.event(e => e.type === "session.status" && e.outcome === "completed");
+  const completed = await list(phone);
+  assert.equal(completed.workState, "idle");
+  assert.equal(completed.unread, true);
+  assert.deepEqual(phone.changes.at(-1), completed);
+  assert.equal(phone.events.length, 0);
+  assert.equal(desktop.changes.length, 0);
+  await phone.rpc("session.markRead", { ...session, through: done.sequence + 100 });
+  await phone.rpc("session.markRead", { ...session, through: request.sequence });
+  assert.equal((await list(desktop)).unread, true);
+  await phone.rpc("sessions.watch", { enabled: false });
+  const count = phone.changes.length;
+  await desktop.rpc("session.create", { sessionId: "other", loginId: "fake", cwd: dataDir });
+  await list(phone);
+  assert.equal(phone.changes.length, count);
+  await daemon.close();
+  daemon = await startDaemon({ dataDir, port: 0 }, [provider]);
+  const reader = await connect(daemon.discovery);
+  const shared = async (client: typeof desktop) =>
+    (await client.rpc<typeof phone.changes>("sessions.list")).find(entry => entry.id === session.sessionId);
+  assert.deepEqual(await shared(reader), completed);
+  await reader.rpc("session.markRead", { ...session, through: done.sequence });
+  assert.deepEqual(await shared(await control(daemon.discovery)), { ...completed, unread: false });
+  const same = await reader.rpc<SessionSnapshot>("session.subscribe", session);
+  assert.equal(same.latestFinishedTurn?.sequence, done.sequence);
+  assert.equal(same.sequence, done.sequence);
+  await daemon.close();
+  daemon = await startDaemon({ dataDir, port: 0 }, [provider]);
+  assert.deepEqual(await shared(await connect(daemon.discovery)), { ...completed, unread: false });
+});
+
 hostTest("pages a large session catalog without disconnecting the client", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-catalog-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [fakeProvider([])]);
@@ -573,7 +636,7 @@ hostTest("concurrent creates recover one session, including after metadata evict
   await peer.rpc("session.subscribe", { sessionId: params.sessionId });
   await delay(35);
   assert.deepEqual(await client.rpc("session.create", params), first[0]);
-  assert.deepEqual(await client.rpc("sessions.list"), [first[0]]);
+  assert.deepEqual(await client.rpc("sessions.list"), [{ ...first[0]!, workState: "idle", unread: false }]);
   await assert.rejects(peer.rpc("session.create", { ...params, cwd: tmpdir() }), /another login or directory/);
 });
 

@@ -26,6 +26,7 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
     const connections = new ClientInspections(inspections, handle => send(notification("connections.changed", { handle })));
     const quotaWatches = new Map<string, () => void>();
     const telemetryWatches = new Map<string, () => void>();
+    let stopList: (() => void) | undefined;
     const subscribed = new Set<string>();
     const removeSubscription = (sessionId: string) => {
       subscribed.delete(sessionId);
@@ -89,6 +90,15 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
         input.action === "start" ? manager.changeLogin(loginId, "start") : registry.auth(loginId, input)),
       "login.commands": route(agentMethods["login.commands"], (scope) => manager.commands(scope, !remote)),
       "sessions.list": route(agentMethods["sessions.list"], (params) => manager.list(params)),
+      "sessions.watch": route(agentMethods["sessions.watch"], ({ enabled }) => {
+        stopList?.();
+        stopList = enabled ? manager.watchList(entry => send(notification("sessions.changed", entry))) : undefined;
+        return null;
+      }),
+      "session.markRead": route(agentMethods["session.markRead"], ({ sessionId, through }) => {
+        manager.markRead(sessionId, through);
+        return null;
+      }),
       "session.create": route(agentMethods["session.create"], (params) => manager.create(params)),
       "session.subscribe": route(agentMethods["session.subscribe"], ({ sessionId }) => {
         const snapshot = manager.snapshot(sessionId);
@@ -155,6 +165,7 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
       connections.dispose();
       void abortUpload().catch(() => {});
       stopCatalog();
+      stopList?.();
       stopAuth?.();
       for (const stop of quotaWatches.values()) stop();
       for (const stop of telemetryWatches.values()) stop();
@@ -164,7 +175,7 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
     if (!remote) return { handlers, close, follows };
     const shared = [
       "login.details", "login.commands", "connections.open", "connections.read", "connections.action", "connections.close",
-      "sessions.list", "session.create", "session.configure", "session.close", "session.reopen",
+      "sessions.list", "sessions.watch", "session.markRead", "session.create", "session.configure", "session.close", "session.reopen",
       "session.subscribe", "session.unsubscribe", "session.history", "session.telemetry.watch", "session.background.stop",
       "session.send", "session.command", "session.respond", "session.interrupt", "session.item.read", "session.item.text",
       "session.queue.start", "session.queue.steer", "session.queue.withdraw", "session.queue.remove",

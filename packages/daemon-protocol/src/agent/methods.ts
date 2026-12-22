@@ -58,6 +58,8 @@ export const agentMethods = {
     before: z.object({ createdAt: z.iso.datetime(), id }).strict().optional(),
     limit: z.number().int().min(1).max(200).optional(),
   }).strict().default({}),
+  "sessions.watch": z.object({ enabled: z.boolean() }).strict(),
+  "session.markRead": session.extend({ through: z.number().int().positive() }),
   "session.create": settings.extend({ sessionId: id.optional(), loginId: id, cwd }),
   "session.subscribe": session,
   "session.unsubscribe": session,

@@ -1,18 +1,10 @@
-import { isConversationItemActive, applyConversationEvent, conversationItemId, mergeConversationItems, type ConversationItem, type FinishedTurn, type ActiveTurnView, type QueuedMessage, type PendingRequest, type SessionEvent, type SessionSnapshot, type SessionSummary } from "@unimux/daemon-protocol";
+import { finishedTurn, isConversationItemActive, applyConversationEvent, conversationItemId, mergeConversationItems, type ConversationItem, type FinishedTurn, type ActiveTurnView, type QueuedMessage, type PendingRequest, type SessionEvent, type SessionSnapshot, type SessionSummary } from "@unimux/daemon-protocol";
 
 export type HistoryPage = Pick<SessionSnapshot, "timeline" | "historyBefore">;
 
 // Keep the live subscription small even when a window stays open for days. Each
 // transcript owns its historical pages; unfinished operations survive rollover.
 const LIVE_PAGE = 100;
-
-function finishedTurn(event: SessionEvent): FinishedTurn | undefined {
-  const status = event.type === "conversation.item" ? event.item : event;
-  if (status.type === "session.status" && !status.completionDeferred && !status.overlapping && status.turnId &&
-      (status.outcome === "completed" || status.outcome === "failed")) {
-    return { turnId: status.turnId, sequence: event.sequence, outcome: status.outcome };
-  }
-}
 
 export interface SessionState {
   workState: SessionSnapshot["workState"];

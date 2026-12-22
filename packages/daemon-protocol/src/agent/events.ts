@@ -83,6 +83,11 @@ export interface SessionSummary extends ChatSettings {
 
 export type SessionListCursor = Pick<SessionSummary, "createdAt" | "id">;
 
+export interface SessionListEntry extends SessionSummary {
+  workState: SessionWorkState;
+  unread: boolean;
+}
+
 export interface Question {
   id: string;
   prompt: string;
@@ -165,6 +170,14 @@ export interface FinishedTurn {
   turnId: string;
   sequence: number;
   outcome: "completed" | "failed";
+}
+
+export function finishedTurn(event: SessionEvent): FinishedTurn | undefined {
+  const status = event.type === "conversation.item" ? event.item : event;
+  if (status.type === "session.status" && !status.completionDeferred && !status.overlapping && status.turnId &&
+      (status.outcome === "completed" || status.outcome === "failed")) {
+    return { turnId: status.turnId, sequence: event.sequence, outcome: status.outcome };
+  }
 }
 
 export interface SessionSnapshot {
