@@ -537,11 +537,12 @@
 
 .agent-context-meter { display: grid; place-items: center; flex: none; width: var(--icon-button-size); }
 .agent-mcp-message { padding: 6px 8px; color: var(--text-muted); font-size: var(--font-size-compact); }
-.popup-surface.agent-mcp-popup {
+.popup-surface.agent-mcp-popup, .popup-surface.agent-folder-popup {
   width: 240px;
-  min-width: 0;
   height: min(300px, 60dvh);
 }
+.popup-surface.agent-mcp-popup { min-width: 0; }
+.agent-folder-popup:empty { opacity: 0; pointer-events: none; }
 .agent-mcp-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 8px; }
 .agent-mcp-popup .agent-mcp-row + .agent-mcp-row { border-top: 1px solid var(--border); }
 .agent-mcp-row .button { flex: none; min-height: 24px; }

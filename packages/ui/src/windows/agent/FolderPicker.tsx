@@ -3,12 +3,13 @@ import { Check, CornerLeftUp, Folder, House } from "lucide-react";
 import { useEffect, useState } from "react";
 import { errorText } from "../../agentClient/client";
 import { useAgentClient } from "../../agentClient/context";
-import { ChoicePicker, type Choice } from "../../design/ChoicePicker";
-import type { PopupAnchor } from "../../design/PopupMenu";
+import { Button } from "../../design/Button";
+import { PopupList, type PopupItem } from "../../design/PopupList";
+import { PopupSurface, type PopupAnchor } from "../../design/PopupMenu";
 import { Tooltip } from "../../design/Tooltip";
 
-type Target = Pick<Partial<DirectoryListing>, "path" | "parent">;
 type Page = Partial<DirectoryListing> & { error?: string };
+type Target = Pick<Page, "path" | "parent">;
 
 export function FolderPicker({ anchor, current, onSelect, onClose }: {
   anchor: PopupAnchor;
@@ -19,13 +20,10 @@ export function FolderPicker({ anchor, current, onSelect, onClose }: {
   const client = useAgentClient();
   const [request, setRequest] = useState<Target | undefined>({ path: current });
   const [page, setPage] = useState<Page>();
-  function navigate(path?: string | null, parent?: string | null) {
-    if (!request) setRequest({ path, parent });
-  }
   useEffect(() => {
     if (!request) return;
     let active = true;
-    // Keep the last complete page in place during a quick directory change.
+    // Only delay the loading message. The same surface stays anchored for every page.
     const slow = setTimeout(() => setPage({ path: request.path }), 200);
     function finish(result: Page) {
       if (!active) return;
@@ -40,22 +38,37 @@ export function FolderPicker({ anchor, current, onSelect, onClose }: {
 
   const { path, parent, directories, error } = page ?? {};
   const location = path === null ? "Drives" : path ?? "Home";
-  const up = parent === undefined ? undefined : () => navigate(parent);
+  function navigate(path?: string | null, parent?: string | null) {
+    if (!request) setRequest({ path, parent });
+  }
   function pick(id: string) {
     if (request) return;
-    if (id === "..") up?.();
+    if (id === "..") navigate(parent);
     else onSelect(id);
   }
-  const items: Choice[] = directories?.map(dir => ({
+  const items: PopupItem[] = directories?.map(dir => ({
     id: dir.path, name: dir.name, leading: <Folder size={14} />, open: () => navigate(dir.path, path),
   })) ?? [];
-  if (up) items.unshift({ id: "..", name: "..", leading: <CornerLeftUp size={14} /> });
+  if (parent !== undefined) items.unshift({ id: "..", name: "..", leading: <CornerLeftUp size={14} /> });
   if (directories && path) items.unshift({ id: path, name: "Select folder", leading: <Check size={14} /> });
-  return <ChoicePicker key={path} title="Choose folder" anchor={anchor} choices={items} onClose={onClose} deferred={!page}
-    back={{ label: "Home", icon: <House size={14} aria-hidden="true" />, run: () => navigate(),
-      current: <Tooltip content={location}><span className="popup-row-label" dir="rtl"><bdi>{location}</bdi></span></Tooltip> }}
-    status={error ? <div className="choice-group" role="alert">{error}</div> :
-      !directories ? <div className="choice-group" role="status">Loading folders…</div> : undefined}
-    empty="No matching folders"
-    onParent={up} onPick={pick} />;
+  return <PopupSurface anchor={anchor} label="Choose folder" className="choice-picker agent-folder-popup" onClose={onClose}
+    onKeyDown={event => {
+      if (event.nativeEvent.isComposing) return;
+      if (event.key === "Tab" && request) return onClose();
+      if (event.key !== "ArrowLeft" || parent === undefined) return;
+      event.preventDefault();
+      event.stopPropagation();
+      navigate(parent);
+    }}>
+    {page && <>
+      <Button className="choice-back" variant="ghost" aria-label="Home" onClick={() => navigate()}>
+        <House size={14} aria-hidden="true" />
+        <Tooltip content={location}><span className="popup-row-label" dir="rtl"><bdi>{location}</bdi></span></Tooltip>
+      </Button>
+      {error ? <div className="choice-group" role="alert">{error}</div> :
+        !directories && <div className="choice-group" role="status">Loading folders…</div>}
+      {(directories || items.length > 0) && <PopupList key={path} title="Choose folder" items={items}
+        empty="No matching folders" pageSize={100} onPick={pick}/>}
+    </>}
+  </PopupSurface>;
 }

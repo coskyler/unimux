@@ -121,7 +121,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: string, model?: string) => boolean; directoryReady?: Promise<void>; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; failItemRead?: boolean; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number; fail?:boolean}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean; sessionSpeed?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: string, model?: string) => boolean; directoryReady?: Promise<void>; homeFolders?: string[]; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; failItemRead?: boolean; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number; fail?:boolean}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean; sessionSpeed?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -247,7 +247,8 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
         if (path === "C:/Users/denied") {
           return send({ type:"frame", frame:JSON.stringify({jsonrpc:"2.0", id, error:{code:-32603, message:"Access denied"}}) }, sender);
         }
-        return respond(path === homeDirectory ? { path, parent: "C:/Users", directories: [] } :
+        return respond(path === homeDirectory ? { path, parent: "C:/Users",
+          directories: (options.homeFolders ?? []).map(name => ({ name, path: path + "/" + name })) } :
           path === "C:/Users" ? { path, parent: "C:/", directories: [{name:"denied",path:"C:/Users/denied"}] } :
           path === "C:/" ? { path, parent: null, directories: [{ name: "checkout", path: directory }, { name: "Users", path: "C:/Users" }] } :
           { path, parent: "C:/", directories: [] });
@@ -2182,6 +2183,34 @@ async function selectCheckout(page: Page) {
   await expect(composer(page)).toBeFocused();
 }
 
+test("a slow first folder listing, navigation and search keep one anchored popup", async ({ page }) => {
+  const first = Promise.withResolvers<void>();
+  const homeFolders = Array.from({ length: 150 }, (_, i) => "folder " + i);
+  await agentDaemon(page, { directoryReady: first.promise, homeFolders });
+  await page.setViewportSize({ width: 470, height: 360 });
+  await page.goto("/");
+  const trigger = page.getByRole("button", { name: "Folder: ~" });
+  const popup = page.getByRole("dialog", { name: "Choose folder" });
+  await trigger.click();
+  await expect(popup.getByRole("status")).toHaveText("Loading folders…");
+  const original = await popup.elementHandle();
+  const box = await popup.boundingBox();
+  const parent = popup.getByRole("menuitem", { name: "..", exact: true });
+  first.resolve();
+  await expect(popup.getByRole("menuitem", { name: "Select folder" })).toBeFocused();
+  expect(await popup.boundingBox()).toEqual(box);
+  await page.keyboard.press("End");
+  await expect(popup.getByRole("menuitem", { name: "folder 149" })).toBeFocused();
+  await page.keyboard.press("Home");
+  await parent.click();
+  await expect(popup.getByRole("menuitem", { name: "denied" })).toBeVisible();
+  expect(await popup.boundingBox()).toEqual(box);
+  await page.keyboard.type("den");
+  await expect(popup.getByRole("menuitem")).toHaveCount(1);
+  expect(await popup.boundingBox()).toEqual(box);
+  expect(await popup.evaluate((node, first) => node === first, original)).toBe(true);
+});
+
 test("folder browsing opens with rows, ignores dismissed loads and signals a slow host", async ({ page }) => {
   const first = Promise.withResolvers<void>();
   const options = { directoryReady: first.promise };
@@ -2195,7 +2224,8 @@ test("folder browsing opens with rows, ignores dismissed loads and signals a slo
   await trigger.click();
   await expect.poll(daemon.folderPicks).toBe(1);
   await page.clock.runFor(48);
-  expect(await popup.isVisible()).toBe(false);
+  await expect(popup).toHaveCSS("opacity", "0");
+  await expect(popup).toHaveCSS("pointer-events", "none");
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
@@ -2208,10 +2238,11 @@ test("folder browsing opens with rows, ignores dismissed loads and signals a slo
   await trigger.click();
   await expect.poll(daemon.folderPicks).toBe(2);
   await page.clock.runFor(64);
-  expect(await popup.isVisible()).toBe(false);
+  await expect(popup).toHaveCSS("opacity", "0");
   second.resolve();
   const select = popup.getByRole("menuitem", { name: "Select folder" });
   await expect(select).toBeFocused();
+  await expect(popup).toHaveCSS("opacity", "1");
   const next = Promise.withResolvers<void>();
   options.directoryReady = next.promise;
   await popup.getByRole("menuitem", { name: "..", exact: true }).click();

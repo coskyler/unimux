@@ -13,15 +13,13 @@ export function above(element: HTMLElement): PopupAnchor {
   return { element, placement: "above" };
 }
 
-export function PopupSurface({ anchor, children, onClose, onKeyDown, className, label, deferred }: {
+export function PopupSurface({ anchor, children, onClose, onKeyDown, className, label }: {
   anchor: PopupAnchor;
   children: ReactNode;
   onClose(): void;
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
   className?: string;
   label?: string;
-  /** Listen for dismissal while waiting for content to measure. */
-  deferred?: boolean;
 }) {
   const layout = useOverlayLayout(true, anchor.placement ? 4 : 0);
   const { refs, floatingStyles, isPositioned } = useFloating({
@@ -45,8 +43,8 @@ export function PopupSurface({ anchor, children, onClose, onKeyDown, className, 
 
   useLayoutEffect(() => {
     const menu = refs.floating.current;
-    if (deferred) anchor.element.focus({ preventScroll: true });
-    else if (label && menu && !menu.contains(document.activeElement)) menu.focus({ preventScroll: true });
+    if (!menu) return;
+    if (label && !menu.contains(document.activeElement)) menu.focus({ preventScroll: true });
 
     function outside(event: PointerEvent) {
       if (!(event.target instanceof Node) || menu?.contains(event.target)) return;
@@ -62,7 +60,6 @@ export function PopupSurface({ anchor, children, onClose, onKeyDown, className, 
     }
 
     function dismiss(event: KeyboardEvent) {
-      if (deferred && event.key === "Tab" && !event.isComposing) return onClose();
       if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
       // Disabling a focused action can move focus to body, where Escape would stop the active turn.
       const target = event.target;
@@ -92,9 +89,7 @@ export function PopupSurface({ anchor, children, onClose, onKeyDown, className, 
       for (const ancestor of dismissOnScroll) ancestor.removeEventListener("scroll", onClose);
       window.removeEventListener("blur", onClose);
     };
-  }, [anchor, label, onClose, refs.floating, deferred]);
-
-  if (deferred) return null;
+  }, [anchor, label, onClose, refs.floating]);
 
   return createPortal(
     <div className={`popup-surface popup-menu scroll-y scroll-isolated${className ? ` ${className}` : ""}`} ref={refs.setFloating}
