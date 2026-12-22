@@ -87,6 +87,10 @@ final class Chat: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.45))
             .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.54)))
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
+        tap("Search chats")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        tap("Cancel")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         let seed = try XCTUnwrap(ProcessInfo.processInfo.environment["CREATE_CHAT_URL"])
         let incoming = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'checkout'")).firstMatch
         let (data, _) = try await URLSession.shared.data(from: XCTUnwrap(URL(string: seed)))

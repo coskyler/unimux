@@ -1,4 +1,4 @@
-import { type Ref, useMemo, useState } from "react";
+import { type Ref, useMemo, useRef, useState } from "react";
 import { Search, Settings, SquarePen, X } from "lucide-react";
 import type { SessionSummary } from "@unimux/daemon-protocol";
 import { SessionRow, sessionTitle, useAgentConnection, useSessionList } from "@unimux/ui/chat";
@@ -35,28 +35,48 @@ export function ChatList({ ref, choice, drafts, visible, open, settings, create,
   const connection = useAgentConnection();
   const ready = connection.phase === "ready";
   const { sessions, error, refresh } = useSessionList({ enabled: visible && ready, poll: true });
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState<string>();
+  const field = useRef<HTMLInputElement>(null);
+  const search = useRef<HTMLButtonElement>(null);
   const [limit, setLimit] = useState(pageSize);
   const items = useMemo(() => rows(sessions ?? [], drafts), [drafts, sessions, visible]);
-  const term = query.trim().toLowerCase();
+  const term = query?.trim().toLowerCase();
   const filtered = term ? items.filter(row =>
     [row.title, row.cwd, row.session?.model, row.draft?.state.draft].some(text => text?.toLowerCase().includes(term))) : items;
   const issue = ready ? error : connection.error;
   const today = new Date().toDateString();
+  function cancelSearch() {
+    setQuery(undefined);
+    requestAnimationFrame(() => search.current?.focus({ preventScroll: true }));
+  }
   return <main ref={ref} className="screen chat-list" inert={!visible} aria-hidden={!visible}>
     <header className="bar">
-      <h1>Chats</h1>
-      <IconButton aria-label="Settings" onClick={settings}><Settings/></IconButton>
-      <IconButton aria-label="New chat" disabled={!ready} onClick={create}><SquarePen/></IconButton>
+      {query === undefined ? <>
+        <h1>unimux</h1>
+        <IconButton ref={search} aria-label="Search chats" onClick={() => setQuery("")}><Search/></IconButton>
+        <IconButton aria-label="Settings" onClick={settings}><Settings/></IconButton>
+        <IconButton aria-label="New chat" disabled={!ready} onClick={create}><SquarePen/></IconButton>
+      </> : <>
+        <div className="search">
+          <Search size={18}/>
+          <Input ref={field} autoFocus type="search" enterKeyHint="search" variant="inline"
+            aria-label="Search chats" placeholder="Search chats" value={query}
+            onChange={e => { setQuery(e.currentTarget.value); setLimit(pageSize); }}
+            onKeyDown={e => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.key === "Escape") { e.preventDefault(); cancelSearch(); }
+            }}/>
+          {query && <IconButton aria-label="Clear search" onClick={() => {
+            setQuery("");
+            field.current?.focus();
+          }}><X/></IconButton>}
+        </div>
+        <Button variant="ghost" onClick={cancelSearch}>Cancel</Button>
+      </>}
     </header>
     <div className="list-tools">
       <HostPicker {...choice}/>
-      <div className="search">
-        <Search size={18}/>
-        <Input type="search" variant="inline" aria-label="Search chats" placeholder="Search chats" value={query}
-          onChange={e => { setQuery(e.currentTarget.value); setLimit(pageSize); }}/>
-        {query && <IconButton aria-label="Clear search" onClick={() => setQuery("")}><X/></IconButton>}
-      </div>
     </div>
     {issue && <div className="connection">
       <p role="status">{issue}</p>

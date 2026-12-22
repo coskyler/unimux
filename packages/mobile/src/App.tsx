@@ -27,7 +27,7 @@ function Connect({ net, settings }: { net: Network; settings(): void }) {
   const connected = net.view?.state === "connected";
   const connecting = net.enabled && (!net.view || net.view.state === "connecting") && !net.error;
   return <main className="screen">
-    <header className="bar"><h1>Chats</h1><IconButton aria-label="Settings" onClick={settings}><Gear/></IconButton></header>
+    <header className="bar"><h1>unimux</h1><IconButton aria-label="Settings" onClick={settings}><Gear/></IconButton></header>
     <div className="empty">
       <Laptop size={38} strokeWidth={1.5}/>
       <h2>{connected ? "No hosts found" : connecting ? "Connecting…" : "Connect a computer"}</h2>

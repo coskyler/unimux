@@ -80,6 +80,39 @@ test("keep a draft and its files on the selected host across reload, loss and re
   expect(await hosts.studio.rpc("sessions.list")).toHaveLength(1);
 });
 
+test("the compact chat header opens search in place and Cancel restores the list", async ({ page, hosts }) => {
+  await hosts.laptop.rpc("session.create", { sessionId: "old", loginId: "codex", cwd: hosts.laptop.home + "/checkout" });
+  await page.goto("/");
+  const heading = page.getByRole("heading", { name: "unimux", exact: true });
+  const search = page.getByRole("searchbox", { name: "Search chats" });
+  const trigger = button(page, "Search chats");
+  const row = page.getByRole("listitem").first();
+  await expect(row).toBeVisible();
+  await expect(heading).toBeVisible();
+  expect(await heading.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeLessThanOrEqual(22);
+  await expect(search).toHaveCount(0);
+  const before = (await row.boundingBox())!.y;
+  await trigger.tap();
+  await expect(search).toBeFocused();
+  await expect(heading).toHaveCount(0);
+  expect((await row.boundingBox())!.y).toBeCloseTo(before, 0);
+  await search.fill("missing");
+  await expect(page.getByText("No matching chats")).toBeVisible();
+  await capture(page, "list-search");
+  await button(page, "Clear search").tap();
+  await expect(search).toBeFocused();
+  await expect(row).toBeVisible();
+  await search.fill("missing");
+  await button(page, "Cancel").tap();
+  await expect(search).toHaveCount(0);
+  await expect(row).toBeVisible();
+  await expect(heading).toBeVisible();
+  await trigger.tap();
+  await expect(search).toHaveValue("");
+  await search.press("Escape");
+  await expect(trigger).toBeFocused();
+});
+
 test("resume a desktop chat, resolve a request, search and keep drafts separate across identical IDs", async ({ page, hosts }) => {
   for (const host of [hosts.laptop, hosts.studio]) {
     await host.rpc("session.create", { sessionId: "same", loginId: "codex", cwd: host.home });
@@ -94,8 +127,9 @@ test("resume a desktop chat, resolve a request, search and keep drafts separate 
   await message(page).fill("only laptop");
   await button(page, "Back to chats").tap();
   const search = page.getByRole("searchbox", { name: "Search chats" });
-  await expect(search).toBeVisible();
   await capture(page, "list");
+  await button(page, "Search chats").tap();
+  await expect(search).toBeFocused();
   await search.fill("nothing visible");
   await expect(page.getByText("No matching chats")).toBeVisible();
   await search.fill("laptop");
@@ -193,6 +227,7 @@ test("search reaches older conversations beyond the first page and stays on its 
   await button(page, "New chat").tap();
   await button(page, "Back to chats").tap();
   await expect(list).toHaveJSProperty("scrollTop", 640);
+  await button(page, "Search chats").tap();
   await search.fill("checkout");
   await expect(page.getByRole("listitem")).toHaveCount(1);
   await page.getByRole("listitem").getByRole("button").tap();
