@@ -7303,6 +7303,42 @@ test.describe("transcript stability", () => {
     }
   }
 
+  for (const result of ["loaded", "missing"] as const) {
+    test(`a local image holds its place between file lookup and download (${result})`, async ({ page }) => {
+      const file = Promise.withResolvers<void>();
+      const download = Promise.withResolvers<void>();
+      const requested = Promise.withResolvers<void>();
+      await page.route("**/fixture-media/chart.png", async route => {
+        requested.resolve();
+        await download.promise;
+        await route.fulfill(result === "loaded" ? { contentType: "image/png", body: previewImage } : { status: 404 });
+      });
+      const { daemon, list } = await start(page, { fileReady: file.promise });
+      await daemon.emit({ type: "message.assistant", turnId, itemId: "chart", startedAt: startAt,
+        startSequence: daemon.nextSequence(), text: "Results\n\n![Chart](chart.png)\n\nFollowing text." });
+      const following = list.getByText("Following text.", { exact: true });
+      await expect(following).toBeInViewport();
+      const y = () => following.evaluate(node => node.getBoundingClientRect().top);
+      const before = await y();
+      try {
+        file.resolve();
+        await requested.promise;
+        await nextPaint(page);
+        expect.soft(await y()).toBeCloseTo(before, 0);
+        await expect.soft(list.getByText("Chart", { exact: true })).toBeVisible({ timeout: 500 });
+      } finally {
+        download.resolve();
+      }
+      if (result === "loaded") {
+        await expect(list.getByRole("img", { name: "Chart" })).toBeVisible();
+        await expect.poll(y).toBeGreaterThan(before);
+      } else {
+        await expect(list.getByText("Open file", { exact: true })).toBeVisible();
+        expect(await y()).toBeCloseTo(before, 0);
+      }
+    });
+  }
+
   test("starting a list while streaming keeps an earlier local image painted", async ({ page }) => {
     await page.route("**/fixture-media/chart.png", route => route.fulfill({ contentType: "image/png", body: previewImage }));
     const options: { fileReady?: Promise<void>; fileBase?: string } = {};
