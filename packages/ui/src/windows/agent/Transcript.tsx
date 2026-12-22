@@ -53,7 +53,7 @@ export function Transcript({
   const [layoutSizesFor] = useState(createTranscriptLayoutSizes);
   const history = useMemo(
     () => data && new TranscriptHistory(client, data),
-    [client, data?.session.id, data?.snapshotSequence],
+    [client, data?.session.id],
   );
   useLayoutEffect(() => history?.follow(), [history]);
   const revision = useSyncExternalStore(history?.subscribe ?? emptySubscription, history?.snapshot ?? emptySnapshot);

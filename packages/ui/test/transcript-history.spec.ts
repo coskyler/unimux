@@ -124,3 +124,60 @@ test("evicted activity reserves one disclosure until expanded and leaves other t
   expect(project("work:a").map(row => row.page)).toEqual([pages[0], pages[1], pages[2]]);
   expect(project("work:a", "work:b").map(row => row.spacerHeight)).toEqual(pages.map(page => page.height));
 });
+
+test("an offline interval loads from either edge and ignores superseded reads", async () => {
+  const at = "2026-01-01T00:00:00Z";
+  const timeline = Array.from({ length: 855 }, (_, index) => ({
+    type: "message.user" as const, id: "user:" + index, text: String(index), turnId: String(index),
+    sequence: index + 1, revision: index + 1, sessionId: "s", at,
+  }));
+  function snapshot(sequence: number) {
+    return fromSnapshot({
+      session: { id: "s", cwd: "/", loginId: "codex", status: "idle", turnId: null, createdAt: at, updatedAt: at },
+      workState: "idle", sequence, pendingRequests: [], historyBefore: sequence - 99,
+      timeline: timeline.slice(sequence - 100, sequence),
+    });
+  }
+  const client = new AgentClient(undefined);
+  let data = snapshot(200);
+  let update = () => {};
+  const firstRead = Promise.withResolvers<void>();
+  let requests = 0;
+  client.follow = (_, listener) => { update = listener; return () => {}; };
+  client.getSession = () => ({ phase: "ready", data });
+  Object.assign(client, {
+    async request(method: string, { after, before, limit = 100 }: { after?: number; before: number; limit?: number }) {
+      expect(method).toBe("session.history");
+      if (++requests === 1) await firstRead.promise;
+      const candidates = timeline.filter(row => row.sequence > (after ?? 0) && row.sequence < before);
+      const page = after === undefined ? candidates.slice(-limit) : candidates.slice(0, limit);
+      return { timeline: page, historyBefore: after === undefined && candidates.length > limit ? page[0]!.sequence : null };
+    },
+  });
+  const history = new TranscriptHistory(client, data);
+  const stop = history.follow();
+  const obsolete = history.load();
+  history.holdReadingRow(150);
+  data = snapshot(855);
+  update();
+  firstRead.resolve();
+  await obsolete;
+  expect(history.before).toBe(101);
+  await history.load();
+  let forward = true;
+  for (let count = 0; count < 12; count++) {
+    const gap = history.pages.find(page => !page.items);
+    if (!gap) break;
+    const { first, before } = gap;
+    const previous = requests;
+    await history.load(gap, !forward);
+    expect(requests - previous).toBe(1);
+    const page = history.pages.find(range => range.items && (forward ? range.first === first : range.before === before));
+    expect(page?.items?.length).toBeLessThanOrEqual(100);
+    forward = !forward;
+  }
+  expect(history.before).toBeNull();
+  const loaded = history.pages.flatMap(page => page.items ?? []).concat(data.items);
+  expect(loaded.map(row => row.id)).toEqual(timeline.map(row => row.id));
+  stop();
+});

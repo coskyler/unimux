@@ -193,18 +193,20 @@ export function useTimelineScroll(
   const near = new Set<HistoryRange>();
   for (const { row } of inView) if (row.page) near.add(row.page);
   const pinned = new Set<HistoryRange>();
+  const above = new Set<HistoryRange>();
   // Fetch evicted data ahead of the DOM window, giving the transport time
   // to return a page before fast scrolling can expose its placeholder.
   const prefetch = Math.max(MIN_PREFETCH_PX, BUFFER_PANES * height);
   for (const item of layout.items) {
     const page = item.row.page;
     if (!page) continue;
+    if (page.offline && item.start + item.end < 2 * top + height) above.add(page);
     if (item.end >= start - prefetch && item.start <= end + prefetch) near.add(page);
     // Keep the sticky control's page without pulling its distant neighbors back in.
     else if (pinnedIndices.has(item.index) || (item.rangeEnd >= start && item.start <= end)) pinned.add(page);
   }
   const loadKey = [...near]
-    .filter((page) => !page.items)
+    .filter((page) => !page.items || page.refresh)
     .map((page) => page.before)
     .join(",");
   const keepKey = [near, pinned].map(pages => [...pages].map(page => page.before).join(",")).join("|");
@@ -214,7 +216,7 @@ export function useTimelineScroll(
     const fail = (e: unknown) => {
       if (active) onError(errorText(e));
     };
-    for (const page of near) if (!page.items) void history.load(page).catch(fail);
+    for (const page of near) if (!page.items || page.refresh) void history.load(page, above.has(page)).catch(fail);
     history.retain(near, pinned);
     return () => {
       active = false;

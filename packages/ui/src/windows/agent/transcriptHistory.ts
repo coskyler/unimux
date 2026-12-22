@@ -1,7 +1,9 @@
-import { mergeConversationItems, type ConversationItem } from "@unimux/daemon-protocol";
+import { isConversationItemActive, mergeConversationItems, type ConversationItem } from "@unimux/daemon-protocol";
 import type { AgentClient } from "../../agentClient/client";
-import type { SessionState } from "../../agentClient/session";
+import type { HistoryPage, SessionState } from "../../agentClient/session";
 import { foldedWorkId } from "./timelineModel";
+
+const OFFLINE_PAGE = 100;
 
 export interface HistoryRange {
   first: number;
@@ -9,6 +11,8 @@ export interface HistoryRange {
   height: number;
   foldedInto?: string;
   items?: readonly ConversationItem[];
+  refresh?: boolean;
+  offline?: boolean;
 }
 
 // Each tab keeps its own cursors and layout metadata when it evicts a page.
@@ -53,19 +57,8 @@ export class TranscriptHistory {
     this.disposed = false;
     const update = () => {
       const next = this.client.getSession(this.tail.session.id).data;
-      if (!next || this.tail === next || next.snapshotSequence !== this.tail.snapshotSequence) return;
-      let changed = false;
-      if (next.historyBefore !== null && next.historyBefore !== this.tail.historyBefore) {
-        const before = next.historyBefore;
-        const items = this.tail.items.filter(
-          (row) => row.sequence >= (this.tail.historyBefore ?? 0) && row.sequence < before,
-        );
-        if (items.length) {
-          this.ranges.push({ first: items[0]!.sequence, before, items, height: items.length * 56 });
-          this.trim();
-          changed = true;
-        }
-      }
+      if (!next || this.tail === next) return;
+      let changed = this.advance(next);
       const item = next.lastChange;
       if (item && item !== this.tail.lastChange && item.sequence < (next.historyBefore ?? 0)) {
         for (const [before, request] of this.loading) {
@@ -88,6 +81,41 @@ export class TranscriptHistory {
       this.disposed = true;
       release();
     };
+  }
+
+  private advance(next: SessionState) {
+    const previous = this.tail;
+    const fresh = next.snapshotSequence !== previous.snapshotSequence || next.sequence < previous.sequence;
+    const before = next.historyBefore;
+    if (fresh) {
+      this.loading.clear();
+      if (next.sequence < previous.sequence || before === null || before < (previous.historyBefore ?? 0)) {
+        this.ranges = [];
+        this.protectedPages.clear();
+        this.cursor = before;
+        return true;
+      }
+    }
+    if (before !== null && before !== previous.historyBefore) {
+      const end = Math.min(before, previous.sequence + 1);
+      const items = previous.items.filter(
+        (row) => row.sequence >= (previous.historyBefore ?? 0) && row.sequence < end,
+      );
+      if (items.length) this.ranges.push({ first: items[0]!.sequence, before: end, items, height: items.length * 56 });
+      if (end < before) this.ranges.push({ first: end, before, height: OFFLINE_PAGE * 56, offline: true });
+      this.trim();
+    }
+    // Keep the reader's geometry while revalidating resident pages. Only the
+    // fresh subscription can assert that an older operation is still active.
+    if (fresh && next.sequence > previous.sequence) {
+      for (const page of this.ranges) {
+        if (!page.items) continue;
+        const items = page.items.filter(item => !isConversationItemActive(item));
+        page.items = items.length ? items : undefined;
+        page.refresh = true;
+      }
+    }
+    return fresh || before !== previous.historyBefore;
   }
 
   private async *readForward(first: number, before: number) {
@@ -113,25 +141,51 @@ export class TranscriptHistory {
     return { timeline, historyBefore: null };
   }
 
-  load(range?: HistoryRange): Promise<void> {
+  // A disconnect can span days. Keep one placeholder for the unread interval
+  // and fetch one page at a time from the edge nearest the viewport.
+  private splitOfflineRange(range: HistoryRange, page: HistoryPage, fromEnd: boolean) {
+    const index = this.ranges.indexOf(range);
+    if (fromEnd) {
+      if (page.historyBefore !== null && page.historyBefore > range.first) {
+        this.ranges.splice(index, 0, { ...range, before: page.historyBefore });
+        range.first = page.historyBefore;
+      }
+    } else if (page.timeline.length === OFFLINE_PAGE) {
+      const after = page.timeline.at(-1)!.sequence + 1;
+      if (after < range.before) {
+        this.ranges.splice(index + 1, 0, { ...range, first: after });
+        range.before = after;
+      }
+    }
+    range.offline = false;
+  }
+
+  load(range?: HistoryRange, fromEnd = false): Promise<void> {
     const before = range?.before ?? this.cursor;
-    if (before === null || range?.items) return Promise.resolve();
+    if (before === null || (range?.items && !range.refresh)) return Promise.resolve();
     const pending = this.loading.get(before);
     if (pending) return pending.promise;
     const updates = new Map<string, ConversationItem>();
-    const read = range
+    const read = range && !range.offline
       ? this.readRange(range)
-      : this.client.request("session.history", { sessionId: this.tail.session.id, before });
+      : this.client.request("session.history", {
+          sessionId: this.tail.session.id, before,
+          ...(range && { limit: OFFLINE_PAGE }),
+          ...(range && !fromEnd && { after: range.first - 1 }),
+        });
     const request = read
       .then((page) => {
-        if (this.disposed) return;
+        if (this.disposed || this.loading.get(before)?.updates !== updates) return;
+        if (range?.offline) this.splitOfflineRange(range, page, fromEnd);
         const first = range?.first ?? page.timeline[0]?.sequence ?? before;
         const items = mergeConversationItems(
-          page.timeline,
-          [...updates.values()].filter((item) => item.sequence >= first),
+          page.timeline.filter(item => item.sequence >= first),
+          [...updates.values()].filter((item) => item.sequence >= first && item.sequence < (range?.before ?? before)),
         );
-        if (range) range.items = items;
-        else {
+        if (range) {
+          range.items = items;
+          range.refresh = false;
+        } else {
           if (before !== this.cursor) return;
           this.cursor = page.historyBefore;
           if (page.timeline.length)
@@ -142,9 +196,12 @@ export class TranscriptHistory {
               height: page.timeline.length * 56,
             });
         }
+        this.loading.delete(before);
         this.changed();
       })
-      .finally(() => this.loading.delete(before));
+      .finally(() => {
+        if (this.loading.get(before)?.updates === updates) this.loading.delete(before);
+      });
     this.loading.set(before, { promise: request, updates });
     return request;
   }
