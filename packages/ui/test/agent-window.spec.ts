@@ -530,6 +530,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
   }, { desktop: !!options.desktop, label: options.windowWorkspace ?? "test-window" });
 
   return {
+    nextSequence: () => latest!.sequence + 1,
     seedEvents(events: Iterable<SeedEvent>) {
       const target = latest!;
       target.timeline = [...target.timeline];
@@ -6680,4 +6681,110 @@ test("Settings keeps sign-in inside the selected login and restores the login li
   await expect(list).toBeHidden();
   await expect(manage).toBeFocused();
   await expect(codex).toHaveAttribute("aria-expanded", "true");
+});
+
+test.describe("transcript stability", () => {
+  const turnId = "turn-1";
+  const userRows = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({ type: "message.user" as const, turnId: "row-" + i, text: "Row " + i }));
+
+  async function start(page: Page, options: Parameters<typeof agentDaemon>[1] = {}) {
+    const daemon = await agentDaemon(page, options);
+    await page.goto("/");
+    await composer(page).fill("Start");
+    await sendButton(page).click();
+    await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+    const list = page.locator(".agent-transcript");
+    async function seed(events: SeedEvent[]) {
+      daemon.seedEvents(events);
+      await page.reload();
+      await expect(list.locator("[data-chat-row]").last()).toBeVisible();
+    }
+    return { daemon, list, seed };
+  }
+
+  // Compare the same content in viewport coordinates. The native offset alone
+  // changes as content loads below a stationary reader.
+  async function readingPosition(page: Page) {
+    return page.locator(".agent-transcript").evaluate(list => {
+      const { top, bottom } = list.getBoundingClientRect();
+      for (const row of list.querySelectorAll<HTMLElement>("[data-chat-row]")) {
+        const box = row.getBoundingClientRect();
+        if (box.top >= top && box.bottom <= bottom && !row.closest(".agent-work-range"))
+          return { id: row.dataset.chatRow, y: Math.round(box.top - top) };
+      }
+      return null;
+    });
+  }
+
+  async function nextPaint(page: Page) {
+    await page.evaluate(() => new Promise<void>(done =>
+      requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  }
+
+  for (const kind of ["async final", "late commentary", "explicit commentary", "partial"] as const) {
+    test(kind + " keeps progress visible until the actual answer", async ({ page }) => {
+      const { daemon, list, seed } = await start(page);
+      await seed(longTurn(128, turnId));
+      const progress = list.getByText("Checking file 120", { exact: true });
+      await expect(progress).toBeInViewport();
+      const observed: boolean[] = [];
+      for (let i = 0; i < 2; i++) {
+        const itemId = "response-" + i;
+        const text = "Progress update " + i;
+        const phase = kind === "partial" ? "partial" : kind === "async final" ? "final" : "commentary";
+        const delivery = kind === "async final" ? "async" as const : undefined;
+        await daemon.emit({ type: "message.delta", turnId, itemId, delta: text, delivery,
+          phase: kind === "late commentary" ? undefined : phase });
+        await expect(list.getByText(text, { exact: true })).toBeVisible();
+        observed.push(await progress.isVisible());
+        await daemon.emit({ type: "message.assistant", turnId, itemId, text, phase, delivery,
+          startSequence: daemon.nextSequence() - 1, startedAt: startAt });
+        await nextPaint(page);
+        observed.push(await progress.isVisible());
+        await daemon.emit({ type: "tool.updated", turnId, itemId: "read-" + i, category: "read",
+          name: "Read", status: "completed" });
+        await expect(progress).toBeVisible();
+      }
+      await daemon.emit({ type: "message.assistant", turnId, itemId: "answer", phase: "final",
+        text: "Finished", startSequence: daemon.nextSequence(), startedAt: startAt });
+      await daemon.emit({ type: "session.status", turnId, status: "idle", outcome: "completed" });
+      await expect(list.getByText("Finished", { exact: true })).toBeInViewport();
+      await expect(progress).toHaveCount(0);
+      expect(observed).toEqual([true, true, true, true]);
+    });
+  }
+
+  test("interim answers preserve the reader across repeated activity", async ({ page }) => {
+    const { daemon, list, seed } = await start(page);
+    await seed(longTurn(400, turnId));
+    await expect(list.getByText("Checking file 392", { exact: true })).toBeInViewport();
+    await list.hover();
+    await page.mouse.wheel(0, -620);
+    await expect.poll(() => list.evaluate(el => el.scrollTop)).toBe(-620);
+    const initial = await readingPosition(page);
+    expect(initial).not.toBeNull();
+    const trace = await list.evaluateHandle((viewport, id) => {
+      const states = new Set<string>();
+      let frame = 0;
+      function sample() {
+        const row = viewport.querySelector('[data-chat-row="' + CSS.escape(id) + '"]');
+        const y = row && Math.round(row.getBoundingClientRect().top - viewport.getBoundingClientRect().top);
+        states.add(y === null ? "missing" : String(y));
+        frame = requestAnimationFrame(sample);
+      }
+      sample();
+      return () => { cancelAnimationFrame(frame); return [...states]; };
+    }, initial!.id!);
+    for (let i = 0; i < 2; i++) {
+      await daemon.emit({ type: "message.assistant", turnId, itemId: "async-" + i, text: "Interim " + i,
+        phase: "final", delivery: "async", startSequence: daemon.nextSequence(), startedAt: startAt });
+      await nextPaint(page);
+      await daemon.emit({ type: "tool.updated", turnId, itemId: "next-" + i, name: "Reading",
+        category: "read", status: "running" });
+      await nextPaint(page);
+    }
+    expect(await trace.evaluate(stop => stop())).toEqual([String(initial!.y)]);
+  });
+
 });
