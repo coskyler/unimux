@@ -1,7 +1,7 @@
 import { mergeConversationItems } from "@unimux/daemon-protocol";
 import type { SessionState } from "../../agentClient/session";
 import { collectTurnFacts, itemTurn, projectTimeline, type TimelineEntry } from "./timelineModel";
-import type { HistoryRange } from "./transcriptHistory";
+import type { HistoryRange, HistorySnapshot } from "./transcriptHistory";
 
 const ESTIMATED_DISCLOSURE_HEIGHT = 22;
 
@@ -21,24 +21,14 @@ export function contributesToPageHeight({ entry, page }: TranscriptRow) {
 
 export function projectTranscriptWindow(
   data: SessionState | undefined,
-  pages: readonly HistoryRange[],
+  history: HistorySnapshot,
   expanded: ReadonlySet<string>,
   flags: Parameters<typeof projectTimeline>[2],
 ) {
-  const items = mergeConversationItems(
-    pages.flatMap(page => page.items ?? (page.work ? page.outcomes : undefined) ?? []),
-    data?.items ?? [],
-  );
+  const { pages } = history;
+  const items = mergeConversationItems(history.items, data?.items ?? []);
   const facts = collectTurnFacts(items);
-  // Mixed pages already have a spacer. Use their outcomes only to label
-  // visible work, without inserting a second heading inside the spacer.
-  for (const page of pages) {
-    if (page.items || page.work || !page.outcomes) continue;
-    for (const marker of page.outcomes) {
-      const turn = marker.turnId && facts.get(marker.turnId);
-      if (turn) turn.outcome ??= marker;
-    }
-  }
+  for (const [turnId, turn] of facts) turn.outcome ??= history.outcomes.get(turnId);
   const timeline = projectTimeline(data && { ...data, items }, expanded, flags, facts);
   // Reserve at most one disclosure for a folded turn even if every page
   // containing its activity has been evicted. Expanding restores the gaps.

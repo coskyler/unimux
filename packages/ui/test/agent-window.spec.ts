@@ -10,6 +10,7 @@ import type { Attachment, InteractionResponse, QueuedMessage, PendingRequest, Us
 
 import type { WorkspaceBoardState } from "../src/workspaces";
 import { fromSnapshot, withEvent } from "../src/agentClient/session";
+import { historySnapshot } from "../src/windows/agent/transcriptHistory";
 import { projectTranscriptWindow } from "../src/windows/agent/transcriptWindow";
 import { projectTimeline, isActivity } from "../src/windows/agent/timelineModel";
 import { lookupCommand, resolveCommands, searchCommands } from "../src/windows/agent/commandCatalog";
@@ -80,7 +81,7 @@ test("activity snapshots merge with paginated history and preserve authoritative
   let state = fromSnapshot({ session, workState: "working", sequence: 5, timeline: projectConversation([{ ...activity, sequence: 5, output: "latest output" }]), historyBefore: 2, pendingRequests: [],
     activeTurn: { id: "turn", startedAt: startAt, phase: "running" } });
   const history = [{first:2,before:3,height:60,items:projectConversation([activity])}];
-  const projected = projectTranscriptWindow(state,history,new Set(["work:turn"]),{live:true,stopping:false,sending:false});
+  const projected = projectTranscriptWindow(state, historySnapshot(history), new Set(["work:turn"]),{live:true,stopping:false,sending:false});
   expect(projected.retainedItems).toBe(1);
   expect(projected.rows.find(row=>row.entry?.kind==="item")?.entry).toMatchObject({item:{output:"latest output"}});
   expect(projectTimeline(state,new Set(),{live:true,stopping:false,sending:false}).entries.find(entry=>entry.kind === "work")?.label).toBe("Reading app.ts");

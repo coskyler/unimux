@@ -1,7 +1,7 @@
 import { isConversationItemActive, mergeConversationItems, type ConversationItem } from "@unimux/daemon-protocol";
 import { errorText, type AgentClient } from "../../agentClient/client";
 import type { HistoryPage, SessionState } from "../../agentClient/session";
-import { pageOutcomes, summarizePageWork, type PageWork } from "./timelineModel";
+import { pageOutcomes, summarizePageWork, type OutcomeItem, type PageWork } from "./timelineModel";
 
 const OFFLINE_PAGE = 100;
 
@@ -10,7 +10,7 @@ export interface HistoryRange {
   before: number;
   height: number;
   work?: PageWork;
-  outcomes?: ReturnType<typeof pageOutcomes>;
+  outcomes?: readonly OutcomeItem[];
   items?: readonly ConversationItem[];
   refresh?: boolean;
   offline?: boolean;
@@ -26,6 +26,25 @@ function pageContent(items: readonly ConversationItem[]) {
   return { items, work: summarizePageWork(items), outcomes: pageOutcomes(items) };
 }
 
+// Index page metadata once per history change. A streamed fragment usually
+// changes only the live tail and can reuse this entire snapshot.
+export function historySnapshot(pages: readonly HistoryRange[], before: number | null = null, error?: string) {
+  const items: ConversationItem[] = [];
+  const outcomes = new Map<string, OutcomeItem>();
+  for (const page of pages) {
+    if (page.items) items.push(...page.items);
+    else if (page.outcomes) {
+      // Mixed pages already have a spacer. Their outcomes can label
+      // visible work without inserting another heading inside the gap.
+      if (page.work) items.push(...page.outcomes);
+      else for (const marker of page.outcomes) if (marker.turnId) outcomes.set(marker.turnId, marker);
+    }
+  }
+  return { pages, items, outcomes, before, error };
+}
+
+export type HistorySnapshot = ReturnType<typeof historySnapshot>;
+
 // Each tab keeps its own cursors and layout metadata when it evicts a page.
 export class TranscriptHistory {
   private ranges: HistoryRange[] = [];
@@ -37,7 +56,7 @@ export class TranscriptHistory {
   private failures = new Map<number, string>();
   private protectedPages = new Set<HistoryRange>();
   private readingSequence?: number;
-  private revision = 0;
+  private cached?: HistorySnapshot;
 
   constructor(
     private client: AgentClient,
@@ -47,13 +66,7 @@ export class TranscriptHistory {
     this.tail = state;
   }
 
-  get pages(): readonly HistoryRange[] {
-    return this.ranges;
-  }
-  get before() {
-    return this.cursor;
-  }
-  get error() {
+  private get error() {
     return this.failures.values().next().value;
   }
   retry() {
@@ -66,9 +79,9 @@ export class TranscriptHistory {
       this.listeners.delete(fn);
     };
   };
-  snapshot = () => this.revision;
+  snapshot = () => this.cached ??= historySnapshot(this.ranges, this.cursor, this.error);
   private changed() {
-    this.revision++;
+    this.cached = undefined;
     for (const fn of this.listeners) fn();
   }
 
@@ -105,6 +118,7 @@ export class TranscriptHistory {
     return () => {
       this.loading.clear();
       this.failures.clear();
+      this.cached = undefined;
       release();
     };
   }

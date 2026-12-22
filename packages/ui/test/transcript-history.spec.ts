@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { SessionEventBody, SessionSnapshot } from "@unimux/daemon-protocol";
 import { AgentClient } from "../src/agentClient/client";
 import { fromSnapshot, withEvent } from "../src/agentClient/session";
-import { TranscriptHistory } from "../src/windows/agent/transcriptHistory";
+import { historySnapshot, TranscriptHistory } from "../src/windows/agent/transcriptHistory";
 import { projectTranscriptWindow } from "../src/windows/agent/transcriptWindow";
 
 test("a hidden transcript releases rolled pages while live requests remain actionable", () => {
@@ -64,9 +64,9 @@ test("a hidden transcript releases rolled pages while live requests remain actio
   expect(data.items.length).toBeLessThanOrEqual(202);
   expect(data.items.find((item) => item.id === "user:steer")?.sequence).toBe(2);
   expect(data.pending.map((r) => r.id)).toEqual(["approval"]);
-  expect(history.pages.length).toBeGreaterThan(20);
-  expect(history.pages.filter((page) => page.items)).toHaveLength(1);
-  expect(history.pages[0]!.first).toBe(1);
+  expect(history.snapshot().pages.length).toBeGreaterThan(20);
+  expect(history.snapshot().pages.filter((page) => page.items)).toHaveLength(1);
+  expect(history.snapshot().pages[0]!.first).toBe(1);
   data = withEvent(data, {
     type: "request.closed",
     at,
@@ -103,7 +103,7 @@ test("very deep revealed histories keep spacer geometry within browser scroll li
     before: 100 * i + 101,
     height: 7000,
   }));
-  const { rows, retainedItems } = projectTranscriptWindow(undefined, pages, new Set(), {
+  const { rows, retainedItems } = projectTranscriptWindow(undefined, historySnapshot(pages), new Set(), {
     live: false,
     stopping: false,
     sending: false,
@@ -117,7 +117,7 @@ test("evicted activity reserves one disclosure until expanded and leaves other t
   const pages = ["a", "a", "b", "b"].map((turn, i) => ({
     first: i * 100 + 1, before: (i + 1) * 100 + 1, height: 5000, work: new Map([["work:" + turn, "detail" as const]]),
   }));
-  const project = (...expanded: string[]) => projectTranscriptWindow(undefined, pages, new Set(expanded), {
+  const project = (...expanded: string[]) => projectTranscriptWindow(undefined, historySnapshot(pages), new Set(expanded), {
     live: false, stopping: false, sending: false,
   }).rows;
   expect(project().map(row => row.page)).toEqual([pages[0], pages[2]]);
@@ -152,7 +152,7 @@ function runningTranscript() {
       notify();
     },
     project(...expanded: string[]) {
-      return projectTranscriptWindow(data, history.pages, new Set(expanded),
+      return projectTranscriptWindow(data, history.snapshot(), new Set(expanded),
         { live: true, stopping: false, sending: false });
     },
   };
@@ -165,7 +165,7 @@ test("streaming the live tail does not rescan turn outcomes on evicted pages", (
     emit({ type: "session.status", turnId: "past" + i, status: "idle", outcome: "completed", overlapping: true });
   }
   let visits = 0;
-  const evicted = history.pages.filter(page => !page.items);
+  const evicted = history.snapshot().pages.filter(page => !page.items);
   expect(evicted.length).toBeGreaterThan(10);
   for (const page of evicted) {
     const { outcomes } = page;
@@ -198,7 +198,7 @@ for (const mixed of [false, true]) {
       else emit({ type: "tool.updated", itemId, turnId: mixed && i % 2 ? "other" : turnId,
         category: "read", name: "Read", status: "completed" });
     }
-    const evicted = history.pages.filter(page => !page.items);
+    const evicted = history.snapshot().pages.filter(page => !page.items);
     expect(evicted.length).toBeGreaterThan(0);
     const open = { gaps: evicted.length, progress: true };
     const folded = { gaps: 0, progress: false };
@@ -235,8 +235,8 @@ for (const result of ["completed", "interrupted", "completed with an answer"] as
     const before = header();
     expect(before).toMatchObject({ label: outcome === "completed" ? "Worked" : "Stopped" });
     for (let i = 121; i < 500; i++) read(i);
-    expect(history.pages[0]?.items).toBeDefined();
-    expect(history.pages[1]?.items).toBeUndefined();
+    expect(history.snapshot().pages[0]?.items).toBeDefined();
+    expect(history.snapshot().pages[1]?.items).toBeUndefined();
     expect.soft(header()).toEqual(before);
     const gaps = project().rows.filter(row => !row.entry);
     expect(gaps).toHaveLength(result === "completed with an answer" ? 1 : 0);
@@ -253,7 +253,7 @@ for (const offline of [false, true]) {
       emit({ type: "tool.updated", itemId: String(i), turnId, name: "Read", category: "read", status: "completed" });
     }
     const gaps = () => project().rows.filter(row => !row.entry).map(row => row.page?.first);
-    expect(history.pages[0]?.items).toBeUndefined();
+    expect(history.snapshot().pages[0]?.items).toBeUndefined();
     expect(gaps()).toEqual([]);
     emit({ ...image, status: "running", progress: "Rendering" });
     expect(gaps()).toEqual([]);
@@ -299,33 +299,33 @@ test("an offline interval loads from either edge and ignores superseded reads", 
   });
   const history = new TranscriptHistory(client, data);
   const stop = history.follow();
-  const earlier = () => history.setViewport({ earlier: true, near: new Map(), pinned: new Set(history.pages) });
+  const earlier = () => history.setViewport({ earlier: true, near: new Map(), pinned: new Set(history.snapshot().pages) });
   earlier();
   history.holdReadingRow(150);
   data = snapshot(855);
   update();
   firstRead.resolve();
   await new Promise(resolve => setImmediate(resolve));
-  expect(history.before).toBe(101);
+  expect(history.snapshot().before).toBe(101);
   earlier();
-  await expect.poll(() => history.before).toBeNull();
+  await expect.poll(() => history.snapshot().before).toBeNull();
   let forward = true;
   for (let count = 0; count < 12; count++) {
-    const gap = history.pages.find(page => !page.items);
+    const gap = history.snapshot().pages.find(page => !page.items);
     if (!gap) break;
     const { first, before } = gap;
     const previous = requests;
     history.setViewport({
-      earlier: false, near: new Map([[gap, forward ? "start" : "end"]]), pinned: new Set(history.pages),
+      earlier: false, near: new Map([[gap, forward ? "start" : "end"]]), pinned: new Set(history.snapshot().pages),
     });
     await expect.poll(() => !!gap.items).toBe(true);
     expect(requests - previous).toBe(1);
-    const page = history.pages.find(range => range.items && (forward ? range.first === first : range.before === before));
+    const page = history.snapshot().pages.find(range => range.items && (forward ? range.first === first : range.before === before));
     expect(page?.items?.length).toBeLessThanOrEqual(100);
     forward = !forward;
   }
-  expect(history.before).toBeNull();
-  const loaded = history.pages.flatMap(page => page.items ?? []).concat(data.items);
+  expect(history.snapshot().before).toBeNull();
+  const loaded = history.snapshot().pages.flatMap(page => page.items ?? []).concat(data.items);
   expect(loaded.map(row => row.id)).toEqual(timeline.map(row => row.id));
   stop();
 });

@@ -18,7 +18,7 @@ import { createTranscriptLayoutSizes, ItemLayoutSizesContext } from "./transcrip
 import { TimelineItem } from "./TimelineItem";
 import { OpenWorkDetails } from "./WorkRow";
 import { WorkDisclosure } from "./WorkDisclosure";
-import { TranscriptHistory } from "./transcriptHistory";
+import { historySnapshot, TranscriptHistory } from "./transcriptHistory";
 import { useTranscriptReveal } from "./useTranscriptReveal";
 import { useTimelineScroll } from "./useTimelineScroll";
 
@@ -26,7 +26,8 @@ export interface TranscriptHandle {
   reviewRequest(): void;
 }
 const emptySubscription = () => () => {};
-const emptySnapshot = () => 0;
+const emptyHistory = historySnapshot([]);
+const emptySnapshot = () => emptyHistory;
 
 export function Transcript({
   ref,
@@ -58,18 +59,18 @@ export function Transcript({
     [client, data?.session.id],
   );
   useLayoutEffect(() => history?.follow(), [history]);
-  const revision = useSyncExternalStore(history?.subscribe ?? emptySubscription, history?.snapshot ?? emptySnapshot);
+  const snapshot = useSyncExternalStore(history?.subscribe ?? emptySubscription, history?.snapshot ?? emptySnapshot);
   const [openDetails] = useState(() => new Set<string>());
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const { rows, pendingIds, retainedItems } = useMemo(() => {
-    return projectTranscriptWindow(data, history?.pages ?? [], expanded, { live, stopping, sending });
-  }, [history, revision, data, expanded, live, stopping, sending]);
+    return projectTranscriptWindow(data, snapshot, expanded, { live, stopping, sending });
+  }, [snapshot, data, expanded, live, stopping, sending]);
   const scroll = useTimelineScroll(rows, visible, history?.holdReadingRow);
   const canRead = visible && live;
   useEffect(() => {
     history?.setViewport(canRead && scroll.viewport.current?.clientHeight ? scroll.pages : undefined);
   }, [history, canRead, scroll.viewport, scroll.pages]);
-  const filling = canRead && scroll.pages.earlier && history?.before != null && !history.error;
+  const filling = canRead && scroll.pages.earlier && snapshot.before !== null && !snapshot.error;
   const revealed = useTranscriptReveal(scroll.viewport, visible, rows.length > 0, !!data, filling);
   const reviewed = useRef<string>(undefined);
   useImperativeHandle(ref, () => ({
@@ -137,7 +138,7 @@ export function Transcript({
         tabIndex={rows.length ? 0 : -1}
         ref={scroll.viewport}
       >
-        {(!!rows.length || history?.before != null) && (
+        {(!!rows.length || snapshot.before !== null) && (
           <div
             className="agent-lane agent-transcript-messages"
             ref={messages}
@@ -194,9 +195,9 @@ export function Transcript({
           </div>
         )}
       </div>
-      {history?.error && canRead ? (
+      {snapshot.error && history && canRead ? (
         <div className="agent-history-error">
-          <span role="alert">{history.error}</span>
+          <span role="alert">{snapshot.error}</span>
           <Button onClick={() => history.retry()}>Retry loading history</Button>
         </div>
       ) : scroll.loadingHistory && (

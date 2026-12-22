@@ -5,7 +5,7 @@ export type ActivityItem = Extract<ConversationItem, { type: "tool.updated" | "a
 export type BackgroundItem = Extract<ConversationItem, { type: "background.updated" }>;
 export type RequestItem = Extract<ConversationItem, { type: "request.opened" }>;
 export type MessageItem = Extract<ConversationItem, { type: "message.user" | "message.assistant" }>;
-type OutcomeItem = Extract<ConversationItem, { type: "session.status" }>;
+export type OutcomeItem = Extract<ConversationItem, { type: "session.status" }>;
 
 export interface WorkHeader {
   kind: "work";
