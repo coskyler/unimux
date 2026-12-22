@@ -24,6 +24,10 @@ final class Chat: XCTestCase {
         tap("Start a chat")
         let message = app.textViews.firstMatch
         XCTAssertTrue(message.waitForExistence(timeout: 10), app.debugDescription)
+        tap("Attach files")
+        XCTAssertTrue(app.buttons["Photo Library"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Choose Files"].exists)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.26)).tap()
         message.tap()
         message.typeText("hello")
         XCTAssertTrue(app.buttons["Back to chats"].isHittable)
@@ -32,6 +36,9 @@ final class Chat: XCTestCase {
         let reply = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "received hello")).firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 15), app.debugDescription)
 
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(reply.waitForExistence(timeout: 20))
         app.terminate()
         app.launch()
         XCTAssertTrue(reply.waitForExistence(timeout: 30))
