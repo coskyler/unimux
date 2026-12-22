@@ -7148,31 +7148,35 @@ test.describe("transcript stability", () => {
     });
   }
 
-  test("height-dependent HTML settles instead of resizing the transcript every frame", async ({ page }) => {
-    await page.route("**/html-preview", route => route.fulfill({
-      contentType: "text/html", headers: { "Content-Security-Policy": htmlPreviewPolicy }, body: htmlPreviewPage,
-    }));
-    const { daemon, list } = await start(page);
-    const text = '<div><style>.card{height:320px}@media (min-height:240px){.card{height:120px}}@media (max-width:520px){.card{height:96px}}</style><div class="card">Preview</div></div>';
-    await daemon.emit({ type: "message.assistant", turnId, itemId: "responsive", text,
-      startSequence: daemon.nextSequence(), startedAt: startAt });
-    const frame = list.locator("iframe[data-painted]");
-    await expect(frame).toBeVisible();
-    const heights = await frame.evaluate(async el => {
-      const values = [];
-      for (let i = 0; i < 60; i++) {
-        await new Promise(requestAnimationFrame);
-        values.push(el.getBoundingClientRect().height);
-      }
-      return values.slice(-20);
+  for (const steps of [2, 3]) {
+    test(`height-dependent HTML settles instead of resizing the transcript every frame (${steps} steps)`, async ({ page }) => {
+      await page.route("**/html-preview", route => route.fulfill({
+        contentType: "text/html", headers: { "Content-Security-Policy": htmlPreviewPolicy }, body: htmlPreviewPage,
+      }));
+      const { daemon, list } = await start(page);
+      const third = steps === 3 ? "@media (max-height:150px){.card{height:210px}}" : "";
+      const text = `<div><style>.card{height:320px}@media (min-height:240px){.card{height:120px}}${third}
+        @media (max-width:520px){.card{height:96px}}</style><div class="card">Preview</div></div>`;
+      await daemon.emit({ type: "message.assistant", turnId, itemId: "responsive", text,
+        startSequence: daemon.nextSequence(), startedAt: startAt });
+      const frame = list.locator("iframe[data-painted]");
+      await expect(frame).toBeVisible();
+      const heights = await frame.evaluate(async el => {
+        const values = [];
+        for (let i = 0; i < 60; i++) {
+          await new Promise(requestAnimationFrame);
+          values.push(el.getBoundingClientRect().height);
+        }
+        return values.slice(-20);
+      });
+      expect([...new Set(heights)]).toEqual([320]);
+      await expect(list.frameLocator("iframe").getByText("Preview")).toBeVisible();
+      await page.setViewportSize({ width: 500, height: 680 });
+      await expect(frame).toHaveCSS("height", "96px");
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await expect(frame).toHaveCSS("height", "320px");
     });
-    expect([...new Set(heights)]).toEqual([320]);
-    await expect(list.frameLocator("iframe").getByText("Preview")).toBeVisible();
-    await page.setViewportSize({ width: 500, height: 680 });
-    await expect(frame).toHaveCSS("height", "96px");
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await expect(frame).toHaveCSS("height", "320px");
-  });
+  }
 
   test("interactive HTML can repeatedly grow and shrink to the same two heights", async ({ page }) => {
     await page.route("**/html-preview", route => route.fulfill({
