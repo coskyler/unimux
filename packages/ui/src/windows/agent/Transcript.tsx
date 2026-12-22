@@ -137,6 +137,7 @@ export function Transcript({
         aria-label="Conversation"
         tabIndex={rows.length ? 0 : -1}
         ref={scroll.viewport}
+        onLoadCapture={scroll.onContentLoad}
       >
         {(!!rows.length || snapshot.before !== null) && (
           <div

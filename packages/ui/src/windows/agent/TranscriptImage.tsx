@@ -21,16 +21,14 @@ export function TranscriptImage({ imageKey, url, blob, alt, placeholder, caption
     if (image && blob) embeddedMedia.set(image, [{ kind: "image", source: blob, label: alt }]);
     if (!url || !image?.complete || !image.naturalWidth || !image.naturalHeight) return;
     sizes?.set(imageKey, { width: image.naturalWidth, height: image.naturalHeight });
-    setLoaded(url);
   }, [sizes, imageKey, url, blob, alt]);
   const size = sizes?.get(imageKey);
   const sized = !!size || !!(dimensions?.width && dimensions.height);
   if (!url && !sized) return placeholder;
 
-  // Keep the placeholder in flow until the image can supply its own size.
-  // An unresolved or broken native image has different layout from either state.
+  // An unsized image must enter layout in the same commit as the reader's
+  // measurement. Native loading and broken-image boxes can each change height.
   const pending = !!url && loaded !== url && !sized;
-  const hold = pending && placeholder != null;
 
   // Use a replaced element even while the local URL is pending. Its intrinsic sizing
   // participates in automatic table layout the same way as the decoded image.
@@ -39,14 +37,17 @@ export function TranscriptImage({ imageKey, url, blob, alt, placeholder, caption
     width: dimensions?.width ?? (dimensions?.height ? "auto" : `min(${size.width}px, calc(var(--agent-preview-max-height) * ${size.width / size.height}))`),
     height: dimensions?.height ?? "auto",
     aspectRatio: `auto ${size.width} / ${size.height}`,
-  } : hold ? { display: "none" } : undefined;
+  } : pending ? { display: "none" } : undefined;
   return <>
     <span className="agent-transcript-image" data-layout-pending={pending || undefined}>
       <img {...dimensions} {...(url && trigger)} ref={remember} src={url} alt={url ? alt : ""} style={style} referrerPolicy={referrerPolicy}
-        decoding="async" onLoad={event => remember(event.currentTarget)} onError={url ? onError : undefined}/>
-      {hold && placeholder}
+        decoding="async" onLoad={event => {
+          remember(event.currentTarget);
+          setLoaded(url);
+        }} onError={url ? onError : undefined}/>
+      {pending && placeholder}
       {!url && placeholder && <span className="agent-image-pending">{placeholder}</span>}
     </span>
-    {caption && !hold && <span className="agent-media-caption">{alt}</span>}
+    {caption && !pending && <span className="agent-media-caption">{alt}</span>}
   </>;
 }

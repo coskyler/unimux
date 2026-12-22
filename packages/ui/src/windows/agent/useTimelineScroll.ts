@@ -195,5 +195,7 @@ export function useTimelineScroll(
     refresh();
   }
 
-  return { ...view, region, viewport, total: layout.total, measure, navigate };
+  // Share the media's React commit. ResizeObserver can run after the next
+  // frame callback has already read the old scroll position.
+  return { ...view, region, viewport, total: layout.total, measure, navigate, onContentLoad: refresh };
 }
