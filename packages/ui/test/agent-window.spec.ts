@@ -6929,4 +6929,108 @@ test.describe("transcript stability", () => {
     await nextPaint(page);
     expect(await result.isVisible()).toBe(true);
   });
+
+  test("a late image preserves the reading paragraph inside the same message", async ({ page }) => {
+    const gate = Promise.withResolvers<void>();
+    await page.route("https://example.test/late.png", async route => {
+      await gate.promise;
+      await route.fulfill({ contentType: "image/png", body: previewImage });
+    });
+    const { daemon, list } = await start(page);
+    const paragraphs = Array.from({ length: 75 }, (_, i) => "Paragraph " + i + ".");
+    await daemon.emit({ type: "message.assistant", turnId, itemId: "chart", startedAt: startAt,
+      startSequence: daemon.nextSequence(), text: "![Chart](https://example.test/late.png)\n\n" + paragraphs.join("\n\n") });
+    const anchor = list.getByText("Paragraph 24.", { exact: true });
+    const y = () => anchor.evaluate(el => el.getBoundingClientRect().top);
+    await expect(anchor).toBeAttached();
+    await nextPaint(page);
+    await anchor.evaluate(el => {
+      const viewport = el.closest(".agent-transcript")!;
+      viewport.scrollTop += el.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 70;
+    });
+    await expect(anchor).toBeInViewport();
+    await nextPaint(page);
+    const before = await y();
+    gate.resolve();
+    await expect.poll(() => list.locator("img").evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(320);
+    await nextPaint(page);
+    expect(Math.abs(await y() - before)).toBeLessThanOrEqual(1);
+  });
+
+  test("starting a list while streaming keeps an earlier local image painted", async ({ page }) => {
+    await page.route("**/fixture-media/chart.png", route => route.fulfill({ contentType: "image/png", body: previewImage }));
+    const options: { fileReady?: Promise<void> } = {};
+    const { daemon, list } = await start(page, options);
+    const delta = (text: string) => daemon.emit({ type: "message.delta", turnId, itemId: "chart", delta: text });
+    await delta("Introduction\n\n![Chart](chart.png)\n\nFollowing text.\n\n");
+    const painted = () => list.evaluate(el => {
+      const img = el.querySelector("img");
+      return !!img?.naturalWidth && getComputedStyle(img).visibility === "visible";
+    });
+    await expect.poll(painted).toBe(true);
+    const gate = Promise.withResolvers<void>();
+    options.fileReady = gate.promise;
+    try {
+      await delta("- First list item");
+      await expect(list.getByRole("listitem")).toHaveText("First list item");
+      await nextPaint(page);
+      expect(await painted()).toBe(true);
+    } finally {
+      gate.resolve();
+    }
+  });
+
+  test("the inert HTML preview stays painted while the final document loads", async ({ page }) => {
+    const gate = Promise.withResolvers<void>();
+    const requested = Promise.withResolvers<void>();
+    let count = 0;
+    await page.route("**/html-preview", async route => {
+      if (++count === 2) {
+        requested.resolve();
+        await gate.promise;
+      }
+      await route.fulfill({ contentType: "text/html", headers: { "Content-Security-Policy": htmlPreviewPolicy }, body: htmlPreviewPage });
+    });
+    const { daemon, list } = await start(page);
+    const text = '<div style="height:210px">Preview</div><script>document.querySelector("div").textContent="Interactive"</script>';
+    const itemId = "html";
+    const startSequence = daemon.nextSequence();
+    await daemon.emit({ type: "message.delta", turnId, itemId, delta: text });
+    const preview = list.frameLocator("iframe").getByText("Preview", { exact: true });
+    await expect(preview).toBeVisible();
+    let painted;
+    try {
+      await daemon.emit({ type: "message.assistant", turnId, itemId, text, startSequence, startedAt: startAt });
+      await requested.promise;
+      await nextPaint(page);
+      painted = await list.evaluate(el => Array.from(el.querySelectorAll("iframe")).some(frame =>
+        getComputedStyle(frame).visibility === "visible" && frame.getBoundingClientRect().height > 0));
+    } finally {
+      gate.resolve();
+    }
+    await expect(list.frameLocator("iframe").getByText("Interactive")).toBeVisible();
+    expect(painted).toBe(true);
+  });
+
+  test("height-dependent HTML settles instead of resizing the transcript every frame", async ({ page }) => {
+    await page.route("**/html-preview", route => route.fulfill({
+      contentType: "text/html", headers: { "Content-Security-Policy": htmlPreviewPolicy }, body: htmlPreviewPage,
+    }));
+    const { daemon, list } = await start(page);
+    const text = '<div><style>.card{height:320px}@media (min-height:240px){.card{height:120px}}</style><div class="card">Preview</div></div>';
+    await daemon.emit({ type: "message.assistant", turnId, itemId: "responsive", text,
+      startSequence: daemon.nextSequence(), startedAt: startAt });
+    const frame = list.locator("iframe[data-painted]");
+    await expect(frame).toBeVisible();
+    const heights = await frame.evaluate(async el => {
+      const values = [];
+      for (let i = 0; i < 60; i++) {
+        await new Promise(requestAnimationFrame);
+        values.push(el.getBoundingClientRect().height);
+      }
+      return values.slice(-20);
+    });
+    expect([...new Set(heights)]).toHaveLength(1);
+    await expect(list.frameLocator("iframe").getByText("Preview")).toBeVisible();
+  });
 });
