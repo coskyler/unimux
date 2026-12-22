@@ -18,6 +18,9 @@
 /* The virtualizer owns the scroll extent while a resized row is being measured. */
 .agent-transcript-messages { flex: none; min-height: 100%; position: relative; min-width: 0; overflow-y: clip; }
 .agent-transcript-row { position: absolute; inset: 0 0 auto; display: grid; min-width: 0; }
+.agent-transcript-row:has([data-incomplete-body="loading"]) { min-height: var(--agent-body-height, 0); }
+.agent-assistant-message:has(> [data-incomplete-body="loading"]) { min-height: 100%; }
+.agent-assistant-message > [data-incomplete-body="loading"] { position: sticky; top: 6px; }
 .agent-transcript-messages:focus { outline: none; }
 .agent-transcript:focus-visible { outline: none; }
 .agent-table:focus-visible, .agent-work-block:focus-visible {

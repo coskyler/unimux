@@ -3,7 +3,7 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRe
 import { errorText } from "../../agentClient/client";
 import { contributesToPageHeight, type TranscriptRow } from "./transcriptWindow";
 import type { HistoryRange, TranscriptHistory } from "./transcriptHistory";
-import { GAP, layoutRows, measureReadingBlock, readingAnchor, targetDistance, type Anchor, type Position } from "./transcriptGeometry";
+import { GAP, layoutRows, measureReadingBlock, readingAnchor, targetDistance, type Anchor, type Position, type RowSize } from "./transcriptGeometry";
 
 const BUFFER_PANES = 3;
 // A flick can travel several thousand pixels even in a short split pane.
@@ -49,7 +49,7 @@ export function useTimelineScroll(
 ) {
   const region = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
-  const [sizes] = useState(() => new Map<string, number>());
+  const [sizes] = useState(() => new Map<string, RowSize>());
   const position = useRef<Position>({ anchor: null, distance: 0, height: 0 });
   const [motion, refresh] = useReducer((n) => n + 1, 0);
   const [revision, remeasure] = useReducer((n) => n + 1, 0);
@@ -118,10 +118,24 @@ export function useTimelineScroll(
     const { anchor } = position.current;
     for (const el of elements.current) {
       const id = el.dataset.transcriptKey!;
-      const { top, height: size } = el.getBoundingClientRect();
-      if (size > 0 && anchor?.id === id && measureReadingBlock(anchor, el, top)) changed = true;
-      if (size > 0 && sizes.get(id) !== size) {
-        sizes.set(id, size);
+      const previous = sizes.get(id);
+      const rect = el.getBoundingClientRect();
+      if (!rect.height || !rect.width) continue;
+      const { width, top } = rect;
+      let height = rect.height;
+      // A metadata preview isn't a new measurement of the full reply.
+      // CSS releases the minimum as soon as rendering finishes or fails.
+      const reserved = el.style.getPropertyValue("--agent-body-height");
+      if (reserved && (width !== previous?.width || !el.querySelector('[data-incomplete-body="loading"]'))) {
+        el.style.removeProperty("--agent-body-height");
+        height = el.getBoundingClientRect().height;
+      } else if (previous?.width === width && height < previous.height && el.querySelector('[data-incomplete-body="loading"]')) {
+        height = previous.height;
+        el.style.setProperty("--agent-body-height", height + "px");
+      }
+      if (anchor?.id === id && measureReadingBlock(anchor, el, top)) changed = true;
+      if (previous?.height !== height || previous.width !== width) {
+        sizes.set(id, { width, height });
         changed = true;
       }
     }

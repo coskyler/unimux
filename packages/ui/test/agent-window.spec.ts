@@ -120,7 +120,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean; sessionSpeed?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; failItemRead?: boolean; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean; sessionSpeed?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -441,7 +441,12 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
         const bytes=Buffer.from(JSON.stringify(options.itemFields ?? {output:deferredOutput}));
         const offset=Number(params.offset);
         const result = {size:bytes.length,data:bytes.subarray(offset,offset+128*1024).toString("base64")};
-        if (options.itemReadReady) { void options.itemReadReady.then(() => respond(result)); return; }
+        if (options.itemReadReady) {
+          void options.itemReadReady.then(() => options.failItemRead
+            ? send({type:"frame", frame:JSON.stringify({jsonrpc:"2.0", id, error:{code:-32009, message:"Item unavailable"}})})
+            : respond(result));
+          return;
+        }
         return respond(result);
       }
       case "session.queue.withdraw":
@@ -6939,38 +6944,63 @@ test.describe("transcript stability", () => {
     await expect(command).not.toContainText("Version 5");
   });
 
-  test("a remounted large reply reserves its measured space until the full body returns", async ({ page }) => {
-    const options: { itemFields?: Record<string, unknown>; itemReadReady?: Promise<void> } = {};
-    const { daemon, list } = await start(page, options);
-    const text = Array.from({ length: 225 }, (_, i) => "Paragraph " + i + ". " + "body ".repeat(16)).join("\n\n");
-    const sequence = daemon.nextSequence();
-    const { metadata, body } = splitItem({
-      type: "message.assistant", turnId, itemId: "large", id: "assistant:turn-1:large", text,
-      sessionId: "session", sequence, revision: sequence, startSequence: sequence, startedAt: startAt, at: startAt,
-    });
-    expect(metadata.deferred).toBe(true);
-    options.itemFields = body;
-    await daemon.emit({ type: "conversation.item", item: metadata });
-    const reply = list.locator('[data-transcript-key="assistant:turn-1:large"]');
-    await expect(reply.getByText(/^Paragraph 224\./)).toBeAttached();
-    await nextPaint(page);
-    const full = await reply.evaluate(el => el.getBoundingClientRect().height);
-    for (const row of userRows(85)) await daemon.emit(row);
-    await expect(reply).toHaveCount(0);
-    const pending = Promise.withResolvers<void>();
-    options.itemReadReady = pending.promise;
-    let during;
-    try {
-      await list.evaluate(el => { el.scrollTop = -el.scrollHeight; });
-      await expect(reply).toBeInViewport();
+  for (const scenario of ["success", "retry", "resize"] as const) {
+    test(`a remounted large reply reserves its measured space during a pending read (${scenario})`, async ({ page }) => {
+      const options: { itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; failItemRead?: boolean } = {};
+      const { daemon, list } = await start(page, options);
+      if (scenario === "success") {
+        for (const row of userRows(40)) await daemon.emit({ ...row, turnId: "earlier-" + row.turnId });
+      }
+      const text = Array.from({ length: 225 }, (_, i) => "Paragraph " + i + ". " + "body ".repeat(16)).join("\n\n");
+      const sequence = daemon.nextSequence();
+      const { metadata, body } = splitItem({
+        type: "message.assistant", turnId, itemId: "large", id: "assistant:turn-1:large", text,
+        sessionId: "session", sequence, revision: sequence, startSequence: sequence, startedAt: startAt, at: startAt,
+      });
+      expect(metadata.deferred).toBe(true);
+      options.itemFields = body;
+      await daemon.emit({ type: "conversation.item", item: metadata });
+      const reply = list.locator('[data-transcript-key="assistant:turn-1:large"]');
+      await expect(reply.getByText(/^Paragraph 224\./)).toBeAttached();
       await nextPaint(page);
-      during = await reply.evaluate(el => el.getBoundingClientRect().height);
-    } finally {
-      pending.resolve();
-    }
-    await expect(reply.getByText(/^Paragraph 224\./)).toBeAttached();
-    expect(Math.abs(during - full)).toBeLessThanOrEqual(1);
-  });
+      const { full, rowTop } = await reply.evaluate(el => ({
+        full: el.getBoundingClientRect().height,
+        rowTop: el.getBoundingClientRect().top - el.parentElement!.getBoundingClientRect().top,
+      }));
+      for (const row of userRows(85)) await daemon.emit(row);
+      await expect(reply).toHaveCount(0);
+      const pending = Promise.withResolvers<void>();
+      options.itemReadReady = pending.promise;
+      options.failItemRead = scenario === "retry";
+      let during;
+      try {
+        await list.evaluate((el, offset) => { el.scrollTop = el.clientHeight - el.scrollHeight + offset; }, rowTop);
+        await expect(reply).toBeInViewport();
+        await nextPaint(page);
+        during = await reply.evaluate(el => el.getBoundingClientRect().height);
+        if (scenario === "resize") {
+          await page.setViewportSize({width: 540, height: 680});
+          await expect.poll(() => reply.evaluate(el => el.getBoundingClientRect().height)).toBeLessThan(full / 2);
+        }
+        if (scenario === "success") {
+          await list.evaluate((el, offset) => { el.scrollTop += offset; }, full / 2);
+          await nextPaint(page);
+          await expect(reply.getByRole("status", {name:"Loading full content…"})).toBeInViewport();
+        }
+      } finally {
+        pending.resolve();
+      }
+      if (scenario === "retry") {
+        const retry = reply.getByRole("button", {name:"Retry loading content"});
+        await expect(retry).toBeVisible();
+        expect(await reply.evaluate(el => el.getBoundingClientRect().height)).toBeLessThan(full / 2);
+        options.failItemRead = false;
+        await retry.click();
+      }
+      await expect(reply.getByText(/^Paragraph 224\./)).toBeAttached();
+      expect(Math.abs(during - full)).toBeLessThanOrEqual(1);
+    });
+  }
 
   test("an opened tool detail survives leaving the mounted window", async ({ page }) => {
     const { daemon, list } = await start(page);

@@ -156,7 +156,7 @@ export function Transcript({
                   data-index={item.index}
                   data-transcript-key={row.id}
                   className="agent-transcript-row"
-                  style={disclosure ? undefined : { transform: `translateY(${item.start}px)`, height: row.spacerHeight }}
+                  style={disclosure ? undefined : { top: item.start, height: row.spacerHeight }}
                 >
                   {disclosure ? (
                     <WorkDisclosure header={entry} visible={visible && live} onToggle={toggle} />

@@ -5,7 +5,7 @@ const Markdown = lazy(() => import("./AssistantMarkdown"));
 export const TranscriptCopyContext = createContext(false);
 
 export function PendingMarkdown({source}: {source: string}) {
-  return useContext(TranscriptCopyContext) ? source : <span data-layout-pending data-incomplete-body/>;
+  return useContext(TranscriptCopyContext) ? source : <span data-layout-pending data-incomplete-body="loading"/>;
 }
 
 type Props = {
@@ -22,7 +22,7 @@ export const AssistantProse = memo(function AssistantProse({ text, citations, se
   const body = useDeferredValue(text);
   const partial = streaming || body !== text;
   return <>
-    {body !== text && <span hidden data-incomplete-body/>}
+    {body !== text && <span hidden data-incomplete-body="loading"/>}
     <Suspense fallback={<PendingMarkdown source={text}/>}>
       <Markdown text={body} streaming={!copying && partial} citations={citations} sessionId={sessionId} online={online} settled={settled && body === text}/>
     </Suspense>

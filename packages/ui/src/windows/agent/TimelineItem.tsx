@@ -50,7 +50,7 @@ export const TimelineItem = memo(function TimelineItem(props: RowProps) {
   if (body.item.type === "message.user" || body.item.type === "message.assistant") {
     const hidden = props.online && body.item.type === "message.assistant" && body.item.streaming;
     const status = body.failed ? <span data-incomplete-body><MessageStatus icon={RotateCcw} label="Retry loading content" retry={body.retry}/></span>
-      : body.loading ? <span data-incomplete-body data-layout-pending={props.online || undefined} hidden={hidden}>
+      : body.loading ? <span data-incomplete-body={props.online ? "loading" : "offline"} data-layout-pending={props.online || undefined} hidden={hidden}>
           <MessageStatus icon={props.online ? LoaderCircle : CloudOff} pending={props.online}
             label={props.online ? "Loading full content…" : "Full content unavailable while disconnected."}/>
         </span> : undefined;
@@ -62,7 +62,7 @@ export const TimelineItem = memo(function TimelineItem(props: RowProps) {
     ? last : undefined;
   return <>
     <ItemRow {...props} item={body.item} preview={preview}/>
-    {body.loading && !preview && <p className="agent-muted" data-incomplete-body data-layout-pending={props.online || undefined}>
+    {body.loading && !preview && <p className="agent-muted" data-incomplete-body={props.online ? "loading" : "offline"} data-layout-pending={props.online || undefined}>
       {props.online ? "Loading full content…" : "Full content unavailable while disconnected."}
     </p>}
     {body.failed && <Button data-incomplete-body variant="ghost" onClick={body.retry}>Retry loading content</Button>}

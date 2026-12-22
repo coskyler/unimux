@@ -10,13 +10,15 @@ export type Anchor = {
 };
 export type Position = { anchor: Anchor | null; distance: number; height: number };
 
-export function layoutRows(rows: readonly TranscriptRow[], sizes: Map<string, number>) {
+export type RowSize = { width: number; height: number };
+
+export function layoutRows(rows: readonly TranscriptRow[], sizes: Map<string, RowSize>) {
   let total = 17;
   const items = rows.map((row, index) => {
     const start = total;
     // WebKit rounds scrollTop to CSS pixels. Keep row origins on the same
     // grid so repeated measurements above the reader cannot accumulate drift.
-    const size = Math.ceil(row.spacerHeight ?? sizes.get(row.id) ?? 53);
+    const size = Math.ceil(row.spacerHeight ?? sizes.get(row.id)?.height ?? 53);
     total += size + GAP;
     return { row, index, start, size, end: start + size, rangeEnd: start + size };
   });
