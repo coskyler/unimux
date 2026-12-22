@@ -15,6 +15,7 @@ type Host = Awaited<ReturnType<typeof machine>>;
 export const test = base.extend<{ hosts: {
   laptop: Host;
   studio: Host;
+  control?: string;
   read(action?: string): Promise<NetworkView>;
 } }>({
   hosts: async ({ page }, use) => {
@@ -32,7 +33,8 @@ export const test = base.extend<{ hosts: {
     };
     const laptop = await share("Laptop");
     const studio = await share("Studio");
-    const config = { version: PROTOCOL_VERSION, hosts: { laptop: laptop.device.port, studio: studio.device.port } };
+    const config = { version: PROTOCOL_VERSION, hosts: { laptop: laptop.device.port, studio: studio.device.port },
+      native: !!process.env.UNIMUX_SIMULATOR_APP };
     const child = spawn(testNode, ["-test.run=^TestBrowserTailnet$"], {
       stdio: ["pipe", "pipe", "inherit"],
       env: { ...process.env, UNIMUX_BROWSER_TAILNET: JSON.stringify(config) },
@@ -48,6 +50,14 @@ export const test = base.extend<{ hosts: {
       const line = await lines.next();
       if (line.done) throw new Error("Test network exited");
       return JSON.parse(line.value);
+    }
+    if (config.native) {
+      const line = await lines.next();
+      if (line.done) throw new Error("Missing test coordinator");
+      const control = JSON.parse(line.value);
+      expect(control).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+      await use({ laptop, studio, read, control });
+      return;
     }
     await expect.poll(async () => (await read("refresh")).peers.length, { timeout: 20_000 }).toBe(2);
     await page.exposeFunction("native", async (name: string, args: { action: string; version: number }) => {

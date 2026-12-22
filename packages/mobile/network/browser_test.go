@@ -24,6 +24,7 @@ func TestBrowserTailnet(t *testing.T) {
 	var setup struct {
 		Version int
 		Hosts   map[string]uint16
+		Native  bool
 	}
 	config := os.Getenv("UNIMUX_BROWSER_TAILNET")
 	if config == "" {
@@ -60,6 +61,17 @@ func TestBrowserTailnet(t *testing.T) {
 		t.Cleanup(func() { srv.Close() })
 		go srv.Serve(listener)
 	}
+	input := bufio.NewScanner(os.Stdin)
+	output := json.NewEncoder(os.Stdout)
+	if setup.Native {
+		// On iOS the app itself is the phone node. Let the test runner give
+		// tsnet its control URL through the normal process environment.
+		if err := output.Encode(control.HTTPTestServer.URL); err != nil {
+			t.Fatal(err)
+		}
+		input.Scan()
+		return
+	}
 	phone, err := tailnet.Start(server("phone"), 46897)
 	if err != nil {
 		t.Fatal(err)
@@ -69,8 +81,6 @@ func TestBrowserTailnet(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer service.Stop(false)
-	input := bufio.NewScanner(os.Stdin)
-	output := json.NewEncoder(os.Stdout)
 	for input.Scan() {
 		if input.Text() == "refresh" {
 			service.Refresh()

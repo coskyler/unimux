@@ -4,8 +4,8 @@ import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 const mode = process.argv[2] ?? "simulator";
-if (process.platform !== "darwin" || !["simulator", "ipa"].includes(mode)) {
-  throw new Error("Run pnpm ios [simulator|ipa] on macOS with Xcode installed.");
+if (process.platform !== "darwin" || !["simulator", "test", "ipa"].includes(mode)) {
+  throw new Error("Run pnpm ios [simulator|test|ipa] on macOS with Xcode installed.");
 }
 const read = (cmd, ...args) => execFileSync(cmd, args, { encoding: "utf8" }).trim();
 const run = (cmd, ...args) => execFileSync(cmd, args, { stdio: "inherit" });
@@ -15,7 +15,7 @@ process.env.DEVELOPER_DIR = xcode;
 // Homebrew's standalone rustc can precede rustup's shims on macOS.
 const toolchain = dirname(read("rustup", "which", "cargo"));
 process.env.PATH = [join(xcode, "usr/bin"), toolchain, process.env.PATH].join(":");
-const simulator = mode === "simulator";
+const simulator = mode !== "ipa";
 const arch = simulator ? "aarch64-sim" : "aarch64";
 const tauri = (...args) => run("pnpm", "run", "tauri", ...args);
 run("xcodebuild", "-checkFirstLaunchStatus");
@@ -35,6 +35,10 @@ for (const key of ["UISupportedInterfaceOrientations", "UISupportedInterfaceOrie
 if (info.CFBundleSupportedPlatforms[0] !== (simulator ? "iPhoneSimulator" : "iPhoneOS")) throw new Error("Wrong target platform.");
 if (simulator) {
   console.log("Simulator app", bundle);
+  if (mode === "test") {
+    process.env.UNIMUX_SIMULATOR_APP = bundle;
+    run("pnpm", "test");
+  }
 } else {
   const ipa = resolve("build/Unimux.ipa");
   mkdirSync("build", { recursive: true });

@@ -1,0 +1,21 @@
+name: MobileTest
+settings:
+  base:
+    PRODUCT_BUNDLE_IDENTIFIER: app.unimux.mobileUITests
+    GENERATE_INFOPLIST_FILE: YES
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+targets:
+  MobileTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Chat.swift]
+schemes:
+  Mobile:
+    build:
+      targets:
+        MobileTests: [test]
+    test:
+      targets: [MobileTests]
+      environmentVariables:
+        CONTROL_URL: ${CONTROL_URL}
