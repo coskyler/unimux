@@ -544,7 +544,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
       const target = latest!;
       target.timeline = [...target.timeline];
       for (const event of events) {
-        if (event.type === "session.status") {
+        if (event.type === "session.status" && !event.overlapping) {
           target.summary = {...target.summary, status: event.status, turnId: event.status === "idle" || event.status === "closed" ? null : event.turnId};
         }
         const base = {sessionId: target.summary.id, sequence: ++target.sequence, at: fixtureAt};
@@ -6773,14 +6773,21 @@ test.describe("transcript stability", () => {
     });
   }
 
-  for (const progress of ["commentary", "plans"] as const) {
+  for (const progress of ["commentary", "plans", "an open question", "a completion marker"] as const) {
     test(`a streaming final keeps folded pages of ${progress} out of the viewport`, async ({ page }) => {
       await page.setViewportSize({ width: 1126, height: 1662 });
       const { daemon, list, seed } = await start(page, { history: { pageSize: 100, delayMs: 12 } });
       const events = longTurn(744, turnId).map((row, index): SeedEvent => {
+        if (index === 401 && progress === "an open question") return {
+          type: "request.opened", request: { id: "question", turnId, kind: "question", responseMode: "message",
+            questions: [{ id: "scope", prompt: "Which scope?", allowOther: true }] },
+        };
+        if (index === 401 && progress === "a completion marker") return {
+          type: "session.status", turnId: "earlier", status: "idle", outcome: "completed", overlapping: true,
+        };
         if (row.type !== "message.assistant") return row;
         if (index % 16 !== 0) return { type: "tool.updated", itemId: row.itemId, name: "Read", category: "read", status: "completed", turnId };
-        return progress === "commentary" ? row
+        return progress !== "plans" ? row
           : { type: "activity.updated", category: "plan", itemId: row.itemId, name: "Plan", status: "completed",
               turnId, progress: row.text };
       });

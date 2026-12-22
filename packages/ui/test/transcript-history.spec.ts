@@ -196,6 +196,31 @@ for (const mixed of [false, true]) {
   });
 }
 
+for (const result of ["completed", "interrupted", "completed with an answer"] as const) {
+  test(`evicting the result (${result}) preserves the label on visible work`, () => {
+    const { turnId, emit, project, history, stop } = runningTranscript();
+    const read = (i: number) => emit({ type: "tool.updated", turnId, itemId: String(i),
+      name: "Read", category: "read", status: "completed" });
+    read(0);
+    for (let i = 1; i < 120; i++) read(i);
+    history.holdReadingRow(1);
+    const outcome = result === "interrupted" ? "interrupted" : "completed";
+    if (result === "completed with an answer") emit({ type: "message.assistant", itemId: "answer", turnId,
+      text: "Final", phase: "final", startSequence: 121, startedAt: "2026-01-01T00:00:00Z" });
+    emit({ type: "session.status", turnId, status: "idle", outcome });
+    const header = () => project().rows.find(row => row.id === "work:" + turnId)?.entry;
+    const before = header();
+    expect(before).toMatchObject({ label: outcome === "completed" ? "Worked" : "Stopped" });
+    for (let i = 121; i < 500; i++) read(i);
+    expect(history.pages[0]?.items).toBeDefined();
+    expect(history.pages[1]?.items).toBeUndefined();
+    expect.soft(header()).toEqual(before);
+    const gaps = project().rows.filter(row => !row.entry);
+    expect(gaps).toHaveLength(result === "completed with an answer" ? 1 : 0);
+    stop();
+  });
+}
+
 for (const offline of [false, true]) {
   test("a media result reopens just its original history page after " + (offline ? "reconnect" : "a live update"), () => {
     const { turnId, history, emit, project, reconnect, stop } = runningTranscript();
