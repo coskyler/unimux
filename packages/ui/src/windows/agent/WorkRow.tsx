@@ -36,7 +36,7 @@ type WorkRowProps = {
 };
 export function WorkRow({id,nested,icon:Icon,title,status,running,pending,region,updating,children}: WorkRowProps) {
   return <section className="agent-work-row" data-chat-row={id} data-nested={nested || undefined}
-      aria-busy={updating} data-incomplete-body={updating}
+      aria-busy={updating || undefined} data-incomplete-body={updating || undefined}
       data-pending={pending || undefined} data-caption={!Icon || undefined} aria-label={region} tabIndex={pending ? -1 : undefined}>
     {Icon && <Icon size={16} className="agent-work-icon" aria-hidden="true"/>}
     <div className="agent-work-main">
@@ -63,15 +63,19 @@ const STATUS = {running:"Running",completed:undefined,failed:"Failed",interrupte
 export const ActivityRow = memo(function ActivityRow({item,preview,nested,blocked,embedded,online}: {item:ActivityItem;preview?:ActivityItem;online?:boolean;nested?:boolean;blocked?:boolean;embedded?:boolean}) {
   const files = embedded ? undefined : item.attachments;
   const content = preview ?? item;
+  const fileOccurrences = new Map<string, number>();
   return <WorkRow id={embedded ? undefined : item.id} nested={nested} icon={icons[activityCategory(item)]} title={activityLabel(item)}
-    updating={preview && true} running={!blocked && item.status === "running"}
+    updating={!!preview} running={!blocked && item.status === "running"}
     status={blocked && item.status === "running" ? "Awaiting approval" : preview && item.status !== "running" ? "Updating output…" : STATUS[item.status]}>
     {content.steps?.length ? <PlanSteps activity={content}/> : null}
     {item.progress && <p className="agent-muted">{item.progress}</p>}
     {content.detail && (item.category === "reasoning" || item.category === "plan" ?
       <div className="agent-work-prose"><AssistantProse text={content.detail}/></div> : <pre className="agent-work-block scroll-y" data-selectable>{content.detail}</pre>)}
     {content.fileChanges?.map(change => {
-      const id = JSON.stringify([item.id, "file", change.path, change.movePath, change.operation]);
+      const file = JSON.stringify([item.id, "file", change.path, change.movePath, change.operation]);
+      const occurrence = fileOccurrences.get(file) ?? 0;
+      fileOccurrences.set(file, occurrence + 1);
+      const id = `${occurrence}:${file}`;
       return <WorkDetail key={id} id={id} summary={<>{change.operation === "add" ? "Added" : change.operation === "delete" ? "Deleted" : "Changed"} {change.path}{change.movePath && ` → ${change.movePath}`}</>}>
         {()=><pre className="agent-work-block agent-diff scroll-y" data-selectable>{change.diff.split("\n").map((line,index)=><span key={index} data-diff={line.startsWith("+") ? "add" : line.startsWith("-") ? "delete" : undefined}>{line}{"\n"}</span>)}</pre>}
       </WorkDetail>;

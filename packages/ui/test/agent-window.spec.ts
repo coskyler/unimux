@@ -7090,6 +7090,23 @@ test.describe("transcript stability", () => {
     });
   }
 
+  test("separate edits to the same file keep independent disclosure choices", async ({ page }) => {
+    const { daemon, list } = await start(page);
+    await daemon.emit({ type: "tool.updated", turnId, itemId: "edit", name: "Edit", category: "edit", status: "completed",
+      fileChanges: ["+first", "+second"].map(diff => ({ path: "a.ts", operation: "update", diff })) });
+    const fold = list.locator(".agent-work-summary-control");
+    await fold.click();
+    await list.locator("summary").first().click();
+    await expect(list.locator(".agent-diff")).toHaveText("+first");
+    await fold.click();
+    await expect(list.locator(".agent-diff")).toHaveCount(0);
+    await fold.click();
+    await expect(list.locator("summary")).toHaveCount(2);
+    await nextPaint(page);
+    expect(await list.locator("details[open]").count()).toBe(1);
+    await expect(list.locator(".agent-diff")).toHaveText("+first");
+  });
+
   test("an opened tool detail survives leaving the mounted window", async ({ page }) => {
     const { daemon, list } = await start(page);
     await daemon.emit({ type: "tool.updated", turnId, itemId: "cmd", name: "Command",
