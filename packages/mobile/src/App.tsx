@@ -14,11 +14,12 @@ export function App() {
   const net = useNetwork();
   const [settings, showSettings] = useState(false);
   const open = () => showSettings(true);
+  const close = useCallback(() => showSettings(false), []);
   const owner = net.enabled && (net.view?.state === "connected" || net.view?.state === "connecting") && net.view.owner;
   return <>
     {owner ? <Hosts key={owner} net={net} owner={owner} settings={open}/>
       : <Connect net={net} settings={open}/>}
-    {settings && <Settings net={net} close={() => showSettings(false)}/>}
+    {settings && <Settings net={net} close={close}/>}
   </>;
 }
 

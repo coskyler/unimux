@@ -58,7 +58,15 @@ h3 { font-size: 17px; margin: 0; letter-spacing: -.2px; }
   border-radius: var(--radius-surface) var(--radius-surface) 0 0;
   color: var(--text);
 }
-.settings-sheet[open] { animation: sheet-in .26s cubic-bezier(.2,.75,.28,1); }
+.settings-sheet > .bar {
+  position: relative;
+  padding-top: 8px;
+  touch-action: none;
+}
+.settings-sheet > .bar::before {
+  position: absolute; top: 0; left: 50%; transform: translateX(-50%);
+  content: ""; width: 36px; height: 5px; background: var(--border-strong); border-radius: var(--radius-round);
+}
 .settings-sheet::backdrop { background: var(--scrim); }
 .settings-sheet .bar .button { color: var(--accent); margin-right: -8px; }
 .settings-sheet section { padding-top: 24px; }
@@ -92,9 +100,7 @@ h3 { font-size: 17px; margin: 0; letter-spacing: -.2px; }
 .setting-row input:checked::before { transform: translateX(19px); }
 .palette { position: relative; display: flex; align-items: center; gap: 4px; min-height: 44px; }
 .palette select { position: absolute; inset: 0; width: 100%; opacity: 0; }
-@keyframes sheet-in { from { transform: translateY(100%); } }
 @media (prefers-reduced-motion: reduce) {
-  .settings-sheet[open] { animation: none; }
   .setting-row input::before { transition: none; }
 }
 
@@ -156,6 +162,9 @@ h3 { font-size: 17px; margin: 0; letter-spacing: -.2px; }
 .chat-page .agent-context .agent-control:first-child { max-width: 100%; }
 .chat-page .agent-context .agent-control:first-child .agent-control-label { display: block; font-size: 14px; }
 .chat-page .agent-composer .agent-folder { max-width: 38px; }
+.chat-page .agent-composer-tools:has(.agent-turn-button + .agent-turn-button) .host-control:disabled { display: none; }
+.media-viewer .media-toolbar { top: calc(var(--top) + 8px); right: 12px; max-width: calc(100% - 24px); }
+.media-viewer .media-toolbar .icon-button { width: 39px; }
 .chat-page .agent-folder .agent-control-label { display: none; }
 .chat-page .agent-composer .agent-turn-button { border-radius: var(--radius-round); background: var(--surface-selected); }
 .chat-page .agent-composer .agent-send-button:enabled { background: var(--accent); color: var(--canvas); }

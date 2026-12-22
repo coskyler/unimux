@@ -2,9 +2,11 @@ import { useSyncExternalStore } from "react";
 import { ChevronsUpDown, Palette, RefreshCw } from "lucide-react";
 import { Button, ModalDialog, currentTheme, selectTheme, subscribeTheme, themes } from "@unimux/ui/design";
 import { peerIssue } from "@unimux/ui/chat";
+import { useSlide } from "./useSlide";
 import type { Network } from "./network/useNetwork";
 
-export function Settings({ net, close }: { net: Network; close(): void }) {
+export function Settings({ net, close: dismiss }: { net: Network; close(): void }) {
+  const { handle, close } = useSlide("sheet", dismiss);
   const theme = useSyncExternalStore(subscribeTheme, currentTheme);
   const { enabled, view, busy, run, error, opened } = net;
   const online = view?.state === "connected";
@@ -15,7 +17,7 @@ export function Settings({ net, close }: { net: Network; close(): void }) {
     : online ? view.account || "Signed in" : "Connecting…";
   return <ModalDialog aria-label="Settings" className="settings-sheet scroll-y" onDismiss={close}
     onClick={e => { if (e.target === e.currentTarget && e.clientY < e.currentTarget.getBoundingClientRect().top) close(); }}>
-    <header className="bar"><h2>Settings</h2><Button variant="ghost" onClick={close}>Done</Button></header>
+    <header className="bar" ref={handle}><h2>Settings</h2><Button variant="ghost" onClick={close}>Done</Button></header>
     <section>
       <label className="setting-row">
         <Palette size={19}/>Theme

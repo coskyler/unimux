@@ -44,3 +44,28 @@ test("no network before opt-in, private login handoff, approval, reconnect, them
   await button("Done").tap();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
+
+test("a short settings drag cancels, a downward swipe dismisses, and Done still works", async ({ page }) => {
+  await page.goto("/");
+  const open = page.getByRole("button", { name: "Settings", exact: true });
+  await open.tap();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  const title = sheet.getByRole("heading", { name: "Settings" });
+  const drag = (dy: number) => title.evaluate((el, distance) => {
+    function touch(name: string, y: number) {
+      const event = new Event(name, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "touches", { value: name === "touchend" ? [] : [{ clientX: 100, clientY: y }] });
+      el.dispatchEvent(event);
+    }
+    touch("touchstart", 290);
+    touch("touchmove", 290 + distance);
+    touch("touchend", 290 + distance);
+  }, dy);
+  await drag(15);
+  await expect(sheet).toBeVisible();
+  await drag(250);
+  await expect(sheet).toHaveCount(0);
+  await open.tap();
+  await sheet.getByRole("button", { name: "Done" }).tap();
+  await expect(sheet).toHaveCount(0);
+});

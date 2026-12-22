@@ -4,7 +4,7 @@ import { ChatView, useAgentChat } from "@unimux/ui/chat";
 import { IconButton } from "@unimux/ui/design";
 import type { Drafts } from "./drafts";
 import { HostPicker, type HostChoice } from "./HostPicker";
-import { useBackGesture } from "./useBackGesture";
+import { useSlide } from "../useSlide";
 
 export function ChatPage({ choice, drafts, visible, back, create, resume }: {
   choice: HostChoice;
@@ -21,14 +21,14 @@ export function ChatPage({ choice, drafts, visible, back, create, resume }: {
   const input = useRef<HTMLTextAreaElement>(null);
   const messages = useRef<HTMLDivElement>(null);
   const pending = !!chat.operation || chat.attaching;
-  const { page, close } = useBackGesture(pending, back);
+  const { handle, close } = useSlide("page", back, pending);
   const title = chat.data?.session.title || (chat.id ? "Chat" : "New chat");
 
   useLayoutEffect(() => {
     if (!chat.id) input.current?.focus({ preventScroll: true });
   }, []);
 
-  return <main className="screen chat-page" ref={page} aria-label={title}>
+  return <main className="screen chat-page" ref={handle} aria-label={title}>
     <header className="bar">
       <IconButton aria-label="Back to chats" disabled={pending} onClick={close}><ChevronLeft/></IconButton>
       <div className="chat-title"><h2>{title}</h2><span>{choice.host.name}</span></div>
