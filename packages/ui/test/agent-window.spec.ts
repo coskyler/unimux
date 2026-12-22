@@ -7096,44 +7096,64 @@ test.describe("transcript stability", () => {
     await expect(list.locator("img")).toHaveCount(0);
   });
 
-  test("the inert HTML preview stays painted while the final document loads", async ({ page }) => {
-    const gate = Promise.withResolvers<void>();
-    const requested = Promise.withResolvers<void>();
-    let count = 0;
-    await page.route("**/html-preview", async route => {
-      if (++count === 2) {
-        requested.resolve();
-        await gate.promise;
+  for (const outcome of ["ready", "cancelled"] as const) {
+    test(`the inert HTML preview stays painted until the final document is ${outcome}`, async ({ page }) => {
+      const gate = Promise.withResolvers<void>();
+      const requested = Promise.withResolvers<void>();
+      let count = 0;
+      await page.route("**/html-preview", async route => {
+        if (++count === 2) {
+          requested.resolve();
+          await gate.promise;
+        }
+        await route.fulfill({ contentType: "text/html", headers: { "Content-Security-Policy": htmlPreviewPolicy }, body: htmlPreviewPage });
+      });
+      const { daemon, list } = await start(page);
+      const activated = await page.evaluateHandle(() => {
+        let count = 0;
+        window.addEventListener("message", event => { if (event.data === "widget-activated") count++; });
+        return () => count;
+      });
+      const text = '<div style="height:210px">Preview</div><script>parent.postMessage("widget-activated","*");document.querySelector("div").textContent="Interactive"</script>';
+      const itemId = "html";
+      const startSequence = daemon.nextSequence();
+      await daemon.emit({ type: "message.delta", turnId, itemId, delta: text });
+      const preview = list.frameLocator("iframe").getByText("Preview", { exact: true });
+      await expect(preview).toBeVisible();
+      await expect(list.frameLocator("iframe").locator("html")).toHaveJSProperty("inert", true);
+      let painted;
+      try {
+        await daemon.emit({ type: "message.assistant", turnId, itemId, text, startSequence, startedAt: startAt });
+        await requested.promise;
+        await nextPaint(page);
+        painted = await list.evaluate(el => Array.from(el.querySelectorAll("iframe")).some(frame =>
+          getComputedStyle(frame).visibility === "visible" && frame.getBoundingClientRect().height > 0));
+        expect(await activated.evaluate(read => read())).toBe(0);
+        if (outcome === "cancelled") {
+          await daemon.emit({ type: "message.assistant", turnId, itemId, text: "Corrected", startSequence, startedAt: startAt });
+          await expect(list.getByText("Corrected", { exact: true })).toBeVisible();
+          await expect(list.locator("iframe")).toHaveCount(0);
+        }
+      } finally {
+        gate.resolve();
       }
-      await route.fulfill({ contentType: "text/html", headers: { "Content-Security-Policy": htmlPreviewPolicy }, body: htmlPreviewPage });
-    });
-    const { daemon, list } = await start(page);
-    const text = '<div style="height:210px">Preview</div><script>document.querySelector("div").textContent="Interactive"</script>';
-    const itemId = "html";
-    const startSequence = daemon.nextSequence();
-    await daemon.emit({ type: "message.delta", turnId, itemId, delta: text });
-    const preview = list.frameLocator("iframe").getByText("Preview", { exact: true });
-    await expect(preview).toBeVisible();
-    let painted;
-    try {
-      await daemon.emit({ type: "message.assistant", turnId, itemId, text, startSequence, startedAt: startAt });
-      await requested.promise;
+      if (outcome === "ready") {
+        await expect(list.locator("iframe")).toHaveCount(1);
+        await expect(list.frameLocator("iframe").getByText("Interactive")).toBeVisible();
+        await expect(list.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts allow-forms");
+      }
       await nextPaint(page);
-      painted = await list.evaluate(el => Array.from(el.querySelectorAll("iframe")).some(frame =>
-        getComputedStyle(frame).visibility === "visible" && frame.getBoundingClientRect().height > 0));
-    } finally {
-      gate.resolve();
-    }
-    await expect(list.frameLocator("iframe").getByText("Interactive")).toBeVisible();
-    expect(painted).toBe(true);
-  });
+      expect(await activated.evaluate(read => read())).toBe(outcome === "ready" ? 1 : 0);
+      expect(painted).toBe(true);
+    });
+  }
 
   test("height-dependent HTML settles instead of resizing the transcript every frame", async ({ page }) => {
     await page.route("**/html-preview", route => route.fulfill({
       contentType: "text/html", headers: { "Content-Security-Policy": htmlPreviewPolicy }, body: htmlPreviewPage,
     }));
     const { daemon, list } = await start(page);
-    const text = '<div><style>.card{height:320px}@media (min-height:240px){.card{height:120px}}</style><div class="card">Preview</div></div>';
+    const text = '<div><style>.card{height:320px}@media (min-height:240px){.card{height:120px}}@media (max-width:520px){.card{height:96px}}</style><div class="card">Preview</div></div>';
     await daemon.emit({ type: "message.assistant", turnId, itemId: "responsive", text,
       startSequence: daemon.nextSequence(), startedAt: startAt });
     const frame = list.locator("iframe[data-painted]");
@@ -7146,8 +7166,29 @@ test.describe("transcript stability", () => {
       }
       return values.slice(-20);
     });
-    expect([...new Set(heights)]).toHaveLength(1);
+    expect([...new Set(heights)]).toEqual([320]);
     await expect(list.frameLocator("iframe").getByText("Preview")).toBeVisible();
+    await page.setViewportSize({ width: 500, height: 680 });
+    await expect(frame).toHaveCSS("height", "96px");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(frame).toHaveCSS("height", "320px");
+  });
+
+  test("interactive HTML can repeatedly grow and shrink to the same two heights", async ({ page }) => {
+    await page.route("**/html-preview", route => route.fulfill({
+      contentType: "text/html", headers: { "Content-Security-Policy": htmlPreviewPolicy }, body: htmlPreviewPage,
+    }));
+    const { daemon, list } = await start(page);
+    const text = `<div style="height:120px"><button onclick="this.parentNode.style.height=this.parentNode.offsetHeight===120?'320px':'120px'">Resize</button></div>`;
+    await daemon.emit({ type: "message.assistant", turnId, itemId: "interactive", text,
+      startSequence: daemon.nextSequence(), startedAt: startAt });
+    const frame = list.locator("iframe[data-painted]");
+    await expect(frame).toHaveCSS("height", "120px");
+    const resize = list.frameLocator("iframe").getByRole("button", {name: "Resize"});
+    for (const height of [320, 120, 320, 120, 320, 120]) {
+      await resize.click();
+      await expect(frame).toHaveCSS("height", height + "px");
+    }
   });
 
   test("a seek crossing two evicted pages still gives loading feedback", async ({ page }) => {
