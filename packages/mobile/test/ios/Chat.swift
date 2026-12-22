@@ -130,6 +130,9 @@ final class Chat: XCTestCase {
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.31))
             .press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.32)))
+        XCTAssertTrue(back.isHittable)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.32))
+            .press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.31)))
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
         tap("Settings")
         let heading = app.staticTexts["Settings"].firstMatch
