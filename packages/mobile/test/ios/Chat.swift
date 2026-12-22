@@ -120,10 +120,10 @@ final class Chat: XCTestCase {
         let incoming = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'checkout'")).firstMatch
         let (data, _) = try await URLSession.shared.data(from: XCTUnwrap(URL(string: seed)))
         XCTAssertEqual(data, Data("ready".utf8))
-        XCTAssertFalse(incoming.exists)
+        XCTAssertTrue(incoming.waitForExistence(timeout: 4), app.debugDescription)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42))
             .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78)))
-        XCTAssertTrue(incoming.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertTrue(incoming.isHittable)
         tap("Settings")
         let heading = app.staticTexts["Settings"].firstMatch
         XCTAssertTrue(heading.waitForExistence(timeout: 5))

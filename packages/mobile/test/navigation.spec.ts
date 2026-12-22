@@ -1,4 +1,4 @@
-import { expect, type Locator } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { test } from "./hosts";
 
 type Point = [x: number, y: number, time: number];
@@ -110,7 +110,16 @@ test("reduced motion keeps navigation and settings usable without transitions", 
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
+function listRequests(page: Page) {
+  let count = 0;
+  page.on("websocket", socket => socket.on("framesent", ({ payload }) => {
+    if (typeof payload === "string" && payload.startsWith("{") && JSON.parse(payload).method === "sessions.list") count++;
+  }));
+  return () => count;
+}
+
 test("pulling at the top gives one light tap and refreshes the selected host on release", async ({ page, hosts }) => {
+  const requests = listRequests(page);
   await page.goto("/");
   const list = page.getByRole("list", { name: "Chats" });
   const top = () => list.evaluate(el => el.getBoundingClientRect().top);
@@ -119,6 +128,8 @@ test("pulling at the top gives one light tap and refreshes the selected host on 
   for (const host of [hosts.laptop, hosts.studio]) {
     await host.rpc("session.create", { sessionId: "new", loginId: "codex", cwd: host.home + "/checkout" });
   }
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  expect(requests()).toBe(1);
   const start = () => touch(list, "touchstart", [195, 285, 0]);
   const pull = (dy: number) => touch(list, "touchmove", [195, 285 + dy, 150]);
   const release = (dy: number) => touch(list, "touchend", [195, 285 + dy, 200]);
@@ -131,7 +142,7 @@ test("pulling at the top gives one light tap and refreshes the selected host on 
   await release(45);
   await expect.poll(top).toBe(rest);
   expect(hosts.feedback).toEqual(["prepare"]);
-  await expect(list.getByText("No chats yet")).toBeVisible();
+  expect(requests()).toBe(1);
 
   await start();
   await pull(160);
@@ -139,9 +150,10 @@ test("pulling at the top gives one light tap and refreshes the selected host on 
   await pull(65);
   await touch(list, "touchmove", [195, 437, 180], false);
   await expect.poll(() => hosts.feedback).toEqual(["prepare", "prepare", "impact"]);
-  await expect(list.getByText("No chats yet")).toBeVisible();
+  expect(requests()).toBe(1);
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/pull.png" });
   await release(152);
+  await expect.poll(requests).toBe(2);
   await expect(list.getByRole("listitem")).toHaveCount(1, { timeout: 3000 });
   await expect(list.getByRole("listitem")).toContainText("checkout");
   await expect.poll(top).toBe(rest);
@@ -150,6 +162,7 @@ test("pulling at the top gives one light tap and refreshes the selected host on 
 });
 
 test("scrolling, cancelling and backing off a pull leave the list alone", async ({ page, hosts }) => {
+  const requests = listRequests(page);
   const host = hosts.laptop;
   for (let n = 0; n < 14; n++) {
     await host.rpc("session.create", { sessionId: "n" + n, loginId: "codex", cwd: host.home });
@@ -158,7 +171,6 @@ test("scrolling, cancelling and backing off a pull leave the list alone", async 
   const list = page.getByRole("list", { name: "Chats" });
   const row = list.getByRole("button").first();
   await expect(list.getByRole("listitem")).toHaveCount(14);
-  await host.rpc("session.create", { sessionId: "more", loginId: "codex", cwd: host.home + "/checkout" });
   for (const [scroll, x, y] of [[80, 110, 530], [0, 110, 170], [0, 310, 345]] as const) {
     await list.evaluate((el, value) => { el.scrollTop = value; }, scroll);
     await touch(list, "touchstart", [110, 300, 0]);
@@ -175,6 +187,7 @@ test("scrolling, cancelling and backing off a pull leave the list alone", async 
     await expect.poll(() => row.evaluate(el => el.getBoundingClientRect().top)).toBe(rest);
   }
   await expect(list.getByRole("listitem")).toHaveCount(14);
+  expect(requests()).toBe(1);
   expect(hosts.feedback).toEqual(["prepare", "impact", "prepare", "impact"]);
 });
 
@@ -195,7 +208,6 @@ test("a slow pull keeps its spinner and cannot start a second request", async ({
   await page.goto("/");
   const list = page.getByRole("list", { name: "Chats" });
   await expect(list.getByText("No chats yet")).toBeVisible();
-  await hosts.laptop.rpc("session.create", { sessionId: "fresh", loginId: "codex", cwd: hosts.laptop.home });
   const pull = async () => {
     await touch(list, "touchstart", [135, 215, 0]);
     const handled = await touch(list, "touchmove", [135, 405, 140]);
@@ -207,7 +219,8 @@ test("a slow pull keeps its spinner and cannot start a second request", async ({
   await expect(spinner).toHaveCSS("opacity", "1");
   await list.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished.then(() => null))));
   expect(await pull()).toBe(false);
-  await expect(list.getByText("No chats yet")).toBeVisible();
+  await hosts.laptop.rpc("session.create", { sessionId: "fresh", loginId: "codex", cwd: hosts.laptop.home });
+  await expect(list.getByRole("listitem")).toHaveCount(1);
   await page.evaluate(() => window.dispatchEvent(new Event("continue-list")));
   await expect(list.getByRole("listitem")).toHaveCount(1);
   await expect(spinner).toHaveCSS("opacity", "0");

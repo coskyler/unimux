@@ -331,6 +331,61 @@ test("a remote attachment stays bound to its host, including reload, loss and re
   expect(await hosts.server.rpc("sessions.list")).toHaveLength(1);
 });
 
+test("resume shows live host activity and only an active chat acknowledges it", async ({ page, hosts }) => {
+  await hosts.join();
+  const server = hosts.server;
+  const session = { sessionId: "same" };
+  for (const host of [server, hosts.laptop]) {
+    await host.rpc("session.create", { ...session, loginId: "codex", cwd: host.home });
+  }
+  const { turnId } = await server.rpc<{ turnId: string }>("session.send", { ...session, clientMessageId: "a", text: "work" });
+  await page.goto("/");
+  const input = page.getByRole("textbox", { name: "Message" });
+  await page.getByRole("button", { name: "Host: Laptop" }).click();
+  await page.getByRole("menuitemradio", { name: "Server" }).click();
+  await expect(page.getByRole("button", { name: "Model: Server One" })).toBeVisible();
+  const open = async () => {
+    await input.fill("/resume");
+    await input.press("Enter");
+  };
+  await open();
+  const recent = page.getByRole("dialog", { name: "Recent sessions" });
+  const row = recent.getByRole("menuitem", { name: /Server · Server login/ });
+  const working = row.getByRole("img", { name: "Working" });
+  const unread = row.getByRole("img", { name: "Unread" });
+  await expect(working).toBeVisible();
+  await expect(working).toHaveText("");
+  await expect(unread).toHaveCount(0);
+  await server.rpc("session.create", { sessionId: "other", loginId: "codex", cwd: join(server.home, "checkout") });
+  await expect(recent.getByRole("menuitem").first()).toHaveAccessibleName(/checkout/);
+  await expect(row).toBeFocused();
+  await expect(row).toHaveAttribute("data-active", "true");
+  await server.rpc("session.interrupt", { ...session, turnId });
+  await expect(working).toHaveCount(0);
+  await expect(unread).toHaveCount(0);
+  await server.rpc("session.send", { ...session, clientMessageId: "b", text: "done" });
+  await expect(unread).toBeVisible();
+  await expect(row).toBeFocused();
+  const dot = (await unread.boundingBox())!;
+  expect(dot.x + dot.width).toBeLessThan((await row.locator("time").boundingBox())!.x);
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await recent.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/resume-activity.png" });
+  await row.click();
+  await expect(page.getByText("Server received done")).toBeVisible();
+  await expect.poll(() => server.rpc("sessions.list")).toMatchObject([{ unread: false }, { unread: false }]);
+  await page.getByRole("button", { name: "New tab in Agent pane" }).click();
+  await expect(page.getByRole("button", { name: "Model: Server One" })).toBeVisible();
+  await server.rpc("session.send", { ...session, clientMessageId: "c", text: "new" });
+  await open();
+  await expect(unread).toBeVisible();
+  const { sequence } = await server.rpc<{sequence: number}>("session.subscribe", session);
+  await server.rpc("session.markRead", { ...session, through: sequence });
+  await expect(unread).toHaveCount(0);
+  await expect(row).toBeFocused();
+  await expect(page.locator("header .workspace-notices")).toHaveText("1");
+  await page.keyboard.press("Escape");
+  await expect(recent).toHaveCount(0);
+});
+
 test("working counts, stop, and approval use both host and session identity", async ({ page, hosts }) => {
   await hosts.join();
   for (const host of [hosts.laptop, hosts.server]) {

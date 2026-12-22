@@ -80,6 +80,44 @@ test("keep a draft and its files on the selected host across reload, loss and re
   expect(await hosts.studio.rpc("sessions.list")).toHaveLength(1);
 });
 
+test("chat rows follow work, unread results and reads from other devices on the selected host", async ({ page, hosts }) => {
+  await page.goto("/");
+  await expect(page.getByText("No chats yet")).toBeVisible();
+  const host = hosts.laptop;
+  const session = { sessionId: "shared" };
+  for (const remote of [host, hosts.studio]) {
+    await remote.rpc("session.create", { ...session, loginId: "codex", cwd: remote.home });
+    await remote.rpc("session.send", { ...session, clientMessageId: "first", text: "result" });
+  }
+  const row = page.getByRole("listitem").filter({ hasText: "Laptop" });
+  const unread = row.getByRole("img", { name: "Unread" });
+  await expect(unread).toBeVisible();
+  const { sequence } = await host.rpc<{sequence: number}>("session.subscribe", session);
+  await host.rpc("session.markRead", { ...session, through: sequence });
+  await expect(unread).toHaveCount(0);
+  await expect(row).toBeVisible();
+  await host.rpc("session.send", { ...session, clientMessageId: "second", text: "again" });
+  await host.rpc("session.create", { sessionId: "active", loginId: "codex", cwd: host.home + "/checkout" });
+  await host.rpc("session.send", { sessionId: "active", clientMessageId: "work", text: "work" });
+  const working = page.getByRole("listitem").getByRole("img", { name: "Working" });
+  await expect(working).toBeVisible();
+  await expect(unread).toBeVisible();
+  for (const dot of [working, unread]) {
+    const bounds = (await dot.boundingBox())!;
+    const time = (await dot.locator("xpath=ancestor::*[@role='listitem']").locator("time").boundingBox())!;
+    expect(bounds.x + bounds.width).toBeLessThan(time.x);
+    expect(Math.abs(bounds.y + bounds.height / 2 - time.y - time.height / 2)).toBeLessThan(2);
+  }
+  await capture(page, "chat-activity");
+  await row.getByRole("button").tap();
+  await expect(page.getByText("Laptop received again")).toBeVisible();
+  await expect.poll(() => host.rpc("sessions.list")).toMatchObject([{ unread: false }, { unread: false }]);
+  expect(await hosts.studio.rpc("sessions.list")).toMatchObject([{ unread: true }]);
+  await button(page, "Back to chats").tap();
+  await expect(working).toBeVisible();
+  await expect(unread).toHaveCount(0);
+});
+
 test("the compact chat header opens search in place and Cancel restores the list", async ({ page, hosts }) => {
   await hosts.laptop.rpc("session.create", { sessionId: "old", loginId: "codex", cwd: hosts.laptop.home + "/checkout" });
   await page.goto("/");
@@ -149,6 +187,7 @@ test("the keyboard leaves the composer and slash picker on screen, back restores
   await page.goto("/");
   await button(page, "New chat").tap();
   await expect(button(page, "Model: Laptop One")).toBeVisible();
+  await expect(page.locator(".chat-page")).toHaveCSS("transform", "none");
   for (const name of ["Attach files", "Model: Laptop One", "Host: laptop", "Folder: ~", "Send"]) {
     const target = button(page, name);
     await expect(target).toBeInViewport({ ratio: 1 });

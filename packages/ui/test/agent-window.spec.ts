@@ -379,6 +379,9 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
           { kind: "skill", id: "skill:codex-skill", name: "codex-skill", description: "Use a Codex skill", argumentHint: "[task]" },
           { kind: "skill", id: "skill:clear", name: "clear", description: "A skill, not a new conversation" },
         ]));
+      case "sessions.watch":
+      case "session.markRead":
+        return respond(null);
       case "sessions.list": {
         const all = [...sessions.values()].reverse().map(value => value.summary);
         const before = params.before as { id: string } | undefined;
@@ -2480,7 +2483,7 @@ test("working dots in different workspaces and the title bar pulse together", as
     expect(new Set(samples.flat()).size).toBeGreaterThan(1);
     // WebKit can report synchronized start times 1 ms apart.
     const starts = await dots.evaluateAll(elements => elements.map(dot =>
-      dot.getAnimations({subtree:true}).find(a => a instanceof CSSAnimation && a.animationName === "workspace-working-pulse")?.startTime)
+      dot.getAnimations({subtree:true}).find(a => a instanceof CSSAnimation && a.animationName === "working-pulse")?.startTime)
       .filter(start => typeof start === "number"));
     expect(starts).toHaveLength(3);
     expect(Math.max(...starts) - Math.min(...starts)).toBeLessThanOrEqual(1);

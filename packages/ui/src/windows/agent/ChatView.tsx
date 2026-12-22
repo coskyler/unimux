@@ -1,7 +1,8 @@
-import { useCallback, useRef, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useRef, type ReactNode, type RefObject } from "react";
 import type { SessionSummary } from "@unimux/daemon-protocol";
 import type { ChatBinding, useAgentChat } from "./useAgentChat";
 import { Button } from "../../design/Button";
+import { useAgentClient } from "../../agentClient/context";
 import { ChatComposer } from "./ChatComposer";
 import { insertDraftText, WidgetTextInput } from "./composerInput";
 import { useSessionTelemetry } from "./ContextMeter";
@@ -26,6 +27,13 @@ export function ChatView({ chat, input, messages, hostControl, onRecent, isVisib
   const questions = pending.filter(request => request.kind === "question");
   const inlineRequestCount = pending.length - questions.length;
   const live = chat.ready && chat.session?.phase === "ready";
+  const client = useAgentClient();
+  const sessionId = chat.id;
+  const through = Math.max(chat.data?.latestFinishedTurn?.sequence ?? 0, chat.data?.latestRequestSequence ?? 0);
+  useEffect(() => {
+    if (!sessionId || !through || !live || !isVisible || !isActive) return;
+    void client.request("session.markRead", { sessionId, through }).catch(error => console.warn("Could not mark chat read", error));
+  }, [client, sessionId, through, live, isVisible, isActive]);
   const telemetry = useSessionTelemetry(chat.id, isVisible);
   const insertWidgetText = useCallback((frame: HTMLIFrameElement, text: string) => {
     const field = input.current;

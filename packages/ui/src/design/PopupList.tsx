@@ -28,10 +28,11 @@ export function PopupList({ title, items, selected, multiple, onPick, onDismiss,
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
-  const [index, setIndex] = useState(0);
+  const [activeId, setActiveId] = useState<string>();
   const [limit, setLimit] = useState(pageSize);
   const shown = searchPopupItems(items, query);
-  const active = index < shown.length ? index : 0;
+  // An item can move while the menu is open, for example when a chat finishes.
+  const active = activeId === undefined ? 0 : Math.max(0, shown.findIndex(item => item.id === activeId));
   const visible = limit ? shown.slice(0, Math.max(active + 1, limit)) : shown;
 
   useLayoutEffect(() => {
@@ -85,7 +86,7 @@ export function PopupList({ title, items, selected, multiple, onPick, onDismiss,
       if (!shown.length) return;
       const next = event.key === "Home" ? 0 : event.key === "End" ? shown.length - 1 :
         (active + shown.length + (event.key === "ArrowDown" ? 1 : -1)) % shown.length;
-      setIndex(next);
+      setActiveId(shown[next]!.id);
       return;
     }
     // Redirect the first character before native insertion so composition and undo still work.
@@ -98,7 +99,7 @@ export function PopupList({ title, items, selected, multiple, onPick, onDismiss,
   return <div className="popup-list" onKeyDown={navigate}>
     {items.length > 0 && <Input ref={field} tabIndex={-1} className="popup-search" aria-label={title ? `Search ${title.toLowerCase()}` : "Search actions"}
       placeholder="Search…" value={query} aria-controls={id} aria-activedescendant={shown.length ? `${id}-${active}` : undefined}
-      onChange={event => { setQuery(event.currentTarget.value); setIndex(0); }} />}
+      onChange={event => { setQuery(event.currentTarget.value); setActiveId(undefined); }} />}
     <div id={id} ref={list} role={title ? "menu" : undefined} aria-label={title}>
       {visible.map((item, i) => <div key={item.id}>
         {item.group && (item.groupId ?? item.group) !== (shown[i-1]?.groupId ?? shown[i-1]?.group) && <div className="choice-group">{item.groupIcon}{item.group}</div>}
@@ -106,7 +107,7 @@ export function PopupList({ title, items, selected, multiple, onPick, onDismiss,
           <Button variant="ghost" id={`${id}-${i}`} data-active={active === i || undefined}
             role={!selected ? "menuitem" : multiple ? "menuitemcheckbox" : "menuitemradio"}
             aria-checked={selected?.includes(item.id)} tabIndex={title && active === i ? 0 : -1}
-            className="popup-action" onFocus={() => setIndex(i)} onClick={item.open ?? (() => onPick(item.id))}>
+            className="popup-action" onFocus={() => setActiveId(item.id)} onClick={item.open ?? (() => onPick(item.id))}>
             <PopupRow leading={item.leading} label={item.label ?? item.name} trailing={<>
               {item.caution && <TriangleAlert size={13} aria-hidden="true" />}
               {selected?.includes(item.id) && <Check size={13} aria-hidden="true" />}

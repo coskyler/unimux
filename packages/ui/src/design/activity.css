@@ -1,0 +1,16 @@
+.activity-indicator { display: inline-flex; align-items: center; gap: 4px; }
+.activity-indicator::before {
+  content: "";
+  flex: 0 0 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-round);
+  background: var(--accent);
+}
+.activity-indicator[data-activity="working"]::before { background: var(--text-muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .activity-indicator[data-activity="working"]::before { animation: working-pulse 0.7s ease-in-out infinite alternate; }
+}
+@keyframes working-pulse {
+  to { background: var(--text); }
+}

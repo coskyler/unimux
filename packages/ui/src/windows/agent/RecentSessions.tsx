@@ -25,8 +25,7 @@ export function RecentSessions({ anchor, onClose, onSelect }: {
           const login = entries.find(entry => entry.id === session.loginId)?.name ?? "Unknown login";
           return {
             id: session.id, name: [title, session.cwd, login, session.model].join(" "), description: session.cwd,
-            label: <SessionRow title={title} cwd={session.cwd} login={login} status={session.status}
-              updatedAt={session.updatedAt} today={today}/>,
+            label: <SessionRow title={title} cwd={session.cwd} login={login} session={session} today={today}/>,
           };
         })}
         onDismiss={onClose} onPick={id => { onSelect(sessions.find(session => session.id === id)!); onClose(); }}/>

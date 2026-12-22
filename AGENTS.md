@@ -138,6 +138,9 @@ sessions started through unimux and can resume saved conversations.
   alongside setup or session ID through the Window API. Tab lifetimes
   control transcript subscriptions; the shared window attention controller follows window records
   so completion signals survive tab and workspace changes. The agent service owns session lifetimes.
+  The [session list](packages/ui/src/agentClient/sessionList.ts) shares one summary watch per host
+  between `/resume` and the mobile list. The host stores a read cursor per chat independently
+  of workspace notices. Only the active, visible chat acknowledges results and requests.
   The Agent window projects canonical conversation items into one ordered timeline. The
   [timeline model](packages/ui/src/windows/agent/timelineModel.ts) applies the same turn
   disclosure rules to loaded rows and evicted pages, preserving chronology. Each tab's

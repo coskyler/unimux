@@ -309,22 +309,6 @@
   font-weight: 500;
   pointer-events: none;
 }
-.workspace-indicator { display: inline-flex; align-items: center; gap: 4px; }
-.workspace-indicator::before {
-  content: "";
-  flex: 0 0 5px;
-  width: 5px;
-  height: 5px;
-  border-radius: var(--radius-round);
-  background: var(--accent);
-}
-.workspace-working::before { background: var(--text-muted); }
-@media (prefers-reduced-motion: no-preference) {
-  .workspace-working::before { animation: workspace-working-pulse 0.7s ease-in-out infinite alternate; }
-}
-@keyframes workspace-working-pulse {
-  to { background: var(--text); }
-}
 
 .sr-only {
   position: absolute;

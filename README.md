@@ -57,9 +57,11 @@ You can install both apps on one iPhone. Each keeps its own Keychain entry, Tail
 | Unimux | Installed desktop apps and headless hosts | 46897 | `pnpm --filter @unimux/mobile ios ipa` |
 | Unimux Dev | Development daemons | 46898 | `pnpm --filter @unimux/mobile ios ipa dev` |
 
-Choose a computer above the search field to see its chats. The list refreshes when you return to it and every 15 seconds while visible. Pull down at the top and release after the light tap to refresh immediately.
+Choose a computer under **unimux** to see its chats. Tap the magnifying glass to search. The list updates as work changes. To refresh manually, pull down at the top and release after the light tap.
 
-Tap the compose icon to start a chat, choose a model and folder, or attach photos and files. Swipe from the left edge to return. Agents keep running on the host while the app is suspended. Returning reconnects and loads the latest conversation. Unsent drafts stay on the phone. Push notifications are unavailable.
+The phone list and `/resume` show the same dots beside each timestamp. A pulsing dot means the agent is working. A blue dot marks an unread result or request. Viewing the chat on either device clears it in both lists. Desktop workspace notices stay separate.
+
+Tap the compose icon to start a chat, choose a model and folder, or attach photos and files. Drag down over the composer to dismiss the keyboard. Swipe left across the chat or right from the left edge to return to the list. Agents keep running on the host while the app is suspended. Returning reconnects and loads the latest conversation. Unsent drafts stay on the phone. Push notifications are unavailable.
 
 To build for personal use, install the [development prerequisites](#development) on an Apple silicon Mac, including Rust via rustup and full Xcode with iOS support. Open Xcode once to complete setup. Install XcodeGen, libimobiledevice and CocoaPods with Homebrew, then build from the repository root.
 

@@ -1,9 +1,10 @@
 import type {
-  DirectoryListing, HostResults, DesktopResults, DesktopRequest, DesktopReply, GitResults, Attachment, ConnectionGroup, SessionTelemetry, ProviderDetails, TitleModelSettings, UsageReport, ResetOutcome, MethodParameters, ProviderAuthState, ProviderCommand, LoginStatus, SessionEvent, SessionSnapshot, SessionSummary,
+  DirectoryListing, HostResults, DesktopResults, DesktopRequest, DesktopReply, GitResults, Attachment, ConnectionGroup, SessionTelemetry, ProviderDetails, TitleModelSettings, UsageReport, ResetOutcome, MethodParameters, ProviderAuthState, ProviderCommand, LoginStatus, SessionEvent, SessionSnapshot, SessionSummary, SessionListEntry,
 } from "@unimux/daemon-protocol";
 import { LOCAL_HOST, MessageFrames } from "@unimux/daemon-protocol";
 import { rpcError } from "@unimux/daemon-protocol/constants";
 import { fromSnapshot, withEvent, type HistoryPage, type SessionState } from "./session";
+import { SessionList } from "./sessionList";
 import type { AgentConnection, AgentTransport } from "./transport";
 
 interface Results extends GitResults, DesktopResults, HostResults {
@@ -28,7 +29,9 @@ interface Results extends GitResults, DesktopResults, HostResults {
   "session.configure": SessionSummary;
   "login.auth": ProviderAuthState;
   "login.commands": ProviderCommand[];
-  "sessions.list": SessionSummary[];
+  "sessions.list": SessionListEntry[];
+  "sessions.watch": null;
+  "session.markRead": null;
   "session.create": SessionSummary;
   "session.subscribe": SessionSnapshot;
   "session.unsubscribe": null;
@@ -85,6 +88,7 @@ export class AgentRpcError extends Error {
 export class AgentConnectionError extends Error {}
 
 export class AgentClient {
+  readonly sessionList = new SessionList(this);
   private connection?: AgentConnection;
   private readonly frames = new MessageFrames();
   private status: ConnectionView;
@@ -474,6 +478,8 @@ export class AgentClient {
       }).catch(error => console.warn("Desktop reply failed", error));
     } else if ("method" in packet && packet.method === "session.event" && "params" in packet) {
       this.event(packet.params as SessionEvent);
+    } else if ("method" in packet && packet.method === "sessions.changed" && "params" in packet) {
+      this.sessionList.changed(packet.params as SessionListEntry);
     } else if ("method" in packet && (packet.method === "connections.changed" || packet.method === "git.changed") && "params" in packet) {
       const { handle } = packet.params as { handle: string };
       this.handleChanges.get(packet.method + "/" + handle)?.();
@@ -516,6 +522,7 @@ export class AgentClient {
   }
 
   private reset() {
+    this.sessionList.disconnected();
     this.frames.reset();
     ++this.generation;
     clearTimeout(this.reconnect);
@@ -552,6 +559,7 @@ export class AgentClient {
 
   private setConnection(status: ConnectionView) {
     this.status = status;
+    if (status.phase === "ready") void this.sessionList.refresh();
     for (const listener of this.listeners) listener();
   }
 

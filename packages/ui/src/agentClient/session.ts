@@ -17,6 +17,7 @@ export interface SessionState {
   lastPrompt?: Extract<ConversationItem, {type:"message.user"}>;
   lastPromptUsedTool: boolean;
   pending: readonly PendingRequest[];
+  latestRequestSequence?: number;
   queued: readonly QueuedMessage[];
   settlementPending: boolean;
   activeTurn?: ActiveTurnView;
@@ -24,7 +25,14 @@ export interface SessionState {
 }
 
 function projection(items: readonly ConversationItem[]) {
-  return { items, pending: items.flatMap(item => item.type === "request.opened" && !item.resolution ? [item.request] : []) };
+  const pending: PendingRequest[] = [];
+  let latestRequestSequence: number | undefined;
+  for (const item of items) {
+    if (item.type !== "request.opened" || item.resolution) continue;
+    pending.push(item.request);
+    latestRequestSequence = item.sequence;
+  }
+  return { items, pending, latestRequestSequence };
 }
 export function fromSnapshot(snapshot: SessionSnapshot): SessionState {
   const lastPrompt = snapshot.timeline.findLast(item=>item.type==="message.user");

@@ -1,6 +1,6 @@
 import { type Ref, useMemo, useRef, useState } from "react";
 import { Search, Settings, SquarePen, X } from "lucide-react";
-import type { SessionSummary } from "@unimux/daemon-protocol";
+import type { SessionListEntry } from "@unimux/daemon-protocol";
 import { SessionRow, sessionTitle, useAgentConnection, useSessionList } from "@unimux/ui/chat";
 import { Button, IconButton, Input } from "@unimux/ui/design";
 import { RefreshableList } from "./RefreshableList";
@@ -9,9 +9,9 @@ import { type Draft, type Drafts, sessionId } from "./drafts";
 
 const pageSize = 100;
 
-type Row = { draft?: Draft; session?: SessionSummary; key: string; title: string; cwd?: string };
+type Row = { draft?: Draft; session?: SessionListEntry; key: string; title: string; cwd?: string };
 
-function rows(sessions: SessionSummary[], drafts: Drafts) {
+function rows(sessions: SessionListEntry[], drafts: Drafts) {
   const entries = drafts.list();
   const bySession = new Map(entries.map(draft => [sessionId(draft.state), draft]));
   const pending = new Set(entries);
@@ -34,7 +34,7 @@ export function ChatList({ ref, choice, drafts, visible, open, settings, create,
 }) {
   const connection = useAgentConnection();
   const ready = connection.phase === "ready";
-  const { sessions, error, refresh } = useSessionList({ enabled: visible && ready, poll: true });
+  const { sessions, error, refresh } = useSessionList();
   const [query, setQuery] = useState<string>();
   const field = useRef<HTMLInputElement>(null);
   const search = useRef<HTMLButtonElement>(null);
@@ -89,8 +89,7 @@ export function ChatList({ ref, choice, drafts, visible, open, settings, create,
     }}>
       {filtered.slice(0, limit).map(row => <div role="listitem" key={row.key}>
         <Button variant="ghost" className="chat-row" onClick={() => open(row)}>
-          <SessionRow title={row.title} cwd={row.cwd} draft={!!row.draft} status={row.session?.status}
-            updatedAt={row.session?.updatedAt} today={today}/>
+          <SessionRow title={row.title} cwd={row.cwd} draft={!!row.draft} session={row.session} today={today}/>
         </Button>
       </div>)}
       {!filtered.length && !issue && <div className="empty">
