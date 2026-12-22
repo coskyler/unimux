@@ -6715,16 +6715,21 @@ test.describe("transcript stability", () => {
 
   // Compare the same content in viewport coordinates. The native offset alone
   // changes as content loads below a stationary reader.
-  async function readingPosition(page: Page) {
+  async function visibleMessages(page: Page) {
     return page.locator(".agent-transcript").evaluate(list => {
       const { top, bottom } = list.getBoundingClientRect();
+      const visible = [];
       for (const row of list.querySelectorAll<HTMLElement>("[data-chat-row]")) {
         const box = row.getBoundingClientRect();
         if (box.top >= top && box.bottom <= bottom && !row.closest(".agent-work-range"))
-          return { id: row.dataset.chatRow, y: Math.round(box.top - top) };
+          visible.push({ id: row.dataset.chatRow, y: Math.round(box.top - top) });
       }
-      return null;
+      return visible;
     });
+  }
+
+  async function readingPosition(page: Page) {
+    return (await visibleMessages(page))[0] ?? null;
   }
 
   async function nextPaint(page: Page) {
@@ -6839,44 +6844,54 @@ test.describe("transcript stability", () => {
     });
   }
 
-  test("reconnect refreshes the reading page without pulling the entire offline interval", async ({ page }) => {
-    const history: { pageSize: number; ready?: Promise<void> } = { pageSize: 100 };
-    const { daemon, list, seed } = await start(page, { history });
-    await seed(userRows(550));
-    await list.evaluate(el => { el.scrollTop = -el.scrollHeight; });
-    await expect.poll(async () => Number(await page.locator(".agent-transcript-region").getAttribute("data-retained-items")))
-      .toBeGreaterThanOrEqual(200);
-    const before = await readingPosition(page);
-    expect(before?.id).toBe("user:row-450");
-    const firstSequence = daemon.nextSequence() - 550;
-    const reads = () => daemon.calls.filter(c => c.method === "session.history").length;
-    const initial = reads();
-    const gate = Promise.withResolvers<void>();
-    history.ready = gate.promise;
-    try {
-      await daemon.disconnect();
-      daemon.seedEvents([{
-        type: "conversation.item", item: { type: "message.user", sessionId: "session", at: startAt,
-          id: "user:row-450", sequence: firstSequence + 450, revision: daemon.nextSequence(),
-          turnId: "row-450", text: "Refreshed row" },
-      }, ...userRows(3000).map(row => ({ ...row, turnId: "offline-" + row.turnId, text: "Offline " + row.text }))]);
-      await expect.poll(() => daemon.calls.filter(c => c.method === "session.subscribe").length).toBeGreaterThanOrEqual(3);
-      await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
+  for (const span of ["the reading page", "both visible pages"]) {
+    test(`reconnect refreshes ${span} without pulling the entire offline interval`, async ({ page }) => {
+      const history: { pageSize: number; ready?: Promise<void> } = { pageSize: 100 };
+      const { daemon, list, seed } = await start(page, { history });
+      await seed(userRows(550));
+      await list.evaluate(el => { el.scrollTop = -el.scrollHeight; });
+      await expect.poll(async () => Number(await page.locator(".agent-transcript-region").getAttribute("data-retained-items")))
+        .toBeGreaterThanOrEqual(200);
+      if (span === "both visible pages") {
+        await list.locator('[data-chat-row="user:row-447"]').evaluate(el => {
+          const viewport = el.closest(".agent-transcript")!;
+          viewport.scrollTop += el.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 5;
+        });
+        await nextPaint(page);
+      }
+      const before = await visibleMessages(page);
+      expect(before[0]?.id).toBe(span === "both visible pages" ? "user:row-447" : "user:row-450");
+      expect(before.map(row => row.id)).toContain("user:row-451");
+      const firstSequence = daemon.nextSequence() - 550;
+      const reads = () => daemon.calls.filter(c => c.method === "session.history").length;
+      const initial = reads();
+      const gate = Promise.withResolvers<void>();
+      history.ready = gate.promise;
+      try {
+        await daemon.disconnect();
+        daemon.seedEvents([{
+          type: "conversation.item", item: { type: "message.user", sessionId: "session", at: startAt,
+            id: "user:row-450", sequence: firstSequence + 450, revision: daemon.nextSequence(),
+            turnId: "row-450", text: "Refreshed row" },
+        }, ...userRows(3000).map(row => ({ ...row, turnId: "offline-" + row.turnId, text: "Offline " + row.text }))]);
+        await expect.poll(() => daemon.calls.filter(c => c.method === "session.subscribe").length).toBeGreaterThanOrEqual(3);
+        await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
+        await nextPaint(page);
+        expect.soft(await visibleMessages(page)).toEqual(before);
+      } finally {
+        gate.resolve();
+      }
+      await expect(list.getByText("Refreshed row", { exact: true })).toBeInViewport();
       await nextPaint(page);
-      expect.soft(await readingPosition(page)).toEqual(before);
-    } finally {
-      gate.resolve();
-    }
-    await expect(list.getByText("Refreshed row", { exact: true })).toBeInViewport();
-    await nextPaint(page);
-    expect(await readingPosition(page)).toEqual(before);
-    expect(reads() - initial).toBeLessThan(10);
-    await page.getByRole("button", { name: "Jump to latest" }).click();
-    await expect(list.getByText("Offline Row 2999", { exact: true })).toBeInViewport();
-    await nextPaint(page);
-    expect(await list.evaluate(el => el.scrollTop)).toBe(0);
-    expect(reads() - initial).toBeLessThan(15);
-  });
+      expect(await visibleMessages(page)).toEqual(before);
+      expect(reads() - initial).toBeLessThan(10);
+      await page.getByRole("button", { name: "Jump to latest" }).click();
+      await expect(list.getByText("Offline Row 2999", { exact: true })).toBeInViewport();
+      await nextPaint(page);
+      expect(await list.evaluate(el => el.scrollTop)).toBe(0);
+      expect(reads() - initial).toBeLessThan(15);
+    });
+  }
 
   for (const destination of ["first missing page", "latest"] as const) {
     test(`navigating to the ${destination} during reconnect owns the reading position`, async ({ page }) => {
