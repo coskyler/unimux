@@ -20,6 +20,8 @@ export interface HistoryWindow {
   near: ReadonlyMap<HistoryRange, "start" | "end">;
   pinned: ReadonlySet<HistoryRange>;
   earlier: boolean;
+  atTail: boolean;
+  heights: ReadonlyMap<HistoryRange, number>;
 }
 
 function pageContent(items: readonly ConversationItem[]) {
@@ -282,8 +284,9 @@ export class TranscriptHistory {
     this.requested.clear();
     let trimmed = false;
     if (view) {
-      this.protect(view);
-      const retained = this.trim();
+      for (const [page, height] of view.heights) page.height = height;
+      this.protectedPages = new Set([...view.near.keys(), ...view.pinned]);
+      const retained = this.trim(view.atTail);
       trimmed = retained.trimmed;
       for (const [page, edge] of view.near) void this.load(page, edge === "end");
       // Folded pages can advance the cursor without another scroll event.
@@ -296,23 +299,10 @@ export class TranscriptHistory {
     if (trimmed || this.error !== oldError) this.changed();
   }
 
-  private protect({ near, pinned }: HistoryWindow) {
-    // Retain the adjacent page on each side for ordinary wheel scrolling.
-    const keep = new Set(pinned);
-    for (const [index, page] of this.ranges.entries()) {
-      if (!near.has(page)) continue;
-      keep.add(page);
-      if (index > 0) keep.add(this.ranges[index - 1]!);
-      if (index + 1 < this.ranges.length) keep.add(this.ranges[index + 1]!);
-    }
-    this.protectedPages = keep;
-  }
-
-  private trim() {
-    // Rollover also happens in hidden tabs, where no viewport effect is running.
-    // A gap after the old live tail must not evict it before the viewport
-    // protects both sides of the current page boundary.
-    const newest = this.ranges.findLast(page => !page.offline);
+  private trim(atTail = true) {
+    // During rollover the old live page can still be on screen. Once the
+    // viewport catches up, only readers near the tail need that page.
+    const newest = atTail ? this.ranges.findLast(page => !page.offline) : undefined;
     const sequence = this.readingSequence;
     const refresh: HistoryRange[] = [];
     let trimmed = false;

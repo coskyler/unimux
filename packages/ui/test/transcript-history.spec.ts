@@ -299,7 +299,8 @@ test("an offline interval loads from either edge and ignores superseded reads", 
   });
   const history = new TranscriptHistory(client, data);
   const stop = history.follow();
-  const earlier = () => history.setViewport({ earlier: true, near: new Map(), pinned: new Set(history.snapshot().pages) });
+  const keepLoaded = () => ({ pinned: new Set(history.snapshot().pages), atTail: false, heights: new Map() });
+  const earlier = () => history.setViewport({ ...keepLoaded(), earlier: true, near: new Map() });
   earlier();
   history.holdReadingRow(150);
   data = snapshot(855);
@@ -316,7 +317,7 @@ test("an offline interval loads from either edge and ignores superseded reads", 
     const { first, before } = gap;
     const previous = requests;
     history.setViewport({
-      earlier: false, near: new Map([[gap, forward ? "start" : "end"]]), pinned: new Set(history.snapshot().pages),
+      ...keepLoaded(), earlier: false, near: new Map([[gap, forward ? "start" : "end"]]),
     });
     await expect.poll(() => !!gap.items).toBe(true);
     expect(requests - previous).toBe(1);

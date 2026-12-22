@@ -184,7 +184,6 @@ export function useTimelineScroll(
   }, [layout, visible, motion]);
 
   useLayoutEffect(() => {
-    for (const [page, height] of layout.pageHeights) page.height = height;
     for (const id of sizes.keys()) if (!layout.byId.has(id)) sizes.delete(id);
   }, [layout, sizes]);
 

@@ -57,15 +57,16 @@ export function selectViewport(layout: Layout, position: Position, pins: Readonl
     if (page) near.set(page, item.start + item.end < 2 * top + height ? "end" : "start");
   }
   visible.forEach(include);
-  const prefetch = Math.max(MIN_PREFETCH_PX, BUFFER_PANES * height);
+  // Both buffers start at the viewport edge. Count the mounted rows once.
+  const prefetch = Math.max(MIN_PREFETCH_PX, 2 * BUFFER_PANES * height);
   for (const item of layout.items) {
-    if (item.row.page && item.end >= start - prefetch && item.start <= end + prefetch) include(item);
+    if (item.row.page && item.end >= top - prefetch && item.start <= top + height + prefetch) include(item);
   }
   // A distant sticky control or focused row does not need its neighbors.
   for (const { row } of mounted) if (row.page && !near.has(row.page)) pinned.add(row.page);
   return {
     mounted,
-    pages: { near, pinned, earlier: start <= 0 },
+    pages: { near, pinned, earlier: start <= 0, atTail: end >= layout.total, heights: layout.pageHeights },
     loadingHistory: visible.length > 0 && visible.every(({ row }) => !row.entry),
     canJumpToLatest: distance > 1,
   };
