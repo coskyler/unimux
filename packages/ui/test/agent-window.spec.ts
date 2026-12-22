@@ -6903,6 +6903,8 @@ test.describe("transcript stability", () => {
         await expect.poll(reads).toBeGreaterThan(count);
         await nextPaint(page);
         samples.push(await height());
+        expect.soft(await command.locator("details[open]").count()).toBe(1);
+        expect.soft(await command.getAttribute("aria-busy")).toBe("true");
       } finally {
         pending.resolve();
       }
@@ -6914,6 +6916,22 @@ test.describe("transcript stability", () => {
       expect.soft(open, "Output stayed open across revision " + version).toBe(true);
     }
     for (const sample of samples) expect(Math.abs(sample - before)).toBeLessThanOrEqual(1);
+    const stale = Promise.withResolvers<void>();
+    const count = reads();
+    options.itemReadReady = stale.promise;
+    try {
+      await revise(5);
+      await expect.poll(reads).toBeGreaterThan(count);
+      options.itemReadReady = undefined;
+      await revise(6);
+      await expect(command).toContainText("Version 6");
+    } finally {
+      stale.resolve();
+    }
+    await nextPaint(page);
+    await expect(command).not.toHaveAttribute("aria-busy", "true");
+    await expect(command).toContainText("Version 6");
+    await expect(command).not.toContainText("Version 5");
   });
 
   test("a remounted large reply reserves its measured space until the full body returns", async ({ page }) => {
@@ -6967,6 +6985,12 @@ test.describe("transcript stability", () => {
     await expect(list.locator("details")).toBeVisible();
     await nextPaint(page);
     expect(await result.isVisible()).toBe(true);
+    await list.getByText("Output", { exact: true }).click();
+    await expect(result).toHaveCount(0);
+    await fold.click();
+    await fold.click();
+    await expect(list.locator("details")).toBeVisible();
+    await expect(result).toHaveCount(0);
   });
 
   for (const position of ["above", "below"] as const) {
