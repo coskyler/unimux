@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef } from "react";
-import { LOCAL_HOST, optionSelectionsSchema } from "@unimux/daemon-protocol";
+import { useEffect, useRef } from "react";
+import { LOCAL_HOST } from "@unimux/daemon-protocol";
 import { hostRef, peerIssue, readHostId, type HostRegistry } from "../../agentClient/hosts";
 import { useHostView } from "../../agentClient/HostContext";
 import { Providers } from "../../providers/Providers";
@@ -10,18 +10,11 @@ import { isWindowInputTarget } from "../inputTarget";
 import { useWindowFileIntake } from "../fileIntake";
 import { useWindowApi } from "../api";
 import { defineWindow, isObject, type WindowProps, type WindowRecord } from "../registry";
-import { Button } from "../../design/Button";
-import { ChatComposer } from "./ChatComposer";
-import { focusDraftEnd, insertDraftText, WidgetTextInput } from "./composerInput";
-import { useSessionTelemetry } from "./ContextMeter";
-import { readQuestionDraft } from "./questionDraft";
-import { PendingQuestions } from "./QuestionForm";
-import { BackgroundWorkPanel } from "./BackgroundWork";
-import { QueuedFollowups } from "./QueuedFollowups";
-import { SignInCard } from "./SignInCard";
-import { Transcript, type TranscriptHandle } from "./Transcript";
-import { newAgentSetup, readAttachments, readDraftIntent, readPending, readWithdrawal, useAgentChat, type AgentSetup, type AgentState } from "./useAgentChat";
-import "./agent.css";
+import { focusDraftEnd, insertDraftText } from "./composerInput";
+import { HostPicker } from "./HostPicker";
+import { ChatView } from "./ChatView";
+import { readAgentState } from "./agentState";
+import { newAgentSetup, useAgentChat, type AgentSetup, type AgentState } from "./useAgentChat";
 
 function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, homeDirectory, sessionRecord, changeHost }: WindowProps<AgentState> & {
   homeDirectory?: string;
@@ -34,18 +27,7 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
   useWindowFileIntake({ dropLabel: "Drop files to attach", accept: chat.attachmentTypes, onReject: () => chat.setError("This provider does not support that file type."), enabled: chat.canAttach, receive: files => void chat.receiveAttachments(files) });
   const input = useRef<HTMLTextAreaElement>(null);
   const messages = useRef<HTMLDivElement>(null);
-  const transcript = useRef<TranscriptHandle>(null);
   const focused = useRef(false);
-  const pending = chat.data?.pending ?? [];
-  const questions = pending.filter(request => request.kind === "question");
-  const inlineRequestCount = pending.length - questions.length;
-  const live = chat.ready && chat.session?.phase === "ready";
-  const telemetry = useSessionTelemetry(chat.id, isVisible);
-  const insertWidgetText = useCallback((frame: HTMLIFrameElement, text: string) => {
-    const field = input.current;
-    if (!isActive || !isVisible || !field || field.disabled) return;
-    if (document.activeElement === frame || document.activeElement === field) insertDraftText(field, text);
-  }, [isActive, isVisible]);
 
   useEffect(() => {
     if (!isActive || !isVisible || focused.current || savedState.mode !== "setup") return;
@@ -123,35 +105,14 @@ function AgentWindow({ savedState, setSavedState, runTask, isVisible, isActive, 
     };
   }, [isActive, isVisible]);
 
-  return (
-    <section className="agent-window" aria-label="Agent" data-active={isActive && isVisible}>
-      <WidgetTextInput value={insertWidgetText}>
-        <Transcript key={chat.id ?? "draft"} ref={transcript} messages={messages} data={chat.data} live={live} stopping={chat.stopping} sending={chat.operation === "sending"} visible={isVisible} stopTurn={()=>void chat.stop()}
-          onError={chat.setError}
-          activeSignInFailure={chat.selectedProvider && chat.loginId ? chat.authFailure : undefined} />
-      </WidgetTextInput>
-      <ChatComposer chat={chat} telemetry={telemetry} input={input} visible={isVisible} onSignIn={chat.signIn} onRecent={(session) => {
-        if (chat.selectRecent(session)) return true;
-        windowApi.open(sessionRecord(session.id));
-        return false;
-      }}>
-        {chat.loginId && chat.selectedProvider && (chat.signedOut || chat.authFailure) && (
-          <SignInCard name={chat.selectedProvider.name} signedIn={chat.authState === "signed_in"}
-            disabled={!chat.ready} onSignIn={chat.canSignIn ? chat.signIn : undefined} onRetry={chat.canRetryPrompt ? chat.retryPrompt : undefined} />
-        )}
-        {chat.id && <BackgroundWorkPanel sessionId={chat.id} items={chat.data?.items} online={live} visible={isVisible} onError={chat.setError}/>}
-        <QueuedFollowups chat={chat} live={live} onRestore={() => input.current?.focus({ preventScroll: true })}/>
-        {!!inlineRequestCount && <div className="agent-request-review">
-          <Button variant="ghost" onClick={()=>transcript.current?.reviewRequest()}>{inlineRequestCount === 1 ? "Review request" : `Review requests (${inlineRequestCount})`}</Button>
-        </div>}
-        {chat.id && <PendingQuestions sessionId={chat.id} requests={questions} online={live} active={isActive && isVisible} attachmentTypes={chat.attachmentTypes} attachmentsReady={!!chat.selectedProvider?.details} runTask={runTask} saved={savedState.questionDraft} onSave={draft => setSavedState(current => {
-          if (current.mode !== "session" || current.sessionId !== chat.id || (draft && draft.requestId !== questions[0]?.id)) return current;
-          const { questionDraft: _, ...state } = current;
-          return draft ? { ...state, questionDraft: draft } : state;
-        })}/>}
-      </ChatComposer>
-    </section>
-  );
+  return <ChatView chat={chat} input={input} messages={messages} isVisible={isVisible} isActive={isActive}
+    savedState={savedState} setSavedState={setSavedState} runTask={runTask}
+    hostControl={<HostPicker chat={chat} visible={isVisible} />}
+    onRecent={session => {
+      if (chat.selectRecent(session)) return true;
+      windowApi.open(sessionRecord(session.id));
+      return false;
+    }} />;
 }
 
 type AgentTab = AgentState & { hostId?: string };
@@ -191,34 +152,8 @@ export function createAgentWindow(hosts: HostRegistry) {
       if (!isObject(value)) return;
       const hostId = readHostId(value.hostId);
       if (!hostId) return;
-      const pending = readPending(value.pending);
-      if (value.pending !== undefined && !pending) return;
-      const questionDraft = readQuestionDraft(value.questionDraft);
-      const withdrawal = readWithdrawal(value.withdrawal);
-      if (value.withdrawal !== undefined && !withdrawal) return;
-      const attachments = readAttachments(value.attachments);
-      if (!attachments) return;
-      const draft = value.draft;
-      if (draft !== undefined && typeof draft !== "string") return;
-      const draftIntent = readDraftIntent(value.draftIntent, draft ?? pending?.text ?? "");
-      const composer = { ...hostRef(hostId), ...(draft !== undefined && { draft }), ...(draftIntent && { draftIntent }), ...(attachments.length && { attachments }), ...(pending && { pending }) };
-      if (value.mode === "session" && typeof value.sessionId === "string" &&
-        value.sessionId.length > 0 && value.sessionId.length <= 128) {
-        return { mode: "session", sessionId: value.sessionId, ...composer, ...(questionDraft && { questionDraft }), ...(withdrawal && { withdrawal }) };
-      }
-      if (value.mode === "setup" &&
-        (value.loginId === undefined || (typeof value.loginId === "string" && !!value.loginId)) &&
-        (value.cwd === undefined || (typeof value.cwd === "string" && value.cwd.length > 0 && value.cwd.length <= 32768))) {
-        return {
-          mode: "setup",
-          ...composer,
-          ...(typeof value.model === "string" && !!value.model ? { model: value.model } : {}),
-          ...(value.optionsInherited === true && { optionsInherited: true }),
-          ...(optionSelectionsSchema.safeParse(value.options).success ? { options: optionSelectionsSchema.parse(value.options) } : {}),
-          ...(value.loginId !== undefined ? { loginId: value.loginId } : {}),
-          ...(typeof value.cwd === "string" && { cwd: value.cwd }),
-        };
-      }
+      const state = readAgentState(value);
+      return state && { ...state, ...hostRef(hostId) };
     },
   });
   function newWindow(source?: WindowRecord, inheritedHost = LOCAL_HOST): WindowRecord | Promise<WindowRecord> {
