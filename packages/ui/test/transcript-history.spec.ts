@@ -251,21 +251,26 @@ test("an offline interval loads from either edge and ignores superseded reads", 
   });
   const history = new TranscriptHistory(client, data);
   const stop = history.follow();
-  const obsolete = history.load();
+  const earlier = () => history.setViewport({ earlier: true, near: new Map(), pinned: new Set(history.pages) });
+  earlier();
   history.holdReadingRow(150);
   data = snapshot(855);
   update();
   firstRead.resolve();
-  await obsolete;
+  await new Promise(resolve => setImmediate(resolve));
   expect(history.before).toBe(101);
-  await history.load();
+  earlier();
+  await expect.poll(() => history.before).toBeNull();
   let forward = true;
   for (let count = 0; count < 12; count++) {
     const gap = history.pages.find(page => !page.items);
     if (!gap) break;
     const { first, before } = gap;
     const previous = requests;
-    await history.load(gap, !forward);
+    history.setViewport({
+      earlier: false, near: new Map([[gap, forward ? "start" : "end"]]), pinned: new Set(history.pages),
+    });
+    await expect.poll(() => !!gap.items).toBe(true);
     expect(requests - previous).toBe(1);
     const page = history.pages.find(range => range.items && (forward ? range.first === first : range.before === before));
     expect(page?.items?.length).toBeLessThanOrEqual(100);

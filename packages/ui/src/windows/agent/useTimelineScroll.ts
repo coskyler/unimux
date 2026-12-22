@@ -1,13 +1,10 @@
 import { flushSync } from "react-dom";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import { errorText } from "../../agentClient/client";
-import { contributesToPageHeight, type TranscriptRow } from "./transcriptWindow";
-import type { HistoryRange, TranscriptHistory } from "./transcriptHistory";
-import { GAP, layoutRows, measureReadingBlock, readingAnchor, targetDistance, type Anchor, type Position, type RowSize } from "./transcriptGeometry";
-
-const BUFFER_PANES = 3;
-// A flick can travel several thousand pixels even in a short split pane.
-const MIN_PREFETCH_PX = 10_000;
+import type { TranscriptRow } from "./transcriptWindow";
+import {
+  layoutRows, measureReadingBlock, readingAnchor, selectViewport, targetDistance,
+  type Anchor, type Position, type RowSize,
+} from "./transcriptGeometry";
 
 function useInteractionPins(viewport: React.RefObject<HTMLDivElement | null>) {
   const [pins, setPins] = useState<string[]>([]);
@@ -42,10 +39,8 @@ function useInteractionPins(viewport: React.RefObject<HTMLDivElement | null>) {
 
 export function useTimelineScroll(
   rows: readonly TranscriptRow[],
-  history: TranscriptHistory | undefined,
   visible: boolean,
-  live: boolean,
-  onError: (error: string) => void,
+  onReadingRow?: (sequence: number | undefined) => void,
 ) {
   const region = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -54,7 +49,6 @@ export function useTimelineScroll(
   const [motion, refresh] = useReducer((n) => n + 1, 0);
   const [revision, remeasure] = useReducer((n) => n + 1, 0);
   const layout = useMemo(() => layoutRows(rows, sizes), [rows, sizes, revision]);
-  const canLoad = visible && live;
   const pins = useInteractionPins(viewport);
   const pinnedIndices = useMemo(
     () =>
@@ -66,22 +60,15 @@ export function useTimelineScroll(
       })),
     [pins, rows],
   );
-  const height = position.current.height || 600;
-  const distance = targetDistance(layout, position.current);
-  const top = Math.max(0, layout.total - height - distance);
-  const start = top - BUFFER_PANES * height;
-  const end = top + (1 + BUFFER_PANES) * height;
-  const mounted = layout.items.filter(
-    (item) => (item.rangeEnd >= start && item.start <= end) || pinnedIndices.has(item.index),
+  const view = useMemo(
+    () => selectViewport(layout, position.current, pinnedIndices),
+    [layout, pinnedIndices, motion],
   );
-  const inView = mounted.filter((item) => item.end > top && item.start < top + height);
-  const loadingHistory = inView.length > 0 && inView.every(({ row }) => !row.entry);
-  const canJumpToLatest = distance > 1;
 
   function hold(anchor: Anchor | null) {
     position.current.anchor = anchor;
     const entry = anchor && layout.byId.get(anchor.id)?.row.entry;
-    history?.holdReadingRow(entry?.kind === "item" ? entry.item.sequence : entry?.sequence);
+    onReadingRow?.(entry?.kind === "item" ? entry.item.sequence : entry?.sequence);
   }
 
   const layoutRef = useRef(layout);
@@ -196,59 +183,10 @@ export function useTimelineScroll(
     else if (moved || resized) refresh();
   }, [layout, visible, motion]);
 
-  // Fill the buffer by visible distance. A page of folded work can advance
-  // the cursor without moving the scrollbar or producing another scroll event.
-  const before = history?.before;
-  const needsEarlier = canLoad && start <= 0 && before != null;
-  useEffect(() => {
-    if (needsEarlier && history && viewport.current?.clientHeight)
-      void history.load().catch((error) => onError(errorText(error)));
-  }, [history, before, needsEarlier]);
-
-  // Start requests for the visible gaps before prefetching either side.
-  const near = new Set<HistoryRange>();
-  for (const { row } of inView) if (row.page) near.add(row.page);
-  const pinned = new Set<HistoryRange>();
-  const above = new Set<HistoryRange>();
-  // Fetch evicted data ahead of the DOM window, giving the transport time
-  // to return a page before fast scrolling can expose its placeholder.
-  const prefetch = Math.max(MIN_PREFETCH_PX, BUFFER_PANES * height);
-  for (const item of layout.items) {
-    const page = item.row.page;
-    if (!page) continue;
-    if (page.offline && item.start + item.end < 2 * top + height) above.add(page);
-    if (item.end >= start - prefetch && item.start <= end + prefetch) near.add(page);
-    // Keep the sticky control's page without pulling its distant neighbors back in.
-    else if (pinnedIndices.has(item.index) || (item.rangeEnd >= start && item.start <= end)) pinned.add(page);
-  }
-  const loadKey = [...near]
-    .filter((page) => !page.items || page.refresh)
-    .map((page) => page.before)
-    .join(",");
-  const keepKey = [near, pinned].map(pages => [...pages].map(page => page.before).join(",")).join("|");
-  useEffect(() => {
-    if (!history || !canLoad || !viewport.current?.clientHeight) return;
-    let active = true;
-    const fail = (e: unknown) => {
-      if (active) onError(errorText(e));
-    };
-    for (const page of near) if (!page.items || page.refresh) void history.load(page, above.has(page)).catch(fail);
-    history.retain(near, pinned);
-    return () => {
-      active = false;
-    };
-  }, [history, canLoad, loadKey, keepKey, rows]);
-
   useLayoutEffect(() => {
-    const totals = new Map<HistoryRange, number>();
-    for (const { row, size } of layout.items) {
-      if (!row.page || !contributesToPageHeight(row)) continue;
-      totals.set(row.page, (totals.get(row.page) ?? -GAP) + size + GAP);
-    }
-    for (const [page, height] of totals) page.height = height;
-    const keys = new Set(rows.map((row) => row.id));
-    for (const id of sizes.keys()) if (!keys.has(id)) sizes.delete(id);
-  }, [layout, rows, sizes]);
+    for (const [page, height] of layout.pageHeights) page.height = height;
+    for (const id of sizes.keys()) if (!layout.byId.has(id)) sizes.delete(id);
+  }, [layout, sizes]);
 
   function navigate(id?: string, node?: HTMLElement) {
     const inset =
@@ -258,5 +196,5 @@ export function useTimelineScroll(
     refresh();
   }
 
-  return { region, viewport, needsEarlier, mounted, total: layout.total, measure, loadingHistory, canJumpToLatest, navigate };
+  return { ...view, region, viewport, total: layout.total, measure, navigate };
 }

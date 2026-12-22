@@ -1,5 +1,5 @@
 import { isConversationItemActive, mergeConversationItems, type ConversationItem } from "@unimux/daemon-protocol";
-import type { AgentClient } from "../../agentClient/client";
+import { errorText, type AgentClient } from "../../agentClient/client";
 import type { HistoryPage, SessionState } from "../../agentClient/session";
 import { summarizePageWork, type PageWork } from "./timelineModel";
 
@@ -15,6 +15,12 @@ export interface HistoryRange {
   offline?: boolean;
 }
 
+export interface HistoryWindow {
+  near: ReadonlyMap<HistoryRange, "start" | "end">;
+  pinned: ReadonlySet<HistoryRange>;
+  earlier: boolean;
+}
+
 function pageContent(items: readonly ConversationItem[]) {
   return { items, work: summarizePageWork(items) };
 }
@@ -25,11 +31,12 @@ export class TranscriptHistory {
   private cursor: number | null;
   private tail: SessionState;
   private listeners = new Set<() => void>();
-  private loading = new Map<number, { promise: Promise<void>; updates: Map<string, ConversationItem> }>();
+  private loading = new Map<number, Map<string, ConversationItem>>();
+  private requested = new Set<number>();
+  private failures = new Map<number, string>();
   private protectedPages = new Set<HistoryRange>();
   private readingSequence?: number;
   private revision = 0;
-  private disposed = false;
 
   constructor(
     private client: AgentClient,
@@ -44,6 +51,13 @@ export class TranscriptHistory {
   }
   get before() {
     return this.cursor;
+  }
+  get error() {
+    return this.failures.values().next().value;
+  }
+  retry() {
+    this.failures.clear();
+    this.changed();
   }
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
@@ -62,15 +76,14 @@ export class TranscriptHistory {
   }
 
   follow() {
-    this.disposed = false;
     const update = () => {
       const next = this.client.getSession(this.tail.session.id).data;
       if (!next || this.tail === next) return;
       let changed = this.advance(next);
       const item = next.lastChange;
       if (item && item !== this.tail.lastChange && item.sequence < (next.historyBefore ?? 0)) {
-        for (const [before, request] of this.loading) {
-          if (item.sequence < before) request.updates.set(item.id, item);
+        for (const [before, updates] of this.loading) {
+          if (item.sequence < before) updates.set(item.id, item);
         }
         const page = this.pageAt(item.sequence);
         if (page?.items) {
@@ -89,7 +102,8 @@ export class TranscriptHistory {
     const release = this.client.follow(this.tail.session.id, update);
     update();
     return () => {
-      this.disposed = true;
+      this.loading.clear();
+      this.failures.clear();
       release();
     };
   }
@@ -100,6 +114,7 @@ export class TranscriptHistory {
     const before = next.historyBefore;
     if (fresh) {
       this.loading.clear();
+      this.failures.clear();
       if (next.sequence < previous.sequence || before === null || before < (previous.historyBefore ?? 0)) {
         this.ranges = [];
         this.protectedPages.clear();
@@ -179,49 +194,50 @@ export class TranscriptHistory {
     range.offline = false;
   }
 
-  load(range?: HistoryRange, fromEnd = false): Promise<void> {
+  private async load(range?: HistoryRange, fromEnd = false) {
     const before = range?.before ?? this.cursor;
-    if (before === null || (range?.items && !range.refresh)) return Promise.resolve();
-    const pending = this.loading.get(before);
-    if (pending) return pending.promise;
+    if (before === null || (range?.items && !range.refresh)) return;
+    this.requested.add(before);
+    if (this.loading.has(before) || this.failures.has(before)) return;
+
     const updates = new Map<string, ConversationItem>();
-    const read = range && !range.offline
-      ? this.readRange(range)
-      : this.client.request("session.history", {
-          sessionId: this.tail.session.id, before,
-          ...(range && { limit: OFFLINE_PAGE }),
-          ...(range && !fromEnd && { after: range.first - 1 }),
-        });
-    const request = read
-      .then((page) => {
-        if (this.disposed || this.loading.get(before)?.updates !== updates) return;
-        if (range?.offline) this.splitOfflineRange(range, page, fromEnd);
-        const first = range?.first ?? page.timeline[0]?.sequence ?? before;
-        const items = mergeConversationItems(
-          page.timeline.filter(item => item.sequence >= first),
-          [...updates.values()].filter((item) => item.sequence >= first && item.sequence < (range?.before ?? before)),
-        );
-        if (range) {
-          Object.assign(range, pageContent(items), { refresh: false });
-        } else {
-          if (before !== this.cursor) return;
-          this.cursor = page.historyBefore;
-          if (page.timeline.length)
-            this.ranges.unshift({
-              first,
-              before,
-              ...pageContent(items),
-              height: page.timeline.length * 56,
-            });
-        }
-        this.loading.delete(before);
+    this.loading.set(before, updates);
+    let page: HistoryPage;
+    try {
+      page = range && !range.offline
+        ? await this.readRange(range)
+        : await this.client.request("session.history", {
+            sessionId: this.tail.session.id, before,
+            ...(range && { limit: OFFLINE_PAGE }),
+            ...(range && !fromEnd && { after: range.first - 1 }),
+          });
+    } catch (error) {
+      if (this.loading.get(before) !== updates) return;
+      this.loading.delete(before);
+      if (this.requested.has(before)) {
+        this.failures.set(before, errorText(error));
         this.changed();
-      })
-      .finally(() => {
-        if (this.loading.get(before)?.updates === updates) this.loading.delete(before);
+      }
+      return;
+    }
+    // A new subscription invalidates the old read, even at the same cursor.
+    if (this.loading.get(before) !== updates) return;
+    this.loading.delete(before);
+    if (range?.offline) this.splitOfflineRange(range, page, fromEnd);
+    const first = range?.first ?? page.timeline[0]?.sequence ?? before;
+    const items = mergeConversationItems(
+      page.timeline.filter(item => item.sequence >= first),
+      [...updates.values()].filter(item => item.sequence >= first && item.sequence < (range?.before ?? before)),
+    );
+    if (range) {
+      Object.assign(range, pageContent(items), { refresh: false });
+    } else {
+      this.cursor = page.historyBefore;
+      if (page.timeline.length) this.ranges.unshift({
+        first, before, ...pageContent(items), height: page.timeline.length * 56,
       });
-    this.loading.set(before, { promise: request, updates });
-    return request;
+    }
+    this.changed();
   }
 
   revealedPages() {
@@ -240,11 +256,30 @@ export class TranscriptHistory {
   }
 
   // The reader's row can roll out of the live tail while its pane is detached.
-  holdReadingRow(sequence: number | undefined) {
+  holdReadingRow = (sequence: number | undefined) => {
     this.readingSequence = sequence;
+  };
+
+  // A failed cursor stays failed until retry, re-entry or a fresh subscription.
+  // Updating text in a visible row does not create a new read.
+  setViewport(view?: HistoryWindow) {
+    const oldError = this.error;
+    this.requested.clear();
+    let trimmed = false;
+    if (view) {
+      trimmed = this.retain(view);
+      for (const [page, edge] of view.near) void this.load(page, edge === "end");
+      // Folded pages can advance the cursor without another scroll event.
+      if (view.earlier) void this.load();
+      // A retained page can acquire visible output while disconnected,
+      // even when none of its previous rows are on screen.
+      for (const page of this.protectedPages) if (page.items && page.refresh) void this.load(page);
+    }
+    for (const key of this.failures.keys()) if (!this.requested.has(key)) this.failures.delete(key);
+    if (trimmed || this.error !== oldError) this.changed();
   }
 
-  retain(near: ReadonlySet<HistoryRange>, pinned: ReadonlySet<HistoryRange>) {
+  private retain({ near, pinned }: HistoryWindow) {
     // Retain the adjacent page on each side for ordinary wheel scrolling.
     const keep = new Set(pinned);
     for (const [index, page] of this.ranges.entries()) {
@@ -254,7 +289,7 @@ export class TranscriptHistory {
       if (index + 1 < this.ranges.length) keep.add(this.ranges[index + 1]!);
     }
     this.protectedPages = keep;
-    if (this.trim()) this.changed();
+    return this.trim();
   }
 
   private trim() {

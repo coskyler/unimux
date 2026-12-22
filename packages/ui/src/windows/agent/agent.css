@@ -15,6 +15,12 @@
 /* Only the scroll origin is reversed. The single surface keeps DOM and selection order. */
 .agent-transcript { display: flex; flex-direction: column-reverse; height: 100%; overflow-anchor: none; padding-inline: 14px; }
 .agent-history-loading { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.agent-history-error {
+  position: absolute; z-index: 2; inset-block-start: 6px; inset-inline: 6px; margin-inline: auto;
+  display: flex; align-items: center; gap: 8px; width: fit-content; max-width: calc(100% - 12px);
+  padding: 4px 4px 4px 8px; background: var(--surface); border-radius: var(--radius-surface);
+  box-shadow: 0 2px 7px var(--scrim); overflow-wrap: anywhere;
+}
 /* The virtualizer owns the scroll extent while a resized row is being measured. */
 .agent-transcript-messages { flex: none; min-height: 100%; position: relative; min-width: 0; overflow-y: clip; }
 .agent-transcript-row { position: absolute; inset: 0 0 auto; display: grid; min-width: 0; }

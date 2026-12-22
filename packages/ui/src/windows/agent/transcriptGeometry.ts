@@ -1,7 +1,11 @@
 import type { HistoryRange } from "./transcriptHistory";
-import type { TranscriptRow } from "./transcriptWindow";
+import { contributesToPageHeight, type TranscriptRow } from "./transcriptWindow";
 
-export const GAP = 13;
+const GAP = 13;
+const BUFFER_PANES = 3;
+// A flick can travel several thousand pixels even in a short split pane.
+const MIN_PREFETCH_PX = 10_000;
+
 export type Anchor = {
   id: string;
   inset: number;
@@ -13,6 +17,7 @@ export type Position = { anchor: Anchor | null; distance: number; height: number
 export type RowSize = { width: number; height: number };
 
 export function layoutRows(rows: readonly TranscriptRow[], sizes: Map<string, RowSize>) {
+  const pageHeights = new Map<HistoryRange, number>();
   let total = 17;
   const items = rows.map((row, index) => {
     const start = total;
@@ -20,16 +25,51 @@ export function layoutRows(rows: readonly TranscriptRow[], sizes: Map<string, Ro
     // grid so repeated measurements above the reader cannot accumulate drift.
     const size = Math.ceil(row.spacerHeight ?? sizes.get(row.id)?.height ?? 53);
     total += size + GAP;
+    if (row.page && contributesToPageHeight(row)) {
+      pageHeights.set(row.page, (pageHeights.get(row.page) ?? -GAP) + size + GAP);
+    }
     return { row, index, start, size, end: start + size, rangeEnd: start + size };
   });
   // Sticky controls stay mounted across their range without changing row offsets.
   for (const item of items) {
     if (item.row.stickyThrough !== undefined) item.rangeEnd = items[item.row.stickyThrough]!.end;
   }
-  return { items, total, byId: new Map(items.map(item => [item.row.id, item])) };
+  return { items, total, pageHeights, byId: new Map(items.map(item => [item.row.id, item])) };
 }
 
 type Layout = ReturnType<typeof layoutRows>;
+
+export function selectViewport(layout: Layout, position: Position, pins: ReadonlySet<number>) {
+  const height = position.height || 600;
+  const distance = targetDistance(layout, position);
+  const top = Math.max(0, layout.total - height - distance);
+  const start = top - BUFFER_PANES * height;
+  const end = top + (1 + BUFFER_PANES) * height;
+  const mounted = layout.items.filter(item =>
+    (item.rangeEnd >= start && item.start <= end) || pins.has(item.index));
+  const visible = mounted.filter(item => item.end > top && item.start < top + height);
+
+  // Fetch visible gaps first, then pages just outside the DOM window.
+  const near = new Map<HistoryRange, "start" | "end">();
+  const pinned = new Set<HistoryRange>();
+  function include(item: Layout["items"][number]) {
+    const page = item.row.page;
+    if (page) near.set(page, item.start + item.end < 2 * top + height ? "end" : "start");
+  }
+  visible.forEach(include);
+  const prefetch = Math.max(MIN_PREFETCH_PX, BUFFER_PANES * height);
+  for (const item of layout.items) {
+    if (item.row.page && item.end >= start - prefetch && item.start <= end + prefetch) include(item);
+  }
+  // A distant sticky control or focused row does not need its neighbors.
+  for (const { row } of mounted) if (row.page && !near.has(row.page)) pinned.add(row.page);
+  return {
+    mounted,
+    pages: { near, pinned, earlier: start <= 0 },
+    loadingHistory: visible.length > 0 && visible.every(({ row }) => !row.entry),
+    canJumpToLatest: distance > 1,
+  };
+}
 
 // Row geometry is top-down. The browser measures from the bottom, so a
 // prepend changes both the row offset and the extent by the same amount.

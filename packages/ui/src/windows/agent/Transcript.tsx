@@ -1,5 +1,6 @@
 import { ArrowDown } from "lucide-react";
 import {
+  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -63,8 +64,13 @@ export function Transcript({
   const { rows, pendingIds, retainedItems } = useMemo(() => {
     return projectTranscriptWindow(data, history?.pages ?? [], expanded, { live, stopping, sending });
   }, [history, revision, data, expanded, live, stopping, sending]);
-  const scroll = useTimelineScroll(rows, history, visible, live, onError);
-  const revealed = useTranscriptReveal(scroll.viewport, visible, rows.length > 0, !!data, scroll.needsEarlier);
+  const scroll = useTimelineScroll(rows, visible, history?.holdReadingRow);
+  const canRead = visible && live;
+  useEffect(() => {
+    history?.setViewport(canRead && scroll.viewport.current?.clientHeight ? scroll.pages : undefined);
+  }, [history, canRead, scroll.viewport, scroll.pages]);
+  const filling = canRead && scroll.pages.earlier && history?.before != null && !history.error;
+  const revealed = useTranscriptReveal(scroll.viewport, visible, rows.length > 0, !!data, filling);
   const reviewed = useRef<string>(undefined);
   useImperativeHandle(ref, () => ({
     reviewRequest() {
@@ -80,7 +86,7 @@ export function Transcript({
     },
   }));
   function toggle(id: string, node: HTMLElement) {
-    scroll.navigate(id,node);
+    scroll.navigate(id, node);
     setExpanded((current) => {
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
@@ -188,9 +194,16 @@ export function Transcript({
           </div>
         )}
       </div>
-      {scroll.loadingHistory && <div className="agent-history-loading agent-muted" role="status">
-        {live ? "Loading history…" : "Reconnecting…"}
-      </div>}
+      {history?.error && canRead ? (
+        <div className="agent-history-error">
+          <span role="alert">{history.error}</span>
+          <Button onClick={() => history.retry()}>Retry loading history</Button>
+        </div>
+      ) : scroll.loadingHistory && (
+        <div className="agent-history-loading agent-muted" role="status">
+          {live ? "Loading history…" : "Reconnecting…"}
+        </div>
+      )}
       {scroll.canJumpToLatest && (
         <div className="agent-jump">
           <Button onClick={() => scroll.navigate()}>
