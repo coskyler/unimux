@@ -7,6 +7,9 @@ import { ChoicePicker, type Choice } from "../../design/ChoicePicker";
 import type { PopupAnchor } from "../../design/PopupMenu";
 import { Tooltip } from "../../design/Tooltip";
 
+type Target = Pick<Partial<DirectoryListing>, "path" | "parent">;
+type Page = Partial<DirectoryListing> & { error?: string };
+
 export function FolderPicker({ anchor, current, onSelect, onClose }: {
   anchor: PopupAnchor;
   current: string;
@@ -14,38 +17,45 @@ export function FolderPicker({ anchor, current, onSelect, onClose }: {
   onClose(): void;
 }) {
   const client = useAgentClient();
-  const [request, setRequest] = useState<{ path?: string | null; parent?: string | null }>({ path: current });
-  const [listing, setListing] = useState<DirectoryListing>();
-  const [error, setError] = useState<string>();
+  const [request, setRequest] = useState<Target | undefined>({ path: current });
+  const [page, setPage] = useState<Page>();
   function navigate(path?: string | null, parent?: string | null) {
-    setError(undefined);
-    setListing(undefined);
-    setRequest({ path, parent });
+    if (!request) setRequest({ path, parent });
   }
   useEffect(() => {
+    if (!request) return;
     let active = true;
-    void client.request("directory.list", { path: request.path }).then(value => {
-      if (active) setListing(value);
-    }, failure => {
-      if (active) setError(errorText(failure));
-    });
-    return () => { active = false; };
+    // Keep the last complete page in place during a quick directory change.
+    const slow = setTimeout(() => setPage({ path: request.path }), 200);
+    function finish(result: Page) {
+      if (!active) return;
+      clearTimeout(slow);
+      setPage(result);
+      setRequest(undefined);
+    }
+    void client.request("directory.list", { path: request.path }).then(finish,
+      failure => finish({ ...request, error: errorText(failure) }));
+    return () => { active = false; clearTimeout(slow); };
   }, [client, request]);
 
-  const path = listing ? listing.path : request.path;
+  const { path, parent, directories, error } = page ?? {};
   const location = path === null ? "Drives" : path ?? "Home";
-  const parent = error ? request.parent : listing?.parent;
   const up = parent === undefined ? undefined : () => navigate(parent);
-  const items: Choice[] = listing?.directories.map(({ name, path }) => ({
-    id: path, name, leading: <Folder size={14} />, open: () => navigate(path, listing.path),
+  function pick(id: string) {
+    if (request) return;
+    if (id === "..") up?.();
+    else onSelect(id);
+  }
+  const items: Choice[] = directories?.map(dir => ({
+    id: dir.path, name: dir.name, leading: <Folder size={14} />, open: () => navigate(dir.path, path),
   })) ?? [];
   if (up) items.unshift({ id: "..", name: "..", leading: <CornerLeftUp size={14} /> });
-  if (listing?.path) items.unshift({ id: listing.path, name: "Select folder", leading: <Check size={14} /> });
-  return <ChoicePicker title="Choose folder" anchor={anchor} choices={items} onClose={onClose}
+  if (directories && path) items.unshift({ id: path, name: "Select folder", leading: <Check size={14} /> });
+  return <ChoicePicker key={path} title="Choose folder" anchor={anchor} choices={items} onClose={onClose} deferred={!page}
     back={{ label: "Home", icon: <House size={14} aria-hidden="true" />, run: () => navigate(),
       current: <Tooltip content={location}><span className="popup-row-label" dir="rtl"><bdi>{location}</bdi></span></Tooltip> }}
     status={error ? <div className="choice-group" role="alert">{error}</div> :
-      !listing ? <div className="choice-group" role="status">Loading folders…</div> : undefined}
+      !directories ? <div className="choice-group" role="status">Loading folders…</div> : undefined}
     empty="No matching folders"
-    onParent={up} onPick={id => id === ".." ? up?.() : onSelect(id)} />;
+    onParent={up} onPick={pick} />;
 }

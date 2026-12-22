@@ -121,7 +121,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; failItemRead?: boolean; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number; fail?:boolean}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean; sessionSpeed?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: string, model?: string) => boolean; directoryReady?: Promise<void>; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; failItemRead?: boolean; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number; fail?:boolean}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean; sessionSpeed?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -241,6 +241,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
       });
       case "directory.list": {
         folderPicks++;
+        await options.directoryReady;
         if (params.path === null) return respond({ path: null, directories: [{ name: "C:/", path: "C:/" }] });
         const path = params.path ?? homeDirectory;
         if (path === "C:/Users/denied") {
@@ -2177,6 +2178,66 @@ async function selectCheckout(page: Page) {
   await expect(dialog).toHaveCount(0);
   await expect(composer(page)).toBeFocused();
 }
+
+test("folder browsing opens with rows, ignores dismissed loads and signals a slow host", async ({ page }) => {
+  const first = Promise.withResolvers<void>();
+  const options = { directoryReady: first.promise };
+  const daemon = await agentDaemon(page, options);
+  await page.clock.install();
+  await page.goto("/");
+  const trigger = page.getByRole("button", { name: "Folder: ~" });
+  const popup = page.getByRole("dialog", { name: "Choose folder" });
+  await expect(trigger).toBeEnabled();
+  await page.clock.pauseAt(new Date(Date.now() + 5000));
+  await trigger.click();
+  await expect.poll(daemon.folderPicks).toBe(1);
+  await page.clock.runFor(48);
+  expect(await popup.isVisible()).toBe(false);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  first.resolve();
+  await page.clock.runFor(500);
+  await expect(popup).toHaveCount(0);
+
+  const second = Promise.withResolvers<void>();
+  options.directoryReady = second.promise;
+  await trigger.click();
+  await expect.poll(daemon.folderPicks).toBe(2);
+  await page.clock.runFor(64);
+  expect(await popup.isVisible()).toBe(false);
+  second.resolve();
+  const select = popup.getByRole("menuitem", { name: "Select folder" });
+  await expect(select).toBeFocused();
+  const next = Promise.withResolvers<void>();
+  options.directoryReady = next.promise;
+  await popup.getByRole("menuitem", { name: "..", exact: true }).click();
+  await expect.poll(daemon.folderPicks).toBe(3);
+  await page.clock.runFor(64);
+  await expect(select).toBeVisible();
+  await expect(popup.getByRole("status")).toHaveCount(0);
+  await page.clock.runFor(500);
+  await expect(popup.getByRole("status")).toHaveText("Loading folders…");
+  next.resolve();
+  await expect(popup.getByText("C:/Users", { exact: true })).toBeVisible();
+  await expect(select).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+
+  for (const dismiss of [() => page.keyboard.press("Tab"), () => composer(page).click()]) {
+    const delayed = Promise.withResolvers<void>();
+    options.directoryReady = delayed.promise;
+    const count = daemon.folderPicks();
+    await trigger.click();
+    await expect.poll(daemon.folderPicks).toBe(count + 1);
+    await dismiss();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    delayed.resolve();
+    await page.clock.runFor(500);
+    await expect(popup).toHaveCount(0);
+  }
+  await page.clock.resume();
+});
 
 test("the folder button opens a picker above its icon and /folder opens it above the composer", async ({ page }) => {
   await agentDaemon(page);

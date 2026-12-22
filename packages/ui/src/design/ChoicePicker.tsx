@@ -6,13 +6,13 @@ import { PopupSurface, type PopupAnchor } from "./PopupMenu";
 
 export type Choice = PopupItem;
 
-export function ChoicePicker({ title, anchor, choices, selected, multiple, onPick, onParent, onClose, empty, back, status }: {
+export function ChoicePicker({ title, anchor, choices, selected, multiple, onPick, onParent, onClose, empty, back, status, deferred }: {
   title: string; anchor: PopupAnchor; choices: Choice[]; selected?: string[];
-  multiple?: boolean; empty?: string; status?: ReactNode;
+  multiple?: boolean; empty?: string; status?: ReactNode; deferred?: boolean;
   back?: { label: string; current: ReactNode; icon?: ReactNode; run(): void };
   onPick(id: string): void; onParent?(): void; onClose(): void;
 }) {
-  return <PopupSurface anchor={anchor} label={title} onClose={onClose} className="choice-picker"
+  return <PopupSurface anchor={anchor} label={title} onClose={onClose} className="choice-picker" deferred={deferred}
     onKeyDown={event => {
       if (!onParent || event.key !== "ArrowLeft" || event.nativeEvent.isComposing) return;
       event.preventDefault();
