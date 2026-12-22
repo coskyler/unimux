@@ -137,7 +137,10 @@ export function collectTurnFacts(items: readonly ConversationItem[], turns = new
       turn.outcome = {id, sequence, at: item.at, startedAt: item.startedAt, outcome: item.outcome};
     }
     if (item.type === "message.assistant" && isAnswer(item)) {
-      if (!turn.answer || (!turn.answer.final && item.phase === "final")) turn.answer = {id, sequence, final: item.phase === "final"};
+      // A reply can anchor the heading before its phase is known. Async finals
+      // are interim messages within a continuing turn.
+      const final = item.phase === "final" && item.delivery !== "async";
+      if (!turn.answer || (!turn.answer.final && final)) turn.answer = { id, sequence, final };
     } else if (isActivity(item) || item.type === "message.user" || item.type === "message.assistant" ||
         item.type === "request.opened" && item.request.responseMode !== "message") turn.answer = undefined;
     if (item.type === "message.assistant") {
@@ -227,7 +230,7 @@ export function projectTimeline(data: SessionState | undefined, expanded: Readon
     if (turnId && isWork(item)) {
       const id = `work:${turnId}`;
       const turn = facts.get(turnId);
-      const liveWork = turnId === data?.session.turnId && !turn?.outcome && !turn?.answer;
+      const liveWork = turnId === data?.session.turnId && !turn?.outcome && !turn?.answer?.final;
       nested = expanded.has(id);
       if (!nested && !staysVisible(item, liveWork)) {
         hiddenHosts.set(item.id, id);
