@@ -6995,6 +6995,26 @@ test.describe("transcript stability", () => {
     });
   }
 
+  test("a folded page refreshes an inline result that finished during a disconnect", async ({ page }) => {
+    const { daemon, list, seed } = await start(page, { history: { pageSize: 100 } });
+    const image = { type: "tool.updated", turnId, itemId: "image", category: "image", name: "Image" } as const;
+    const read = (i: number) => ({ type: "tool.updated", turnId, itemId: String(i), name: "Read",
+      category: "read", status: "completed" } as const);
+    await seed(Array.from({ length: 200 }, (_, i) => i === 150 ? { ...image, status: "running" } : read(i)));
+    await expect(list.getByRole("article", { name: "You" })).toBeInViewport();
+    for (let i = 200; i < 300; i++) await daemon.emit(read(i));
+    await expect(list.locator('[data-chat-row="work:turn-1"]')).toContainText("Generating image");
+    const reads = () => daemon.calls.filter(c => c.method === "session.history").length;
+    const before = reads();
+    await daemon.disconnect();
+    daemon.seedEvents([{ ...image, status: "completed", attachments: [
+      { id: "b".repeat(64), name: "Generated image", mimeType: "image/png", size: 68 },
+    ] }]);
+    await expect.poll(reads).toBeGreaterThan(before);
+    await expect(list.getByRole("img", { name: "Generated image" })).toBeInViewport();
+    expect(reads() - before).toBeLessThanOrEqual(3);
+  });
+
   test("a reply that settles offline stays anchored while its older page refreshes", async ({ page }) => {
     const history: { pageSize: number; ready?: Promise<void> } = { pageSize: 100 };
     const { daemon, list, seed } = await start(page, { history });
@@ -7420,6 +7440,22 @@ test.describe("transcript stability", () => {
     await middle();
     await expect.poll(requests).toBeGreaterThan(before);
     await expect.poll(() => readingPosition(page)).not.toBeNull();
+  });
+
+  test("a failed history read offers a retry in place and clears its own error", async ({ page }) => {
+    const { history, list } = await pagedHistory(page);
+    history.fail = true;
+    await list.evaluate(el => { el.scrollTop = -(el.scrollHeight - el.clientHeight) / 2; });
+    const error = page.getByText("History unavailable", { exact: true });
+    await expect(error).toBeVisible();
+    await expect.soft(page.getByText("Loading history…", { exact: true })).toBeHidden({ timeout: 500 });
+    history.fail = false;
+    const retry = page.getByRole("button", { name: "Retry loading history" });
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await expect.poll(() => readingPosition(page)).not.toBeNull();
+    await expect(error).toHaveCount(0);
+    await expect(retry).toHaveCount(0);
   });
 
   test("a seek crossing two evicted pages still gives loading feedback", async ({ page }) => {
