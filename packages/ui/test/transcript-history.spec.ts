@@ -125,27 +125,44 @@ test("evicted activity reserves one disclosure until expanded and leaves other t
   expect(project("work:a", "work:b").map(row => row.spacerHeight)).toEqual(pages.map(page => page.height));
 });
 
-for (const mixed of [false, true]) {
-  test("evicted pages follow the same work visibility as loaded rows" + (mixed ? " across turns" : ""), () => {
-    const at = "2026-01-01T00:00:00Z";
-    const turnId = "current";
-    let data = fromSnapshot({
-      session: { id: "s", cwd: "/", loginId: "codex", status: "running", turnId, createdAt: at, updatedAt: at },
-      sequence: 0, timeline: [], pendingRequests: [], historyBefore: null, workState: "working",
-    });
-    const client = new AgentClient(undefined);
-    let notify = () => {};
-    client.follow = (_, listener) => { notify = listener; return () => {}; };
-    client.getSession = () => ({ phase: "ready", data });
-    const history = new TranscriptHistory(client, data);
-    const stop = history.follow();
-    function emit(event: SessionEventBody) {
+function runningTranscript() {
+  const at = "2026-01-01T00:00:00Z";
+  const turnId = "current";
+  let data = fromSnapshot({
+    session: { id: "s", cwd: "/", loginId: "codex", status: "running", turnId, createdAt: at, updatedAt: at },
+    sequence: 0, timeline: [], pendingRequests: [], historyBefore: null, workState: "working",
+  });
+  const client = new AgentClient(undefined);
+  let notify = () => {};
+  client.follow = (_, listener) => { notify = listener; return () => {}; };
+  client.getSession = () => ({ phase: "ready", data });
+  const history = new TranscriptHistory(client, data);
+  const stop = history.follow();
+  return {
+    at, turnId, history, stop,
+    emit(event: SessionEventBody) {
       data = withEvent(data, { ...event, at, sessionId: "s", sequence: data.sequence + 1 });
       notify();
-    }
-    function visible(...expanded: string[]) {
-      const { rows } = projectTranscriptWindow(data, history.pages, new Set(expanded),
+    },
+    reconnect() {
+      data = fromSnapshot({
+        session: data.session, sequence: data.sequence + 1, historyBefore: data.historyBefore,
+        timeline: data.items.slice(-100), pendingRequests: [], workState: data.workState,
+      });
+      notify();
+    },
+    project(...expanded: string[]) {
+      return projectTranscriptWindow(data, history.pages, new Set(expanded),
         { live: true, stopping: false, sending: false });
+    },
+  };
+}
+
+for (const mixed of [false, true]) {
+  test("evicted pages follow the same work visibility as loaded rows" + (mixed ? " across turns" : ""), () => {
+    const { at, turnId, history, emit, project, stop } = runningTranscript();
+    function visible(...expanded: string[]) {
+      const { rows } = project(...expanded);
       return {
         gaps: rows.filter(row => !row.entry).length,
         progress: rows.some(row => row.entry?.kind === "item" && row.entry.item.type === "message.assistant" &&
@@ -175,6 +192,30 @@ for (const mixed of [false, true]) {
     expect.soft(visible()).toEqual(folded);
     expect(visible("work:current")).toEqual(open);
     expect(evicted.every(page => !page.items)).toBe(true);
+    stop();
+  });
+}
+
+for (const offline of [false, true]) {
+  test("a media result reopens just its original history page after " + (offline ? "reconnect" : "a live update"), () => {
+    const { turnId, history, emit, project, reconnect, stop } = runningTranscript();
+    const image = { type: "tool.updated", category: "image", turnId, itemId: "image", name: "Image" } as const;
+    emit({ ...image, status: "running" });
+    for (let i = 1; i < 400; i++) {
+      emit({ type: "tool.updated", itemId: String(i), turnId, name: "Read", category: "read", status: "completed" });
+    }
+    const gaps = () => project().rows.filter(row => !row.entry).map(row => row.page?.first);
+    expect(history.pages[0]?.items).toBeUndefined();
+    expect(gaps()).toEqual([]);
+    emit({ ...image, status: "running", progress: "Rendering" });
+    expect(gaps()).toEqual([]);
+    if (offline) reconnect();
+    else emit({ ...image, status: "completed", attachments: [
+      { id: "a".repeat(64), name: "chart.png", mimeType: "image/png", size: 80 },
+    ] });
+    // A fresh snapshot no longer retains this finished operation. The
+    // original page must now be eligible to load the inline result.
+    expect(gaps()).toEqual([1]);
     stop();
   });
 }
