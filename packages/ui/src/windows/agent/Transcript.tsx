@@ -155,6 +155,8 @@ export function Transcript({
                   ref={entry ? scroll.measure : undefined}
                   data-index={item.index}
                   data-transcript-key={row.id}
+                  aria-busy={row.page?.refresh || undefined}
+                  data-incomplete-body={row.page?.refresh || undefined}
                   className="agent-transcript-row"
                   style={disclosure ? undefined : { top: item.start, height: row.spacerHeight }}
                 >

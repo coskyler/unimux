@@ -1,4 +1,4 @@
-import { isConversationItemActive, mergeConversationItems, type ConversationItem } from "@unimux/daemon-protocol";
+import { mergeConversationItems, type ConversationItem } from "@unimux/daemon-protocol";
 import type { AgentClient } from "../../agentClient/client";
 import type { HistoryPage, SessionState } from "../../agentClient/session";
 import { foldedWorkId } from "./timelineModel";
@@ -105,12 +105,12 @@ export class TranscriptHistory {
       if (end < before) this.ranges.push({ first: end, before, height: OFFLINE_PAGE * 56, offline: true });
       this.trim();
     }
-    // Keep the reader's geometry while revalidating resident pages. Only the
-    // fresh subscription can assert that an older operation is still active.
+    // Keep readable content in place until the page is current. Only the
+    // fresh subscription can supply actionable requests after a disconnect.
     if (fresh && next.sequence > previous.sequence) {
       for (const page of this.ranges) {
         if (!page.items) continue;
-        const items = page.items.filter(item => !isConversationItemActive(item));
+        const items = page.items.filter(item => item.type !== "request.opened" || item.resolution);
         page.items = items.length ? items : undefined;
         page.refresh = true;
       }
