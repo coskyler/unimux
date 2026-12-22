@@ -155,7 +155,7 @@ func TestDirectory(t *testing.T) {
 		t.Fatal(view)
 	}
 	base := url.URL{Scheme: "ws", Host: fmt.Sprint("127.0.0.1:", view.Port), Path: "/rpc/" + view.Token + "/" + host}
-	if c, _, err := websocket.Dial(t.Context(), base.String(), nil); err == nil {
+	if c, _, err := websocket.Dial(t.Context(), base.String(), &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {"tauri://localhost"}}}); err == nil {
 		c.CloseNow()
 		t.Fatal("mismatch accepted")
 	}
@@ -172,5 +172,25 @@ func TestDirectory(t *testing.T) {
 	g.update(t.Context(), snapshot())
 	if v := g.update(t.Context(), tailnet.Snapshot{State: "signIn"}); len(v.Peers) != 0 || v.Token != "" {
 		t.Fatal("retained previous identity")
+	}
+}
+
+func TestRefreshKeepsTheWorkingAddressWhileAdvertised(t *testing.T) {
+	g, _ := gatewayFor(t, version)
+	g.update(t.Context(), snapshot())
+	probe := g.dial
+	var attempts atomic.Int32
+	g.dial = func(ctx context.Context, id tailnet.Identity, addr netip.Addr) (net.Conn, error) {
+		attempts.Add(1)
+		return probe(ctx, id, addr)
+	}
+	snap := snapshot()
+	snap.Peers[0].Addresses = []netip.Addr{netip.MustParseAddr("100.64.0.99"), ip}
+	if v := g.update(t.Context(), snap); len(v.Peers) != 1 || !v.Peers[0].Online || attempts.Load() != 1 {
+		t.Error("tried an alternate address before the active route")
+	}
+	snap.Peers[0].Addresses = snap.Peers[0].Addresses[:1]
+	if v := g.update(t.Context(), snap); len(v.Peers) != 1 || v.Peers[0].Online {
+		t.Error("retained a withdrawn address")
 	}
 }

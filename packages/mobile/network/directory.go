@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -82,7 +83,18 @@ func (g *gateway) probe(ctx context.Context, d tailnet.Device, addr netip.AddrPo
 
 func (g *gateway) discover(ctx context.Context, self, peer tailnet.Device, old *route) *route {
 	if peer.Online {
-		for _, ip := range peer.Addresses {
+		// A change in address order alone must not retire healthy chat streams.
+		addresses := peer.Addresses
+		if old != nil && old.addr.IsValid() {
+			if i := slices.Index(addresses, old.addr.Addr()); i > 0 {
+				addresses = slices.Clone(addresses)
+				addresses[i], addresses[0] = addresses[0], addresses[i]
+			}
+		}
+		for _, ip := range addresses {
+			if ctx.Err() != nil {
+				return nil
+			}
 			compatible := false
 			for _, local := range self.Addresses {
 				if local.Is4() == ip.Is4() {
