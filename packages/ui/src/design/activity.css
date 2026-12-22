@@ -1,9 +1,9 @@
 .activity-indicator { display: inline-flex; align-items: center; gap: 4px; }
 .activity-indicator::before {
   content: "";
-  flex: 0 0 5px;
-  width: 5px;
-  height: 5px;
+  flex: none;
+  width: var(--activity-dot-size, 5px);
+  aspect-ratio: 1;
   border-radius: var(--radius-round);
   background: var(--accent);
 }

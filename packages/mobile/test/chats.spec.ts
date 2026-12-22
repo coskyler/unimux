@@ -105,7 +105,8 @@ test("chat rows follow work, unread results and reads from other devices on the 
   for (const dot of [working, unread]) {
     const bounds = (await dot.boundingBox())!;
     const time = (await dot.locator("xpath=ancestor::*[@role='listitem']").locator("time").boundingBox())!;
-    expect(bounds.x + bounds.width).toBeLessThan(time.x);
+    expect(bounds).toMatchObject({ width: 6, height: 6 });
+    expect(time.x - (bounds.x + bounds.width)).toBeCloseTo(9, 0);
     expect(Math.abs(bounds.y + bounds.height / 2 - time.y - time.height / 2)).toBeLessThan(2);
   }
   await capture(page, "chat-activity");

@@ -376,7 +376,8 @@
 .agent-recent > p { padding: 6px; color: var(--text-muted); }
 .agent-recent .popup-row { height: auto; padding: 7px 8px; }
 .session-row { display: flex; align-items: center; gap: 12px; width: 100%; text-align: start; font-weight: 500; }
-.session-activity { display: inline-flex; align-items: center; gap: 7px; flex: none; }
+.session-activity { --activity-dot-size: 6px; display: inline-flex; align-items: center; gap: 7px; flex: none; }
+.session-activity .activity-indicator + time { margin-inline-start: 2px; }
 .session-row time { color: var(--text-muted); font-size: var(--font-size-small); font-weight: 400; flex: none; }
 .session-main { flex: 1; min-width: 0; display: grid; gap: 5px; }
 .session-title { line-height: 1.32; }

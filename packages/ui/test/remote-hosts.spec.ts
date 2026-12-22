@@ -367,7 +367,9 @@ test("resume shows live host activity and only an active chat acknowledges it", 
   await expect(unread).toBeVisible();
   await expect(row).toBeFocused();
   const dot = (await unread.boundingBox())!;
-  expect(dot.x + dot.width).toBeLessThan((await row.locator("time").boundingBox())!.x);
+  const time = (await row.locator("time").boundingBox())!;
+  expect(dot).toMatchObject({ width: 6, height: 6 });
+  expect(time.x - (dot.x + dot.width)).toBeCloseTo(9, 0);
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await recent.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/resume-activity.png" });
   await row.click();
   await expect(page.getByText("Server received done")).toBeVisible();
