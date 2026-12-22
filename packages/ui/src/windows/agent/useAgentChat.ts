@@ -3,7 +3,7 @@ import { attachmentKey, acceptsFileType, attachmentFileTypes, attachmentSchema, 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { SavedQuestionDraft } from "./questionDraft";
 import { stageAttachments } from "../../agentClient/upload";
-import { AgentRpcError, errorText } from "../../agentClient/client";
+import { type AgentClient, AgentRpcError, errorText } from "../../agentClient/client";
 import { readItemFields } from "../../agentClient/content";
 import { useAgentClient, useAgentConnection } from "../../agentClient/context";
 import { isObject, type JsonValue, type WindowProps } from "../registry";
@@ -12,11 +12,14 @@ import { useAccounts } from "../../providers/Providers";
 import { lastAgentConfiguration, rememberAgentConfiguration, rememberModel, rememberedModel, optionsForModel } from "../../providers/preferences";
 import { commandScope, providerCommandKey, type DraftIntent } from "./commandCatalog";
 
-export type AgentSetup = ChatSettings & { mode: "setup"; loginId?: string; cwd: string };
-export function newAgentSetup(home: string, enabled: string[] | undefined, config: Omit<AgentSetup, "mode"> | undefined = lastAgentConfiguration()): AgentSetup {
+export type AgentSetup = ChatSettings & { mode: "setup"; loginId?: string; cwd?: string };
+export function newAgentSetup(client: AgentClient, home?: string,
+  config: Omit<AgentSetup, "mode"> | undefined = lastAgentConfiguration(client.hostId)): AgentSetup {
+  const enabled = client.enabledLogins;
   const { cwd = home, loginId, model, options } = config ?? {};
-  if (loginId && enabled && !enabled.includes(loginId)) return { mode: "setup", cwd };
-  return { mode: "setup", cwd, ...(loginId && { loginId }), ...(model && { model }), ...(options && { options }) };
+  const setup = { mode: "setup" as const, ...(cwd && { cwd }) };
+  if (loginId && enabled && !enabled.includes(loginId)) return setup;
+  return { ...setup, ...(loginId && { loginId }), ...(model && { model }), ...(options && { options }) };
 }
 
 export type AgentState = (AgentSetup | { mode: "session"; sessionId: string }) & { draft?: string; draftIntent?: DraftIntent; attachments?: Attachment[]; pending?: Prompt; withdrawal?: Withdrawal; questionDraft?: SavedQuestionDraft };
@@ -75,8 +78,10 @@ export function directoryName(path: string) {
   return path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || path;
 }
 
-export function useAgentChat({ savedState, setSavedState, runTask }: Pick<WindowProps<AgentState>, "savedState" | "setSavedState" | "runTask">, homeDirectory: string) {
+export function useAgentChat({ savedState, setSavedState, runTask }: Pick<WindowProps<AgentState>, "savedState" | "setSavedState" | "runTask">,
+  homeDirectory: string | undefined, changeHost: (id: string) => void) {
   const client = useAgentClient();
+  const { hostId } = client;
   const connection = useAgentConnection();
   const id = savedState.mode === "session" ? savedState.sessionId : undefined;
   const session = useSyncExternalStore(
@@ -97,7 +102,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const [createdSession, setCreatedSession] = useState<SessionSummary>();
   const [error, setError] = useState<string>();
   const [detachedWork, setDetachedWork] = useState(false);
-  const [operation, setOperation] = useState<"sending" | "choosing" | "resuming">();
+  const [operation, setOperation] = useState<"sending" | "resuming">();
   const unconfirmed = savedState.pending;
   const withdrawal = savedState.withdrawal;
   const [stoppingTurn, setStoppingTurn] = useState<string>();
@@ -109,7 +114,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   // Creation supplies the controls before the subscription supplies the transcript.
   const summary = data?.session ?? (session?.phase === "syncing" && createdSession?.id === id ? createdSession : undefined);
   const fixedProvider = summary?.loginId;
-  const cwd = setup?.cwd ?? summary?.cwd;
+  const cwd = setup ? setup.cwd ?? homeDirectory : summary?.cwd;
   const setupProviders = accounts.selected;
   const providers = useProviderCatalogs(accounts.entries, setup ? setupProviders : fixedProvider ? [fixedProvider] : [], cwd, ready);
   useEffect(() => fixedProvider ? accounts.watch(fixedProvider) : undefined, [accounts.watch, fixedProvider]);
@@ -126,13 +131,13 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const wantedModel = wanted?.model;
   const preferred = wantedModel ? candidates.find(m => m.id === wantedModel) ?? candidates.find(m => m.resolvedModel === wantedModel) : undefined;
   const fallback = candidates.find(m => m.isDefault) ?? candidates[0];
-  const savedModel = setup && !preferred && fallback && rememberedModel(fallback.loginId);
+  const savedModel = setup && !preferred && fallback && rememberedModel(hostId, fallback.loginId);
   const model = !setup && wantedModel ? preferred : preferred ??
     (savedModel ? candidates.find(m => m.loginId === fallback?.loginId && m.id === savedModel) : undefined) ?? fallback;
   const loginId = fixedProvider ?? model?.loginId ?? wantedProvider;
   const selectedProvider = providers.find((entry) => entry.id === loginId);
   const settings: ChatSettings = { model: setup ? model?.id : summary?.model ?? model?.id,
-    options: setup && model && setup.loginId !== loginId ? optionsForModel(model) :
+    options: setup && model && setup.loginId !== loginId ? optionsForModel(hostId, model) :
       setup ? modelOptions(model, setup.options) : wanted?.options ?? modelOptions(model) };
   // Once editing begins, another tab changing its preferences must not reconfigure this draft.
   useEffect(() => {
@@ -149,10 +154,11 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
   const signedOut = authState === "signed_out" || authState === "signing_in" || authState === "failed";
   const capabilities = selectedProvider?.details?.capabilities;
   const attachmentTypes = attachmentFileTypes(capabilities?.attachments);
+  const canChangeHost = !!setup && !operation && !attaching && !unconfirmed && !attachments.length;
   const canAttach = !!attachmentTypes.length && ready && !operation && !attaching && !unconfirmed && !withdrawal;
   const canSend = !!selectedProvider && !selectedProvider.retired && !signedOut && ready && !operation && !attaching && !unconfirmed && !withdrawal && Boolean(draft.trim() || attachments.length) &&
     attachments.every(file => acceptsFileType(attachmentTypes,file.mimeType)) &&
-    (setup ? available && !!model : session?.phase === "ready" && data?.session.status !== "closed");
+    (setup ? !!cwd && available && !!model : session?.phase === "ready" && data?.session.status !== "closed");
   const turnId = data?.session.turnId;
   const busy = data?.session.status === "running" || data?.session.status === "waiting";
   const stopping = !!turnId && (stoppingTurn === turnId || data?.activeTurn?.phase === "stopping");
@@ -214,22 +220,10 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     return true;
   }
 
-  async function chooseFolder() {
+  function selectFolder(cwd: string) {
     if (locked.current || !setup || unconfirmed) return;
-    locked.current = true;
-    setOperation("choosing");
     setError(undefined);
-    try {
-      await runTask(async () => {
-        const selected = await client.chooseDirectory(setup.cwd);
-        if (selected && mounted.current) updateSetup({ cwd: selected });
-      });
-    } catch (failure) {
-      setError(errorText(failure));
-    } finally {
-      locked.current = false;
-      setOperation(undefined);
-    }
+    updateSetup({ cwd });
   }
 
   async function send(input: Prompt | (() => Promise<Prompt>)) {
@@ -248,7 +242,8 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
           if (setup) {
             const chosen = unconfirmed ? setup.loginId : loginId;
             if (!chosen) return;
-            const directory = setup.cwd;
+            const directory = cwd;
+            if (!directory) throw new Error("Waiting for the working directory on this host.");
             if (!mounted.current) return;
             const initial = unconfirmed ? setup : settings;
             const { model, options } = initial;
@@ -288,7 +283,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
             const keepDraft = current.draft !== undefined;
             return { ...next, draft: keepDraft ? current.draft ?? "" : "", ...(keepDraft && draftIntent && { draftIntent }), attachments: (current.attachments ?? []).filter(file => !attachments?.some(sent => attachmentKey(sent) === attachmentKey(file))) };
           });
-          if (sentSession) rememberAgentConfiguration(sentSession);
+          if (sentSession) rememberAgentConfiguration(hostId, sentSession);
         } catch (failure) {
           // A transport error can follow admission. Keep its receipt for explicit retry.
           if (failure instanceof AgentRpcError) {
@@ -412,19 +407,23 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
     setup && detachedWork ? "Previous conversation was left active. Use /resume to return." : undefined;
 
   return {
+    hostId, canChangeHost,
+    selectHost(next: string) {
+      if (canChangeHost && !locked.current && next !== hostId) changeHost(next);
+    },
     id, setup, loginId, cwd, homeDirectory, data, ready, connection, session, footerLoading,
     draft, draftIntent, scope, setDraft, attachments, attaching, attachmentTypes, canAttach, chooseAttachments, receiveAttachments, canSteer, queueAction, canRestore, restoreQueued, steerQueued, withdrawal,
     removeAttachment: (key: string) => setSavedState(current => ({ ...current, attachments: (current.attachments ?? []).filter(file => attachmentKey(file) !== key) })),
     operation, unconfirmed, notice, error, setError, canSend, busy, stopping, draftDelivery,
     canSignIn, signedOut, authState, authFailure, rateLimitFailure, canRetryPrompt, models, model, settings, selectedProvider,
     signIn: () => { if (loginId) accounts.signIn(loginId); },
-    chooseFolder, stop, resume, attach, canFreshChat, freshChat,
+    selectFolder, stop, resume, attach, canFreshChat, freshChat,
     configure: async (patch: ChatSettings, nextProvider = loginId) => {
       if (!nextProvider || unconfirmed) return;
       setError(undefined);
       const target = models.find(m => m.loginId === nextProvider && m.id === (patch.model ?? model?.id));
       const remember = (result: ChatSettings) => {
-        if (target && result.options) rememberModel(target, result.options, patch.model ? undefined : patch.options);
+        if (target && result.options) rememberModel(hostId, target, result.options, patch.model ? undefined : patch.options);
       };
       if (setup) {
         const next = mergeSettings(settings, patch);
@@ -446,7 +445,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: Pick<Window
       return false;
     },
     resetMissing: () => {
-      setSavedState(current => ({ ...newAgentSetup(homeDirectory, client.enabledLogins), draft: current.draft ?? current.pending?.text ?? "", attachments: current.attachments ?? [] }));
+      setSavedState(current => ({ ...newAgentSetup(client, homeDirectory), draft: current.draft ?? current.pending?.text ?? "", attachments: current.attachments ?? [] }));
       setError(undefined);
     },
     sendDraft: (mode?: SendMode, delivery?: Delivery) => {

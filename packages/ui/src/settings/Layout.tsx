@@ -12,11 +12,14 @@ export function SettingsPage({title, children}: Content) {
   </section>;
 }
 
-export function SettingsSection({title, description, children}: Content & { description?: ReactNode }) {
+export function SettingsSection({title, description, action, children}: Content & { description?: ReactNode; action?: ReactNode }) {
   const id = useId();
   const descriptionId = description ? id + "-description" : undefined;
   return <section className="settings-section" aria-labelledby={id} aria-describedby={descriptionId}>
-    <h2 id={id}>{title}</h2>
+    <header className="settings-section-heading">
+      <h2 id={id}>{title}</h2>
+      {action}
+    </header>
     {description && <p id={descriptionId} className="settings-section-description">{description}</p>}
     {children}
   </section>;

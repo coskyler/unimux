@@ -33,7 +33,7 @@ export const desktopMethods = {
 export type DesktopCommand =
   | { kind: "inspect"; sessionId?: string; catalog?: "open" | "all" }
   | { kind: "open"; workspace: string; pane: string; placement: z.infer<typeof placement>;
-      caller?: { sessionId: string; tab: string }; launch: WindowLaunch };
+      caller?: { sessionId: string; tab: string; pane?: string }; launch: WindowLaunch };
 export type DesktopRequest = { id: string; command: DesktopCommand };
 export interface DesktopResults {
   "desktop.identify": TabLocation[];

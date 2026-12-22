@@ -145,6 +145,7 @@ export function claudeProvider(options: {
     name: "Claude Code",
     cliOverrides: { "tasks wait": true, "tasks unwait": true },
     instructions: claudeInstructions,
+    accountCommands: ["native:logout"],
     commandActions: [commandAction("freshChat", "native:clear"), commandAction("login", "native:login"),
       commandAction("model"), commandAction("connections")],
     capabilities: { steer: true, attachments: ATTACHMENT_INPUTS },

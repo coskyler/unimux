@@ -7,6 +7,18 @@ use desktop::{catalog, commands, windows};
 use tauri::{Manager, RunEvent, WindowEvent};
 
 fn main() {
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--start-daemon")
+    {
+        if let Err(error) = daemon::launch_at_login() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let builder =
         tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _, _| {
             commands::focus_existing(app);
@@ -40,7 +52,6 @@ fn main() {
             agent_client::agent_send,
             agent_client::agent_disconnect,
             agent_client::agent_home_directory,
-            agent_client::agent_choose_directory,
             agent_client::agent_choose_attachments,
             agent_client::agent_open_external_link,
             agent_client::agent_open_sign_in_page,

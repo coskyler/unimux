@@ -30,7 +30,16 @@ sessions started through unimux and can resume saved conversations.
   authorizes saves from the window displaying a workspace. The browser preview
   uses browser storage. The Agent window owns session setup and renders the
   transcript and controls using the shared agent client.
-- [Daemon](packages/daemon/src/daemon.ts) owns process lifetime, discovery, and the authenticated loopback transport.
+- [Daemon](packages/daemon/src/daemon.ts) owns process lifetime and the authenticated loopback transport.
+  The [host service](packages/daemon/src/hosts/service.ts) owns the global Tailscale opt-in,
+  incoming grants scoped to the enrolled user and device, listener lifetime and host discovery.
+  The [embedded node](packages/tailnet) owns Tailscale identity, same-user verification
+  and verified streams. Its [desktop helper](packages/tailnet/cmd/unimux-tailnet)
+  owns credential storage and passes streams to the [daemon](packages/daemon/src/hosts/embedded.ts).
+  Keep helper startup and all Tailscale calls behind opt-in, including manual refresh. A local socket bound
+  to a peer exclusively forwards that peer's frames. Remote signed media is streamed
+  through loopback to retain the webview security policy. The network endpoint exposes only
+  the remote method sets of its services. Keep provider administration and usage local.
   The [agent service](packages/daemon/src/services/agent/service.ts) owns provider runtimes, session state, and media access. The [session manager](packages/daemon/src/services/agent/sessions/manager.ts)
   owns turn admission, durable follow-up queues, session-scoped interactions, interrupts, and recovery. SQLite stores canonical conversation items, prompt receipts, and queues. The shared
   conversation reducer owns item identity, anchor and revision semantics; the daemon
@@ -94,16 +103,20 @@ sessions started through unimux and can resume saved conversations.
   remain distinct from account quotas. MCP actions are available only when the adapter can perform them natively.
 - [Daemon protocol](packages/daemon-protocol/src/index.ts) defines the shared WebSocket
   schemas and event types. The [WebSocket API reference](docs/websocket-api.md) describes the
-  client contract. The daemon binds to loopback and publishes discovery
-  information locally. The first request is an authenticated `hello`.
+  client contract. The daemon publishes its loopback token locally.
+  Tailscale peers authenticate separately using their device identities. The first request is an authenticated `hello`.
   Logical messages can span bounded transport frames.
   Clients resubscribe from a fresh snapshot after reconnecting, track events
   by sequence, and reset their live cursor when the daemon instance changes.
   Agent tabs persist the pending prompt and its ID before creating a session or sending.
   Retries reuse the original session ID and message receipt.
 - The Tauri [agent client](packages/ui/src-tauri/src/agent_client.rs) authenticates
-  locally and forwards frames to one shared client per webview. Agent tabs
-  persist their own unsent draft alongside setup or session ID through the Window API. Tab lifetimes
+  locally and forwards frames to one shared client per host per webview. The
+  [host registry](packages/ui/src/agentClient/hosts.ts) owns client identity and
+  availability. The shell observes local accounts. Each Agent tab binds its client
+  and provider catalog to the selected host. Scope session, login, preference and
+  attention keys by host. Agent tabs persist the host and their own unsent draft
+  alongside setup or session ID through the Window API. Tab lifetimes
   control transcript subscriptions; the shared window attention controller follows window records
   so completion signals survive tab and workspace changes. The agent service owns session lifetimes.
   The Agent window projects canonical conversation items into one ordered timeline. A turn

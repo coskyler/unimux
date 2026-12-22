@@ -385,7 +385,7 @@ export class SessionManager {
     return result;
   }
 
-  async commands(scope: { sessionId: string } | { loginId: string; cwd: string }): Promise<ProviderCommand[]> {
+  async commands(scope: { sessionId: string } | { loginId: string; cwd: string }, allowAccounts = true): Promise<ProviderCommand[]> {
     const session = "sessionId" in scope ? this.get(scope.sessionId) : undefined;
     const target = "loginId" in scope ? scope : session!.summary;
     const provider = this.registry.get(target.loginId);
@@ -393,7 +393,8 @@ export class SessionManager {
     const runtime = session?.runtime;
     const commands = (runtime && !runtime.closed && !session?.releasing ? await runtime.commands?.() : undefined) ??
       await provider.commands?.(cwd) ?? [];
-    return commands.filter(command => !isLocalCommand(provider, command.id));
+    return commands.filter(command => !isLocalCommand(provider, command.id) &&
+      (allowAccounts || !provider.accountCommands?.includes(command.id)));
   }
 
   async authorizeAttachment(file: Attachment, sessionId?: string) {
@@ -435,13 +436,17 @@ export class SessionManager {
     return this.admit(id, clientMessageId, text, literal ? { literal } : undefined, attachments, delivery, expectedTurnId);
   }
 
-  command(id: string, clientMessageId: string, commandId: string, text: string, delivery?: "queue", attachments?: Attachment[]) {
+  command(id: string, clientMessageId: string, commandId: string, text: string, delivery?: "queue", attachments?: Attachment[], allowAccounts = true) {
     if (!/^[a-z\d][a-z\d_:-]*$/i.test(commandId)) {
       throw new RpcError(rpcError.invalidParams, "Invalid provider command ID");
     }
     const slash = parseSlash(text);
     if (!slash?.name) throw new RpcError(rpcError.invalidParams, "Invalid command invocation");
-    if (isLocalCommand(this.registry.get(this.get(id).summary.loginId), commandId)) {
+    const provider = this.registry.get(this.get(id).summary.loginId);
+    if (!allowAccounts && provider.accountCommands?.includes(commandId)) {
+      throw new RpcError(rpcError.invalidParams, "Manage this account on the host.");
+    }
+    if (isLocalCommand(provider, commandId)) {
       throw new RpcError(rpcError.invalidParams, "This command is handled by the app.");
     }
     return this.admit(id, clientMessageId, text, { command: { id: commandId, args: slash.args } }, attachments, delivery);

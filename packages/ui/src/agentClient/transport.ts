@@ -1,4 +1,4 @@
-import { messageFrames } from "@unimux/daemon-protocol";
+import { LOCAL_HOST, messageFrames } from "@unimux/daemon-protocol";
 import { PROTOCOL_VERSION } from "@unimux/daemon-protocol/constants";
 
 export interface AgentConnection {
@@ -7,10 +7,9 @@ export interface AgentConnection {
 }
 
 export interface AgentTransport {
-  connect(receive: (frame: string) => void, closed: () => void): Promise<AgentConnection>;
+  connect(receive: (frame: string) => void, closed: () => void, hostId?: string): Promise<AgentConnection>;
   homeDirectory(): Promise<string>;
-  chooseDirectory(current: string): Promise<string | null>;
-  chooseAttachments(): Promise<string[]>;
+  chooseAttachments(hostId?: string): Promise<(File | string)[]>;
   openExternalLink(url: string): Promise<void>;
   openSignInPage(url: string): Promise<void>;
 }
@@ -24,24 +23,40 @@ interface AgentBridge {
   };
 }
 
+function chooseFiles(): Promise<File[]> {
+  return new Promise(resolve => {
+    const picker = document.createElement("input");
+    picker.type = "file";
+    picker.multiple = true;
+    picker.hidden = true;
+    const finish = () => {
+      picker.remove();
+      resolve(Array.from(picker.files ?? []));
+    };
+    picker.onchange = finish;
+    picker.oncancel = finish;
+    document.body.append(picker);
+    picker.click();
+  });
+}
+
 export function getAgentTransport(): AgentTransport | undefined {
   const core = (window as Window & { __TAURI__?: AgentBridge }).__TAURI__?.core;
   const Channel = core?.Channel;
   if (!core || !Channel) return;
 
   return {
-    chooseAttachments: () => core.invoke("agent_choose_attachments"),
+    chooseAttachments: (hostId = LOCAL_HOST) => hostId === LOCAL_HOST ? core.invoke<string[]>("agent_choose_attachments") : chooseFiles(),
     openExternalLink: (url) => core.invoke("agent_open_external_link", { url }),
     homeDirectory: () => core.invoke("agent_home_directory"),
-    chooseDirectory: (current) => core.invoke("agent_choose_directory", { current }),
     openSignInPage: (url) => core.invoke("agent_open_sign_in_page", { url }),
-    async connect(receive, closed) {
+    async connect(receive, closed, hostId = LOCAL_HOST) {
       const messages = new Channel((message) => {
         if (message.type === "frame") receive(message.frame);
         else closed();
       });
       const { connectionId } = await core.invoke<{ connectionId: string }>("agent_connect", {
-        version: PROTOCOL_VERSION, messages,
+        version: PROTOCOL_VERSION, messages, ...(hostId !== LOCAL_HOST && { hostId }),
       });
       let outbound = Promise.resolve();
       return {

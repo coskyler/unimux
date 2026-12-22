@@ -100,13 +100,13 @@ export function ComposerOptions({ chat, controller, visible }: {
   const modelLabel = currentName ? `${currentName}${reasoning ? " " + optionLabel(reasoning, options) : ""}` : "Model";
   const candidate = open?.field === "model" && open.candidate ? models.find(m => modelKey(m.loginId, m.id) === open.candidate) : undefined;
   const candidateReasoning = candidate?.options.find(o => o.role === "reasoning" && (o.type === "toggle" || o.choices.length));
-  const candidateOptions = candidate ? optionsForModel(candidate, chat.model, options) : {};
+  const candidateOptions = candidate ? optionsForModel(chat.hostId, candidate, chat.model, options) : {};
   const activeOption = controls.find(control => control.expanded && !control.unavailable)?.option;
   function pickModel(id: string) {
     const next = models.find(m => modelKey(m.loginId, m.id) === id);
     if (!next || open?.field !== "model") return;
     if (next.options.some(o => o.role === "reasoning" && (o.type === "toggle" || o.choices.length))) setOpen({ ...open, candidate: id });
-    else apply({ model: next.id, options: optionsForModel(next, chat.model, options) }, next.loginId);
+    else apply({ model: next.id, options: optionsForModel(chat.hostId, next, chat.model, options) }, next.loginId);
   }
   return <div className="agent-context">
     <Button variant="ghost" size="compact" className="agent-control" aria-label={`Model: ${modelLabel}`}

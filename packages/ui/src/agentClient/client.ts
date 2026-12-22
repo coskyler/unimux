@@ -1,12 +1,13 @@
 import type {
-  DesktopResults, DesktopRequest, DesktopReply, GitResults, Attachment, ConnectionGroup, SessionTelemetry, ProviderDetails, TitleModelSettings, UsageReport, ResetOutcome, MethodParameters, ProviderAuthState, ProviderCommand, LoginStatus, SessionEvent, SessionSnapshot, SessionSummary,
+  DirectoryListing, HostResults, DesktopResults, DesktopRequest, DesktopReply, GitResults, Attachment, ConnectionGroup, SessionTelemetry, ProviderDetails, TitleModelSettings, UsageReport, ResetOutcome, MethodParameters, ProviderAuthState, ProviderCommand, LoginStatus, SessionEvent, SessionSnapshot, SessionSummary,
 } from "@unimux/daemon-protocol";
-import { MessageFrames } from "@unimux/daemon-protocol";
+import { LOCAL_HOST, MessageFrames } from "@unimux/daemon-protocol";
 import { rpcError } from "@unimux/daemon-protocol/constants";
 import { fromSnapshot, withEvent, type HistoryPage, type SessionState } from "./session";
 import type { AgentConnection, AgentTransport } from "./transport";
 
-interface Results extends GitResults, DesktopResults {
+interface Results extends GitResults, DesktopResults, HostResults {
+  "directory.list": DirectoryListing;
   "logins.list": LoginStatus[];
   "logins.create": string;
   "logins.update": null;
@@ -106,6 +107,12 @@ export class AgentClient {
     return this.onHandleChanged("connections.changed", handle, listener);
   }
 
+  private readonly hostListeners = new Set<Listener>();
+  onHostsChanged(listener: Listener) {
+    this.hostListeners.add(listener);
+    return () => { this.hostListeners.delete(listener); };
+  }
+
   private authListeners = new Set<(id: string, state: ProviderAuthState) => void>();
   onAuth(listener: (id: string, state: ProviderAuthState) => void) {
     this.authListeners.add(listener);
@@ -119,14 +126,12 @@ export class AgentClient {
     const register = () => {
       if (this.status.phase === "ready") void this.request("desktop.host", { enabled: true }).catch(error => console.warn("Desktop registration failed", error));
     };
-    const release = this.retain();
     const stop = this.listen(register);
     register();
     return () => {
       stop();
       this.desktopHandler = undefined;
       if (this.status.phase === "ready") void this.request("desktop.host", { enabled: false }).catch(() => {});
-      release();
     };
   }
 
@@ -137,10 +142,20 @@ export class AgentClient {
   }>();
   private commandLists = new Map<string, { expires: number; result: Promise<ProviderCommand[]> }>();
 
-  constructor(private readonly transport?: AgentTransport) {
+  private unavailable?: string;
+
+  constructor(private readonly transport?: AgentTransport, readonly hostId: string = LOCAL_HOST) {
     this.status = transport ? { phase: "offline" } : {
       phase: "unavailable", error: "Open the unimux desktop app to connect to the daemon.",
     };
+  }
+
+  setUnavailable(reason?: string) {
+    if (this.unavailable === reason || !this.transport) return;
+    this.unavailable = reason;
+    this.reset();
+    this.setConnection(reason ? { phase: "unavailable", error: reason } : { phase: "offline" });
+    if (!reason) this.retry();
   }
 
   getConnection = () => this.status;
@@ -156,7 +171,7 @@ export class AgentClient {
     return () => {
       if (--this.demand === 0) {
         queueMicrotask(() => {
-          if (!this.demand && this.transport) {
+          if (!this.demand && this.transport && !this.unavailable) {
             this.reset();
             this.attempts = 0;
             this.setConnection({ phase: "offline" });
@@ -169,12 +184,13 @@ export class AgentClient {
   retry = () => {
     clearTimeout(this.reconnect);
     this.reconnect = undefined;
-    if (!this.transport || !this.demand || this.connection || this.status.phase === "connecting") return;
+    if (!this.transport || this.unavailable || !this.demand || this.connection || this.status.phase === "connecting") return;
     this.setConnection({ phase: "connecting", error: this.status.error });
     const generation = ++this.generation;
     void this.transport.connect(
       (frame) => { if (generation === this.generation) this.receive(frame); },
       () => { if (generation === this.generation) this.lost("Lost connection to the daemon."); },
+      this.hostId,
     ).then((connection) => {
       if (generation !== this.generation || !this.demand) {
         connection.close();
@@ -191,12 +207,8 @@ export class AgentClient {
     });
   };
 
-  chooseDirectory(current: string) {
-    return this.transport?.chooseDirectory(current);
-  }
-
   chooseAttachments() {
-    return this.transport?.chooseAttachments();
+    return this.transport?.chooseAttachments(this.hostId);
   }
 
   async openExternalLink(url: string) {
@@ -468,6 +480,8 @@ export class AgentClient {
     } else if ("method" in packet && packet.method === "session.telemetry.changed" && "params" in packet) {
       const { sessionId, state } = packet.params as { sessionId: string; state: SessionTelemetry };
       this.telemetryChanged(sessionId, state);
+    } else if ("method" in packet && packet.method === "hosts.changed") {
+      for (const listener of this.hostListeners) listener();
     } else if ("method" in packet && packet.method === "logins.changed") {
       this.commandLists.clear();
       this.refreshLogins();

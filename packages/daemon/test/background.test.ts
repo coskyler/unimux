@@ -10,12 +10,11 @@ import { type BackgroundWork, type SessionEvent, type SessionSnapshot, type Sess
 import { ClaudeBackgroundWork } from "../src/services/agent/providers/claude/background.js";
 import { codexProvider } from "../src/services/agent/providers/codex/adapter.js";
 import { CodexBackgroundWork } from "../src/services/agent/providers/codex/background.js";
-import { startDaemon } from "../src/daemon.js";
+import { hostTest } from "./fixtures/host-test.js";
 import { ProviderRegistry } from "../src/services/agent/providers/registry.js";
 import { SessionManager } from "../src/services/agent/sessions/manager.js";
 import { SessionStore } from "../src/services/agent/sessions/store.js";
 import type { Provider, ProviderConfig } from "../src/services/agent/providers/types.js";
-import { connect } from "./client.js";
 
 async function until(predicate: () => boolean) {
   for (let i = 0; i < 100; i++) {
@@ -105,7 +104,7 @@ test("Codex child and terminal lifecycles are independent of the foreground, and
   } finally { observer.close(); }
 });
 
-test("background records remain in canonical session history after the foreground turn, reconnect and restart", async t => {
+hostTest("background records remain in canonical session history after the foreground turn, reconnect and restart", async (t, { startDaemon, connect }) => {
   const dir = await mkdtemp(join(tmpdir(), "unimux-background-"));
   let config: ProviderConfig | undefined;
   let work: BackgroundWork | undefined;
@@ -174,7 +173,7 @@ test("background records remain in canonical session history after the foregroun
 });
 
 
-test("Codex app server reports live native work after the root completes, and stops each task independently", async t => {
+hostTest("Codex app server reports live native work after the root completes, and stops each task independently", async (t, { startDaemon, connect }) => {
   const dir = await mkdtemp(join(tmpdir(), "unimux-background-native-"));
   const fixture = fileURLToPath(new URL("./fixtures/fake-codex.js", import.meta.url));
   const daemon = await startDaemon({ dataDir: dir, port: 0 }, [codexProvider(process.execPath, [fixture])]);
@@ -230,7 +229,7 @@ test("old active background work is selected even outside the current history pa
   assert.equal(recovered.work.canStop, undefined);
 });
 
-test("only awaited work holds a successful completion through parent delivery", async t => {
+hostTest("only awaited work holds a successful completion through parent delivery", async (t, { startDaemon, connect, control }) => {
   const dir = await mkdtemp(join(tmpdir(), "unimux-await-"));
   let config!: ProviderConfig;
   const done = Promise.withResolvers<void>();
@@ -250,13 +249,14 @@ test("only awaited work holds a successful completion through parent delivery", 
   const daemon = await startDaemon({dataDir:dir,port:0},[provider]);
   t.after(async()=>{await daemon.close();await rm(dir,{force:true,recursive:true});});
   const client = await connect(daemon.discovery);
+  const local = await control(daemon.discovery);
   const {id: sessionId} = await client.rpc<SessionSummary>("session.create", {loginId:"fixture",cwd:dir});
   const snapshot = () => client.rpc<SessionSnapshot>("session.subscribe",{sessionId});
   await snapshot();
   await client.rpc("session.send",{sessionId,clientMessageId:"prompt",text:"Build and review"});
   await client.event(e => e.type === "background.updated" && e.work.id === reviewer.id);
-  assert.equal((await client.rpc<BackgroundWork[]>("session.background.list",{sessionId})).length,3);
-  await client.rpc("session.background.await",{sessionId,workId:terminal.id,waiting:true});
+  assert.equal((await local.rpc<BackgroundWork[]>("session.background.list",{sessionId})).length,3);
+  await local.rpc("session.background.await",{sessionId,workId:terminal.id,waiting:true});
   done.resolve();
   await client.event(e => e.type === "session.status" && !!e.outcome);
   assert.equal((await snapshot()).latestFinishedTurn,undefined);
@@ -281,7 +281,7 @@ test("only awaited work holds a successful completion through parent delivery", 
   await wake(terminal.id);
   assert.ok((await snapshot()).latestFinishedTurn);
   assert.equal((await snapshot()).workState,"idle");
-  const remaining = await client.rpc<BackgroundWork[]>("session.background.list",{sessionId});
+  const remaining = await local.rpc<BackgroundWork[]>("session.background.list",{sessionId});
   assert.deepEqual(remaining.map(w=>w.id),[server.id]);
 });
 

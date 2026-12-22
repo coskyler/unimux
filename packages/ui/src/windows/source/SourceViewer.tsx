@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
-import type { SourceEndpoint } from "@unimux/daemon-protocol";
+import type { MethodParameters, SourceEndpoint } from "@unimux/daemon-protocol";
 import { File, PanelLeft } from "lucide-react";
 import { errorText } from "../../agentClient/client";
 import { Button, IconButton } from "../../design/Button";
@@ -25,7 +25,10 @@ function sourceLabel({ target, requestedRefs }: SourceState) {
   return "Working folder";
 }
 
-export default function SourceViewer({ savedState: state, setSavedState, isVisible, client }: WindowProps<SourceState> & { client: SourceClient }) {
+export default function SourceViewer({ savedState: state, setSavedState, isVisible, client, openFile }: WindowProps<SourceState> & {
+  client: SourceClient;
+  openFile(input: MethodParameters<"git.export">): Promise<unknown>;
+}) {
   const { handle, revision, error } = useSource(client, state.target, isVisible);
   const [initialWidth, setInitialWidth] = useState<number>();
   const [presented, setPresented] = useState(false);
@@ -45,7 +48,7 @@ export default function SourceViewer({ savedState: state, setSavedState, isVisib
   const [actionError, setActionError] = useState("");
   useEffect(() => setActionError(""), [path, handle]);
   const external = (side?: "from" | "to") => {
-    if (handle && path) void client.request("git.external", { handle, path: side === "from" ? previousPath ?? path : path, side }).catch(e => setActionError(errorText(e)));
+    if (handle && path) void openFile({ handle, path: side === "from" ? previousPath ?? path : path, side }).catch(e => setActionError(errorText(e)));
   };
   const total = changes.value?.reduce((t, c) => ({ added: t.added + c.added, deleted: t.deleted + c.deleted }), { added: 0, deleted: 0 });
   const toggle = () => setSavedState(previous => ({ ...previous, sidebarOpen: !previous.sidebarOpen }));

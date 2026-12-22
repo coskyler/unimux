@@ -4,12 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Attachment } from "@unimux/daemon-protocol";
-import { startDaemon } from "../src/daemon.js";
+import { hostTest } from "./fixtures/host-test.js";
 import { openReferencedFile } from "../src/services/agent/media/referenced-file.js";
 import { codexImageData } from "../src/services/agent/providers/codex/activity.js";
 import { attachmentPrompt } from "../src/services/agent/providers/attachment-prompt.js";
 import { AttachmentStore } from "../src/services/agent/sessions/attachments.js";
-import { connect } from "./client.js";
 
 // Only headers are needed for type detection. Decoding belongs to the webview.
 const container = (brand: string) => Buffer.from("\0\0\0\x14ftyp" + brand + "\0\0\0\0" + brand);
@@ -63,7 +62,7 @@ test("generated images and tool files can be previewed independently of native p
   assert.ok(prompt.text.includes(file!.path));
 });
 
-test("SVG uploads require an SVG root and are served as sandboxed images", async t => {
+hostTest("SVG uploads require an SVG root and are served as sandboxed images", async (t, { startDaemon, connect }) => {
   const dir = await mkdtemp(join(tmpdir(), "unimux-svg-"));
   const daemon = await startDaemon({dataDir:dir, port:0}, []);
   t.after(async () => { await daemon.close(); await rm(dir, {recursive:true, force:true}); });

@@ -6,7 +6,7 @@ import { useAgentClient } from "../../agentClient/context";
 import { errorText } from "../../agentClient/client";
 import { stageAttachments } from "../../agentClient/upload";
 import type { WindowProps } from "../registry";
-import Markdown from "react-markdown";
+import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { persistedAnswers, type SavedQuestionDraft, type QuestionDraft } from "./questionDraft";
 import { IconButton } from "../../design/Button";
@@ -338,9 +338,17 @@ function QuestionField({ question, draft, disabled, onChange }: {
   </fieldset>;
 }
 
-/** Inline, non-interactive Markdown so option rows retain their native click and focus behavior. */
+// Stable component types keep the label under the pointer during catalog updates.
+const questionComponents: Components = {
+  p: ({ children }) => <span>{children}</span>,
+  a: ({ children }) => <span>{children}</span>,
+  ul: ({ children }) => <span className="agent-question-markdown-list" role="list">{children}</span>,
+  ol: ({ children }) => <span className="agent-question-markdown-list ordered" role="list">{children}</span>,
+  li: ({ children }) => <span role="listitem">{children}</span>,
+};
+
 function QuestionMarkdown({ text }: { text: string }) {
   return <span className="agent-question-markdown"><Markdown skipHtml remarkPlugins={[remarkGfm]}
     allowedElements={["p","strong","em","code","del","br","a","ul","ol","li"]} unwrapDisallowed
-    components={{ p: ({children}) => <span>{children}</span>, a: ({children}) => <span>{children}</span>, ul: ({children}) => <span className="agent-question-markdown-list" role="list">{children}</span>, ol: ({children}) => <span className="agent-question-markdown-list ordered" role="list">{children}</span>, li: ({children}) => <span role="listitem">{children}</span> }}>{text}</Markdown></span>;
+    components={questionComponents}>{text}</Markdown></span>;
 }

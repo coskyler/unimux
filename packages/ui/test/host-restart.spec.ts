@@ -1,0 +1,33 @@
+import { expect } from "@playwright/test";
+import { test } from "./fixtures/hosts";
+
+test("a hard remote exit retires approval, preserves the draft and never resubmits the interrupted turn", async ({ page, hosts }) => {
+  const before = await hosts.join();
+  await page.goto("/");
+  await page.getByRole("button", { name: "Host: Laptop" }).click();
+  await page.getByRole("menuitemradio", { name: "Server" }).click();
+  await expect(page.getByRole("button", { name: "Model: Server One" })).toBeVisible();
+  const message = page.getByRole("textbox", { name: "Message" });
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  const approval = page.getByRole("button", { name: "Allow on Server" });
+  await message.fill("confirm");
+  await send.click();
+  await expect(approval).toBeEnabled();
+  await hosts.server.crash();
+  await hosts.refresh();
+  await expect(page.getByText(/Host is offline/)).toBeVisible();
+  await message.fill("after restart");
+  await expect(page.getByRole("button", { name: "Host: Server" })).toBeDisabled();
+  await page.reload();
+  await expect(message).toHaveValue("after restart");
+  const after = await hosts.restartServer();
+  expect(after.peers[0]?.id).toBe(before.peers[0]?.id);
+  await expect(approval).toHaveCount(0);
+  await expect(page.getByText("Daemon stopped during the turn")).toBeVisible();
+  await expect(message).toHaveValue("after restart");
+  await send.click();
+  await expect(page.getByText("Server received after restart")).toBeVisible();
+  await expect(page.getByRole("article", { name: "You" })).toHaveText(["confirm", "after restart"]);
+  expect(await hosts.server.rpc("sessions.list")).toHaveLength(1);
+  expect(await hosts.laptop.rpc("sessions.list")).toEqual([]);
+});

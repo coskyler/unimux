@@ -51,3 +51,33 @@ test("desktop routing discovers live hosts and opens on exactly one owner", asyn
   assert.equal((await call("desktop.identify", { sessionId: "session" }) as unknown[]).length, 1);
   b.close();
 });
+
+test("remote desktops cannot supply a local catalog or satisfy a missing local window", async () => {
+  const service = createDesktopService(new CliCommands(() => ({})));
+  const peer = service.connect(frame => {
+    const { id, command } = JSON.parse(frame).params as DesktopRequest;
+    assert.ok(command.kind === "inspect" && !command.catalog);
+    peer.observer["desktop.reply"]({ id, result: {
+      workspaces: [{ id: "other", name: "Peer view", window: "peer", layout: {
+        pane: "other/1", tabs: [{ id: "tab", title: "Peer agent", caller: true }],
+      } }],
+    } });
+  }, id => id === "same");
+  peer.observer["desktop.host"]({ enabled: true });
+  let connected = true;
+  const local = service.connect(frame => {
+    const { id, command } = JSON.parse(frame).params as DesktopRequest;
+    assert.ok(command.kind === "inspect" && command.catalog === "open");
+    local.handlers["desktop.reply"]({ id, result: { openWorkspaceIds: connected ? ["local"] : ["local", "other"],
+      workspaces: [{ id: "local", name: "Local", window: "local", layout: null }] } });
+  });
+  local.handlers["desktop.host"]({ enabled: true });
+  const command = service.connect(() => {}).handlers["desktop.identify"];
+  const identify = async (sessionId: string) => command({ sessionId });
+  assert.deepEqual(await identify("same"), [{ workspace: "other", pane: "other/1", window: "peer", tab: "tab" }]);
+  assert.deepEqual(await identify("elsewhere"), []);
+  connected = false;
+  await assert.rejects(identify("same"), /not connected/);
+  peer.close();
+  local.close();
+});

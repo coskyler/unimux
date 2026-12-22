@@ -19,24 +19,53 @@
 2. Create a workspace and choose a login. **Claude Code** comes bundled. For **Codex**, install the [Codex CLI](https://github.com/openai/codex). Both support sign-in from the app.
 3. Pick a model and project folder, then send your first message. Drag a second tab to a pane edge to work side by side.
 
+Open the folder picker with the folder button or `/folder`. Press **←** to go up, **→** to open the highlighted folder, or **Enter** to select it and close the picker. Type to search. While searching, **←** and **→** move the text cursor.
+
 ### Multiple logins
 
 Open **Settings → Providers** and expand a provider to add a login or sign in. Click a login name to rename it, or its icon to upload an SVG. Icons inherit the theme color. The default login shares the native CLI configuration. Signing out of that login also signs out the CLI. Added logins use separate native profiles under the daemon’s data directory, with their own account and settings.
 
-Each enabled login has a usage meter and a model group. Turning off a provider hides all its logins while preserving their individual switches. Disabling a login prevents new conversations. Existing chats stay bound to their original login, even after a restart. Sign back in with the same account to continue. To use another account, add a login and start a new chat.
+Each enabled local login has a usage meter and a model group. Turning off a provider hides all its logins while preserving their individual switches. Disabling a login prevents new conversations. Existing chats stay bound to their original login, even after a restart. Sign back in with the same account to continue. To use another account, add a login and start a new chat.
 
 Removing a managed login leaves its chats readable and retains the native profile files. Sign out first if you want to disconnect the account. Finish active and queued work and close Connections before changing sign-in.
 
+### Remote hosts
+
+**Use Tailscale** and **Allow remote access** are both off by default. While Tailscale integration is off, unimux never calls Tailscale, discovers peers or listens for remote connections. Switching it off disconnects both directions and remembers your incoming access preference.
+
+In matching versions of unimux, open **Settings → Hosts**, turn on **Use Tailscale** and click **Sign in**. Sign in with the same personal Tailscale account on each machine. Approve the device if your tailnet requires it. Each profile joins as its own device without installing Tailscale or changing your system VPN.
+
+Enable **Allow remote access** only where your other devices should be able to run agents and access files. Hosts appear automatically. Use **Refresh** to check immediately. **Sign out** disconnects the embedded device and clears its credentials and incoming access grant. If you lose a device, remove it in the [Tailscale admin console](https://login.tailscale.com/admin/machines).
+
+When another host is available, choose it to the left of the folder button before starting a chat. The picker uses [Tailscale machine names](https://tailscale.com/docs/features/magicdns) when available. The folder picker browses that machine, attachments upload there and `/resume` shows its sessions. New tabs inherit the host. An attached file, pending send or existing session locks the host. Offline sessions reconnect to the same host when it returns. Workspaces stay on this desktop. Manage logins and check usage on the machine running each provider.
+
+Use untagged devices on the same personal account. Tailnet policies must permit TCP port 46897 between the embedded devices. Development builds use 46898. These ports are internal to the tailnet. [Tailscale encrypts the traffic](https://tailscale.com/docs/concepts/tailscale-encryption) over direct connections or a fallback relay. Unimux runs no relay or pairing service.
+
+The embedded device stores its encrypted identity under `tailnet/` in the daemon data directory. Its key lives in macOS Keychain or Windows Credential Manager. Keep the profile private and enroll other devices separately.
+
+Once the installed macOS or Windows app starts sharing, it registers its background daemon to start at user login. You can close the desktop app and keep using that host. Turning off either switch removes its login entry. Development builds skip login registration.
+
+### Headless hosts
+
+On a machine without the desktop app, check out the matching release and install Node.js 24.15 or later, Go as specified in [go.mod](packages/tailnet/go.mod) and the pinned pnpm version. Sign in to the provider CLIs as the user who will run the daemon. From the repository root run `pnpm install --frozen-lockfile`, then `pnpm host start` for a foreground host. The headless profile uses its own `app.unimux.host` state directory and joins as an independent device on the release network.
+
+On Linux with systemd, use `pnpm host install` in place of `pnpm host start` to start the user service now and at login. Keep the checkout in place. To run before login and after logout, [enable lingering](https://man7.org/linux/man-pages/man1/loginctl.1.html) for that user. After updating the checkout, run `pnpm install --frozen-lockfile`, `pnpm build` and `systemctl --user restart unimux-host.service`. Use `pnpm host uninstall` to stop and remove the service.
+
+With the daemon running, use `pnpm host on` in a second terminal. Open the private sign-in link in your browser. The command waits for sign-in and any required device approval, then enables incoming access. Use `pnpm host status` to check discovery, `pnpm host off` to disconnect while keeping the identity, or `pnpm host logout` while enabled to sign out. Settings survive restarts.
+
+Linux uses the Secret Service keyring when available at enrollment. On headless Linux without a keyring, the key is stored in an owner-only file under `tailnet/` (file mode `0600`, directory mode `0700`). Protect that directory like a private key. If an enrolled keyring becomes unavailable, unlock it for the service user to restore access.
+
 ## Architecture
 
-- **Desktop app.** Displays conversations, files, and diffs and remembers how the panes are arranged in each workspace.
-- **Agent client.** Connects the UI to the daemon. It sends messages and streams replies and activity back into the conversation.
-- **Local daemon.** Runs sessions through provider adapters for Claude Code and Codex, and saves conversation history. Sessions keep running when you close a tab or switch workspaces.
-- **Workspace CLI.** Lets an agent inspect its workspace or open a diff beside its conversation. The daemon routes the request to the right desktop window and supplies the diff through its Git service.
+- The **desktop app** owns workspaces and remembers each tab’s host. Tabs on the same host share an agent client within a window.
+- The [embedded Tailscale node](packages/tailnet) owns enrollment, device discovery, same-user identity checks and encrypted connections. A native helper runs only while the daemon has Tailscale enabled.
+- The local daemon’s [host service](packages/daemon/src/hosts/service.ts) owns preferences, sharing grants, discovery of compatible hosts and routing. It forwards requests over verified streams and serves remote media through loopback.
+- The **daemon on the selected host** runs Claude Code or Codex and owns the session history, files and Git reads. Sessions keep running when a tab closes or the desktop disconnects.
+- The **workspace CLI** lets an agent inspect its workspace or open a diff beside its conversation. The agent’s daemon routes the request to the desktop displaying that session.
 
 ## Development
 
-Install Node.js 24.15 or later, the pnpm version pinned in [package.json](package.json), and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. Start the local daemon from the repository root.
+Install Node.js 24.15 or later, [Go](https://go.dev/dl/) at the version in [go.mod](packages/tailnet/go.mod) or later, the pnpm version pinned in [package.json](package.json), and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. Start the local daemon from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -44,7 +73,7 @@ pnpm build
 pnpm start
 ```
 
-In a second terminal, run `pnpm ui:desktop` for the desktop app or `pnpm ui` for the browser preview. The development app has its own workspaces and conversations.
+In a second terminal, run `pnpm ui:desktop` for the desktop app or `pnpm ui` for the browser preview. The development app has its own workspaces and conversations. To connect a second machine to this development build, run the same three daemon commands there and enable **Use Tailscale** on both devices. Turn on **Allow remote access** on the second machine. Once enabled, the development daemon can serve sessions without the UI. Reserve `pnpm host` for connections with installed builds.
 
 <details>
 <summary>Tests and configuration</summary>
@@ -52,15 +81,20 @@ In a second terminal, run `pnpm ui:desktop` for the desktop app or `pnpm ui` for
 | Check | Command |
 | --- | --- |
 | Daemon and providers | `pnpm test` |
+| Isolated Tailscale network (optional) | `pnpm test:tailnet` |
 | UI build and types | `pnpm --filter @unimux/ui build` |
 | UI tests | `pnpm --filter @unimux/ui test` |
 | Seeded transcript drift and frame timing | `pnpm --filter @unimux/ui exec playwright test agent-window -g "cold transcript"` |
 | Large transcript benchmark (after building daemon and UI) | `node packages/ui/scripts/bench-transcript.mjs` |
 | Desktop shell | `cargo test --locked --manifest-path packages/ui/src-tauri/Cargo.toml` |
 
+The daemon suite runs the same session scenarios locally and through a second daemon. The remote fixture substitutes verified TCP streams and device inventory. Both paths use real HTTP, WebSockets, provider fixtures and storage.
+
+`pnpm test:tailnet` runs real embedded devices, a private Tailscale coordinator and a local DERP relay. It checks separate users, IPv4 and IPv6, re-enrollment, revocation, restart recovery and two-daemon session and media traffic with normal routing and forced relay. Tests use temporary identities and a test-only helper entry point. No account, second machine or VPN is required.
+
 Before the first UI test run, install the browsers with `pnpm --filter @unimux/ui exec playwright install chromium webkit`.
 
-Set `UNIMUX_DATA_DIR` to the same absolute path for the development daemon and desktop app to override their data location. Use `UNIMUX_PORT` for a fixed port, `UNIMUX_ORIGIN` for a browser origin, or `UNIMUX_CODEX_PATH` and `UNIMUX_CLAUDE_PATH` to select provider executables.
+Set `UNIMUX_DATA_DIR` to the same absolute path for the development daemon and desktop app to override their data location. Use `UNIMUX_PORT` for a fixed port, `UNIMUX_ORIGIN` for a browser origin, or `UNIMUX_CODEX_PATH` and `UNIMUX_CLAUDE_PATH` to select provider executables. Set `UNIMUX_DISABLE_TAILSCALE=1` to run an isolated daemon without discovery, network sharing or login registration.
 
 </details>
 

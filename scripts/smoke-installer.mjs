@@ -13,11 +13,15 @@ import { claudeApiFixture } from "../packages/daemon/dist/test/fixtures/claude-a
 const [application, runtime] = await Promise.all(process.argv.slice(2).map(arg => realpath(arg)));
 const scratch = await mkdtemp(join(tmpdir(), "unimux-install-"));
 const windows = process.platform === "win32";
+const helper = join(runtime, "dist", "bin", windows ? "unimux-tailnet.exe" : "unimux-tailnet");
+const help = await promisify(execFile)(helper, ["--help"], { windowsHide: true });
+assert.match(help.stderr, /Tailnet service port/);
+await access(join(runtime, "dist", "bin", "TAILNET-LICENSES.txt"));
 const profile = JSON.parse(await readFile(new URL("../packages/ui/src-tauri/tauri.official.conf.json", import.meta.url))).identifier;
 const api = await claudeApiFixture();
 const devDir = join(scratch, "dev");
 const env = { ...process.env, [windows ? "LOCALAPPDATA" : "XDG_STATE_HOME"]: scratch,
-  UNIMUX_DATA_DIR: devDir, CLAUDE_CONFIG_DIR: join(scratch, "claude"), CODEX_HOME: join(scratch, "codex"),
+  UNIMUX_DATA_DIR: devDir, UNIMUX_DISABLE_TAILSCALE: "1", CLAUDE_CONFIG_DIR: join(scratch, "claude"), CODEX_HOME: join(scratch, "codex"),
   ANTHROPIC_BASE_URL: api.url, ANTHROPIC_API_KEY: "unimux-local-fixture",
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1", NO_PROXY: "127.0.0.1,localhost" };
 for (const key of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "UNIMUX_CLAUDE_PATH", "UNIMUX_CODEX_PATH", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]) delete env[key];

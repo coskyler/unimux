@@ -14,5 +14,5 @@ export type OpenWindow = (record: WindowRecord, placement?: WindowPlacement) => 
 export interface WindowConfiguration {
   registry: WindowRegistry;
   newWindow(source?: WindowRecord): WindowRecord | Promise<WindowRecord>;
-  createForLaunch?(launch: WindowLaunch): Promise<WindowRecord>;
+  createForLaunch?(launch: WindowLaunch, hostId: string): Promise<WindowRecord>;
 }

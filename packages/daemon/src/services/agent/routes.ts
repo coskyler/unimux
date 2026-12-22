@@ -18,9 +18,9 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
     for (const send of clients) send(message);
   });
 
-  function connect(send: SendNotification, httpOrigin: string): RpcClient {
+  function connect(send: SendNotification, httpOrigin: string, remote = false): RpcClient & { follows(sessionId: string): boolean } {
     const stopCatalog = registry.onChange(() => send(notification("logins.changed", {})));
-    const stopAuth = registry.onAuth((loginId, state) => {
+    const stopAuth = remote ? undefined : registry.onAuth((loginId, state) => {
       send(notification("login.auth.changed", { loginId, state }));
     });
     const connections = new ClientInspections(inspections, handle => send(notification("connections.changed", { handle })));
@@ -87,7 +87,7 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
       "session.configure": route(agentMethods["session.configure"], ({ sessionId, settings }) => manager.configure(sessionId, settings)),
       "login.auth": route(agentMethods["login.auth"], ({ loginId, ...input }) =>
         input.action === "start" ? manager.changeLogin(loginId, "start") : registry.auth(loginId, input)),
-      "login.commands": route(agentMethods["login.commands"], (scope) => manager.commands(scope)),
+      "login.commands": route(agentMethods["login.commands"], (scope) => manager.commands(scope, !remote)),
       "sessions.list": route(agentMethods["sessions.list"], (params) => manager.list(params)),
       "session.create": route(agentMethods["session.create"], (params) => manager.create(params)),
       "session.subscribe": route(agentMethods["session.subscribe"], ({ sessionId }) => {
@@ -136,9 +136,9 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
         }
       }),
       "session.send": route(agentMethods["session.send"], ({ sessionId, clientMessageId, text, literal, attachments, delivery, expectedTurnId }) =>
-        manager.send(sessionId, clientMessageId, text, literal, attachments, delivery, expectedTurnId)),
+        manager.send(sessionId, clientMessageId, text, remote && text.trimStart().startsWith("/") ? true : literal, attachments, delivery, expectedTurnId)),
       "session.command": route(agentMethods["session.command"], ({ sessionId, clientMessageId, commandId, text, delivery, attachments }) =>
-        manager.command(sessionId, clientMessageId, commandId, text, delivery, attachments)),
+        manager.command(sessionId, clientMessageId, commandId, text, delivery, attachments, !remote)),
       "session.queue.remove": route(agentMethods["session.queue.remove"], ({ sessionId, clientMessageId }) => manager.removeQueued(sessionId, clientMessageId)),
       "session.queue.withdraw": route(agentMethods["session.queue.withdraw"], p => manager.withdrawQueued(p.sessionId, p.clientMessageId, p.withdrawalId)),
       "session.queue.steer": route(agentMethods["session.queue.steer"], p => manager.steerQueued(p.sessionId, p.clientMessageId, p.expectedTurnId)),
@@ -155,12 +155,30 @@ export function createAgentRoutes(manager: SessionManager, registry: ProviderReg
       connections.dispose();
       void abortUpload().catch(() => {});
       stopCatalog();
-      stopAuth();
+      stopAuth?.();
       for (const stop of quotaWatches.values()) stop();
       for (const stop of telemetryWatches.values()) stop();
       for (const sessionId of subscribed) removeSubscription(sessionId);
     }
-    return { handlers, close };
+    const follows = (sessionId: string) => subscribed.has(sessionId);
+    if (!remote) return { handlers, close, follows };
+    const shared = [
+      "login.details", "login.commands", "connections.open", "connections.read", "connections.action", "connections.close",
+      "sessions.list", "session.create", "session.configure", "session.close", "session.reopen",
+      "session.subscribe", "session.unsubscribe", "session.history", "session.telemetry.watch", "session.background.stop",
+      "session.send", "session.command", "session.respond", "session.interrupt", "session.item.read", "session.item.text",
+      "session.queue.start", "session.queue.steer", "session.queue.withdraw", "session.queue.remove",
+      "attachment.url", "attachment.upload", "attachment.upload.abort", "session.file.url", "html.preview.url",
+    ] satisfies (keyof typeof agentMethods)[];
+    return {
+      handlers: {
+        ...Object.fromEntries(shared.map(key => [key, handlers[key]])),
+        "logins.list": route(agentMethods["logins.list"], async () => (await registry.listLogins()).map(login => ({
+          ...login, canSignIn: false, commandActions: login.commandActions?.filter(command => command.action !== "login"),
+        }))),
+      },
+      close, follows,
+    };
   }
 
   return {

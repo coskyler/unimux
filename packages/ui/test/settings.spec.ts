@@ -5,6 +5,79 @@ import { workspaceStorage } from "./fixtures/workspaceStorage";
 
 test.use({ storageState: workspaceStorage });
 
+test("Settings reveals its navigation even when the remembered Hosts tab cannot load yet", async ({ page }) => {
+  const release = Promise.withResolvers<void>();
+  let requested = false;
+  await page.route(url => url.pathname.endsWith("/settings/Hosts.tsx"), async route => {
+    requested = true;
+    await release.promise;
+    await route.continue();
+  });
+  await page.addInitScript(() => {
+    Object.assign(window, { __TAURI__: {
+      window: { getCurrentWindow: () => ({ label: "settings" }) },
+      event: { listen: async () => () => {} },
+      core: { invoke: async (command: string) => {
+        if (command === "desktop_settings_ready") document.body.dataset.ready = "yes";
+      } },
+    } });
+  });
+  try {
+    await page.goto("/settings.html#hosts", { waitUntil: "commit" });
+    await expect(page.locator("body")).toHaveAttribute("data-ready", "yes");
+    await expect.poll(() => requested).toBe(true);
+    await expect(page.getByRole("heading", { name: "Hosts" })).toBeVisible();
+    await expect(page.getByRole("status")).toContainText("Loading");
+    await page.getByRole("button", { name: "Appearance" }).click();
+    await expect(page.getByRole("heading", { name: "Themes" })).toBeVisible();
+  } finally { release.resolve(); }
+  await page.getByRole("button", { name: "Hosts" }).click();
+  await expect(page.getByRole("checkbox", { name: /Use Tailscale/ })).toBeDisabled();
+});
+
+test("a failed Hosts module leaves the other Settings tabs usable", async ({ page }) => {
+  await page.route(url => url.pathname.endsWith("/settings/Hosts.tsx"), route => route.abort());
+  await page.goto("/settings.html#hosts");
+  await expect(page.getByRole("alert")).toContainText("Could not load");
+  await page.getByRole("button", { name: "General" }).click();
+  await expect(page.getByRole("heading", { name: "App updates" })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("only the selected Settings tab requests daemon data and a stalled host list never blocks navigation", async ({ page }) => {
+  await page.addInitScript(() => {
+    const calls: string[] = [];
+    Object.assign(window, { __TAURI__: {
+      window: { getCurrentWindow: () => ({ label: "settings" }) },
+      event: { listen: async () => () => {} },
+      core: {
+        Channel: class {},
+        invoke: async (command: string, args: { frame: string }) => {
+          if (command === "desktop_settings_ready" || command.startsWith("agent_")) {
+            calls.push(command === "agent_send" ? JSON.parse(args.frame).method : command);
+            document.body.dataset.calls = calls.join(" ");
+          }
+          if (command === "agent_connect") return { connectionId: calls.length };
+        },
+      },
+    } });
+  });
+  const calls = (expected: string) => expect(page.locator("body")).toHaveAttribute("data-calls", expected);
+  const select = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  await page.goto("/settings.html");
+  await select("Shortcuts");
+  await expect(page.getByRole("heading", { name: "Global" })).toBeVisible();
+  await calls("desktop_settings_ready");
+  await select("Hosts");
+  await calls("desktop_settings_ready agent_connect hosts.list");
+  await expect(page.getByRole("status")).toContainText("Loading");
+  await select("Appearance");
+  await expect(page.getByRole("heading", { name: "Themes" })).toBeVisible();
+  await calls("desktop_settings_ready agent_connect hosts.list agent_disconnect");
+  await select("Providers");
+  await calls("desktop_settings_ready agent_connect hosts.list agent_disconnect agent_connect logins.list");
+});
+
 test("theme previews match live windows and the choice survives reopening", async ({ page, context }) => {
   await page.goto("/");
   const [settings] = await Promise.all([page.waitForEvent("popup"), page.getByRole("button", { name: "Settings", exact: true }).click()]);

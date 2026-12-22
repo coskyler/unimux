@@ -6,6 +6,7 @@ import test from "node:test";
 import type { Options, ResolvedSettings, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Attachment, ProviderDetails, ProviderCommand, SessionSnapshot, SessionSummary } from "@unimux/daemon-protocol";
 import { claudeTool } from "../src/services/agent/providers/claude/activity.js";
+import { hostTest } from "./fixtures/host-test.js";
 import { startDaemon } from "../src/daemon.js";
 import { claudeProvider } from "../src/services/agent/providers/claude/adapter.js";
 import { claudeFullAccessAvailable } from "../src/services/agent/providers/claude/permissions.js";
@@ -147,7 +148,7 @@ function stream(event: unknown): SDKMessage {
   return { type: "stream_event", parent_tool_use_id: null, session_id: "claude-fixture", event } as SDKMessage;
 }
 
-test("Claude preserves each native text block, its citations and its position among activities", async t => {
+hostTest("Claude preserves each native text block, its citations and its position among activities", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-blocks-"));
   const id = "msg_multiple";
   const assistant = (content: unknown[], stop_reason: string | null = null) => ({
@@ -210,7 +211,7 @@ test("Claude preserves each native text block, its citations and its position am
     [[first.text, undefined, ["First"]], ["Partial", true, undefined]]);
 });
 
-test("Claude validates per-model controls and restores the selected permissions after Plan", async t => {
+hostTest("Claude validates per-model controls and restores the selected permissions after Plan", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-controls-"));
   const flags: unknown[] = [];
   const modes: string[] = [];
@@ -248,7 +249,7 @@ test("Claude validates per-model controls and restores the selected permissions 
   assert.deepEqual(flags, [{ model: "large", fastMode: true }, { model: "small", fastMode: false }]);
 });
 
-test("Claude keeps autonomous results separate, and background permissions wait for user response", async (t) => {
+hostTest("Claude keeps autonomous results separate, and background permissions wait for user response", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-correlation-"));
   const backgroundStarted = Promise.withResolvers<void>();
   const finishBackground = Promise.withResolvers<void>();
@@ -350,7 +351,7 @@ test("Claude rejection and diagnostic refresh stale usage once without a manual 
   assert.equal(client.quotas.get("claude")?.[0]?.used, 100);
 });
 
-test("Claude streams through the WebSocket, answers SDK callbacks and resumes after exit", async (t) => {
+hostTest("Claude streams through the WebSocket, answers SDK callbacks and resumes after exit", async (t, { startDaemon, connect, control }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-"));
   const options: Options[] = [];
   const daemon = await startDaemon({ dataDir, port: 0 }, [{ ...claudeProvider({
@@ -362,13 +363,14 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
   });
 
   const client = await connect(daemon.discovery);
+  const local = await control(daemon.discovery);
   const { id: sessionId, cwd } = await client.rpc<SessionSummary>("session.create", { loginId: "claude", cwd: dataDir });
   await client.rpc("session.subscribe", { sessionId });
   const send = (text: string) => client.rpc<{ turnId: string }>("session.send", { sessionId, clientMessageId: text, text });
   const settled = (turnId: string) => client.event((event) =>
     event.type === "session.status" && event.turnId === turnId && event.outcome !== undefined);
 
-  await client.rpc("login.usage.watch", { loginId: "claude", enabled: true });
+  await local.rpc("login.usage.watch", { loginId: "claude", enabled: true });
   for (const state of ["discarded", "refused"]) {
     const { turnId } = await send(state);
     const event = await settled(turnId);
@@ -377,7 +379,7 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
   }
   const first = await send("Hello");
   await settled(first.turnId);
-  assert.deepEqual(client.quotas.get("claude"), [{ id: "five_hour", label: "Session", shortLabel: "sess", order: 0, used: 32 }]);
+  await t.waitFor(() => assert.deepEqual(local.quotas.get("claude"), [{ id: "five_hour", label: "Session", shortLabel: "sess", order: 0, used: 32 }]));
   const response = client.events.find((event) => event.type === "message.assistant" && event.turnId === first.turnId);
   assert.equal(response?.type === "message.assistant" && response.text, "Hello");
   assert.equal(options[0]?.cwd, cwd);
@@ -445,7 +447,7 @@ test("Claude streams through the WebSocket, answers SDK callbacks and resumes af
   assert.deepEqual(options[1]?.systemPrompt, expectedPrompt);
 });
 
-test("Claude native web citations survive completion and history without classifying Markdown links", async t => {
+hostTest("Claude native web citations survive completion and history without classifying Markdown links", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-citations-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [{ ...claudeProvider({
     executable: process.execPath, loadQuery: async () => claudeFixture([]),
@@ -477,7 +479,7 @@ test("Claude native web citations survive completion and history without classif
     { ...cited, id: `assistant:${cited.turnId}:${cited.itemId}`, revision:cited.sequence, sequence: cited.startSequence, at: cited.startedAt });
 });
 
-test("Claude command discovery starts no conversation and sign-in failures preserve genuine output", async (t) => {
+hostTest("Claude command discovery starts no conversation and sign-in failures preserve genuine output", async (t, { startDaemon, connect, control, remote }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-commands-"));
   const options: Options[] = [];
   const daemon = await startDaemon({ dataDir, port: 0 }, [claudeProvider({
@@ -488,9 +490,10 @@ test("Claude command discovery starts no conversation and sign-in failures prese
     await rm(dataDir, { recursive: true, force: true });
   });
   const client = await connect(daemon.discovery);
+  const local = await control(daemon.discovery);
   assert.deepEqual((await client.rpc<ProviderCommand[]>("login.commands", { loginId: "claude", cwd: dataDir }))
-    .map(({ id, requiresSession }) => [id, requiresSession]), [["native:compact", true], ["skill:project-check", undefined], ["native:logout", undefined]]);
-  const [status] = await client.rpc<import("@unimux/daemon-protocol").ProviderStatus[]>("providers.list");
+    .map(({ id, requiresSession }) => [id, requiresSession]), [["native:compact", true], ["skill:project-check", undefined], ...(remote ? [] : [["native:logout", undefined]])]);
+  const [status] = await local.rpc<import("@unimux/daemon-protocol").ProviderStatus[]>("providers.list");
   assert.deepEqual(status?.commandActions?.map(({ name, action }) => [name, action]), [["clear", "freshChat"], ["login", "login"], ["model", "model"], ["connections", "connections"]]);
   assert.equal(options[0]?.persistSession, false);
   assert.deepEqual(await client.rpc("sessions.list"), []);
@@ -506,7 +509,8 @@ test("Claude command discovery starts no conversation and sign-in failures prese
   assert.deepEqual(await client.rpc("session.command", request), { turnId: command });
   await assert.rejects(client.rpc("session.send", { sessionId, clientMessageId: "command", text: request.text }),
     /already belongs/);
-  await assert.rejects(client.rpc("session.command", { ...request, commandId: "native:logout" }), /already belongs/);
+  await assert.rejects(client.rpc("session.command", { ...request, commandId: "native:logout" }),
+    remote ? /on the host/ : /already belongs/);
   await settled(command);
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.text === "/project-check file.txt"));
   assert.ok(client.events.some((event) => event.type === "message.user" && event.text === request.text));
@@ -523,7 +527,7 @@ test("Claude command discovery starts no conversation and sign-in failures prese
     event.type === "message.assistant" && event.turnId === failure ? [event.text] : []), ["auth error"]);
 
   const { turnId: retried } = await client.rpc<{ turnId: string }>("session.send", {
-    sessionId, clientMessageId: "new-turn", text: "/plain", literal: true,
+    sessionId, clientMessageId: "new-turn", text: "/plain", literal: remote ? undefined : true,
   });
   await settled(retried);
   assert.equal(options.at(-1)?.resume, "claude-fixture");
@@ -531,7 +535,7 @@ test("Claude command discovery starts no conversation and sign-in failures prese
   assert.ok(client.events.some((event) => event.type === "message.assistant" && event.turnId === retried && event.text === "\\/plain"));
 });
 
-for (const continuation of [true, false]) test(`Claude releases an awaited task once with continuation=${continuation}`, async t => {
+for (const continuation of [true, false]) hostTest(`Claude releases an awaited task once with continuation=${continuation}`, async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-notice-"));
   const report = Promise.withResolvers<void>();
   const system = (subtype: string, fields: Record<string, unknown> = {}) =>
@@ -607,7 +611,7 @@ test("Claude classifies fetching a known URL separately from a web search", () =
   assert.equal(claudeTool("search", "WebSearch", { query: "project" }).category, "webSearch");
 });
 
-test("Claude streams reasoning and native tool lifecycle independently of assistant prose", async t => {
+hostTest("Claude streams reasoning and native tool lifecycle independently of assistant prose", async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-activity-"));
   const daemon = await startDaemon({ dataDir, port: 0 }, [{ ...claudeProvider({
     executable: process.execPath, loadQuery: async () => claudeFixture([]),
@@ -641,7 +645,7 @@ test("Claude permission catalog respects native settings and machine-policy avai
   assert.equal(claudeFullAccessAvailable({ ...normal, sources: [{ source: "managed", settings: { permissions: { disableBypassPermissionsMode: "disable" } } }] }, false), false);
 });
 
-test("Claude explicitly switches native permission modes within one query, including Plan restoration and a refused transition", { skip: process.getuid?.() === 0 }, async t => {
+hostTest("Claude explicitly switches native permission modes within one query, including Plan restoration and a refused transition", { skip: process.getuid?.() === 0 }, async (t, { startDaemon, connect }) => {
   const dir = await mkdtemp(join(tmpdir(), "unimux-claude-full-access-"));
   const launches: Options[] = [];
   const modes: string[] = [];
@@ -700,7 +704,7 @@ test("Claude explicitly switches native permission modes within one query, inclu
   client.close();
 });
 
-test("Claude keeps supported image/PDF blocks native and adds other files as provider-only context",async t=>{
+hostTest("Claude keeps supported image/PDF blocks native and adds other files as provider-only context",async (t, { startDaemon, connect, stage }) => {
   const dataDir=await mkdtemp(join(tmpdir(),"unimux-claude-files-"));
   const inputs:SDKUserMessage[]=[];
   const daemon=await startDaemon({dataDir,port:0},[{...claudeProvider({executable:process.execPath,loadQuery:async()=>claudeFixture([],inputs)}),readUsage:async()=>[]}]);
@@ -713,7 +717,7 @@ test("Claude keeps supported image/PDF blocks native and adds other files as pro
   const files:Attachment[]=[];
   for(const [name,bytes] of [["diagram.png",image],["manual.pdf",pdf],["notes.txt",Buffer.from("fixture notes")]] as const) {
     const path=join(dataDir,name);await writeFile(path,bytes);
-    files.push(await client.rpc<Attachment>("attachment.stage",{path}));
+    files.push(await stage(client, path));
   }
   const text="Inspect these attachments";
   await client.rpc("session.send",{sessionId,clientMessageId:"mixed",text,attachments:files});

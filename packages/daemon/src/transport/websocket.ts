@@ -1,7 +1,8 @@
-import { createServer, type RequestListener, type Server } from "node:http";
-import { WebSocket, WebSocketServer } from "ws";
+import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
+import { isIPv6, type Socket } from "node:net";
+import { WebSocket, WebSocketServer, type RawData } from "ws";
 import {
-  MAX_FRAME_BYTES, MAX_OUTPUT_BUFFER_BYTES, PROTOCOL_VERSION, messageFrames, MessageFrames, hello, requestEnvelope, rpcError,
+  MAX_FRAME_BYTES, MAX_OUTPUT_BUFFER_BYTES, PROTOCOL_VERSION, messageFrames, MessageFrames, hello, remoteHello, requestEnvelope, rpcError, type HostIdentity,
 } from "@unimux/daemon-protocol";
 import { errorMessage, RpcError } from "../errors.js";
 import type { RpcClient, SendNotification } from "./rpc.js";
@@ -12,26 +13,78 @@ const AUTH_TIMEOUT_MS = 5000;
 
 type RpcId = string | number | null;
 
-export async function openWebSocket(options: {
-  port: number;
-  origin?: string;
-  token: string;
+export interface Endpoint {
   instanceId: string;
-  serve: RequestListener;
-  connect(send: SendNotification, httpOrigin: string): RpcClient;
-}): Promise<{ url: string; close(): Promise<void> }> {
-  const server = createServer(options.serve);
-  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES, perMessageDeflate: false });
+  serve(request: IncomingMessage, response: ServerResponse, peerId?: string): void;
+  connect(send: SendNotification, httpOrigin: string, peerId?: string): RpcClient;
+}
+
+type Access =
+  | { kind: "local"; token: string; origin?: string;
+      openPeer(hostId: string, mediaPort: number): Promise<{ socket: WebSocket; instanceId: string }> }
+  | { kind: "tailnet"; port: number; identity: HostIdentity };
+
+function authenticate(access: Access, params: unknown, peerId?: string) {
+  if (access.kind === "local") {
+    const local = hello.safeParse(params);
+    if (local.success && tokenMatches(access.token, local.data.token)) return local.data;
+  } else {
+    const remote = remoteHello.safeParse(params);
+    if (remote.success && peerId && remote.data.hostId === access.identity.id) return remote.data;
+  }
+}
+
+export function authority(address: string, port: number) {
+  return (isIPv6(address) ? "[" + address + "]" : address) + ":" + port;
+}
+
+function rpcServer(options: Endpoint, access: Access) {
+  const connections = new Set<Socket>();
+  const verified = new WeakMap<Socket, { address: string; peerId: string }>();
+  let closing = false;
+
+  function authorize({ socket, headers }: IncomingMessage) {
+    if (access.kind === "local") return true;
+    const stream = verified.get(socket);
+    return !!stream?.peerId && !closing && !socket.destroyed && headers.origin === undefined &&
+      headers.host === authority(stream.address, access.port);
+  }
+
+  const server = createServer((request, response) => {
+    if (access.kind === "local") return options.serve(request, response);
+    response.setHeader("Connection", "close");
+    if (!authorize(request)) response.writeHead(403).end();
+    else if (request.method === "GET" && request.url === "/host") {
+      response.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(access.identity));
+    } else options.serve(request, response, verified.get(request.socket)!.peerId);
+  });
+  server.on("connection", socket => {
+    connections.add(socket);
+    socket.once("close", () => connections.delete(socket));
+  });
+  const wss = new WebSocketServer({
+    noServer: true, maxPayload: MAX_FRAME_BYTES, perMessageDeflate: false,
+    ...(access.kind === "tailnet" && { closeTimeout: 1000 }),
+  });
   server.on("upgrade", (request, socket, head) => {
     const origin = request.headers.origin;
-    if (request.url !== "/rpc" || (origin && origin !== options.origin) || wss.clients.size >= MAX_CLIENTS) {
+    socket.on("error", () => socket.destroy());
+    if (request.url !== "/rpc" || (origin && (access.kind !== "local" || origin !== access.origin)) ||
+        !authorize(request) || closing || wss.clients.size >= MAX_CLIENTS) {
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       return;
     }
-    wss.handleUpgrade(request, socket, head, (ws) => wss.emit("connection", ws, request));
+    wss.handleUpgrade(request, socket, head, ws => {
+      connections.delete(request.socket);
+      accept(ws, request);
+    });
   });
 
-  wss.on("connection", (socket) => {
+  function accept(socket: WebSocket, request: IncomingMessage) {
+    const stream = verified.get(request.socket);
+    const peerId = stream?.peerId;
+    const port = access.kind === "local" ? request.socket.localPort! : access.port;
+    const httpOrigin = "http://" + authority(stream?.address ?? "127.0.0.1", port);
     let client: RpcClient | undefined;
     const frames = new MessageFrames();
     const authTimer = setTimeout(() => socket.close(1008, "Authentication required"), AUTH_TIMEOUT_MS);
@@ -40,7 +93,9 @@ export async function openWebSocket(options: {
       clearTimeout(authTimer);
       client?.close();
     });
-    socket.on("message", (data, isBinary) => {
+    socket.on("message", receive);
+    function receive(data: RawData, isBinary: boolean) {
+      if (closing) return;
       let id: RpcId = null;
       try {
         if (isBinary) throw new RpcError(rpcError.invalidRequest, "Expected a JSON text frame");
@@ -57,18 +112,39 @@ export async function openWebSocket(options: {
         id = request.data.id;
         const { method, params } = request.data;
         if (!client) {
-          const handshake = method === "hello" ? hello.safeParse(params) : undefined;
-          if (!handshake?.success || !tokenMatches(options.token, handshake.data.token)) {
-            throw new RpcError(rpcError.unauthorized, "Authentication required");
-          }
-          if (handshake.data.version !== PROTOCOL_VERSION) {
+          const handshake = method === "hello" && authenticate(access, params, peerId);
+          if (!handshake) throw new RpcError(rpcError.unauthorized, "Authentication required");
+          if (handshake.version !== PROTOCOL_VERSION) {
             throw new RpcError(rpcError.version, `Expected protocol version ${PROTOCOL_VERSION}`);
           }
-          const address = server.address();
-          if (!address || typeof address === "string") throw new Error("Expected a TCP address");
-          client = options.connect(message => sendFrame(socket, message), `http://127.0.0.1:${address.port}`);
+          if (access.kind === "local" && "token" in handshake && handshake.hostId) {
+            const hostId = handshake.hostId;
+            socket.off("message", receive);
+            socket.pause();
+            void access.openPeer(hostId, port).then(peer => {
+              if (socket.readyState !== WebSocket.OPEN || peer.socket.readyState !== WebSocket.OPEN) {
+                peer.socket.terminate();
+                socket.terminate();
+                return;
+              }
+              clearTimeout(authTimer);
+              result(socket, id, { version: PROTOCOL_VERSION, instanceId: peer.instanceId, hostId });
+              forwardFrames(socket, peer.socket);
+              forwardFrames(peer.socket, socket);
+              socket.resume();
+            }, error => {
+              sendError(socket, id, error);
+              socket.resume();
+              socket.close(1008, "Host unavailable");
+            });
+            return;
+          }
+          const base = access.kind === "tailnet" && "mediaPort" in handshake && handshake.mediaPort
+            ? `http://127.0.0.1:${handshake.mediaPort}/hosts/${access.identity.id}` : httpOrigin;
+          client = options.connect(message => sendFrame(socket, message), base, peerId);
           clearTimeout(authTimer);
-          result(socket, id, { version: PROTOCOL_VERSION, instanceId: options.instanceId });
+          result(socket, id, { version: PROTOCOL_VERSION, instanceId: options.instanceId,
+            ...(access.kind === "tailnet" && { hostId: access.identity.id }) });
           return;
         }
         const { handlers } = client;
@@ -87,23 +163,30 @@ export async function openWebSocket(options: {
         sendError(socket, id, error);
         if (!client) socket.close(1008, "Authentication failed");
       }
-    });
-  });
-
-  try {
-    await listen(server, options.port);
-  } catch (error) {
-    wss.close();
-    throw error;
+    }
   }
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Expected a TCP address");
+
   return {
-    url: `ws://127.0.0.1:${address.port}/rpc`,
-    close: async () => {
-      for (const socket of wss.clients) socket.terminate();
+    server,
+    // The remote HTTP parser has no OS listener. Only verified streams enter it.
+    receive(socket: Socket, address: string, peerId: string) {
+      if (closing || access.kind !== "tailnet" || !peerId) {
+        socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+        return;
+      }
+      verified.set(socket, { address, peerId });
+      server.emit("connection", socket);
+      socket.resume();
+    },
+    async close() {
+      closing = true;
+      for (const socket of connections) socket.destroy();
+      for (const socket of wss.clients) {
+        if (access.kind === "tailnet") socket.close(1001);
+        else socket.terminate();
+      }
       await new Promise<void>(resolve => wss.close(() => resolve()));
-      await new Promise<void>((resolve, reject) => {
+      if (server.listening) await new Promise<void>((resolve, reject) => {
         server.close(error => error ? reject(error) : resolve());
         server.closeAllConnections();
       });
@@ -111,10 +194,47 @@ export async function openWebSocket(options: {
   };
 }
 
-function listen(server: Server, port: number): Promise<void> {
+export async function openWebSocket(options: Endpoint & { port: number; access: Extract<Access, {kind: "local"}> }) {
+  const rpc = rpcServer(options, options.access);
+  try {
+    await listen(rpc.server, "127.0.0.1", options.port);
+    const bound = rpc.server.address();
+    if (!bound || typeof bound === "string") throw new Error("Expected a TCP address");
+    return { url: `ws://127.0.0.1:${bound.port}/rpc`, close: rpc.close };
+  } catch (error) {
+    await rpc.close();
+    throw error;
+  }
+}
+
+export function peerEndpoint(options: Endpoint, identity: HostIdentity, port: number) {
+  const { receive, close } = rpcServer(options, { kind: "tailnet", identity, port });
+  return { receive, close };
+}
+
+// Each authenticated desktop channel owns one peer socket. Forward transport frames
+// without buffering or reassembling the potentially much larger logical message.
+function forwardFrames(source: WebSocket, destination: WebSocket) {
+  let pending = 0;
+  source.on("message", (frame, binary) => {
+    if (binary || destination.readyState !== WebSocket.OPEN || destination.bufferedAmount > MAX_OUTPUT_BUFFER_BYTES) {
+      source.terminate();
+      return;
+    }
+    source.pause();
+    pending++;
+    destination.send(frame, { binary: false }, error => {
+      if (error) source.terminate();
+      else if (--pending === 0) source.resume();
+    });
+  });
+  source.once("close", () => destination.terminate());
+}
+
+function listen(server: Server, address: string, port: number): Promise<void> {
   return new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(port, "127.0.0.1", () => {
+    server.listen(port, address, () => {
       server.off("error", reject);
       resolve();
     });

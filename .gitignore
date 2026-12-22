@@ -12,3 +12,5 @@ discovery.json
 discovery.json.*.tmp
 daemon.lock
 sessions.sqlite*
+tailnet/key
+tailnet/identity

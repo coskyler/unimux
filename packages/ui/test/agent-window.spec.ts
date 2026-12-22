@@ -2,9 +2,9 @@ import { htmlPreviewPage, htmlPreviewPolicy } from "../../daemon/src/services/ag
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import type { LoginStatus, AppCommand, ProviderCommand, SessionTelemetry } from "@unimux/daemon-protocol";
+import type { LoginStatus, AppCommand, PeerHost, ProviderCommand, SessionTelemetry } from "@unimux/daemon-protocol";
 import { expect, test, type Page } from "@playwright/test";
-import { parseSlash, projectConversation } from "@unimux/daemon-protocol";
+import { parseSlash, projectConversation, PROTOCOL_VERSION } from "@unimux/daemon-protocol";
 import type { Attachment, InteractionResponse, QueuedMessage, PendingRequest, UsageReport, QuotaWindow, ProviderAuthState, SessionEvent, SessionEventBody, SessionSummary } from "@unimux/daemon-protocol";
 
 import type { WorkspaceBoardState } from "../src/workspaces";
@@ -124,6 +124,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
   const openedLinks: string[] = [];
+  const peers: PeerHost[] = [];
   let connections = 0;
   const clients = new Map<Page, string>();
   const logins: LoginStatus[] = [
@@ -140,7 +141,6 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
   const attachment: Attachment = { id: "a".repeat(64), name: "diagram.png", mimeType: "image/png", size: 80 };
   let loseNextReceipt = false;
   let loseCreateReceipt = false;
-  let pickedDirectory: string | null = directory;
   let folderPicks = 0;
   let auth: ProviderAuthState = { status: "signed_in" };
   const receipts = new Map<string, string>();
@@ -215,10 +215,6 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
       return {connectionId:clients.get(sender)};
     }
     if (command === "agent_choose_attachments" && options.parity) return ["C:/diagram.png"];
-    if (command === "agent_choose_directory") {
-      folderPicks++;
-      return pickedDirectory;
-    }
     if (command === "agent_open_external_link" && args?.url) {
       openedLinks.push(args.url);
       return;
@@ -237,6 +233,22 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
     const pendingRequests = target?.pendingRequests ?? [];
     const publish = (body: SessionEventBody) => emit(body, fixtureAt, target);
     switch (method) {
+      case "hosts.list": return respond({
+        local: { id: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa", name: "Desktop", version: PROTOCOL_VERSION, homeDirectory },
+        available: true, enabled: true, sharing: true, listening: false, peers,
+      });
+      case "directory.list": {
+        folderPicks++;
+        if (params.path === null) return respond({ path: null, directories: [{ name: "C:/", path: "C:/" }] });
+        const path = params.path ?? homeDirectory;
+        if (path === "C:/Users/denied") {
+          return send({ type:"frame", frame:JSON.stringify({jsonrpc:"2.0", id, error:{code:-32603, message:"Access denied"}}) }, sender);
+        }
+        return respond(path === homeDirectory ? { path, parent: "C:/Users", directories: [] } :
+          path === "C:/Users" ? { path, parent: "C:/", directories: [{name:"denied",path:"C:/Users/denied"}] } :
+          path === "C:/" ? { path, parent: null, directories: [{ name: "checkout", path: directory }, { name: "Users", path: "C:/Users" }] } :
+          { path, parent: "C:/", directories: [] });
+      }
       case "git.open": return respond({handle:"fixture-source"});
       case "git.close": return respond(null);
       case "git.changes": return respond([{path:"file.ts", status:"modified", binary:false, added:1, deleted:1}]);
@@ -531,12 +543,15 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
       }
     },
     calls, emit, usage, boards, openedSignInPages, openedLinks, folderPicks: () => folderPicks,
+    discoverHost(peer: PeerHost) {
+      peers.push(peer);
+      return send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", method: "hosts.changed", params: {} }) });
+    },
     async telemetry(patch: Partial<SessionTelemetry>) {
       telemetry = { ...telemetry, ...patch, revision: telemetry.revision + 1 };
       if (telemetryWatched && latest) await send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", method: "session.telemetry.changed", params: { sessionId: latest.summary.id, state: telemetry } }) });
     },
     disconnect: () => send({ type: "closed" }),
-    pickFolder: (value: string | null) => { pickedDirectory = value; },
     dropReceipt: () => { loseNextReceipt = true; },
     dropCreateReceipt: () => { loseCreateReceipt = true; },
     setAuth: (value: ProviderAuthState) => { auth = value; },
@@ -761,7 +776,9 @@ test("slash autocomplete switches providers, inserts options and dispatches comm
   await selectProvider(page, "Claude");
   await composer(page).fill("/folder");
   await composer(page).press("Enter");
+  await selectCheckout(page);
   const message = composer(page);
+  await expect(message).toBeFocused();
   await message.fill("/co");
   await expect(page.getByRole("option", { name: /code-check/ })).toBeVisible();
   await expect(page.getByRole("option", { name: /compact/ })).toHaveCount(0);
@@ -949,6 +966,7 @@ test("clear leaves a shared conversation and its work intact, and the next promp
   await selectProvider(page, "Codex");
   await composer(page).fill("/folder");
   await composer(page).press("Enter");
+  await selectCheckout(page);
   await expect(page.getByRole("button", { name: "Folder: checkout" })).toBeVisible();
   await composer(page).fill("Original conversation");
   await sendButton(page).click();
@@ -1335,6 +1353,7 @@ test("new Agent tabs inherit their source settings while new workspaces use the 
   await page.goto("/");
   await selectProvider(page, "Claude", "High");
   await page.getByRole("button", { name: "Folder: ~" }).click();
+  await selectCheckout(page);
   await page.getByRole("button", { name: /^Permissions:/ }).click();
   await page.getByRole("menuitemradio", { name: "Auto-review" }).click();
   await page.getByRole("button", { name: /^Speed:/ }).click();
@@ -1990,6 +2009,185 @@ test("a desktop workspace switch drains the send receipt and preserves newer edi
   expect(daemon.calls.filter(c => c.method === "session.send")).toHaveLength(1);
 });
 
+test("clicking the model button again closes the picker and keeps focus on the trigger", async ({ page }) => {
+  await agentDaemon(page);
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  const trigger = page.getByRole("button", { name: /^Model:/ });
+  await trigger.click();
+  await expect(page.locator(".choice-picker .popup-action").first()).toBeFocused();
+  await trigger.click();
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(trigger).toBeFocused();
+  await expect(page.locator(".choice-picker")).toHaveCount(0);
+});
+
+async function selectCheckout(page: Page) {
+  const dialog = page.getByRole("dialog", { name: "Choose folder" });
+  const folder = page.getByRole("button", { name: "Folder: ~" });
+  await expect(dialog).toHaveClass(/choice-picker/);
+  await expect(folder).toHaveAttribute("aria-expanded", "true");
+  await expect(dialog.getByText(homeDirectory)).toBeVisible();
+  await expect(dialog.getByRole("menuitem", { name: "Select folder" })).toBeFocused();
+  await dialog.getByRole("menuitem", { name: "..", exact: true }).click();
+  await expect(dialog.getByText("C:/Users", { exact: true })).toBeVisible();
+  await dialog.getByRole("menuitem", { name: "..", exact: true }).click();
+  await dialog.getByRole("menuitem", { name: "checkout" }).click();
+  await expect(dialog.getByText(directory)).toBeVisible();
+  await expect(dialog.getByRole("menuitem", { name: "Select folder" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(composer(page)).toBeFocused();
+}
+
+test("the folder button opens a picker above its icon and /folder opens it above the composer", async ({ page }) => {
+  await agentDaemon(page);
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  const folder = page.getByRole("button", { name: "Folder: ~" });
+  const picker = page.getByRole("dialog", { name: "Choose folder" });
+  await expect(folder).toHaveAttribute("aria-haspopup", "dialog");
+  for (const mode of ["button", "command"]) {
+    if (mode === "button") await folder.click();
+    else {
+      await composer(page).fill("/folder");
+      await composer(page).press("Enter");
+    }
+    await expect(picker).toHaveClass(/popup-menu.*choice-picker/);
+    await expect(picker.getByRole("menuitem", { name: "..", exact: true })).toBeVisible();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    await expect(picker.getByRole("textbox")).toBeHidden();
+    const trigger = mode === "button" ? folder : composer(page);
+    await expect.poll(async () => {
+      const target = (await trigger.boundingBox())!;
+      const box = (await picker.boundingBox())!;
+      const aligned = mode === "command" ? Math.abs(box.x - target.x) < 2 :
+        box.x <= target.x + 1 && box.x + box.width >= target.x + target.width - 1;
+      return aligned && Math.abs(target.y - (box.y + box.height) - 4) < 2;
+    }).toBe(true);
+    if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/folder-" + mode + ".png" });
+    if (mode === "button") await folder.click();
+    else await page.keyboard.press("Escape");
+    await expect(picker).toHaveCount(0);
+    await expect(folder).toHaveAttribute("aria-expanded", "false");
+    await expect(trigger).toBeFocused();
+  }
+  await folder.click();
+  await expect(picker).toBeVisible();
+  await composer(page).click();
+  await expect(picker).toHaveCount(0);
+});
+
+test("folder arrows browse from the focused row and Enter selects without opening the folder", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  await page.getByRole("button", { name: "Folder: ~" }).click();
+  const picker = page.getByRole("dialog", { name: "Choose folder" });
+  const select = picker.getByRole("menuitem", { name: "Select folder" });
+  await expect(select).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(picker.getByText("C:/Users", { exact: true })).toBeVisible();
+  await expect(select).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(picker.getByRole("menuitem", { name: "denied" })).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(picker.getByText("C:/", { exact: true })).toBeVisible();
+  await expect(select).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  await expect(picker.getByRole("menuitem", { name: "..", exact: true })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  await expect(picker.getByRole("menuitem", { name: "checkout" })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(picker.getByText(directory)).toBeVisible();
+  await expect(select).toBeFocused();
+  await picker.getByRole("button", { name: "Home" }).focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(picker.getByText("C:/", { exact: true })).toBeVisible();
+  await expect(select).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(picker.getByRole("menuitem", { name: "Users" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(picker).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Folder: Users" })).toBeVisible();
+  await expect(composer(page)).toBeFocused();
+  expect(daemon.folderPicks()).toBe(5);
+});
+
+test("folder search keeps horizontal arrows for the caret and Enter selects the match", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  await composer(page).fill("/folder");
+  await composer(page).press("Enter");
+  const picker = page.getByRole("dialog", { name: "Choose folder" });
+  const up = picker.getByRole("menuitem", { name: "..", exact: true });
+  await up.click();
+  await expect(picker.getByRole("menuitem", { name: "denied" })).toBeVisible();
+  await page.keyboard.type("d");
+  await page.keyboard.press("Backspace");
+  await expect(picker.getByRole("menuitem", { name: "Select folder" })).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(picker.getByRole("menuitem", { name: "checkout" })).toBeVisible();
+  await page.keyboard.type("chec");
+  const search = picker.getByRole("textbox");
+  await expect(search).toBeFocused();
+  await expect(picker.getByRole("menuitem")).toHaveText("checkout");
+  await page.keyboard.press("ArrowLeft");
+  await expect(search).toHaveJSProperty("selectionStart", 3);
+  await page.keyboard.press("ArrowRight");
+  await expect(search).toHaveJSProperty("selectionStart", 4);
+  await page.keyboard.press("Enter");
+  await expect(picker).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Folder: checkout" })).toBeVisible();
+  await expect(composer(page)).toBeFocused();
+  expect(daemon.folderPicks()).toBe(3);
+});
+
+test("folder navigation lists Windows drives without offering the drive list as a working folder", async ({ page }) => {
+  await agentDaemon(page);
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  await page.getByRole("button", { name: "Folder: ~" }).click();
+  const picker = page.getByRole("dialog", { name: "Choose folder" });
+  for (const location of ["C:/Users", "C:/", "Drives"]) {
+    await picker.getByRole("menuitem", { name: "..", exact: true }).click();
+    await expect(picker.getByText(location, { exact: true })).toBeVisible();
+  }
+  await expect(picker.getByRole("menuitem", { name: "Select folder" })).toHaveCount(0);
+  await expect(picker.getByRole("menuitem", { name: "C:/" })).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowRight");
+  await expect(picker.getByRole("menuitem", { name: "checkout" })).toBeVisible();
+  await picker.getByRole("button", { name: "Home" }).click();
+  await expect(picker.getByText(homeDirectory)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+});
+
+test("folder navigation can recover from an inaccessible directory and cancel", async ({page}) => {
+  await agentDaemon(page);
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  const folder = page.getByRole("button", { name: "Folder: ~" });
+  await folder.click();
+  const dialog = page.getByRole("dialog", { name: "Choose folder" });
+  await dialog.getByRole("menuitem", { name: "..", exact: true }).click();
+  await dialog.getByRole("menuitem", { name: "denied" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Access denied");
+  await page.keyboard.press("ArrowLeft");
+  await expect(dialog.getByText("C:/Users", { exact: true })).toBeVisible();
+  await expect(dialog.getByRole("menuitem", { name: "Select folder" })).toBeFocused();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Home" }).click();
+  await expect(dialog.getByText(homeDirectory)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(folder).toBeFocused();
+});
+
 test("the composer folder selector shows the selected project and stays fixed after sending", async ({ page }) => {
   const daemon = await agentDaemon(page);
   await page.goto("/");
@@ -1997,12 +2195,14 @@ test("the composer folder selector shows the selected project and stays fixed af
   const folder = page.getByRole("button", { name: "Folder: ~", exact: true });
   await expect(folder).toBeEnabled();
   await expect(folder).toHaveText("~");
-  daemon.pickFolder(null);
   await folder.click();
+  await expect(page.getByRole("menuitem", { name: "..", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(folder).toBeFocused();
   await expect(folder).toBeEnabled();
   await expect(folder).toHaveText("~");
-  daemon.pickFolder(directory);
   await folder.click();
+  await selectCheckout(page);
   const selected = page.getByRole("button", { name: "Folder: checkout" });
   await expect(selected).toHaveText("checkout");
   await expect(selected).not.toHaveAttribute("title");
@@ -2019,7 +2219,7 @@ test("the composer folder selector shows the selected project and stays fixed af
   await sendButton(page).click();
   await expect(page.getByRole("article", { name: "You" })).toHaveText("Use this folder");
   await expect(selected).toBeDisabled();
-  expect(daemon.folderPicks()).toBe(2);
+  expect(daemon.folderPicks()).toBe(5);
   expect(daemon.calls.find(({ method }) => method === "session.create")?.params.cwd).toBe(directory);
   await page.reload();
   await expect(selected).toHaveText("checkout");
@@ -2035,7 +2235,6 @@ test("the first send uses the home folder without prompting and keeps the compos
   await message.fill("First prompt");
   expect(daemon.calls.some(({ method }) => method === "session.create")).toBe(false);
   await expect(page.getByRole("button", { name: "Folder: ~" })).toBeEnabled();
-  daemon.pickFolder(null);
   const input = await message.elementHandle();
   await message.press("Enter");
   await expect(page.getByRole("article", { name: "You" })).toHaveText("First prompt");
@@ -4241,7 +4440,14 @@ test("async question cards survive reload, commentary is muted live, and final a
   await expect(page.getByRole("button",{name:/^Worked for /})).toBeVisible();
   await page.reload();
   await expect(card).toBeVisible();
-  await card.getByText("Blue",{exact:true}).click();
+  // Discovery can refresh the composer between pointer down and pointer up.
+  await card.getByText("Blue",{exact:true}).hover();
+  await page.mouse.down();
+  try {
+    await daemon.discoverHost({ id: "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb", name: "Laptop",
+      version: PROTOCOL_VERSION, homeDirectory: "/home/user", online: true });
+    await expect(page.getByRole("button", { name: "Host: Desktop" })).toBeVisible();
+  } finally { await page.mouse.up(); }
   await expect(card).toHaveCount(0);
   const work=page.getByRole("button",{name:/^Worked for /});
   await work.click();

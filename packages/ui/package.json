@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "pnpm --filter @unimux/daemon-protocol build && vite",
     "build": "pnpm --filter @unimux/daemon-protocol build && pnpm check:colors && tsc --noEmit && vite build",
-    "test": "pnpm check:colors && playwright test",
+    "test": "pnpm --dir ../.. exec tsc --build && pnpm check:colors && playwright test",
     "check:colors": "node scripts/check-colors.mjs",
     "icons:generate": "node scripts/generate-icons.mjs",
     "icons:check": "node scripts/generate-icons.mjs --check",

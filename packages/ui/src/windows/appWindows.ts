@@ -1,15 +1,15 @@
 import { createSourceWindow } from "./source/window";
-import type { AgentClient } from "../agentClient/client";
+import type { HostRegistry } from "../agentClient/hosts";
 import type { WindowConfiguration } from "./configuration";
 import { createAgentWindow } from "./agent/AgentWindow";
 import { createWindowRegistry } from "./registry";
 
-export function createAppWindows(homeDirectory: string, client: AgentClient): WindowConfiguration {
-  const agentWindow = createAgentWindow(homeDirectory, client);
-  const sourceWindow = createSourceWindow(client);
+export function createAppWindows(hosts: HostRegistry): WindowConfiguration {
+  const agentWindow = createAgentWindow(hosts);
+  const sourceWindow = createSourceWindow(hosts);
   return {
     registry: createWindowRegistry(agentWindow, sourceWindow),
-    createForLaunch: launch => sourceWindow.create(launch.options),
-    newWindow: agentWindow.newWindow,
+    createForLaunch: (launch, hostId) => sourceWindow.create(launch.options, hostId),
+    newWindow: source => agentWindow.newWindow(source, sourceWindow.read(source)?.hostId),
   };
 }

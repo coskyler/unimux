@@ -16,15 +16,25 @@
   gap: 9px;
   padding: 8px 10px;
 }
-.settings-nav-item:enabled:hover, label.settings-row:hover { background: var(--surface-hover); }
+.settings-nav-item:enabled:hover { background: var(--surface-hover); }
 .settings-nav-item[aria-current="page"], .settings-nav-item[aria-current="page"]:hover {
   color: var(--text);
   background: var(--surface-selected);
 }
 .settings-page { min-width: 0; padding: 24px clamp(16px, 4vw, 32px); }
 .settings-page h1 { font-size: 20px; font-weight: 600; margin-block-end: 20px; }
+.settings-page > [role="status"] { color: var(--text-muted); }
 .settings-section + .settings-section { margin-block-start: 24px; }
-.settings-section h2 { margin-block-end: 8px; color: var(--text-muted); font-size: var(--font-size-compact); }
+.settings-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-block-end: 8px;
+}
+.settings-section-heading h2 { color: var(--text); font-size: var(--font-size-compact); }
+.settings-section-heading .button--ghost { min-height: 0; padding: 0; }
+.settings-device-name { flex: 1; min-width: 0; color: var(--text-muted); text-align: end; overflow-wrap: anywhere; }
 .settings-section p { margin-block: 8px 0; overflow-wrap: anywhere; color: var(--text-muted); }
 .settings-section > .settings-section-description { margin-block-end: 8px; line-height: 1.45; }
 .settings-list:empty { display: none; }
@@ -41,7 +51,10 @@
 .settings-description { display: block; margin-top: 4px; color: var(--text-muted); line-height: 1.45; }
 .settings-row kbd { font: inherit; color: var(--text-muted); }
 .settings-row .button { max-width: 100%; white-space: normal; }
-label.settings-row { padding-inline: 8px; cursor: pointer; }
+label.settings-row { cursor: pointer; }
+label.settings-row:hover .settings-description { color: var(--text); }
+label.settings-row > input { margin: 0; }
+.settings-description :is([role="status"], [role="alert"]) { display: block; color: var(--text); }
 .settings-row-label { display: flex; gap: 10px; align-items: center; }
 .settings-row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
