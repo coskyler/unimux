@@ -1228,6 +1228,7 @@ test("a fresh draft cannot send through whichever login finishes loading first",
   await expect(page.getByRole("button", { name: /^Model: Sonnet/ })).toBeVisible();
   await expect(composer(page)).toHaveValue("Wait for my default");
   await composer(page).press("Enter");
+  await expect(page.getByRole("article", { name: "You" })).toHaveText("Wait for my default");
   await expect.poll(() => daemon.calls.find(c => c.method === "session.create")?.params.loginId).toBe("claude");
 });
 
@@ -1367,7 +1368,8 @@ test("a link context menu dismisses on its own transcript scroll and ignores unr
   await daemon.emit({ type: "message.delta", turnId: "turn-1", itemId: "response", delta: "[Docs](https://example.com)" });
   await composer(page).fill("Draft\n".repeat(50));
   const link = page.getByRole("link", { name: "Docs" });
-  await link.click({ button: "right" });
+  // The icon can change from a placeholder to a favicon on pointer entry.
+  await link.getByText("Docs", { exact: true }).click({ button: "right" });
   const action = page.getByRole("menuitem", { name: "Open in browser" });
   await expect(action).toBeFocused();
   await composer(page).evaluate(el => new Promise<void>(resolve => {
@@ -4624,7 +4626,10 @@ test("expanded work preserves canonical chronology and pending input survives fo
   const fold=transcript.locator('[data-chat-row="work:turn-1"] button');
   await fold.click();
   await expect(transcript.locator('[data-chat-row="activity:turn-1:read"]')).toBeVisible();
+  await expect(transcript.getByText("The layout looks good.", { exact: true })).toBeVisible();
   await approval.getByRole("button",{name:"Approve once"}).click();
+  const resolution=transcript.locator('[data-chat-row="request:approve-test"]');
+  await expect(resolution).toContainText("Approved once");
   await daemon.emit({type:"tool.updated",turnId:"turn-1",itemId:"command",name:"Command",category:"command",status:"completed",output:"Tests passed"});
   await daemon.emit({type:"request.opened",request:{id:"async:turn-1:next",turnId:"turn-1",responseMode:"message",kind:"question",questions:[{id:"answer",prompt:"Anything else?",allowOther:true}]}});
   const question=page.getByRole("region",{name:"Agent questions"});
@@ -4641,7 +4646,7 @@ test("expanded work preserves canonical chronology and pending input survives fo
   const expected=["work:turn-1","activity:turn-1:read","user:steer","assistant:turn-1:partial","activity:turn-1:command","request:approve-test","assistant:turn-1:next","assistant:turn-1:final"];
   const pendingOrder=expected.filter(id=>id!=="assistant:turn-1:next");
   expect((await order()).slice(-pendingOrder.length)).toEqual(pendingOrder);
-  await expect(transcript.locator('[data-chat-row="request:approve-test"]')).toContainText("Approved once");
+  await expect(resolution).toContainText("Approved once");
   await field.press("Enter");
   await expect(question).toHaveCount(0);
   expect((await order()).slice(-expected.length)).toEqual(expected);
