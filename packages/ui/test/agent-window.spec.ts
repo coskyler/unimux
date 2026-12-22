@@ -7501,23 +7501,28 @@ test.describe("transcript stability", () => {
   }
 
   test("streaming never retries failed pages until the reader requests them again", async ({ page }) => {
-    const { history, daemon, list, requests } = await pagedHistory(page);
+    const { history, daemon, list } = await pagedHistory(page);
     const middle = () => list.evaluate(el => { el.scrollTop = -(el.scrollHeight - el.clientHeight) / 2; });
+    // The bridge serializes sends. Distinct pages requested by one seek can
+    // still arrive after the first error is visible. Only a repeated cursor is a retry.
+    const start = daemon.calls.length;
+    const reads = () => daemon.calls.slice(start).filter(call => call.method === "session.history").map(call => call.params.before);
     history.fail = true;
     await middle();
     await expect(page.getByText("History unavailable", { exact: true })).toBeVisible();
     await nextPaint(page);
-    const before = requests();
     for (let i = 0; i < 6; i++) {
       await daemon.emit({ type: "message.delta", itemId: "new", turnId, phase: "commentary", delta: "working " });
       await nextPaint(page);
     }
-    expect.soft(requests() - before).toBe(0);
+    const failed = reads();
+    expect(failed.length).toBeGreaterThan(0);
+    expect(failed).toEqual([...new Set(failed)]);
     history.fail = false;
     await page.getByRole("button", { name: "Jump to latest" }).click();
     await expect(list.getByText("Row 1499", {exact:true})).toBeInViewport();
     await middle();
-    await expect.poll(requests).toBeGreaterThan(before);
+    await expect.poll(() => reads().filter(cursor => cursor === failed[0]).length).toBeGreaterThan(1);
     await expect.poll(() => readingPosition(page)).not.toBeNull();
   });
 

@@ -1,0 +1,6 @@
+/playwright-report/
+/test-results/
+/src-tauri/gen/
+/src-tauri/target/
+/src-tauri/icons/
+/build/

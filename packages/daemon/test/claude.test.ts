@@ -230,7 +230,7 @@ hostTest("Claude validates per-model controls and restores the selected permissi
   const flags: unknown[] = [];
   const modes: string[] = [];
   const fixture = claudeFixture([]);
-  const provider = claudeProvider({ resolveSettings: async () => ({ effective: {}, sources: [], provenance: {} }), loadQuery: async () => input => ({
+  const provider = claudeProvider({ executable: process.execPath, resolveSettings: async () => ({ effective: {}, sources: [], provenance: {} }), loadQuery: async () => input => ({
     ...fixture(input),
     async supportedModels() { return [
       { value: "large", displayName: "Large", description: "", supportsFastMode: true, supportsAutoMode: true },
@@ -412,6 +412,7 @@ hostTest("Claude streams through the WebSocket, answers SDK callbacks and resume
   await t.waitFor(() => assert.deepEqual(local.quotas.get("claude"), [{ id: "five_hour", label: "Session", shortLabel: "sess", order: 0, used: 32 }]));
   const response = client.events.find((event) => event.type === "message.assistant" && event.turnId === first.turnId);
   assert.equal(response?.type === "message.assistant" && response.text, "Hello");
+  assert.equal(options[0]?.pathToClaudeCodeExecutable, process.execPath);
   assert.equal(options[0]?.cwd, cwd);
   assert.equal(options[0]?.env?.UNIMUX_SESSION_ID, sessionId);
   const instructions = (await readFile(new URL(import.meta.resolve("#agent-instructions")), "utf8")).trim();
@@ -527,6 +528,7 @@ hostTest("Claude command discovery starts no conversation and sign-in failures p
       ...(remote ? [] : accountCommands.map(id => [id, undefined]))]);
   const [status] = await local.rpc<import("@unimux/daemon-protocol").ProviderStatus[]>("providers.list");
   assert.deepEqual(status?.commandActions?.map(({ name, action }) => [name, action]), [["clear", "freshChat"], ["login", "login"], ["model", "model"], ["connections", "connections"]]);
+  assert.equal(options[0]?.pathToClaudeCodeExecutable, process.execPath);
   assert.equal(options[0]?.persistSession, false);
   assert.deepEqual(await client.rpc("sessions.list"), []);
 
@@ -775,7 +777,7 @@ hostTest("Claude keeps supported image/PDF blocks native and adds other files as
 });
 
 test("Claude distinguishes applied settings from successful flag writes and native speed reports", async t => {
-  const provider = claudeProvider({ loadQuery: async () => input => ({
+  const provider = claudeProvider({ executable: process.execPath, loadQuery: async () => input => ({
     ...claudeFixture([])(input),
     async applyFlagSettings() {},
     async getSettings() { return { effective: { fastMode: true }, applied: {
@@ -797,7 +799,7 @@ test("Claude distinguishes applied settings from successful flag writes and nati
 test("Claude late model observations cannot overwrite newer settings or manufacture permission confirmation", async t => {
   const first = Promise.withResolvers<unknown>();
   let pending = true;
-  const provider = claudeProvider({ loadQuery: async () => input => ({
+  const provider = claudeProvider({ executable: process.execPath, loadQuery: async () => input => ({
     ...claudeFixture([])(input),
     async applyFlagSettings() {}, async setPermissionMode() {},
     async getSettings() { return pending ? first.promise : { applied: { model: "second" } }; },
@@ -818,7 +820,7 @@ test("Claude late model observations cannot overwrite newer settings or manufact
 });
 
 test("Claude reports model, speed and permission events even without a settings reader", async t => {
-  const provider = claudeProvider({ loadQuery: async () => claudeFixture([]) });
+  const provider = claudeProvider({ executable: process.execPath, loadQuery: async () => claudeFixture([]) });
   const runtime = await provider.open({ cwd: process.cwd() });
   t.after(() => runtime.close());
   const run = (text: string) => runtime.run(text, {
@@ -839,7 +841,7 @@ test("Claude reports model, speed and permission events even without a settings 
 test("Claude keeps live and next-turn flags consistent and drops superseded observations", async t => {
   const flags: unknown[] = [];
   const started = Promise.withResolvers<void>();
-  const provider = claudeProvider({ loadQuery: async () => input => ({
+  const provider = claudeProvider({ executable: process.execPath, loadQuery: async () => input => ({
     ...claudeFixture([])(input),
     async applyFlagSettings(update) { flags.push(update); },
     async getSettings() {
@@ -877,6 +879,7 @@ test("a stalled Claude settings reader cannot hang a regular prompt or unlock Fu
   const started = Promise.withResolvers<void>();
   const launches: Options[] = [];
   const provider = claudeProvider({
+    executable: process.execPath,
     resolveSettings() { started.resolve(); return new Promise<never>(() => {}); },
     loadQuery: async () => claudeFixture(launches),
   });
@@ -895,6 +898,7 @@ test("Claude rechecks Auto-review restrictions before using a previously selecte
   let settings: ResolvedSettings | undefined = { effective: {}, sources: [], provenance: {} };
   const inputs: SDKUserMessage[] = [];
   const provider = claudeProvider({
+    executable: process.execPath,
     resolveSettings: async () => settings,
     loadQuery: async () => input => ({
       ...claudeFixture([], inputs)(input),

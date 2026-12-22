@@ -7,6 +7,7 @@
 <p align="center">
   <strong><a href="https://github.com/coskyler/unimux/releases/latest">Download for macOS and Windows</a></strong> ·
   <a href="#getting-started">Getting started</a> ·
+  <a href="#iphone">iPhone</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#development">Development</a>
 </p>
@@ -16,7 +17,7 @@
 ## Getting started
 
 1. Install the macOS disk image (Apple silicon) or Windows installer (x64) from the [latest release](https://github.com/coskyler/unimux/releases/latest).
-2. Create a workspace and choose a login. **Claude Code** comes bundled. For **Codex**, install the [Codex CLI](https://github.com/openai/codex). Both support sign-in from the app.
+2. Install [Claude Code](https://code.claude.com/docs/en/setup) or the [Codex CLI](https://github.com/openai/codex) on the host that runs your sessions. Create a workspace and sign in from the app.
 3. Pick a model and project folder, then send your first message. Drag a second tab to a pane edge to work side by side.
 
 Open the folder picker with the folder button or `/folder`. Press **←** to go up, **→** to open the highlighted folder, or **Enter** to select it and close the picker. Type to search. While searching, **←** and **→** move the text cursor.
@@ -45,6 +46,29 @@ The embedded device stores its encrypted identity under `tailnet/` in the daemon
 
 Once the installed macOS or Windows app starts sharing, it registers its background daemon to start at user login. You can close the desktop app and keep using that host. Turning off either switch removes its login entry. Development builds skip login registration.
 
+### iPhone
+
+The portrait iPhone app requires iOS 18 or later. In **Settings**, turn on **Use Tailscale** and sign in with the same account as the [remote host](#remote-hosts). The phone joins as a separate device without a system VPN.
+
+You can install both apps on one iPhone. Each keeps its own Keychain entry, Tailscale device, settings and drafts. Sign in separately in each app.
+
+| iPhone app | Hosts it discovers | Tailnet port | Build an unsigned IPA |
+| --- | --- | --- | --- |
+| Unimux | Installed desktop apps and headless hosts | 46897 | `pnpm --filter @unimux/mobile ios ipa` |
+| Unimux Dev | Development daemons | 46898 | `pnpm --filter @unimux/mobile ios ipa dev` |
+
+Choose a computer above the search field to see its chats. Tap the compose icon to start a chat, choose a model and folder, or attach photos and files. Swipe from the left edge to return. Agents keep running on the host while the app is suspended. Returning reconnects and loads the latest conversation. Unsent drafts stay on the phone. Push notifications are unavailable.
+
+To build for personal use, install the [development prerequisites](#development) on an Apple silicon Mac, including Rust via rustup and full Xcode with iOS support. Open Xcode once to complete setup. Install XcodeGen, libimobiledevice and CocoaPods with Homebrew, then build from the repository root.
+
+```sh
+brew install xcodegen libimobiledevice cocoapods
+pnpm install --frozen-lockfile
+pnpm --filter @unimux/mobile ios ipa
+```
+
+The builds write `Unimux.ipa` and `Unimux Dev.ipa` to `packages/mobile/build/`. Follow [AltStore Classic's Mac setup](https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos), transfer the desired IPA to Files on your phone, then add it in **My Apps**. Free signing expires after seven days. Leave AltServer running on a reachable Mac and enable [background refresh](https://faq.altstore.io/altstore-classic/your-altstore). Check **My Apps** and refresh manually if needed. AltStore can only refresh apps installed through it.
+
 ### Headless hosts
 
 On a machine without the desktop app, check out the matching release and install Node.js 24.15 or later, Go as specified in [go.mod](packages/tailnet/go.mod) and the pinned pnpm version. Sign in to the provider CLIs as the user who will run the daemon. From the repository root run `pnpm install --frozen-lockfile`, then `pnpm host start` for a foreground host. The headless profile uses its own `app.unimux.host` state directory and joins as an independent device on the release network.
@@ -58,6 +82,7 @@ Linux uses the Secret Service keyring when available at enrollment. On headless 
 ## Architecture
 
 - The **desktop app** owns workspaces and remembers each tab’s host. Tabs on the same host share an agent client within a window.
+- The [iPhone app](packages/mobile) shares the [chat UI and client](packages/ui/src/chat.ts). Its embedded node uses a device-only Keychain key and only initiates connections. A loopback gateway carries WebSockets and signed media over verified streams.
 - The [embedded Tailscale node](packages/tailnet) owns enrollment, device discovery, same-user identity checks and encrypted connections. A native helper runs only while the daemon has Tailscale enabled.
 - The local daemon’s [host service](packages/daemon/src/hosts/service.ts) owns preferences, sharing grants, discovery of compatible hosts and routing. It forwards requests over verified streams and serves remote media through loopback.
 - The **daemon on the selected host** runs Claude Code or Codex and owns the session history, files and Git reads. Sessions keep running when a tab closes or the desktop disconnects.
@@ -84,6 +109,10 @@ In a second terminal, run `pnpm ui:desktop` for the desktop app or `pnpm ui` for
 | Isolated Tailscale network (optional) | `pnpm test:tailnet` |
 | UI build and types | `pnpm --filter @unimux/ui build` |
 | UI tests | `pnpm --filter @unimux/ui test` |
+| Mobile build and types | `pnpm --filter @unimux/mobile build` |
+| Mobile networking and WebKit | `pnpm --filter @unimux/mobile test:network` and `pnpm --filter @unimux/mobile test` |
+| Build Unimux Dev or Unimux for the simulator | `pnpm --filter @unimux/mobile ios simulator` or `pnpm --filter @unimux/mobile ios simulator official` |
+| Install and test both apps in a temporary iPhone simulator | `pnpm --filter @unimux/mobile ios test` |
 | Seeded transcript drift and frame timing | `pnpm --filter @unimux/ui exec playwright test agent-window -g "cold transcript"` |
 | Large transcript benchmark (after building daemon and UI) | `node packages/ui/scripts/bench-transcript.mjs` |
 | Desktop shell | `cargo test --locked --manifest-path packages/ui/src-tauri/Cargo.toml` |
@@ -94,7 +123,11 @@ The daemon suite runs the same session scenarios locally and through a second da
 
 Before the first UI test run, install the browsers with `pnpm --filter @unimux/ui exec playwright install chromium webkit`.
 
-Set `UNIMUX_DATA_DIR` to the same absolute path for the development daemon and desktop app to override their data location. Use `UNIMUX_PORT` for a fixed port, `UNIMUX_ORIGIN` for a browser origin, or `UNIMUX_CODEX_PATH` and `UNIMUX_CLAUDE_PATH` to select provider executables. Set `UNIMUX_DISABLE_TAILSCALE=1` to run an isolated daemon without discovery, network sharing or login registration.
+Mobile tests run two isolated daemons with test providers on a private tailnet. WebKit drives the mobile frontend on port 1421. The native test requires an installed iPhone simulator runtime. It checks that each app discovers only its matching host, sends a message to the intended daemon, and retains its session across relaunch and sign-out in the other app. It also exercises the keyboard, file menu, backgrounding and swipe navigation. Both suites run without personal accounts.
+
+Set `UNIMUX_DATA_DIR` to the same absolute path for the development daemon and desktop app to override their data location. Use `UNIMUX_PORT` for a fixed port or `UNIMUX_ORIGIN` for a browser origin. Set `UNIMUX_DISABLE_TAILSCALE=1` to run an isolated daemon without discovery, network sharing or login registration.
+
+The daemon looks for Claude Code on the host’s `PATH`, then in `~/.local/bin`. Set `UNIMUX_CLAUDE_PATH` to an absolute executable path to override discovery. Use `UNIMUX_CODEX_PATH` to select a Codex executable.
 
 </details>
 

@@ -78,7 +78,9 @@ export function directoryName(path: string) {
   return path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || path;
 }
 
-export function useAgentChat({ savedState, setSavedState, runTask }: Pick<WindowProps<AgentState>, "savedState" | "setSavedState" | "runTask">,
+export type ChatBinding = Pick<WindowProps<AgentState>, "savedState" | "setSavedState" | "runTask">;
+
+export function useAgentChat({ savedState, setSavedState, runTask }: ChatBinding,
   homeDirectory: string | undefined, changeHost: (id: string) => void) {
   const client = useAgentClient();
   const { hostId } = client;

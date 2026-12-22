@@ -1,0 +1,314 @@
+import { expect, type Page } from "@playwright/test";
+import { test } from "./hosts";
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const capture = async (page: Page, name: string) => {
+  if (!process.env.UNIMUX_VISUAL_AUDIT_DIR) return;
+  await page.locator(".chat-page").evaluateAll(pages => Promise.allSettled(
+    pages.flatMap(el => el.getAnimations().map(a => a.finished.then(() => null))),
+  ));
+  await page.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/" + name + ".png" });
+};
+const message = (page: Page) => page.getByRole("textbox", { name: "Message", exact: true });
+
+test("create on a selected host with its folder and model, then return to its chat list", async ({ page, hosts }) => {
+  await page.goto("/");
+  await button(page, "Host: laptop").tap();
+  await page.getByRole("menuitemradio", { name: "studio" }).tap();
+  await button(page, "New chat").tap();
+  await expect(button(page, "Model: Studio One")).toBeVisible();
+  await expect(page.locator(".agent-context .provider-icon")).toHaveCSS("mask-repeat", "no-repeat");
+  await capture(page, "new-chat");
+  await button(page, "Model: Studio One").tap();
+  await page.getByRole("menuitemradio", { name: /Studio Two/ }).tap();
+  await button(page, "Folder: ~").tap();
+  await expect(page.getByRole("menuitem", { name: "checkout" })).toBeVisible();
+  await capture(page, "folder");
+  await page.getByRole("menuitem", { name: "checkout" }).tap();
+  await page.getByRole("menuitem", { name: "Select folder" }).tap();
+  await expect(button(page, "Folder: checkout")).toBeVisible();
+  await message(page).fill("A short question");
+  await button(page, "Send").tap();
+  await expect(page.getByText("Studio received A short question")).toBeVisible();
+  await capture(page, "reply");
+  expect(await hosts.studio.rpc("sessions.list")).toMatchObject([{ cwd: expect.stringContaining("checkout"), model: "Two" }]);
+  expect(await hosts.laptop.rpc("sessions.list")).toEqual([]);
+  await button(page, "Back to chats").tap();
+  await page.getByRole("listitem").filter({ hasText: "checkout" }).getByRole("button").tap();
+  await expect(page.getByText("Studio received A short question")).toBeVisible();
+  await button(page, "Back to chats").tap();
+  await button(page, "Host: studio").tap();
+  await page.getByRole("menuitemradio", { name: "laptop" }).tap();
+  await expect(page.getByText("No chats yet")).toBeVisible();
+  await expect(page.getByRole("listitem")).toHaveCount(0);
+});
+
+test("keep a draft and its files on the selected host across reload, loss and recovery", async ({ page, hosts }) => {
+  await page.goto("/");
+  await button(page, "New chat").tap();
+  await message(page).fill("read memo");
+  await button(page, "Host: laptop").tap();
+  await page.getByRole("menuitemradio", { name: "studio" }).tap();
+  await expect(message(page)).toHaveValue("read memo");
+  await expect(button(page, "Model: Studio One")).toBeVisible();
+  const picking = page.waitForEvent("filechooser");
+  await button(page, "Attach files").tap();
+  const picker = await picking;
+  expect(picker.isMultiple()).toBeTruthy();
+  await picker.setFiles({ name: "memo.txt", mimeType: "text/plain", buffer: Buffer.from("private bytes") });
+  await expect(page.getByText("memo.txt", { exact: true }).first()).toBeVisible();
+  await expect(button(page, "Host: studio")).toBeDisabled();
+  await page.reload();
+  await expect(message(page)).toHaveValue("read memo");
+  await button(page, "Send").tap();
+  const reply = page.getByText("Studio received read memo private bytes");
+  await expect(reply).toBeVisible();
+  await hosts.studio.rpc("hosts.update", { sharing: false });
+  await hosts.read("refresh");
+  await expect(page.getByRole("region", { name: "Agent" }).getByText(/Host is offline/)).toBeVisible({ timeout: 10_000 });
+  await expect(reply).toBeVisible();
+  await message(page).fill("wait for host");
+  await expect(button(page, "Send")).toBeDisabled();
+  await page.reload();
+  await expect(message(page)).toHaveValue("wait for host");
+  await hosts.studio.rpc("hosts.update", { sharing: true });
+  await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+  await expect(reply).toBeVisible({ timeout: 10_000 });
+  await button(page, "Send").tap();
+  await expect(page.getByText("Studio received wait for host")).toBeVisible();
+  expect(await hosts.laptop.rpc("sessions.list")).toEqual([]);
+  expect(await hosts.studio.rpc("sessions.list")).toHaveLength(1);
+});
+
+test("resume a desktop chat, resolve a request, search and keep drafts separate across identical IDs", async ({ page, hosts }) => {
+  for (const host of [hosts.laptop, hosts.studio]) {
+    await host.rpc("session.create", { sessionId: "same", loginId: "codex", cwd: host.home });
+    await host.rpc("session.send", { sessionId: "same", clientMessageId: "one", text: "confirm" });
+  }
+  await page.goto("/");
+  await page.getByRole("listitem").getByRole("button").tap();
+  await expect(button(page, "Allow on Laptop")).toBeVisible();
+  await capture(page, "approve");
+  await button(page, "Allow on Laptop").tap();
+  await expect(page.getByText("Laptop received confirm")).toBeVisible();
+  await message(page).fill("only laptop");
+  await button(page, "Back to chats").tap();
+  const search = page.getByRole("searchbox", { name: "Search chats" });
+  await expect(search).toBeVisible();
+  await capture(page, "list");
+  await search.fill("nothing visible");
+  await expect(page.getByText("No matching chats")).toBeVisible();
+  await search.fill("laptop");
+  await page.getByRole("listitem").getByRole("button").tap();
+  await expect(message(page)).toHaveValue("only laptop");
+  await button(page, "Back to chats").tap();
+  await button(page, "Host: laptop").tap();
+  await page.getByRole("menuitemradio", { name: "studio" }).tap();
+  await page.getByRole("listitem").getByRole("button").tap();
+  await expect(message(page)).toHaveValue("");
+  await expect(button(page, "Allow on Studio")).toBeVisible();
+  await expect(page.getByText("Laptop received confirm")).toHaveCount(0);
+});
+
+test("the keyboard leaves the composer and slash picker on screen, back restores a draft", async ({ page, hosts }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/");
+  await button(page, "New chat").tap();
+  await expect(button(page, "Model: Laptop One")).toBeVisible();
+  for (const name of ["Attach files", "Model: Laptop One", "Host: laptop", "Folder: ~", "Send"]) {
+    const target = button(page, name);
+    await expect(target).toBeInViewport({ ratio: 1 });
+    const { width, height } = (await target.boundingBox())!;
+    expect(Math.min(width, height), name).toBeGreaterThanOrEqual(44);
+  }
+  await message(page).tap();
+  await page.evaluate(() => {
+    const viewport = window.visualViewport!;
+    Object.defineProperties(viewport, {
+      height: { configurable: true, value: 345 },
+      pageTop: { configurable: true, value: 74 },
+    });
+    viewport.dispatchEvent(new Event("resize"));
+  });
+  await message(page).fill("/folder");
+  const option = page.getByRole("option", { name: /\/folder/ });
+  await expect(option).toBeVisible();
+  const composer = page.locator(".agent-composer");
+  await expect.poll(async () => (await composer.boundingBox())!.y + (await composer.boundingBox())!.height).toBeLessThanOrEqual(419);
+  expect((await option.boundingBox())!.y).toBeGreaterThanOrEqual(74);
+  await option.tap();
+  await button(page, "Run command").tap();
+  await expect(page.getByRole("menuitem", { name: "checkout" })).toBeVisible();
+  const search = page.getByRole("textbox", { name: "Search choose folder" });
+  await search.fill("checkout");
+  await page.getByRole("menuitem", { name: "checkout" }).tap();
+  await page.getByRole("menuitem", { name: "Select folder" }).tap();
+  await message(page).fill("draft");
+  await message(page).press("Enter");
+  await expect(message(page)).toHaveValue("draft\n");
+  await button(page, "Back to chats").tap();
+  await page.getByRole("listitem").filter({ hasText: "draft" }).getByRole("button").tap();
+  await expect(message(page)).toHaveValue("draft\n");
+  await expect(button(page, "Folder: checkout")).toBeVisible();
+  expect(await hosts.laptop.rpc("sessions.list")).toEqual([]);
+});
+
+test("image previews use the signed host route, including byte ranges after reload", async ({ page, hosts }) => {
+  const view = await hosts.read();
+  const laptop = view.peers.find(p => p.name === "laptop")!;
+  await page.goto("/");
+  await button(page, "New chat").tap();
+  const picking = page.waitForEvent("filechooser");
+  await button(page, "Attach files").tap();
+  const buffer = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+iBsEAAAAASUVORK5CYII=", "base64");
+  await (await picking).setFiles({ name: "photo.png", mimeType: "image/png", buffer });
+  const preview = button(page, "View photo.png");
+  await expect(preview).toBeVisible();
+  await page.reload();
+  const image = preview.locator("img");
+  await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1);
+  const url = (await image.getAttribute("src"))!;
+  expect(url.startsWith("http://127.0.0.1:" + view.port + "/hosts/" + laptop.id + "/media/")).toBeTruthy();
+  const response = await page.request.get(url, { headers: { Range: "bytes=0-7" } });
+  expect(response.status()).toBe(206);
+  expect(await response.body()).toEqual(buffer.subarray(0, 8));
+  await preview.tap();
+  await button(page, "Close viewer").tap();
+  await button(page, "Remove photo.png").tap();
+  await expect(preview).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(view.token);
+});
+
+test("search reaches older conversations beyond the first page and stays on its host", async ({ page, hosts }) => {
+  const host = hosts.laptop;
+  await host.rpc("session.create", { sessionId: "old", loginId: "codex", cwd: host.home + "/checkout" });
+  for (let n = 0; n < 103; n++) {
+    await host.rpc("session.create", { sessionId: "n" + n, loginId: "codex", cwd: host.home });
+  }
+  await page.goto("/");
+  const search = page.getByRole("searchbox", { name: "Search chats" });
+  const list = page.getByRole("list", { name: "Chats" });
+  await expect(page.getByRole("listitem")).toHaveCount(100);
+  await list.evaluate(el => { el.scrollTop = 640; });
+  await button(page, "New chat").tap();
+  await button(page, "Back to chats").tap();
+  await expect(list).toHaveJSProperty("scrollTop", 640);
+  await search.fill("checkout");
+  await expect(page.getByRole("listitem")).toHaveCount(1);
+  await page.getByRole("listitem").getByRole("button").tap();
+  await expect(button(page, "Folder: checkout")).toBeVisible();
+  await message(page).fill("old session");
+  await button(page, "Send").tap();
+  await expect(page.getByText("Laptop received old session")).toBeVisible();
+  await button(page, "Back to chats").tap();
+  await expect(search).toHaveValue("checkout");
+  await button(page, "Clear search").tap();
+  await expect(page.getByRole("listitem").first()).toContainText("checkout");
+  expect(await hosts.studio.rpc("sessions.list")).toEqual([]);
+});
+
+test("a lost admission reply survives a cold reload and retries the same receipt once", async ({ page, hosts }) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("dropped")) return;
+    window.WebSocket = class extends WebSocket {
+      private drop?: number;
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols);
+        this.addEventListener("message", event => {
+          if (this.drop === undefined || JSON.parse(event.data).id !== this.drop) return;
+          event.stopImmediatePropagation();
+          sessionStorage.setItem("dropped", "true");
+          this.close();
+        });
+      }
+      override send(data: Parameters<WebSocket["send"]>[0]) {
+        if (typeof data === "string" && data.startsWith("{")) {
+          const message = JSON.parse(data);
+          if (message.method === "session.send") this.drop = message.id;
+        }
+        super.send(data);
+      }
+    };
+  });
+  await page.goto("/");
+  await button(page, "New chat").tap();
+  await message(page).fill("do this once");
+  await button(page, "Send").tap();
+  await expect(button(page, "Retry send")).toBeVisible();
+  await page.reload();
+  await button(page, "Retry send").tap();
+  await expect(button(page, "Retry send")).toHaveCount(0);
+  await expect(page.getByRole("article", { name: "Assistant" })).toHaveCount(1);
+  await expect(page.getByText("Laptop received do this once")).toHaveCount(1);
+  expect(await hosts.laptop.rpc("sessions.list")).toHaveLength(1);
+});
+
+test("return from suspension with the host's latest turn and queued work", async ({ page, hosts }) => {
+  await page.goto("/");
+  await button(page, "New chat").tap();
+  await message(page).fill("work");
+  await button(page, "Send").tap();
+  await expect(button(page, "Stop")).toBeVisible();
+  await message(page).fill("do next");
+  await button(page, "Queue follow-up").tap();
+  await expect(page.getByRole("region", { name: "Queued follow-ups" })).toContainText("do next");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.getByRole("region", { name: "Agent" }).getByText("Connection paused.")).toBeAttached();
+  const [session] = await hosts.laptop.rpc<{ id: string; turnId: string }[]>("sessions.list");
+  await hosts.laptop.rpc("session.interrupt", { sessionId: session!.id, turnId: session!.turnId });
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(button(page, "Send next")).toBeVisible();
+  await button(page, "Send next").tap();
+  await expect(page.getByText("Laptop received do next")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Queued follow-ups" })).toHaveCount(0);
+});
+
+test("/resume opens the selected host's chat and /clear does not modify it", async ({ page, hosts }) => {
+  await hosts.studio.rpc("session.create", { sessionId: "old", loginId: "codex", cwd: hosts.studio.home + "/checkout" });
+  await hosts.studio.rpc("session.send", { sessionId: "old", clientMessageId: "1", text: "previously" });
+  await page.goto("/");
+  await button(page, "Host: laptop").tap();
+  await page.getByRole("menuitemradio", { name: "studio" }).tap();
+  await button(page, "New chat").tap();
+  await message(page).fill("/resume");
+  await button(page, "Run command").tap();
+  await page.getByRole("dialog").getByRole("button", { name: /checkout/ }).tap();
+  await expect(page.getByText("Studio received previously")).toBeVisible();
+  await message(page).fill("/clear");
+  await button(page, "Run command").tap();
+  await expect(button(page, "Folder: checkout")).toBeEnabled();
+  await expect(page.getByText("Studio received previously")).toHaveCount(0);
+  await message(page).fill("new chat");
+  await button(page, "Send").tap();
+  await expect(page.getByText("Studio received new chat")).toBeVisible();
+  expect(await hosts.studio.rpc("sessions.list")).toHaveLength(2);
+  expect(await hosts.laptop.rpc("sessions.list")).toEqual([]);
+});
+
+test("a failed local checkpoint blocks the send until the draft can be saved", async ({ page, hosts }) => {
+  await page.addInitScript(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key: string, value: string) {
+      if (key.includes(".draft.") && value.includes('"pending"') && !sessionStorage.getItem("space")) {
+        throw new DOMException("No space", "QuotaExceededError");
+      }
+      write.call(this, key, value);
+    };
+  });
+  await page.goto("/");
+  await button(page, "New chat").tap();
+  await message(page).fill("save first");
+  await button(page, "Send").tap();
+  await expect(page.getByRole("alert").filter({ hasText: "Cannot save" })).toBeVisible();
+  expect(await hosts.laptop.rpc("sessions.list")).toEqual([]);
+  await page.evaluate(() => sessionStorage.setItem("space", "available"));
+  await button(page, "Retry send").tap();
+  await expect(page.getByText("Laptop received save first")).toBeVisible();
+  expect(await hosts.laptop.rpc("sessions.list")).toHaveLength(1);
+});

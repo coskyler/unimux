@@ -11,6 +11,7 @@ function discover(rows: ModelInfo[], effective: ResolvedSettings["effective"], o
     executable: process.execPath,
     resolveSettings: async () => ({ effective, sources: [], provenance: {} }) as ResolvedSettings,
     loadQuery: async () => ({ options }) => {
+      assert.equal(options.pathToClaudeCodeExecutable, process.execPath);
       assert.equal(options.persistSession, false);
       return {
         async *[Symbol.asyncIterator]() {}, async interrupt() {}, close() {},
@@ -94,6 +95,7 @@ test("Claude omits unverifiable controls, respects both Auto restrictions and ex
 test("Claude only remembers Fast when the SDK account permits a saved preference", async () => {
   for (const apiProvider of ["firstParty", "vertex", undefined, "failed"] as const) {
     const provider = claudeProvider({
+      executable: process.execPath,
       resolveSettings: async () => ({ effective: { fastMode: true }, sources: [], provenance: {} }),
       loadQuery: async () => () => ({
         async *[Symbol.asyncIterator]() {}, async interrupt() {}, close() {},
@@ -115,7 +117,7 @@ test("Claude only remembers Fast when the SDK account permits a saved preference
 test("Claude keeps discovery input open for settings probes and closes it without a prompt", async () => {
   let ended = false;
   let reading: Promise<unknown> | undefined;
-  const provider = claudeProvider({ loadQuery: async () => ({ prompt }) => {
+  const provider = claudeProvider({ executable: process.execPath, loadQuery: async () => ({ prompt }) => {
     reading = prompt[Symbol.asyncIterator]().next().then(result => { ended = true; return result; });
     return {
       async *[Symbol.asyncIterator]() {}, async interrupt() {}, close() {},

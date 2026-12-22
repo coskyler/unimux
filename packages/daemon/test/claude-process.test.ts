@@ -3,18 +3,19 @@ import { once } from "node:events";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { claudeApiFixture } from "./fixtures/claude-api.js";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import type { SessionSummary } from "@unimux/daemon-protocol";
 import { hostTest } from "./fixtures/host-test.js";
 import { claudeDefinition } from "../src/services/agent/providers/claude/adapter.js";
 
 hostTest("the official Claude executable releases an idle process and resumes through the WebSocket", { timeout: 20_000 }, async (t, { startDaemon, connect }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-claude-process-"));
-  const { api, responseText, streamedPrompts, url } = await claudeApiFixture();
+  const { api, executable, responseText, streamedPrompts, url } = await claudeApiFixture();
   const config = join(dataDir, "claude-config");
   await mkdir(config);
   // Node runs test files in separate processes. Configure only this test's Claude subprocesses.
   Object.assign(process.env, {
+    PATH: [dirname(executable), process.env.PATH].join(delimiter),
     CLAUDE_CONFIG_DIR: config,
     ANTHROPIC_BASE_URL: url,
     ANTHROPIC_API_KEY: "unimux-local-fixture",

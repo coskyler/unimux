@@ -23,7 +23,7 @@ interface AgentBridge {
   };
 }
 
-function chooseFiles(): Promise<File[]> {
+export function chooseFiles(): Promise<File[]> {
   return new Promise(resolve => {
     const picker = document.createElement("input");
     picker.type = "file";

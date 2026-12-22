@@ -2,6 +2,11 @@
   "name": "@unimux/ui",
   "private": true,
   "type": "module",
+  "exports": {
+    "./chat": "./src/chat.ts",
+    "./chat.css": "./src/chat.css",
+    "./design": "./src/design.ts"
+  },
   "scripts": {
     "dev": "pnpm --filter @unimux/daemon-protocol build && vite",
     "build": "pnpm --filter @unimux/daemon-protocol build && pnpm check:colors && tsc --noEmit && vite build",

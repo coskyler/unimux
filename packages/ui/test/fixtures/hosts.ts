@@ -12,7 +12,7 @@ interface Ready {
   discovery: { token: string; url: string };
 }
 
-async function machine(root: string, name: string) {
+export async function machine(root: string, name: string) {
   const home = join(root, name);
   await mkdir(join(home, "checkout"), { recursive: true });
   const child = fork(new URL("../../../daemon/dist/test/fixtures/ui-host.js", import.meta.url), [name], {

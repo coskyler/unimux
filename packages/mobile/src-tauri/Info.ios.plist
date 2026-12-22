@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>UISupportedInterfaceOrientations</key>
+  <array><string>UIInterfaceOrientationPortrait</string></array>
+  <key>UISupportedInterfaceOrientations~ipad</key>
+  <array><string>UIInterfaceOrientationPortrait</string></array>
+  <key>UIRequiresFullScreen</key><true/>
+  <key>UIUserInterfaceStyle</key><string>Dark</string>
+  <key>NSCameraUsageDescription</key><string>Take a photo or video to attach to a chat.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Include audio when recording a video to attach to a chat.</string>
+  <key>NSPhotoLibraryUsageDescription</key><string>Choose photos and videos to attach to a chat.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Connect directly to your Tailscale devices on this network.</string>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+</dict>
+</plist>

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Unimux Dev",
+  "version": "0.1.0",
+  "identifier": "app.unimux.mobile.dev",
+  "build": {
+    "frontendDist": "../dist",
+    "beforeBuildCommand": "pnpm build"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{ "label": "main", "title": "Unimux", "theme": "Dark", "disableInputAccessoryView": true }],
+    "security": {
+      "csp": "default-src 'self'; base-uri 'none'; object-src 'none'; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:* http://127.0.0.1:*; img-src 'self' data: blob: https: http://127.0.0.1:*; frame-src http://127.0.0.1:*; media-src 'self' data: blob: https: http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; font-src 'self' data:"
+    }
+  },
+  "bundle": {
+    "icon": ["icons/icon.png"],
+    "resources": { "../build/TAILNET-LICENSES.txt": "TAILNET-LICENSES.txt" },
+    "iOS": { "minimumSystemVersion": "18.0" }
+  }
+}

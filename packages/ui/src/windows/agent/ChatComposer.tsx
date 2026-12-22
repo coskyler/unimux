@@ -12,7 +12,6 @@ import { Button, IconButton } from "../../design/Button";
 import { ContextMeter, type useSessionTelemetry } from "./ContextMeter";
 import { ComposerOptions, useComposerOptions } from "./ComposerOptions";
 import { above, type PopupAnchor } from "../../design/PopupMenu";
-import { HostPicker } from "./HostPicker";
 import { FolderPicker } from "./FolderPicker";
 import { RecentSessions } from "./RecentSessions";
 import { SlashAutocomplete, useSlashCommands } from "./SlashAutocomplete";
@@ -34,13 +33,14 @@ function fitInput(field: HTMLTextAreaElement) {
   mirror.remove();
 }
 
-export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSignIn, children }: {
+export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSignIn, hostControl, children }: {
   chat: Chat;
   telemetry: ReturnType<typeof useSessionTelemetry>;
   input: RefObject<HTMLTextAreaElement | null>;
   visible: boolean;
   onRecent(session: SessionSummary): boolean;
   onSignIn(): void;
+  hostControl?: ReactNode;
   children?: ReactNode;
 }) {
   const client = useAgentClient();
@@ -265,7 +265,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
               className="agent-control" disabled={!chat.canAttach}
               onClick={() => void chat.chooseAttachments()}><Paperclip size={16} /></IconButton>}
             <ComposerOptions chat={chat} visible={visible} controller={controller}/>
-            <HostPicker chat={chat} visible={visible} />
+            {hostControl}
             {folderName && <Button variant="ghost" size="compact" className="agent-control agent-folder"
               aria-label={`Folder: ${folderName}`} aria-haspopup="dialog" aria-expanded={popup?.kind === "folder"}
               disabled={!canChooseFolder} onClick={event =>

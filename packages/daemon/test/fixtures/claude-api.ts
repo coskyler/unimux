@@ -1,8 +1,19 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
+
+// Exercise the real protocol against a pinned external CLI without requiring a developer login or install.
+function fixtureExecutable() {
+  const sdk = createRequire(import.meta.resolve("@anthropic-ai/claude-agent-sdk"));
+  const { platform, arch } = process;
+  const header = platform === "linux" ? (process.report.getReport() as { header: { glibcVersionRuntime?: string } }).header : undefined;
+  const name = `@anthropic-ai/claude-agent-sdk-${platform}-${arch}${header && !header.glibcVersionRuntime ? "-musl" : ""}`;
+  return sdk.resolve(`${name}/claude${platform === "win32" ? ".exe" : ""}`);
+}
 
 export async function claudeApiFixture() {
+  const executable = fixtureExecutable();
   const streamedPrompts: string[] = [];
   const responseText = "UNIMUX_MOCK_OK";
   const api = createServer(async (request, response) => {
@@ -48,5 +59,5 @@ export async function claudeApiFixture() {
   await once(api, "listening");
   const address = api.address();
   assert.ok(address && typeof address === "object");
-  return { api, streamedPrompts, responseText, url: `http://127.0.0.1:${address.port}` };
+  return { api, executable, streamedPrompts, responseText, url: `http://127.0.0.1:${address.port}` };
 }
