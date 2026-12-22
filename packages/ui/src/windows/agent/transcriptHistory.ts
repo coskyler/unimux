@@ -241,7 +241,9 @@ export class TranscriptHistory {
 
   private trim() {
     // Rollover also happens in hidden tabs, where no viewport effect is running.
-    const newest = this.ranges.at(-1);
+    // A gap after the old live tail must not evict it before the viewport
+    // protects both sides of the current page boundary.
+    const newest = this.ranges.findLast(page => !page.offline);
     const sequence = this.readingSequence;
     let changed = false;
     for (const page of this.ranges) {
