@@ -16,6 +16,7 @@
   },
   "bundle": {
     "icon": ["icons/icon.png"],
+    "resources": { "../build/TAILNET-LICENSES.txt": "TAILNET-LICENSES.txt" },
     "iOS": { "minimumSystemVersion": "18.0" }
   }
 }

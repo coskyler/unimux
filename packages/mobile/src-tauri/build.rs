@@ -31,13 +31,7 @@ fn build_network() {
             go.env_remove(name);
         }
     }
-    let tags = [
-        "ts_omit_logtail",
-        "ts_omit_webclient",
-        "ts_omit_peerapiserver",
-        "ts_omit_taildrop",
-        "ts_omit_serve",
-    ];
+    let tags = include_str!("../../tailnet/build.tags").trim();
     let status = go
         .current_dir("../network")
         .env("GOOS", "ios")
@@ -52,7 +46,7 @@ fn build_network() {
             "-trimpath",
             "-buildmode=c-archive",
         ])
-        .args(["-tags", &tags.join(","), "-ldflags=-s -w", "-o"])
+        .args(["-tags", tags, "-ldflags=-s -w", "-o"])
         .arg(out.join("libunimux_net.a"))
         .arg("./ios")
         .status()

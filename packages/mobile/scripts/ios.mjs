@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { writeNotices } from "../../../scripts/tailnet-notices.mjs";
 
 const mode = process.argv[2] ?? "simulator";
 if (process.platform !== "darwin" || !["simulator", "test", "ipa"].includes(mode)) {
@@ -20,6 +21,11 @@ const arch = simulator ? "aarch64-sim" : "aarch64";
 const tauri = (...args) => run("pnpm", "run", "tauri", ...args);
 run("xcodebuild", "-checkFirstLaunchStatus");
 run("rustup", "target", "add", simulator ? "aarch64-apple-ios-sim" : "aarch64-apple-ios");
+mkdirSync("build", { recursive: true });
+await writeNotices({
+  cwd: "network", target: "./ios", bin: "build",
+  env: { ...process.env, GOOS: "ios", GOARCH: "arm64", CGO_ENABLED: "1" },
+});
 tauri("icon", "../ui/src-tauri/icons/source.png");
 tauri("ios", "init", "--ci", "--skip-targets-install");
 tauri("ios", "build", "--ci", "--target", arch, simulator ? "--debug" : "--no-sign");
@@ -41,8 +47,8 @@ if (simulator) {
   }
 } else {
   const ipa = resolve("build/Unimux.ipa");
-  mkdirSync("build", { recursive: true });
   run("unzip", "-tq", bundle);
+  run("unzip", "-tq", bundle, "*TAILNET-LICENSES.txt");
   copyFileSync(bundle, ipa);
   console.log("Unsigned IPA for AltStore Classic", ipa);
 }
