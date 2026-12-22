@@ -41,6 +41,25 @@ export function readingAnchor(layout: Layout, distance: number, height: number):
   return item ? { id: item.row.id, inset: top - item.start, page: item.row.page } : null;
 }
 
+// Lists, quotes and tables can span the whole viewport. Search each
+// container for the first visible child without measuring every sibling.
+function readingBlock(markdown: Element, top: number) {
+  let node: Element | undefined;
+  do {
+    const children: HTMLCollection = (node ?? markdown).children;
+    let low = 0, high = children.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (children[mid]!.getBoundingClientRect().bottom <= top) low = mid + 1;
+      else high = mid;
+    }
+    const child = children[low];
+    if (!child) break;
+    node = child;
+  } while (node.matches("ul, ol, li, blockquote, .agent-table, table, thead, tbody, tfoot"));
+  return node;
+}
+
 // Inside a long response, refine the row inset with the first visible
 // Markdown block. A late image can move this block without moving the row.
 export function measureReadingBlock(anchor: Anchor, row: HTMLElement, rowTop: number) {
@@ -53,15 +72,10 @@ export function measureReadingBlock(anchor: Anchor, row: HTMLElement, rowTop: nu
     return delta !== 0;
   }
   anchor.block = undefined;
-  const blocks = row.querySelector(".agent-markdown")?.children;
-  if (!blocks || anchor.inset <= 0) return false;
-  let low = 0, high = blocks.length;
-  while (low < high) {
-    const mid = Math.floor((low + high) / 2);
-    if (blocks[mid]!.getBoundingClientRect().bottom <= rowTop + anchor.inset) low = mid + 1;
-    else high = mid;
-  }
-  const node = blocks[low];
+  if (anchor.inset <= 0) return false;
+  const markdown = row.querySelector(".agent-markdown");
+  if (!markdown) return false;
+  const node = readingBlock(markdown, rowTop + anchor.inset);
   if (node) anchor.block = { node, offset: node.getBoundingClientRect().top - rowTop };
   return false;
 }
