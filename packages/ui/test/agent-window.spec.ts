@@ -6878,6 +6878,45 @@ test.describe("transcript stability", () => {
     expect(reads() - initial).toBeLessThan(15);
   });
 
+  for (const destination of ["first missing page", "latest"] as const) {
+    test(`navigating to the ${destination} during reconnect owns the reading position`, async ({ page }) => {
+      const history: { pageSize: number; ready?: Promise<void> } = { pageSize: 100 };
+      const { daemon, list, seed } = await start(page, { history });
+      await seed(userRows(50));
+      await list.evaluate(el => { el.scrollTop = -200; });
+      await nextPaint(page);
+      const gate = Promise.withResolvers<void>();
+      history.ready = gate.promise;
+      try {
+        await daemon.disconnect();
+        daemon.seedEvents(userRows(3000).map(row => ({ ...row, turnId: "offline-" + row.turnId, text: "Offline " + row.text })));
+        const gap = list.locator('[data-transcript-key^="gap:"]');
+        await expect(gap).toBeAttached();
+        if (destination === "first missing page") {
+          await gap.evaluate(el => {
+            const viewport = el.closest(".agent-transcript")!;
+            viewport.scrollTop += el.getBoundingClientRect().top - viewport.getBoundingClientRect().top + 80;
+          });
+          await expect(page.locator(".agent-history-loading")).toBeVisible();
+        } else {
+          await page.getByRole("button", { name: "Jump to latest" }).click();
+          await expect(list.getByText("Offline Row 2999", {exact: true})).toBeInViewport();
+        }
+      } finally {
+        gate.resolve();
+      }
+      await expect.poll(() => readingPosition(page)).not.toBeNull();
+      await nextPaint(page);
+      if (destination === "first missing page") {
+        expect((await readingPosition(page))?.id).toMatch(/^user:offline-row-[0-9]$/);
+      } else {
+        await expect(list.getByText("Offline Row 2999", {exact: true})).toBeInViewport();
+        expect(await list.evaluate(el => el.scrollTop)).toBe(0);
+      }
+      expect(daemon.calls.filter(c => c.method === "session.history").length).toBeLessThan(15);
+    });
+  }
+
   test("a reply that settles offline stays anchored while its older page refreshes", async ({ page }) => {
     const history: { pageSize: number; ready?: Promise<void> } = { pageSize: 100 };
     const { daemon, list, seed } = await start(page, { history });
