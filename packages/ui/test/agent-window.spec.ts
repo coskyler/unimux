@@ -7150,34 +7150,43 @@ test.describe("transcript stability", () => {
     await expect(result).toHaveCount(0);
   });
 
-  for (const position of ["above", "below"] as const) {
-    test(`a late image ${position} the reading paragraph preserves its position inside the same message`, async ({ page }) => {
-      const gate = Promise.withResolvers<void>();
-      await page.route("https://example.test/late.png", async route => {
-        await gate.promise;
-        await route.fulfill({ contentType: "image/png", body: previewImage });
+  const formats = {
+    paragraphs: (lines: string[]) => lines.join("\n\n"),
+    lists: (lines: string[]) => lines.map(line => "- " + line).join("\n"),
+    blockquotes: (lines: string[]) => lines.map(line => "> " + line).join("\n>\n"),
+    tables: (lines: string[]) => "| Content |\n| --- |\n" + lines.map(line => "| " + line + " |").join("\n"),
+  };
+  for (const [format, render] of Object.entries(formats)) {
+    for (const position of ["above", "below"] as const) {
+      test(`a late image ${position} the reader preserves the reading position in ${format}`, async ({ page }) => {
+        const gate = Promise.withResolvers<void>();
+        await page.route("https://example.test/late.png", async route => {
+          await gate.promise;
+          await route.fulfill({ contentType: "image/png", body: previewImage });
+        });
+        const { daemon, list } = await start(page);
+        const paragraphs = Array.from({ length: 75 }, (_, i) => "Paragraph " + i + ".");
+        paragraphs.splice(position === "above" ? 0 : 60, 0, "![Chart](https://example.test/late.png)");
+        const text = render(paragraphs);
+        await daemon.emit({ type: "message.assistant", turnId, itemId: "chart", startedAt: startAt,
+          startSequence: daemon.nextSequence(), text });
+        const anchor = list.getByText("Paragraph 24.", { exact: true });
+        const y = () => anchor.evaluate(el => el.getBoundingClientRect().top);
+        await expect(anchor).toBeAttached();
+        await nextPaint(page);
+        await anchor.evaluate(el => {
+          const viewport = el.closest(".agent-transcript")!;
+          viewport.scrollTop += el.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 70;
+        });
+        await expect(anchor).toBeInViewport();
+        await nextPaint(page);
+        const before = await y();
+        gate.resolve();
+        await expect.poll(() => list.locator("img").evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(320);
+        await nextPaint(page);
+        expect(Math.abs(await y() - before)).toBeLessThanOrEqual(1);
       });
-      const { daemon, list } = await start(page);
-      const paragraphs = Array.from({ length: 75 }, (_, i) => "Paragraph " + i + ".");
-      await daemon.emit({ type: "message.assistant", turnId, itemId: "chart", startedAt: startAt,
-        startSequence: daemon.nextSequence(), text: paragraphs.toSpliced(position === "above" ? 0 : 60, 0,
-          "![Chart](https://example.test/late.png)").join("\n\n") });
-      const anchor = list.getByText("Paragraph 24.", { exact: true });
-      const y = () => anchor.evaluate(el => el.getBoundingClientRect().top);
-      await expect(anchor).toBeAttached();
-      await nextPaint(page);
-      await anchor.evaluate(el => {
-        const viewport = el.closest(".agent-transcript")!;
-        viewport.scrollTop += el.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 70;
-      });
-      await expect(anchor).toBeInViewport();
-      await nextPaint(page);
-      const before = await y();
-      gate.resolve();
-      await expect.poll(() => list.locator("img").evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(320);
-      await nextPaint(page);
-      expect(Math.abs(await y() - before)).toBeLessThanOrEqual(1);
-    });
+    }
   }
 
   test("starting a list while streaming keeps an earlier local image painted", async ({ page }) => {
