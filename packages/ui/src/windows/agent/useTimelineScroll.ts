@@ -3,7 +3,7 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRe
 import { errorText } from "../../agentClient/client";
 import { contributesToPageHeight, type TranscriptRow } from "./transcriptWindow";
 import type { HistoryRange, TranscriptHistory } from "./transcriptHistory";
-import { GAP, layoutRows, readingAnchor, targetDistance, type Anchor, type Position } from "./transcriptGeometry";
+import { GAP, layoutRows, measureReadingBlock, readingAnchor, targetDistance, type Anchor, type Position } from "./transcriptGeometry";
 
 const BUFFER_PANES = 3;
 // A flick can travel several thousand pixels even in a short split pane.
@@ -115,9 +115,11 @@ export function useTimelineScroll(
 
   function measureRows() {
     let changed = false;
+    const { anchor } = position.current;
     for (const el of elements.current) {
       const id = el.dataset.transcriptKey!;
-      const size = el.getBoundingClientRect().height;
+      const { top, height: size } = el.getBoundingClientRect();
+      if (size > 0 && anchor?.id === id && measureReadingBlock(anchor, el, top)) changed = true;
       if (size > 0 && sizes.get(id) !== size) {
         sizes.set(id, size);
         changed = true;

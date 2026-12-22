@@ -2,7 +2,12 @@ import type { HistoryRange } from "./transcriptHistory";
 import type { TranscriptRow } from "./transcriptWindow";
 
 export const GAP = 13;
-export type Anchor = { id: string; inset: number; page?: HistoryRange };
+export type Anchor = {
+  id: string;
+  inset: number;
+  page?: HistoryRange;
+  block?: { node: Element; offset: number };
+};
 export type Position = { anchor: Anchor | null; distance: number; height: number };
 
 export function layoutRows(rows: readonly TranscriptRow[], sizes: Map<string, number>) {
@@ -32,6 +37,31 @@ export function readingAnchor(layout: Layout, distance: number, height: number):
   // A turn can acquire earlier children under the same header on the next page.
   if (item?.row.entry?.kind === "work") item = layout.items[item.index + 1] ?? item;
   return item ? { id: item.row.id, inset: top - item.start, page: item.row.page } : null;
+}
+
+// Inside a long response, refine the row inset with the first visible
+// Markdown block. A late image can move this block without moving the row.
+export function measureReadingBlock(anchor: Anchor, row: HTMLElement, rowTop: number) {
+  const block = anchor.block;
+  if (block && row.contains(block.node)) {
+    const offset = block.node.getBoundingClientRect().top - rowTop;
+    const delta = offset - block.offset;
+    anchor.inset += delta;
+    block.offset = offset;
+    return delta !== 0;
+  }
+  anchor.block = undefined;
+  const blocks = row.querySelector(".agent-markdown")?.children;
+  if (!blocks || anchor.inset <= 0) return false;
+  let low = 0, high = blocks.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (blocks[mid]!.getBoundingClientRect().bottom <= rowTop + anchor.inset) low = mid + 1;
+    else high = mid;
+  }
+  const node = blocks[low];
+  if (node) anchor.block = { node, offset: node.getBoundingClientRect().top - rowTop };
+  return false;
 }
 
 export function targetDistance(layout: Layout, { anchor, height, distance }: Position) {
