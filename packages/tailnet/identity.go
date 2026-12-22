@@ -2,9 +2,11 @@ package tailnet
 
 import (
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
+	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/net/tsaddr"
 )
@@ -27,6 +29,27 @@ type Snapshot struct {
 	Account string   `json:"account,omitempty"`
 	Self    *Device  `json:"self,omitempty"`
 	Peers   []Device `json:"peers"`
+}
+
+func (s Snapshot) peer(ip netip.Addr) Identity {
+	for _, d := range s.Peers {
+		if d.Online && slices.Contains(d.Addresses, ip) {
+			return d.Identity
+		}
+	}
+	return Identity{}
+}
+
+// MachineAuthorized governs the local backend's approval state. It can be
+// absent on peers, whose WhoIs identity must match the current network map.
+func (id Identity) matchesWhoIs(who *apitype.WhoIsResponse) bool {
+	if who == nil || who.Node == nil || who.UserProfile == nil {
+		return false
+	}
+	p := who.Node
+	return string(p.StableID) == id.ID && p.User == who.UserProfile.ID &&
+		strconv.FormatInt(int64(p.User), 10) == id.UserID &&
+		!p.Expired && len(p.Tags) == 0 && p.Sharer == 0
 }
 
 func device(p *ipnstate.PeerStatus) *Device {

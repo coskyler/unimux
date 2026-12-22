@@ -11,7 +11,9 @@ import (
 
 	"github.com/coskyler/unimux/packages/tailnet/internal/identity"
 	"github.com/zalando/go-keyring"
+	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 	"tailscale.com/tstest/integration"
 	"tailscale.com/tstest/integration/testcontrol"
@@ -122,6 +124,29 @@ func TestPrivateAddresses(t *testing.T) {
 	}
 }
 
+func TestPeerWhoIs(t *testing.T) {
+	expected := Identity{ID: "phone", UserID: "7"}
+	for _, tc := range []struct {
+		name string
+		node tailcfg.Node
+		user tailcfg.UserID
+		want bool
+	}{
+		{"personal device", tailcfg.Node{StableID: "phone", User: 7}, 7, true},
+		{"different device", tailcfg.Node{StableID: "other", User: 7}, 7, false},
+		{"different owner", tailcfg.Node{StableID: "phone", User: 8}, 8, false},
+		{"mismatched profile", tailcfg.Node{StableID: "phone", User: 7}, 8, false},
+		{"expired", tailcfg.Node{StableID: "phone", User: 7, Expired: true}, 7, false},
+		{"tagged", tailcfg.Node{StableID: "phone", User: 7, Tags: []string{"tag:work"}}, 7, false},
+		{"shared", tailcfg.Node{StableID: "phone", User: 7, Sharer: 8}, 7, false},
+	} {
+		who := &apitype.WhoIsResponse{Node: &tc.node, UserProfile: &tailcfg.UserProfile{ID: tc.user}}
+		if expected.matchesWhoIs(who) != tc.want {
+			t.Errorf("%s: expected match=%v", tc.name, tc.want)
+		}
+	}
+}
+
 func TestPersonalStreams(t *testing.T) {
 	c := coordinator(t, true, false)
 	a := startTest(t, c, "laptop", t.TempDir())
@@ -154,6 +179,25 @@ func TestPersonalStreams(t *testing.T) {
 	if len(y.Self.Addresses) != 2 {
 		t.Fatal("need both IP families")
 	}
+	// Production maps omit MachineAuthorized on peers. Change only the
+	// laptop's view of the server, leaving both local approvals intact.
+	status, err := a.client.StatusWithoutPeers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := y.Self.Addresses[0].String()
+	who, err := a.client.WhoIs(ctx, addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	who.Node.MachineAuthorized = false
+	if !c.AddRawMapResponse(status.Self.PublicKey, &tailcfg.MapResponse{PeersChanged: []*tailcfg.Node{who.Node}}) {
+		t.Fatal("could not update peer map")
+	}
+	waitState(t, a, func(s Snapshot) bool {
+		peer, err := a.client.WhoIs(ctx, addr)
+		return err == nil && !peer.Node.MachineAuthorized && len(s.Peers) == 1
+	})
 	open := func(ip netip.Addr) (*Stream, *Stream) {
 		out, err := a.Dial(ctx, y.Self.Identity, ip)
 		if err != nil {

@@ -29,15 +29,6 @@ func (n *Node) drop(s *Stream) error {
 	return s.Conn.Close()
 }
 
-func (s Snapshot) peer(ip netip.Addr) string {
-	for _, d := range s.Peers {
-		if d.Online && slices.Contains(d.Addresses, ip) {
-			return d.ID
-		}
-	}
-	return ""
-}
-
 func (n *Node) verify(ctx context.Context, s Snapshot, c *Stream) string {
 	if s.Self == nil || s.Self.Identity != c.owner {
 		return ""
@@ -50,20 +41,15 @@ func (n *Node) verify(ctx context.Context, s Snapshot, c *Stream) string {
 	if !ok {
 		return ""
 	}
-	id := s.peer(dst.AddrPort().Addr())
-	if id == "" || c.PeerID != "" && id != c.PeerID {
+	peer := s.peer(dst.AddrPort().Addr())
+	if peer.ID == "" || peer.UserID != c.owner.UserID || c.PeerID != "" && peer.ID != c.PeerID {
 		return ""
 	}
 	who, err := n.client.WhoIs(ctx, dst.String())
-	if err != nil || who.Node == nil || who.UserProfile == nil {
+	if err != nil || !peer.matchesWhoIs(who) {
 		return ""
 	}
-	peer := who.Node
-	if string(peer.StableID) != id || peer.User != who.UserProfile.ID || strconv.FormatInt(int64(peer.User), 10) != s.Self.UserID ||
-		!peer.MachineAuthorized || peer.Expired || len(peer.Tags) > 0 || peer.Sharer != 0 {
-		return ""
-	}
-	return id
+	return peer.ID
 }
 
 var errPeer = errors.New("Tailscale identity unavailable")
@@ -90,7 +76,7 @@ func (n *Node) admit(ctx context.Context, conn net.Conn, peer string, owner Iden
 // itself can also dial the system network.
 func (n *Node) Dial(ctx context.Context, peer Identity, ip netip.Addr) (*Stream, error) {
 	s, err := n.current(ctx)
-	if err != nil || peer.ID == "" || s.Self == nil || s.Self.UserID != peer.UserID || s.peer(ip) != peer.ID {
+	if err != nil || peer.ID == "" || s.Self == nil || s.Self.UserID != peer.UserID || s.peer(ip) != peer {
 		return nil, errPeer
 	}
 	dst := netip.AddrPortFrom(ip, n.port)
