@@ -14,7 +14,7 @@ export function Settings({ net, close: dismiss }: { net: Network; close(): void 
   const detail = signIn ? (opened ? "Finish signing in with your browser." : "Use the same personal account as your computers.")
     : view?.state === "approval" ? "Waiting for an admin to approve this device."
     : view?.state === "restricted" ? "Sign out and use a personal, untagged device."
-    : online ? view.account || "Signed in" : "Connecting…";
+    : online ? view.account || "Signed in" : error && !view ? "Unable to connect" : "Connecting…";
   return <ModalDialog aria-label="Settings" className="settings-sheet scroll-y" onDismiss={close}
     onClick={e => { if (e.target === e.currentTarget && e.clientY < e.currentTarget.getBoundingClientRect().top) close(); }}>
     <header className="bar" ref={handle}><h2>Settings</h2><Button variant="ghost" onClick={close}>Done</Button></header>
@@ -38,7 +38,7 @@ export function Settings({ net, close: dismiss }: { net: Network; close(): void 
         <div>Tailscale account<small>{detail}</small></div>
         {signIn ? <Button variant="primary" shape="pill" disabled={busy}
           onClick={() => void run("login")}>{opened ? "Open again" : "Sign in"}</Button>
-          : view && view.state !== "connecting" && <Button variant="ghost" disabled={busy}
+          : (error || view) && <Button variant="ghost" disabled={busy}
             onClick={() => void run("logout")}>Sign out</Button>}
       </div>}
       {!enabled && <p>Connect directly to your computers using your personal Tailscale account.</p>}

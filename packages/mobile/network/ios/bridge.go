@@ -60,6 +60,10 @@ func run(dir, action string, version int) (any, error) {
 		if service != nil {
 			err = service.Stop(action == "logout")
 			service = nil
+		} else if action == "logout" {
+			// A missing Keychain item prevents remote logout, but the user
+			// can still explicitly clear the unreadable local profile.
+			err = errors.New("no active identity")
 		}
 		if action == "logout" {
 			removed := os.RemoveAll(dir)

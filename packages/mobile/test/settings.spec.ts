@@ -45,6 +45,29 @@ test("no network before opt-in, private login handoff, approval, reconnect, them
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
+test("a missing Keychain credential can be cleared explicitly without replacing it on startup", async ({ page }) => {
+  const calls: string[] = [];
+  await page.exposeFunction("native", (_command: string, { action }: { action: string }) => {
+    calls.push(action);
+    if (action === "start" && !calls.includes("logout")) throw new Error("Cannot unlock the Tailscale identity on this device.");
+    return { state: "signIn", peers: [] };
+  });
+  await page.addInitScript("window.__TAURI__ = {core:{invoke:window.native}}");
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings", exact: true }).tap();
+  const toggle = page.getByRole("checkbox", { name: /Use Tailscale/ });
+  await toggle.tap();
+  await expect(page.getByRole("alert")).toContainText("Cannot unlock");
+  expect(calls).toEqual(["start"]);
+  const signOut = page.getByRole("button", { name: "Sign out" });
+  await expect(signOut).toBeVisible();
+  await signOut.tap();
+  await expect(toggle).not.toBeChecked();
+  await expect.poll(() => calls.at(-1)).toBe("logout");
+  await toggle.tap();
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+});
+
 test("a short settings drag cancels, a downward swipe dismisses, and Done still works", async ({ page }) => {
   await page.goto("/");
   const open = page.getByRole("button", { name: "Settings", exact: true });
