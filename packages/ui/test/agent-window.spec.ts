@@ -120,7 +120,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; failItemRead?: boolean; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean; sessionSpeed?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: string, model?: string) => boolean; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; failItemRead?: boolean; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number; fail?:boolean}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean; sessionSpeed?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -400,6 +400,9 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
         const historyBefore = params.after == null && timeline.length < items.length ? timeline[0]!.sequence : null;
         if (method === "session.history") {
           await options.history?.ready;
+          if (options.history?.fail) return send({ type: "frame", frame: JSON.stringify({
+            jsonrpc: "2.0", id, error: { code: -32009, message: "History unavailable" },
+          }) }, sender);
           if (options.history?.delayMs) await new Promise(resolve => setTimeout(resolve, options.history?.delayMs));
           return respond({timeline, historyBefore});
         }
@@ -7384,8 +7387,8 @@ test.describe("transcript stability", () => {
     }
   });
 
-  test("a seek crossing two evicted pages still gives loading feedback", async ({ page }) => {
-    const history: { pageSize: number; ready?: Promise<void> } = { pageSize: 100 };
+  async function pagedHistory(page: Page) {
+    const history: { pageSize: number; ready?: Promise<void>; fail?: boolean } = { pageSize: 100 };
     const { daemon, list, seed } = await start(page, { history });
     await seed(userRows(1500));
     const requests = () => daemon.calls.filter(c => c.method === "session.history").length;
@@ -7395,6 +7398,32 @@ test.describe("transcript stability", () => {
       await expect.poll(requests).toBeGreaterThan(count);
       await nextPaint(page);
     }
+    return { history, daemon, list, requests };
+  }
+
+  test("streaming never retries failed pages until the reader requests them again", async ({ page }) => {
+    const { history, daemon, list, requests } = await pagedHistory(page);
+    const middle = () => list.evaluate(el => { el.scrollTop = -(el.scrollHeight - el.clientHeight) / 2; });
+    history.fail = true;
+    await middle();
+    await expect(page.getByText("History unavailable", { exact: true })).toBeVisible();
+    await nextPaint(page);
+    const before = requests();
+    for (let i = 0; i < 6; i++) {
+      await daemon.emit({ type: "message.delta", itemId: "new", turnId, phase: "commentary", delta: "working " });
+      await nextPaint(page);
+    }
+    expect.soft(requests() - before).toBe(0);
+    history.fail = false;
+    await page.getByRole("button", { name: "Jump to latest" }).click();
+    await expect(list.getByText("Row 1499", {exact:true})).toBeInViewport();
+    await middle();
+    await expect.poll(requests).toBeGreaterThan(before);
+    await expect.poll(() => readingPosition(page)).not.toBeNull();
+  });
+
+  test("a seek crossing two evicted pages still gives loading feedback", async ({ page }) => {
+    const { history, list } = await pagedHistory(page);
     const pending = Promise.withResolvers<void>();
     history.ready = pending.promise;
     const loading = page.locator(".agent-history-loading");
