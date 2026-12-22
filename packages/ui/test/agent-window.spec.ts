@@ -6878,6 +6878,55 @@ test.describe("transcript stability", () => {
     expect(reads() - initial).toBeLessThan(15);
   });
 
+  test("a reply that settles offline stays anchored while its older page refreshes", async ({ page }) => {
+    const history: { pageSize: number; ready?: Promise<void> } = { pageSize: 100 };
+    const { daemon, list, seed } = await start(page, { history });
+    const itemId = "reader";
+    await seed([
+      ...userRows(200),
+      {type: "message.delta", turnId, itemId, phase: "commentary", delta: "Reading progress"},
+      {type: "request.opened", request: {kind: "approval", id: "offline-approval", title: "Check access", turnId,
+        choices: [{id: "allow", effect: "allow", scope: "once", label: "Approve once"}]}},
+      ...userRows(98).map(row => ({...row, turnId: "later-" + row.turnId})),
+    ]);
+    await list.evaluate(el => { el.scrollTop = -el.scrollHeight; });
+    await expect(list.getByText("Reading progress", { exact: true })).toBeInViewport();
+    await expect.poll(async () => Number(await page.locator(".agent-transcript-region").getAttribute("data-retained-items")))
+      .toBeGreaterThanOrEqual(200);
+    await list.getByText("Reading progress", {exact: true}).evaluate(el => {
+      const viewport = el.closest(".agent-transcript")!;
+      viewport.scrollTop += el.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 3;
+    });
+    await nextPaint(page);
+    const before = await readingPosition(page);
+    expect(before?.id).toBe("assistant:turn-1:reader");
+    const approval = list.getByRole("region", {name: "Approval request"});
+    await expect(approval).toBeInViewport();
+    const gate = Promise.withResolvers<void>();
+    history.ready = gate.promise;
+    const count = () => daemon.calls.filter(c => c.method === "session.subscribe").length;
+    const initial = count();
+    try {
+      await daemon.disconnect();
+      daemon.seedEvents([
+        {type: "message.assistant", turnId, itemId, phase: "commentary", text: "Reading progress complete"},
+        {type: "request.closed", requestId: "offline-approval", resolution: {status: "expired"}},
+        ...userRows(250).map(row => ({...row, turnId: "offline-" + row.turnId})),
+      ]);
+      await expect.poll(count).toBeGreaterThan(initial);
+      await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
+      await nextPaint(page);
+      expect.soft(await readingPosition(page)).toEqual(before);
+      await expect(approval).toHaveCount(0);
+    } finally {
+      gate.resolve();
+    }
+    await expect(approval).toHaveCount(0);
+    await expect(list.getByText("Reading progress complete", { exact: true })).toBeInViewport();
+    await nextPaint(page);
+    expect(await readingPosition(page)).toEqual(before);
+  });
+
   test("an expanded command holds its layout while a newer revision loads", async ({ page }) => {
     const options: { itemFields?: Record<string, unknown>; itemReadReady?: Promise<void> } = {};
     const { daemon, list } = await start(page, options);
