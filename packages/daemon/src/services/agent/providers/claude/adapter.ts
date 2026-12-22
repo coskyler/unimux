@@ -146,7 +146,7 @@ export function claudeProvider(options: {
   }
   let version: string | undefined;
   async function readVersion() {
-    const { stdout } = await execFileAsync(executable(), ["--version"], { timeout: 5000, windowsHide: true });
+    const { stdout } = await execFileAsync(executable(), ["--version"], { env, timeout: 5000, windowsHide: true });
     version = stdout.match(/\d+\.\d+\.\d+/)?.[0];
     return stdout.trim();
   }
