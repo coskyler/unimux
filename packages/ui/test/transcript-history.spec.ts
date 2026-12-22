@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { SessionSnapshot } from "@unimux/daemon-protocol";
+import type { SessionEventBody, SessionSnapshot } from "@unimux/daemon-protocol";
 import { AgentClient } from "../src/agentClient/client";
 import { fromSnapshot, withEvent } from "../src/agentClient/session";
 import { TranscriptHistory } from "../src/windows/agent/transcriptHistory";
@@ -124,6 +124,60 @@ test("evicted activity reserves one disclosure until expanded and leaves other t
   expect(project("work:a").map(row => row.page)).toEqual([pages[0], pages[1], pages[2]]);
   expect(project("work:a", "work:b").map(row => row.spacerHeight)).toEqual(pages.map(page => page.height));
 });
+
+for (const mixed of [false, true]) {
+  test("evicted pages follow the same work visibility as loaded rows" + (mixed ? " across turns" : ""), () => {
+    const at = "2026-01-01T00:00:00Z";
+    const turnId = "current";
+    let data = fromSnapshot({
+      session: { id: "s", cwd: "/", loginId: "codex", status: "running", turnId, createdAt: at, updatedAt: at },
+      sequence: 0, timeline: [], pendingRequests: [], historyBefore: null, workState: "working",
+    });
+    const client = new AgentClient(undefined);
+    let notify = () => {};
+    client.follow = (_, listener) => { notify = listener; return () => {}; };
+    client.getSession = () => ({ phase: "ready", data });
+    const history = new TranscriptHistory(client, data);
+    const stop = history.follow();
+    function emit(event: SessionEventBody) {
+      data = withEvent(data, { ...event, at, sessionId: "s", sequence: data.sequence + 1 });
+      notify();
+    }
+    function visible(...expanded: string[]) {
+      const { rows } = projectTranscriptWindow(data, history.pages, new Set(expanded),
+        { live: true, stopping: false, sending: false });
+      return {
+        gaps: rows.filter(row => !row.entry).length,
+        progress: rows.some(row => row.entry?.kind === "item" && row.entry.item.type === "message.assistant" &&
+          row.entry.item.phase === "commentary"),
+      };
+    }
+    for (let i = 0; i < 400; i++) {
+      const itemId = String(i);
+      if (i % 10 === 0) emit({ type: "message.assistant", itemId, turnId, phase: "commentary", text: "Progress", startSequence: i + 1, startedAt: at });
+      else emit({ type: "tool.updated", itemId, turnId: mixed && i % 2 ? "other" : turnId,
+        category: "read", name: "Read", status: "completed" });
+    }
+    const evicted = history.pages.filter(page => !page.items);
+    expect(evicted.length).toBeGreaterThan(0);
+    const open = { gaps: evicted.length, progress: true };
+    const folded = { gaps: 0, progress: false };
+    expect(visible()).toEqual(open);
+    emit({ type: "message.delta", itemId: "interim", turnId, phase: "final", delivery: "async", delta: "Interim" });
+    expect(visible()).toEqual(open);
+    emit({ type: "message.delta", itemId: "answer", turnId, phase: "final", delta: "Answer" });
+    expect.soft(visible()).toEqual(folded);
+    expect(visible("work:current")).toEqual(open);
+    expect.soft(visible("work:other")).toEqual({ ...folded, gaps: mixed ? evicted.length : 0 });
+    emit({ type: "tool.updated", itemId: "more", turnId, category: "read", name: "Read", status: "running" });
+    expect(visible()).toEqual(open);
+    emit({ type: "session.status", turnId, status: "idle", outcome: "completed" });
+    expect.soft(visible()).toEqual(folded);
+    expect(visible("work:current")).toEqual(open);
+    expect(evicted.every(page => !page.items)).toBe(true);
+    stop();
+  });
+}
 
 test("an offline interval loads from either edge and ignores superseded reads", async () => {
   const at = "2026-01-01T00:00:00Z";
