@@ -7033,4 +7033,46 @@ test.describe("transcript stability", () => {
     expect([...new Set(heights)]).toHaveLength(1);
     await expect(list.frameLocator("iframe").getByText("Preview")).toBeVisible();
   });
+
+  test("a seek crossing two evicted pages still gives loading feedback", async ({ page }) => {
+    const history: { pageSize: number; ready?: Promise<void> } = { pageSize: 100 };
+    const { daemon, list, seed } = await start(page, { history });
+    await seed(userRows(1500));
+    const requests = () => daemon.calls.filter(c => c.method === "session.history").length;
+    for (let i = 0; i < 11; i++) {
+      const count = requests();
+      await list.evaluate(el => { el.scrollTop = -el.scrollHeight; });
+      await expect.poll(requests).toBeGreaterThan(count);
+      await nextPaint(page);
+    }
+    const pending = Promise.withResolvers<void>();
+    history.ready = pending.promise;
+    const loading = page.locator(".agent-history-loading");
+    try {
+      await list.evaluate(el => { el.scrollTop = -(el.scrollHeight - el.clientHeight) / 2; });
+      const gap = list.locator('[data-transcript-key^="gap:"]').first();
+      await expect(gap).toBeAttached();
+      await gap.evaluate(el => {
+        const viewport = el.closest(".agent-transcript")!;
+        viewport.scrollTop += el.getBoundingClientRect().top - viewport.getBoundingClientRect().top + 100;
+      });
+      await expect(loading).toBeVisible();
+      await gap.evaluate(el => {
+        const viewport = el.closest(".agent-transcript")!;
+        viewport.scrollTop += el.getBoundingClientRect().bottom - viewport.getBoundingClientRect().top - viewport.clientHeight / 2;
+      });
+      await nextPaint(page);
+      const coveredByTwoGaps = await list.evaluate(el => {
+        const { top, bottom } = el.getBoundingClientRect();
+        return [...el.querySelectorAll<HTMLElement>('[data-transcript-key^="gap:"]')].filter(row =>
+          row.getBoundingClientRect().top < bottom && row.getBoundingClientRect().bottom > top).length === 2;
+      });
+      expect(coveredByTwoGaps).toBe(true);
+      expect.soft(await readingPosition(page) !== null || await loading.isVisible()).toBe(true);
+    } finally {
+      pending.resolve();
+    }
+    await expect.poll(() => readingPosition(page)).not.toBeNull();
+  });
+
 });
