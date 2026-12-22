@@ -48,6 +48,12 @@ function isPendingQuestion(item: ConversationItem): boolean {
   return item.type === "request.opened" && item.request.kind === "question" && !item.resolution;
 }
 
+// These records can affect a heading or the composer without creating a row.
+function hasItemRow(item: ConversationItem) {
+  if (item.type === "session.status") return item.outcome === "failed" || !!item.error;
+  return !isPendingQuestion(item);
+}
+
 /** Media results stay visible even when their activity is folded. */
 export function mediaOutput(item: ConversationItem) {
   return isActivity(item) && (item.category === "image" || item.category === "media") && item.attachments?.length
@@ -70,11 +76,11 @@ function workKind(item: ConversationItem): WorkKind | undefined {
   if (item.type === "background.updated") return "detail";
 }
 
-// Only pages made entirely of foldable work can disappear. Keep the
-// strongest visibility requirement per turn, never the current fold state.
+// Keep the strongest visibility requirement per turn, never the current fold state.
 export function summarizePageWork(items: readonly ConversationItem[], previous?: PageWork): PageWork | undefined {
   const work = new Map(previous);
   for (const item of items) {
+    if (!hasItemRow(item)) continue;
     const turnId = itemTurn(item);
     const kind = workKind(item);
     if (!turnId || !kind || kind === "inline") return;
@@ -82,6 +88,16 @@ export function summarizePageWork(items: readonly ConversationItem[], previous?:
     if (kind === "progress" || !work.has(id)) work.set(id, kind);
   }
   return work;
+}
+
+// A turn may start on one page and finish on another. Keep its small
+// status record available to the heading without retaining error bodies.
+export function pageOutcomes(items: readonly ConversationItem[]) {
+  return items.flatMap(item => {
+    if (item.type !== "session.status" || !item.outcome) return [];
+    const { error: _error, ...marker } = item;
+    return [marker];
+  });
 }
 
 function isAnswer(item: Extract<MessageItem, {type:"message.assistant"}>) {
@@ -248,8 +264,7 @@ export function projectTimeline(data: SessionState | undefined, expanded: Readon
   for (const item of items) {
     const header = headers.get(item.id);
     if (header) entries.push(header);
-    if (isPendingQuestion(item)) continue;
-    if (item.type === "session.status" && !(item.outcome === "failed" || item.error)) continue;
+    if (!hasItemRow(item)) continue;
     const turnId = itemTurn(item);
     let nested = false;
     const kind = workKind(item);

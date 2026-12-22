@@ -1,7 +1,7 @@
 import { isConversationItemActive, mergeConversationItems, type ConversationItem } from "@unimux/daemon-protocol";
 import { errorText, type AgentClient } from "../../agentClient/client";
 import type { HistoryPage, SessionState } from "../../agentClient/session";
-import { summarizePageWork, type PageWork } from "./timelineModel";
+import { pageOutcomes, summarizePageWork, type PageWork } from "./timelineModel";
 
 const OFFLINE_PAGE = 100;
 
@@ -10,6 +10,7 @@ export interface HistoryRange {
   before: number;
   height: number;
   work?: PageWork;
+  outcomes?: ReturnType<typeof pageOutcomes>;
   items?: readonly ConversationItem[];
   refresh?: boolean;
   offline?: boolean;
@@ -22,7 +23,7 @@ export interface HistoryWindow {
 }
 
 function pageContent(items: readonly ConversationItem[]) {
-  return { items, work: summarizePageWork(items) };
+  return { items, work: summarizePageWork(items), outcomes: pageOutcomes(items) };
 }
 
 // Each tab keeps its own cursors and layout metadata when it evicts a page.
