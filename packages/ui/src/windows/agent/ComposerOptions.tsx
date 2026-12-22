@@ -25,7 +25,7 @@ function optionLabel(option: ProviderOption, selections: OptionSelections) {
 }
 function choices(option: ProviderOption) {
   if (option.type === "toggle") return [{id:"true",name:"On"},{id:"false",name:"Off"}];
-  return option.choices.map(choice => {
+  return option.choices.filter(choice => !choice.hiddenFromPicker).map(choice => {
     const Icon = choice.icon && settingIcons[choice.icon];
     return { ...choice, leading: Icon && <Icon size={14} aria-hidden="true" /> };
   });

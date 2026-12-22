@@ -679,6 +679,8 @@ test("Codex uses current reviewer support and allowed profile pages, independent
   const provider = codexProvider(process.execPath, [fixture, "unknown", "--profiles"]);
   const choices = selectChoices(await provider.details!(process.cwd()), "permissions");
   assert.deepEqual(choices.map(c => c.id), ["default", "askUntrusted", "autoReview", "profile::read-only", "profile:review"]);
+  assert.deepEqual(choices.filter(c => !c.hiddenFromPicker).map(c => c.id),
+    ["default", "askUntrusted", "autoReview"]);
   assert.equal(choices.at(-1)?.description, "Workspace review");
   const manual = codexProvider(process.execPath, [fixture, "unimux/1.0.0", "--manual"]);
   assert.ok(!selectChoices(await manual.details!(), "permissions").some(c => c.id === "autoReview"));

@@ -8,7 +8,15 @@ export type ChatSettings = {
   options?: OptionSelections;
 };
 export type SettingIcon = "shield" | "shield-alert" | "shield-check" | "pen-line" | "ban" | "lock-keyhole" | "gauge" | "zap" | "clock" | "fast-forward" | "list-checks" | "code-xml";
-export type SettingChoice = { id: string; name: string; icon?: SettingIcon; description?: string; caution?: true };
+export type SettingChoice = {
+  id: string;
+  name: string;
+  icon?: SettingIcon;
+  description?: string;
+  caution?: true;
+  /** Valid for saved selections and runtime reports, but omitted from the picker. */
+  hiddenFromPicker?: true;
+};
 interface OptionBase {
   id: string;
   name: string;

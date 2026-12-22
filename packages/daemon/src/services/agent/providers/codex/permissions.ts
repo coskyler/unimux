@@ -98,7 +98,7 @@ export function codexPermissionChoices(response: RequirementsResponse | undefine
   const choices = [defaultChoice, ...shortcuts];
   for (const row of permitted ?? []) {
     choices.push({
-      id: profileChoiceId(row.id), name: "Profile · " + row.id,
+      id: profileChoiceId(row.id), name: "Profile · " + row.id, hiddenFromPicker: true,
       description: typeof row.description === "string" ? row.description : undefined,
       icon: "shield", ...(profileSandboxes.get(row.id) === "danger-full-access" && { caution: true }),
     });

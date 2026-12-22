@@ -308,7 +308,8 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
           { id: "permissions", command: "permissions", name: "Permissions", role: "permissions", preferenceScope: "login", type: "select", defaultValue: "default",
             choices: [{ id: "default", name: "Default permissions", icon: "shield" }, ...(!small ? [{ id: "auto", name: "Auto-review", icon: "shield-check" }] : []),
               { id: params.loginId === "claude" ? "bypassPermissions" : "fullAccess", name: "Full access", icon: "shield-alert", caution: true,
-                description: "Provider-managed restrictions still apply." }],
+                description: "Provider-managed restrictions still apply." },
+              ...(params.loginId === "codex" ? [{ id: "profile:review", name: "Profile · review", hiddenFromPicker: true }] : [])],
             ...(params.loginId === "claude" && { overriddenBy: { id: "agentMode", value: "plan", label: "Plan permissions" } }) },
           { id: "speed", command: "speed", name: "Speed", role: "speed", type: "select", defaultValue: "normal",
             preferenceScope: options.sessionSpeed && params.loginId === "claude" ? "session" : "model", choices: [
@@ -1140,6 +1141,27 @@ test("Claude Plan owns permissions and leaving it restores the draft's choice", 
   await expect(page.getByRole("button", { name: "Permissions: Plan permissions" })).toBeDisabled();
   await page.getByRole("button", { name: "Plan mode", pressed: true }).click();
   await expect(page.getByRole("button", { name: "Permissions: Auto-review" })).toBeEnabled();
+});
+
+test("a saved permission profile stays active without appearing in the picker", async ({ page }) => {
+  const daemon = await agentDaemon(page);
+  await page.addInitScript(cwd => localStorage.setItem("unimux.lastAgentConfiguration", JSON.stringify({
+    loginId: "codex", model: "codex-test", cwd, options: { permissions: "profile:review" },
+  })), directory);
+  await page.goto("/");
+  const permission = page.getByRole("button", { name: "Permissions: Profile · review" });
+  await permission.click();
+  await expect(page.getByRole("menuitemradio", { name: "Default permissions" })).toBeFocused();
+  await expect(page.getByRole("menuitemradio", { name: /Profile/ })).toHaveCount(0);
+  await expect(page.getByRole("menuitemradio", { checked: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(permission).toBeFocused();
+  await composer(page).fill("Keep the saved profile");
+  await composer(page).press("Enter");
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  expect(daemon.calls.find(call => call.method === "session.create")?.params).toMatchObject({
+    options: { permissions: "profile:review" },
+  });
 });
 
 for (const [loginId, nativeMode] of [["Claude", "bypassPermissions"], ["Codex", "fullAccess"]] as const) {
