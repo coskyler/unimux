@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { WebSocket } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import { PROTOCOL_VERSION, type HostCatalog, type LoginStatus, type SessionSummary } from "@unimux/daemon-protocol";
 import { startDaemon } from "../src/daemon.js";
+import { connectPeer } from "../src/hosts/client.js";
+import { PeerDirectory } from "../src/hosts/peers.js";
 import type { Provider } from "../src/services/agent/providers/types.js";
 import { connect, connectTo } from "./client.js";
 import { device, TestTailnet } from "./fixtures/tailnet.js";
@@ -20,6 +24,50 @@ const provider: Provider = {
     async run() { return { outcome: "completed" }; },
   }; },
 };
+
+test("a fresh host advertisement cannot keep a silent desktop chat socket alive", { timeout: 5000 }, async t => {
+  const id = randomUUID();
+  const node = new TestTailnet(await device("local"), [await device("remote")]);
+  const peers = new PeerDirectory(randomUUID());
+  node.open(() => {});
+  const server = createServer((_req, res) => res.end(JSON.stringify({ id, homeDirectory: "/fixture", version: PROTOCOL_VERSION })));
+  const ws = new WebSocketServer({ server, autoPong: false });
+  const connected = once(ws, "connection");
+  ws.on("connection", socket => socket.once("message", () => socket.send(JSON.stringify({
+    jsonrpc: "2.0", id: 0, result: { hostId: id, version: PROTOCOL_VERSION, instanceId: "test" },
+  }))));
+  t.after(async () => {
+    peers.clear();
+    for (const socket of ws.clients) socket.terminate();
+    ws.close();
+    server.close();
+    await node.close();
+  });
+  server.listen(node.peers[0]!.port, "127.0.0.1");
+  await once(server, "listening");
+  const refresh = async () => peers.refresh(node, await node.status(), t.signal);
+  await refresh();
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const { socket } = await connectPeer(peers, id, 0);
+  const [remote] = await connected as [WebSocket];
+  const ping = once(remote, "ping");
+  t.mock.timers.tick(15_000);
+  await ping;
+  const pong = once(socket, "pong");
+  remote.pong();
+  await pong;
+  t.mock.timers.tick(5000);
+  assert.equal(socket.readyState, WebSocket.OPEN);
+  const silent = once(remote, "ping");
+  t.mock.timers.tick(15_000);
+  await silent;
+  await refresh();
+  assert.equal(peers.hosts[0]?.online, true);
+  const closed = once(socket, "close");
+  t.mock.timers.tick(5000);
+  await closed;
+  assert.equal(peers.hosts[0]?.online, true);
+});
 
 async function host(t: TestContext) {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-remote-"));

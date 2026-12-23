@@ -7,6 +7,25 @@ import { RpcError } from "../errors.js";
 import { authority } from "../transport/websocket.js";
 import type { PeerDirectory } from "./peers.js";
 
+// Discovery probes use new connections. Check the stream carrying this
+// client's subscriptions separately, just as the mobile gateway does.
+function monitorPeer(socket: WebSocket) {
+  let deadline: NodeJS.Timeout | undefined;
+  const heartbeat = setInterval(() => {
+    if (socket.readyState !== WebSocket.OPEN || socket.isPaused) return;
+    socket.ping();
+    deadline = setTimeout(() => {
+      // A slow local webview can pause reads, including control frames.
+      if (!socket.isPaused) socket.terminate();
+    }, 5000).unref();
+  }, 15_000).unref();
+  socket.on("pong", () => clearTimeout(deadline));
+  socket.once("close", () => {
+    clearInterval(heartbeat);
+    clearTimeout(deadline);
+  });
+}
+
 export async function connectPeer(peers: PeerDirectory, hostId: string, mediaPort: number) {
   const { address, port, stream, signal } = await peers.resolve(hostId);
   const socket = new WebSocket("ws://" + authority(address, port) + "/rpc", {
@@ -28,6 +47,7 @@ export async function connectPeer(peers: PeerDirectory, hostId: string, mediaPor
         reply.result.version !== PROTOCOL_VERSION || typeof reply.result.instanceId !== "string") {
       throw new Error("Host identity mismatch");
     }
+    monitorPeer(socket);
     return { socket, instanceId: reply.result.instanceId as string };
   } catch {
     socket.terminate();
