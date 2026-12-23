@@ -355,3 +355,24 @@ test("touch picker dismissal keeps draft focus and never selects a highlighted r
   await expect(model).toBeVisible();
   await expect(message).toHaveValue("keep this");
 });
+
+test("pickers start at the trigger's left edge and shift only enough to fit", async ({ page, hosts }) => {
+  await catalog(page, options);
+  for (const width of [390, 320, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const name of ["Model: Sample Pro Medium", "Folder: ~", "Permissions: Ask first", "Speed: Standard"]) {
+      const trigger = button(page, name);
+      await trigger.tap();
+      const popup = page.getByRole("dialog");
+      await expect(popup).toBeVisible();
+      const anchor = (await trigger.boundingBox())!;
+      await expect.poll(async () => {
+        const rect = (await popup.boundingBox())!;
+        return Math.abs(rect.x - Math.min(anchor.x, width - rect.width - 4));
+      }, { message: name, timeout: 1800 }).toBeLessThan(1);
+      await expect(popup).toBeInViewport({ ratio: 1 });
+      await trigger.tap();
+      await expect(popup).toHaveCount(0);
+    }
+  }
+});

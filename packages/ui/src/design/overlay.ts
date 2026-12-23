@@ -19,7 +19,8 @@ export function useOverlayLayout(open: boolean, gap: number) {
     strategy: "fixed" as const,
     whileElementsMounted,
     middleware: [
-      offset(gap), flip(limits), shift(limits),
+      // Flip above/below for height. A narrow viewport should only slide the popup sideways.
+      offset(gap), flip({ ...limits, crossAxis: false }), shift(limits),
       size({ ...limits, apply({ availableWidth, availableHeight, elements }) {
         const style = elements.floating.style;
         style.setProperty("--overlay-width", `${Math.max(0, availableWidth)}px`);
