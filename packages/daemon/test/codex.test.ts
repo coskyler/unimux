@@ -13,6 +13,32 @@ import { codexPermissionBaseline, CodexPermissions, codexPermissionChoices } fro
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-codex.js", import.meta.url));
 
+test("Codex waits for a wake during login verification and checks the login again before submission", async t => {
+  const events: string[] = [];
+  const checking = Promise.withResolvers<void>();
+  const context = {
+    signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+  };
+  const provider = codexProvider(process.execPath, [fixture, "--credit", "--wake-on-verify"], {
+    loginId: "codex", verify() { events.push("verified"); if (events.includes("wake")) checking.resolve(); },
+  });
+  const runtime = await provider.open({
+    cwd: process.cwd(),
+    openTurn(run) {
+      events.push("wake");
+      void run(context).then(result => events.push(result.outcome));
+      return true;
+    },
+  });
+  t.after(() => runtime.close());
+  const turn = runtime.run("previous command", { ...context, saveSessionId() { events.push("sent"); } });
+  await checking.promise;
+  await new Promise(resolve => setImmediate(resolve));
+  await runtime.commands!(); // The fixture ends the wake on this request.
+  assert.equal((await turn).outcome, "completed");
+  assert.deepEqual(events, ["verified", "wake", "verified", "completed", "verified", "sent"]);
+});
+
 test("Codex retains explicit interruption even when a terminal exits nonzero", () => {
   const item = { id: "cmd", type: "commandExecution", exitCode: 130 };
   const stopped = codexActivity({ ...item, status: "interrupted" }, true);

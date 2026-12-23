@@ -11,6 +11,7 @@ interface Message {
 
 const lines = createInterface({ input: process.stdin });
 let turn = 0;
+let accountReads = 0;
 let turnId = "";
 const threadId = "fixture-codex-thread";
 const nativeDefaults = { approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: { type: "readOnly", networkAccess: false } };
@@ -144,6 +145,12 @@ lines.on("line", (line) => {
   if (method === "account/rateLimitResetCredit/consume") {
     const expected = process.argv.includes("--complete") ? "dated" : undefined;
     reply(id, { outcome: typeof params?.idempotencyKey === "string" && params.creditId === expected ? "reset" : "noCredit" });
+  }
+  if (method === "account/read" && process.argv.includes("--wake-on-verify") && ++accountReads === 2) {
+    notify("turn/started", { turn: { id: "wake", status: "inProgress" } });
+  }
+  if (method === "skills/list" && process.argv.includes("--wake-on-verify")) {
+    notify("turn/completed", { turn: { id: "wake", status: "completed" } });
   }
   if (method === "account/read" && process.argv.includes("--profile")) {
     const profile = basename(process.env.CODEX_HOME ?? "");

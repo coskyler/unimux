@@ -415,13 +415,16 @@ class CodexSession implements ProviderSession {
     }
     // A provider-owned wake-up may outlive the foreground message. A new
     // queued message must not become an implicit steer of that native turn.
-    while (this.rootTurns.size && !context.signal.aborted && !this.closed) {
+    while (!context.signal.aborted && !this.closed) {
+      if (!this.rootTurns.size) {
+        await verifyCodexLogin(this.rpc, this.login);
+        // account/read can deliver a new turn/started alongside its reply.
+        if (!this.rootTurns.size) break;
+      }
       await delay(100, undefined, { signal: context.signal }).catch(() => {});
     }
     if (context.signal.aborted) return { outcome: "interrupted" };
     if (this.closed) return { outcome: "failed", error: "Codex session closed" };
-    await verifyCodexLogin(this.rpc, this.login);
-    if (context.signal.aborted) return { outcome: "interrupted" };
     const active = codexTurn(context);
     this.active = active;
     let timer: NodeJS.Timeout | undefined;
