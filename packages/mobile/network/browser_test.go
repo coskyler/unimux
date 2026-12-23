@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"os"
+	"sync/atomic"
 	"testing"
 
 	"github.com/coskyler/unimux/packages/tailnet"
@@ -16,6 +18,23 @@ import (
 	"tailscale.com/tstest/integration/testcontrol"
 	"tailscale.com/types/logger"
 )
+
+// Simulate a half-open TCP connection after a route change. Existing streams
+// stop receiving replies (including pong), while new connections still work.
+type handoffStream struct {
+	io.ReadWriteCloser
+	epoch  *atomic.Uint64
+	opened uint64
+}
+
+func (c *handoffStream) Read(b []byte) (int, error) {
+	for {
+		n, err := c.ReadWriteCloser.Read(b)
+		if err != nil || c.opened == c.epoch.Load() {
+			return n, err
+		}
+	}
+}
 
 // Playwright supplies isolated daemon fixture ports. Only the final hop into
 // each daemon's test listener is simulated. Discovery, tsnet, the mobile
@@ -44,6 +63,7 @@ func TestBrowserTailnet(t *testing.T) {
 		return &tsnet.Server{Dir: t.TempDir(), Hostname: name, ControlURL: control.HTTPTestServer.URL,
 			Logf: logger.Discard, UserLogf: logger.Discard}
 	}
+	var path atomic.Uint64
 	for name, ports := range setup.Hosts {
 		host := server(name)
 		listener, err := host.Listen("tcp", fmt.Sprintf(":%d", ports.TailnetPort))
@@ -56,6 +76,11 @@ func TestBrowserTailnet(t *testing.T) {
 			request.Out.Host = target
 			request.Out.URL.Scheme = "http"
 			request.Out.URL.Host = target
+		}, ModifyResponse: func(r *http.Response) error {
+			if r.StatusCode == http.StatusSwitchingProtocols {
+				r.Body = &handoffStream{r.Body.(io.ReadWriteCloser), &path, path.Load()}
+			}
+			return nil
 		}, ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { w.WriteHeader(http.StatusBadGateway) }}
 		srv := &http.Server{Handler: proxy}
 		t.Cleanup(func() { srv.Close() })
@@ -82,7 +107,10 @@ func TestBrowserTailnet(t *testing.T) {
 	}
 	defer service.Stop(false)
 	for input.Scan() {
-		if input.Text() == "refresh" {
+		switch input.Text() {
+		case "stall":
+			path.Add(1)
+		case "refresh":
 			service.Refresh()
 		}
 		if err := output.Encode(service.Status()); err != nil {

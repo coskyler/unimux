@@ -55,6 +55,7 @@ fn build_network() {
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=unimux_net");
     println!("cargo:rustc-link-lib=framework=Security");
+    println!("cargo:rustc-link-lib=framework=Network");
     println!("cargo:rustc-link-lib=framework=SystemConfiguration");
     println!("cargo:rustc-link-lib=resolv");
     for path in ["../network", "../../tailnet", "src/ios.m", "Info.ios.plist"] {

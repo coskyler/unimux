@@ -5,9 +5,11 @@
 package main
 
 /*
-#cgo LDFLAGS: -framework Security -framework Foundation
+#cgo LDFLAGS: -framework Security -framework Foundation -framework Network
 int profileKey(int create, void *buffer);
 int removeProfileKey(void);
+void watchPath(unsigned long long generation);
+void stopWatchingPath(void);
 */
 import "C"
 
@@ -25,6 +27,16 @@ import (
 
 var service *network.Service
 var commands sync.Mutex
+var generation C.ulonglong
+
+//export unimuxPathChanged
+func unimuxPathChanged(source C.ulonglong) {
+	commands.Lock()
+	defer commands.Unlock()
+	if service != nil && source == generation {
+		service.Refresh()
+	}
+}
 
 func key(fresh bool) ([]byte, error) {
 	buf := make([]byte, 32)
@@ -54,10 +66,13 @@ func run(dir, appID, action string, version int) (any, error) {
 				return nil, err
 			}
 			service = s
+			generation++
+			C.watchPath(generation)
 		}
 	case "stop", "logout":
 		var err error
 		if service != nil {
+			C.stopWatchingPath()
 			err = service.Stop(action == "logout")
 			service = nil
 		} else if action == "logout" {

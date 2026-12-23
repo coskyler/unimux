@@ -30,6 +30,10 @@ func snapshot() tailnet.Snapshot {
 }
 
 func gatewayFor(t *testing.T, v int) (*gateway, *atomic.Int64) {
+	return gatewayWithOptions(t, v, nil)
+}
+
+func gatewayWithOptions(t *testing.T, v int, opts *websocket.AcceptOptions) (*gateway, *atomic.Int64) {
 	var calls atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -40,12 +44,13 @@ func gatewayFor(t *testing.T, v int) (*gateway, *atomic.Int64) {
 		case "/host":
 			json.NewEncoder(w).Encode(map[string]any{"id": host, "version": v, "homeDirectory": "/home"})
 		case "/rpc":
-			ws, err := websocket.Accept(w, r, nil)
+			ws, err := websocket.Accept(w, r, opts)
 			if err != nil {
 				t.Error(err)
 				return
 			}
 			defer ws.CloseNow()
+			ws.SetReadLimit(512 << 10)
 			for {
 				typ, data, err := ws.Read(r.Context())
 				if err != nil {
@@ -77,6 +82,65 @@ func gatewayFor(t *testing.T, v int) (*gateway, *atomic.Int64) {
 	}
 	t.Cleanup(g.close)
 	return g, &calls
+}
+
+func TestHandoffChecksTheLiveStreamEvenWhenDiscoveryWorks(t *testing.T) {
+	var stalled atomic.Bool
+	checked := make(chan struct{}, 2)
+	g, _ := gatewayWithOptions(t, version, &websocket.AcceptOptions{
+		OnPingReceived: func(context.Context, []byte) bool {
+			select {
+			case checked <- struct{}{}:
+			default:
+			}
+			return !stalled.Load()
+		},
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	view := g.update(ctx, snapshot())
+	dial := func() *websocket.Conn {
+		url := fmt.Sprintf("ws://127.0.0.1:%d/rpc/%s/%s", view.Port, view.Token, host)
+		c, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {"tauri://localhost"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.CloseNow() })
+		c.SetReadLimit(512 << 10)
+		return c
+	}
+	echo := func(c *websocket.Conn) {
+		body := strings.Repeat("x", 512<<10)
+		if err := c.Write(ctx, websocket.MessageText, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+		if typ, data, err := c.Read(ctx); err != nil || typ != websocket.MessageText || string(data) != body {
+			t.Fatalf("damaged frame (%d bytes): %v", len(data), err)
+		}
+	}
+	c := dial()
+	echo(c)
+	service := &Service{node: &stubNode{}, gateway: g, changed: make(chan struct{}, 1)}
+	check := func() {
+		service.Refresh()
+		select {
+		case <-checked:
+		case <-time.After(time.Second):
+			t.Fatal("no health check on the open socket")
+		}
+	}
+	check()
+	echo(c)
+	stalled.Store(true)
+	check()
+	if !g.update(ctx, snapshot()).Peers[0].Online {
+		t.Fatal("the host should still answer discovery probes")
+	}
+	if _, _, err := c.Read(ctx); err == nil || ctx.Err() != nil {
+		t.Fatal("silent socket never closed", err)
+	}
+	stalled.Store(false)
+	echo(dial())
 }
 
 func TestBoundGateway(t *testing.T) {

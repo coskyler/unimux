@@ -17,6 +17,7 @@ import (
 type node interface {
 	Status(context.Context) (tailnet.Snapshot, error)
 	Watch(context.Context, func()) error
+	RecheckNetwork()
 	Login(context.Context) (string, error)
 	Dial(context.Context, tailnet.Identity, netip.Addr) (*tailnet.Stream, error)
 	Logout(context.Context) error
@@ -74,7 +75,7 @@ func start(n node, version int, port uint16) (*Service, error) {
 	s := &Service{node: n, cancel: cancel, gateway: g, changed: make(chan struct{}, 1), view: View{State: "connecting", Peers: []hostInfo{}}}
 	s.workers.Go(func() {
 		for ctx.Err() == nil {
-			n.Watch(ctx, s.Refresh)
+			n.Watch(ctx, s.wake)
 			select {
 			case <-ctx.Done():
 				return
@@ -83,15 +84,17 @@ func start(n node, version int, port uint16) (*Service, error) {
 		}
 	})
 	s.workers.Go(func() { s.discover(ctx) })
-	s.Refresh()
+	s.wake()
 	return s, nil
 }
 
 // Sharing can change without a Tailscale map change. An explicit refresh also
 // runs on foregrounding, independently of the periodic discovery interval.
 func (s *Service) discover(ctx context.Context) {
-	timer := time.NewTicker(20 * time.Second)
+	const interval = 20 * time.Second
+	timer := time.NewTimer(interval)
 	defer timer.Stop()
+	retry := time.Second
 	for {
 		select {
 		case <-ctx.Done():
@@ -112,10 +115,31 @@ func (s *Service) discover(ctx context.Context) {
 		s.mu.Lock()
 		s.view = v
 		s.mu.Unlock()
+		// A handoff may complete just after the first probe. Retry promptly
+		// without permanently polling offline computers more often.
+		unreachable := v.State == "connecting" || (v.State == "connected" && len(v.Peers) == 0)
+		for _, peer := range v.Peers {
+			unreachable = unreachable || !peer.Online
+		}
+		if unreachable {
+			timer.Reset(retry)
+			retry = min(2*retry, interval)
+		} else {
+			timer.Reset(interval)
+			retry = time.Second
+		}
 	}
 }
 
+// Refresh comes from the platform or user. IPN notifications only wake
+// discovery, otherwise a network check could cause a feedback loop.
 func (s *Service) Refresh() {
+	s.node.RecheckNetwork()
+	s.gateway.checkStreams()
+	s.wake()
+}
+
+func (s *Service) wake() {
 	select {
 	case s.changed <- struct{}{}:
 	default:

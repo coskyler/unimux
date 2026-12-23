@@ -88,6 +88,35 @@ test("keep a draft and its files on the selected host across reload, loss and re
   expect(await hosts.studio.rpc("sessions.list")).toHaveLength(1);
 });
 
+test("silent handoffs resubscribe to the same chat without replacing the draft or replaying messages", async ({ page, hosts }) => {
+  const host = hosts.laptop;
+  const session = { sessionId: "handoff" };
+  await host.rpc("session.create", { ...session, loginId: "codex", cwd: host.home });
+  await host.rpc("session.send", { ...session, clientMessageId: "initial", text: "first" });
+  let connections = 0;
+  page.on("websocket", socket => { if (socket.url().includes("/rpc/")) connections++; });
+  await page.goto("/");
+  await page.getByRole("listitem").getByRole("button").tap();
+  await expect(page.getByText("Laptop received first")).toBeVisible();
+  await message(page).fill("unsent");
+  for (const [i, signal] of [true, false].entries()) {
+    await hosts.read("stall");
+    const text = "missed " + i;
+    await host.rpc("session.send", { ...session, clientMessageId: text, text });
+    const reply = page.getByText("Laptop received " + text);
+    await expect(reply).toHaveCount(0);
+    if (signal) await hosts.read("refresh");
+    await expect(reply).toBeVisible({ timeout: signal ? 10_000 : 25_000 });
+    await expect(message(page)).toHaveValue("unsent");
+    await expect(button(page, "Send")).toBeEnabled();
+    expect(connections).toBe(i + 2);
+  }
+  await button(page, "Send").tap();
+  await expect(page.getByText("Laptop received unsent")).toBeVisible();
+  await expect(page.getByText("Laptop received first")).toHaveCount(1);
+  expect(await hosts.studio.rpc("sessions.list")).toEqual([]);
+});
+
 test("chat rows follow work, unread results and reads from other devices on the selected host", async ({ page, hosts }) => {
   await page.goto("/");
   await expect(page.getByText("No chats yet")).toBeVisible();

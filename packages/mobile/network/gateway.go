@@ -28,6 +28,7 @@ type gateway struct {
 	owner  tailnet.Identity
 	token  string
 	routes map[string]*route
+	check  chan struct{}
 }
 
 func listen(ctx context.Context, version int, remotePort uint16, dial dialPeer) (*gateway, error) {
@@ -35,7 +36,7 @@ func listen(ctx context.Context, version int, remotePort uint16, dial dialPeer) 
 	if err != nil {
 		return nil, err
 	}
-	g := &gateway{ctx: ctx, port: l.Addr().(*net.TCPAddr).Port, authority: l.Addr().String(), remotePort: remotePort, version: version, dial: dial}
+	g := &gateway{ctx: ctx, port: l.Addr().(*net.TCPAddr).Port, authority: l.Addr().String(), remotePort: remotePort, version: version, dial: dial, check: make(chan struct{})}
 	g.server = &http.Server{Handler: g, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
 	go g.server.Serve(l)
 	return g, nil
@@ -114,6 +115,10 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	stop := context.AfterFunc(rt.lifetime, cancel)
 	defer stop()
+	if path == "/rpc" {
+		g.serveRPC(w, r.WithContext(ctx), rt)
+		return
+	}
 	proxy := httputil.ReverseProxy{
 		Transport: g.transport(rt.peer, rt.addr, rt.lifetime),
 		Rewrite: func(p *httputil.ProxyRequest) {
@@ -124,27 +129,13 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			out.URL.Path, out.URL.RawQuery, _ = strings.Cut(path, "?")
 			out.URL.RawPath = ""
 			out.Header = make(http.Header)
-			if path == "/rpc" {
-				out.Header.Set("Connection", "Upgrade")
-				out.Header.Set("Upgrade", "websocket")
-				out.Header.Set("Sec-WebSocket-Key", r.Header.Get("Sec-WebSocket-Key"))
-				out.Header.Set("Sec-WebSocket-Version", "13")
-			} else if v := r.Header.Get("Range"); v != "" {
+			if v := r.Header.Get("Range"); v != "" {
 				out.Header.Set("Range", v)
 			}
 		},
 		ModifyResponse: func(res *http.Response) error {
 			h := res.Header
 			res.Header = make(http.Header)
-			if path == "/rpc" {
-				if res.StatusCode != http.StatusSwitchingProtocols {
-					return errors.New("upgrade failed")
-				}
-				for _, key := range []string{"Connection", "Upgrade", "Sec-WebSocket-Accept"} {
-					res.Header.Set(key, h.Get(key))
-				}
-				return nil
-			}
 			if res.StatusCode == http.StatusSwitchingProtocols {
 				return errors.New("unexpected upgrade")
 			}

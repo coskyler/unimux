@@ -44,6 +44,12 @@ func (n *Node) current(ctx context.Context) (Snapshot, error) {
 	return snapshot(st), nil
 }
 
+// RecheckNetwork asks tsnet to re-evaluate interfaces and peer routes after a
+// platform path change or wake. Keep access to tsnet's subsystems here.
+func (n *Node) RecheckNetwork() {
+	n.server.Sys().NetMon.Get().InjectEvent()
+}
+
 // Status also retires streams whose device was removed, retagged or replaced.
 func (n *Node) Status(ctx context.Context) (Snapshot, error) {
 	n.mu.Lock()

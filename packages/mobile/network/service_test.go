@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,10 +54,54 @@ func TestUnknownBuildCannotOpenIdentity(t *testing.T) {
 }
 
 type stubNode struct {
-	events  chan tailnet.Snapshot
-	next    chan struct{}
-	stopped bool
-	logout  bool
+	events   chan tailnet.Snapshot
+	next     chan struct{}
+	stopped  bool
+	logout   bool
+	rechecks atomic.Int32
+}
+
+func (n *stubNode) RecheckNetwork() { n.rechecks.Add(1) }
+
+func TestNetworkRecoveryDoesNotWaitForThePeriodicScan(t *testing.T) {
+	n := &stubNode{events: make(chan tailnet.Snapshot, 4), next: make(chan struct{}, 1)}
+	s := snapshot()
+	s.Peers = nil
+	n.events <- s
+	svc, err := start(n, version, 46897)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Stop(false)
+	wait := func(state string) View {
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if v := svc.Status(); v.State == state {
+				return v
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("did not return to %s", state)
+		return View{}
+	}
+	before := wait("connected")
+	n.events <- tailnet.Snapshot{State: "connecting"}
+	n.next <- struct{}{}
+	if v := wait("connecting"); v.Token != "" || v.Owner != "" {
+		t.Fatal("cached authority after losing the live directory")
+	}
+	n.events <- s
+	after := wait("connected")
+	if after.Token == before.Token || after.Owner != before.Owner {
+		t.Fatal("expected a fresh gateway token with the same verified owner")
+	}
+	if n.rechecks.Load() != 0 {
+		t.Fatal("ordinary directory changes should not trigger network events")
+	}
+	svc.Refresh()
+	if n.rechecks.Load() != 1 {
+		t.Fatal("explicit refresh did not wake the embedded node")
+	}
 }
 
 func (n *stubNode) Watch(ctx context.Context, changed func()) error {
