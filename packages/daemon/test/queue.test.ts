@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import { setImmediate as settle } from "node:timers/promises";
+import type { TurnResult } from "@unimux/daemon-protocol";
+import { ProviderRegistry } from "../src/services/agent/providers/registry.js";
+import type { Provider, ProviderConfig } from "../src/services/agent/providers/types.js";
+import { SessionManager } from "../src/services/agent/sessions/manager.js";
+import { SessionStore } from "../src/services/agent/sessions/store.js";
+
+async function queueFixture(t: TestContext) {
+  const store = new SessionStore(":memory:");
+  const first = Promise.withResolvers<TurnResult>();
+  const wake = Promise.withResolvers<TurnResult>();
+  const opened = Promise.withResolvers<ProviderConfig>();
+  const preflight = Promise.withResolvers<void>();
+  const runs: string[] = [];
+  let active = first;
+  const details = { models: [{ id: "model", name: "Model", options: [] }] };
+  const provider: Provider = {
+    id: "fixture", name: "Fixture", async probe() { return { available: true }; },
+    async details() { return details; },
+    async open(config) {
+      return {
+        closed: false, async close() {},
+        async interrupt() {
+          active.resolve({ outcome: "interrupted" });
+        },
+        async run(text) {
+          opened.resolve(config);
+          runs.push(text);
+          if (text === "first") return first.promise;
+          return { outcome: "completed" };
+        },
+      };
+    },
+  };
+  const registry = new ProviderRegistry([provider]);
+  const manager = new SessionManager(registry, store);
+  t.after(async () => {
+    first.resolve({ outcome: "interrupted" });
+    wake.resolve({ outcome: "interrupted" });
+    preflight.resolve();
+    await manager.shutdown();
+    store.close();
+  });
+  const { id } = await manager.create({ loginId: "fixture", cwd: process.cwd(), model: "model" });
+  await manager.send(id, "one", "first");
+  const runtime = await opened.promise;
+  const queue = (text: string) => manager.send(id, text, text, undefined, undefined, "queue");
+  await queue("second");
+  return {
+    manager, id, runs, first, wake, queue, preflight,
+    stop() { assert.ok(manager.interrupt(id, manager.snapshot(id).activeTurn!.id).accepted); },
+    startWake() { active = wake; assert.ok(runtime.openTurn!(() => wake.promise)); },
+    delayCatalog() { t.mock.method(registry, "details", async () => { await preflight.promise; return details; }); },
+  };
+}
+
+for (const reason of ["interrupted", "failed"] as const) {
+  test(`a provider wake cannot restart a queue held after a ${reason === "interrupted" ? "stopped" : "failed"} turn`, async t => {
+    const f = await queueFixture(t);
+    if (reason === "interrupted") f.stop();
+    else f.first.resolve({ outcome: "failed", error: "test" });
+    await settle();
+    f.startWake();
+    if (reason === "interrupted") await f.queue("third");
+    f.wake.resolve({ outcome: "completed" });
+    await settle();
+    assert.deepEqual(f.runs, ["first"]);
+    assert.equal(f.manager.snapshot(f.id).workState, "idle");
+    await f.manager.startQueued(f.id);
+    await settle();
+    assert.deepEqual(f.runs, reason === "interrupted" ? ["first", "second", "third"] : ["first", "second"]);
+  });
+}
+
+test("interrupting a wake revokes automatic dispatch already awaiting the catalog", async t => {
+  const f = await queueFixture(t);
+  f.delayCatalog();
+  f.first.resolve({ outcome: "completed" });
+  await settle();
+  assert.equal(f.manager.snapshot(f.id).workState, "working");
+  f.startWake();
+  f.stop();
+  await settle();
+  f.preflight.resolve();
+  await settle();
+  assert.deepEqual(f.runs, ["first"]);
+  assert.equal(f.manager.snapshot(f.id).workState, "idle");
+});
+
+test("an explicit start cannot claim a different message after a withdrawal during configuration", async t => {
+  const f = await queueFixture(t);
+  await f.queue("third");
+  f.stop();
+  await settle();
+  f.delayCatalog();
+  const applying = f.manager.configure(f.id, { model: "model" });
+  const starting = f.manager.startQueued(f.id);
+  f.manager.withdrawQueued(f.id, "second", "withdraw");
+  f.preflight.resolve();
+  await Promise.all([applying, starting]);
+  await settle();
+  assert.deepEqual(f.runs, ["first"]);
+  assert.deepEqual(f.manager.snapshot(f.id).queued?.map(item => item.text), ["third"]);
+});

@@ -575,14 +575,16 @@ export class SessionManager {
       return this.admitSteering(session, active, { clientMessageId, text, attachments, turnId: active.id, ...(mode && "literal" in mode ? mode : {}) }, resolved, catalog, promptHash, closedRequest);
     }
     const item: QueuedMessage = { clientMessageId, turnId: randomUUID(), text, ...(mode ?? {}), ...(attachments?.length ? { attachments } : {}) };
-    if (active || session.pending?.size || this.store.queued(id).length) {
+    const queued = this.store.queued(id);
+    if (active || session.pending?.size || queued.length) {
       if (delivery !== "queue") throw new RpcError(rpcError.conflict, "Session must be idle to accept a prompt");
       validateAttachments(inputsFor(catalog, session.summary), resolved);
-      const queued = this.store.queued(id);
       const event = this.event(session, { type: "queue.changed", queued: [...queued, item] }, closedRequest ? closedRequest.sequence + 1 : undefined);
       this.store.record(session.summary, closedRequest ? [closedRequest] : [], event.sequence, { enqueue: item, receipt: { clientMessageId, turnId: item.turnId, promptHash } });
+      // Only the first follow-up can arm a new queue. An unrelated provider
+      // wake or another append must never restart an already held queue.
+      if (!queued.length) session.drainWhenIdle = !active?.cancelled;
       this.publish(session, ...(closedRequest ? [closedRequest] : []), event);
-      if (session.active || session.pending?.size) session.drainWhenIdle = true;
       return { turnId: item.turnId };
     }
     this.startTurn(session, item, resolved, catalog, promptHash, closedRequest);
@@ -641,7 +643,7 @@ export class SessionManager {
     session.summary = summary;
     session.idleSince = undefined;
     session.active = turn;
-    session.drainWhenIdle = false;
+    session.drainWhenIdle = !!queue?.queued.length;
     this.publish(session, ...(closedRequest ? [closedRequest] : []), status, user, ...(queue ? [queue] : []));
     const mode = item.command ? { command: item.command } : item.literal ? { literal: item.literal } : undefined;
     turn.done = this.run(session, turn, text, mode, attachments).catch((error: unknown) => {
@@ -686,16 +688,16 @@ export class SessionManager {
     return this.admitSteering(session, active, queued, resolved, catalog);
   }
 
-  async startQueued(id: string) {
-    const configuration = this.configuration.get(id);
-    if (configuration) await configuration;
-    const before = this.get(id);
-    if (!this.canStartQueue(before)) return;
+  async startQueued(id: string, source: "manual" | "automatic" = "manual") {
+    if (!this.canStartQueue(this.get(id))) return;
     const item = this.store.queued(id)[0];
     if (!item) return;
+    const configuration = this.configuration.get(id);
+    if (configuration) await configuration;
     const attachments = await this.resolveAttachments(item.attachments);
     const catalog = await this.turnCatalog(this.get(id), attachments);
     const session = this.get(id);
+    if (source === "automatic" && !session.drainWhenIdle) return;
     if (!this.canStartQueue(session) || this.store.queueHeadId(id) !== item.clientMessageId) return;
     this.registry.get(session.summary.loginId);
     this.startTurn(session, item, attachments, catalog);
@@ -1117,7 +1119,7 @@ export class SessionManager {
     }
     session.summary = summary;
     session.active = undefined;
-    session.drainWhenIdle = terminal.outcome === "completed";
+    if (terminal.outcome !== "completed") session.drainWhenIdle = false;
     session.deferredTurnId = after === "working" && terminal.outcome !== "interrupted" ? turn.id : undefined;
     this.syncTelemetry(session);
     session.idleSince = performance.now();
@@ -1289,7 +1291,7 @@ export class SessionManager {
     const id = session.summary.id;
     const head = this.store.queueHeadId(id);
     if (!head) return;
-    void this.startQueued(id).catch(error => {
+    void this.startQueued(id, "automatic").catch(error => {
       console.error("Unable to start queued message:", errorMessage(error));
       if (session.active || this.store.queueHeadId(id) !== head) return;
       session.drainWhenIdle = false;
@@ -1303,7 +1305,7 @@ export class SessionManager {
     if (status === "closed") return "idle";
     if (session.hasRequests ??= this.store.pendingRequests(id).length > 0) return "waiting";
     if ((!settling && session.active) || session.overlapping?.size) return "working";
-    const draining = settling ? settling.outcome === "completed" : session.drainWhenIdle;
+    const draining = session.drainWhenIdle && (!settling || settling.outcome === "completed");
     if (draining && this.store.queueHeadId(id)) return "working";
     return this.store.holdsCompletion(id) ? "working" : "idle";
   }
