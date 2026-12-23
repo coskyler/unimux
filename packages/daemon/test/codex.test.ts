@@ -22,8 +22,12 @@ test("Codex can confirm a late shutdown only after the launcher's child releases
     });
     setTimeout(() => process.exit(0), 8000);
   `;
+  // On Windows an ordinary child belongs to its launcher's job and exits
+  // with it. Keep the server independent so the fixture really holds the pipes.
   const rpc = new CodexRpc(process.execPath, process.cwd(), ["-e", `
-    require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(server)}], { stdio: "inherit" });
+    require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(server)}], {
+      stdio: "inherit", detached: true, windowsHide: true,
+    });
     process.on("SIGTERM", () => {});
   `]);
   const pid = await rpc.request("ping") as number;
