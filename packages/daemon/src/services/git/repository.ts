@@ -11,6 +11,22 @@ function missing(error: unknown) {
   return (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 
+// Starting Git in a replacement symlink would silently redirect a pinned
+// folder to a different tree. Keep the path below the checkout literal.
+async function checkoutDirectory(cwd: string) {
+  const absent = (error: NodeJS.ErrnoException) => {
+    if (!missing(error) && error.code !== "ENOTDIR" && error.code !== "ELOOP") throw error;
+  };
+  let existing: string | undefined;
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    if (await lstat(join(dir, ".git")).catch(absent)) return dir;
+    if (!existing && (await stat(dir).catch(absent))?.isDirectory()) existing = dir;
+    if (dir === dirname(dir)) break;
+  }
+  if (!existing) throw new Error("No accessible parent directory");
+  return existing;
+}
+
 export class SourceRepository {
   private constructor(readonly target: SourceTarget, readonly root: string, readonly prefix: string) {}
 
@@ -21,17 +37,7 @@ export class SourceRepository {
       if (!(await lstat(await realpath(cwd))).isDirectory()) throw new Error("Expected a directory");
       return new SourceRepository({ cwd }, cwd, "");
     }
-    // A historical folder or its parent can now be missing or a regular file.
-    let existing = cwd;
-    for (;;) {
-      const entry = await stat(existing).catch(error => {
-        if (!missing(error) && error.code !== "ENOTDIR") throw error;
-      });
-      if (entry?.isDirectory()) break;
-      const parent = dirname(existing);
-      if (parent === existing) throw new Error("No accessible parent directory");
-      existing = parent;
-    }
+    const existing = await checkoutDirectory(cwd);
     const root = await gitLine(existing, ["rev-parse", "--show-toplevel"]);
     const prefix = (await gitLine(existing, ["rev-parse", "--show-prefix"])) + relative(existing, cwd).split(sep).join("/");
     const pin = (ref: string) => gitLine(root, ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]);
@@ -129,10 +135,11 @@ export class SourceRepository {
     if (a === b) return Buffer.alloc(0);
     const reverse = a === "workingTree" || (a === "index" && b !== "workingTree");
     if (reverse) [a, b] = [b, a];
-    const paths = [this.gitPath(file) || "."];
+    const directory = this.prefix && this.prefix + "/";
+    const paths = [file ? this.gitPath(file) : directory || "."];
     if (previousPath) paths.push(this.gitPath(previousPath));
     const args = ["diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", "--no-color", "--ita-invisible-in-index",
-      "--relative=" + this.prefix, ...format, ...(reverse ? ["-R"] : []), ...(b === "index" ? ["--cached"] : []),
+      "--relative=" + directory, ...format, ...(reverse ? ["-R"] : []), ...(b === "index" ? ["--cached"] : []),
       ...(a === "index" ? [] : [a]), ...(b === "workingTree" || b === "index" ? [] : [b]), "--", ...paths];
     if (b !== "workingTree") return git(this.root, args);
     const others = await git(this.root, ["ls-files", "--others", "--exclude-standard", "-z", "--", ...paths]);

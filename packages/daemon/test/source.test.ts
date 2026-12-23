@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { buffer } from "node:stream/consumers";
@@ -60,19 +60,28 @@ test("a pinned folder can reopen after a file replaces it or its parent", async 
   t.after(() => rm(root, { recursive: true, force: true }));
   const parent = join(root, "lib");
   const cwd = join(parent, "code");
+  const sibling = join(root, "sibling");
   await mkdir(cwd, { recursive: true });
+  await mkdir(join(sibling, "code"), { recursive: true });
+  await writeFile(join(sibling, "code", "other"), "other");
   await writeFile(join(cwd, "original"), "old");
   const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args]);
   git("init", "-q");
   git("add", ".");
   git("-c", "user.email=test@example.org", "-c", "user.name=Test", "commit", "-qm", "first");
   const { target } = await SourceRepository.open({ cwd, ref: "HEAD" });
+  const comparison = await SourceRepository.open({ cwd, diff: { from: { ref: "HEAD" }, to: "workingTree" } });
   for (const replaced of [cwd, parent]) {
     await rm(replaced, { recursive: true });
     await writeFile(replaced, "new");
     const restored = await SourceRepository.open(target);
     assert.deepEqual(await restored.directory(), [{ path: "original", directory: false }]);
+    const diff = await SourceRepository.open(comparison.target);
+    assert.deepEqual((await diff.changes()).map(c => [c.path, c.status, c.deleted]), [["original", "deleted", 1]]);
   }
+  await rm(parent);
+  await symlink(sibling, parent, "junction");
+  assert.deepEqual(await (await SourceRepository.open(target)).directory(), [{ path: "original", directory: false }]);
 });
 
 test("untracked comparisons work when the repository path contains the path-list delimiter", async t => {
