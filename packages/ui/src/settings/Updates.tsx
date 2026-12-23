@@ -1,44 +1,74 @@
-import { SettingsGroup, SettingsRow } from "./Layout";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../design/Button";
 import { getDesktopShell } from "../desktopShell";
+import { SettingsGroup, SettingsRow } from "./Layout";
+
+type UpdateStatus = { version: string | null; restarting: boolean };
 
 export default function Updates() {
+  const [host] = useState(getDesktopShell);
   const [version, setVersion] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState<"check" | "restart">();
   const [enabled, setEnabled] = useState(false);
+  const restarting = useRef(false);
+
+  const refresh = useCallback(async (checkNow: boolean) => {
+    if (!host) return;
+    try {
+      const status = await host.invoke<UpdateStatus | null>("desktop_update_status", { checkNow });
+      if (!status) return;
+      setEnabled(true);
+      setVersion(status.version);
+      setChecked(checkNow);
+      restarting.current = status.restarting;
+    } catch (e) {
+      setEnabled(true);
+      setError(String(e));
+    } finally {
+      setBusy(restarting.current ? "restart" : undefined);
+    }
+  }, [host]);
+
+  const cancelled = useCallback((reason: unknown) => {
+    if (!restarting.current) return;
+    restarting.current = false;
+    setError(String(reason));
+    void refresh(false);
+  }, [refresh]);
+
   useEffect(() => {
-    const host = getDesktopShell();
     if (!host) return;
     let live = true;
-    const release = host.listen("desktop-update-ready", v => {
-      if (!live) return;
-      setEnabled(true);
-      setError("");
-      setVersion(v);
-    });
-    void host.invoke<{version: string | null} | null>("desktop_update_status", {checkNow: false})
-      .then(status => { if (live && status) { setEnabled(true); if (status.version) setVersion(status.version); } })
-      .catch(e => { if (live) { setEnabled(true); setError(String(e)); } });
-    return () => { live = false; void release.then(stop => stop()); };
-  }, []);
+    const subscriptions = [
+      host.listen("desktop-update-ready", version => {
+        if (!live) return;
+        setError("");
+        setVersion(version);
+      }),
+      host.listen("desktop-quit-cancelled", reason => { if (live) cancelled(reason); }),
+    ];
+    void Promise.all(subscriptions).then(() => { if (live) void refresh(false); })
+      .catch(e => { if (live) setError(String(e)); });
+    return () => {
+      live = false;
+      for (const release of subscriptions) void release.then(stop => stop(), () => {});
+    };
+  }, [host, cancelled, refresh]);
+
   async function act() {
-    const host = getDesktopShell()!;
-    setBusy(version ? "restart" : "check");
+    if (!host || busy) return;
     setError("");
     setChecked(false);
-    try {
-      if (version) await host.invoke("desktop_restart_to_update");
-      else {
-        const status = await host.invoke<{version: string | null}>("desktop_update_status", {checkNow: true});
-        if (status.version) setVersion(status.version);
-        setChecked(true);
-      }
-    } catch (e) { setError(String(e)); }
-    finally { setBusy(undefined); }
+    setBusy(version ? "restart" : "check");
+    if (!version) return refresh(true);
+    // The command starts a workspace save. Only a cancellation returns control to Settings.
+    restarting.current = true;
+    try { await host.invoke("desktop_restart_to_update"); }
+    catch (e) { cancelled(e); }
   }
+
   return <>
     <SettingsGroup>
       <SettingsRow label="Unimux" description={version && `Version ${version} is ready. Restarting ends active agent work.`}>

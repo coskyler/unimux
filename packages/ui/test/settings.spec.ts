@@ -50,6 +50,53 @@ test("navigation is ready before the active section loads and switching abandons
   await expect.poll(() => commands).toContain("desktop_update_status");
 });
 
+test("an update stays busy through workspace saves and recovers after a cancelled restart", async ({ page }) => {
+  await page.addInitScript(() => {
+    let version: string | null = "1.2.3";
+    let restarting = false;
+    Object.assign(window, { __TAURI__: {
+      window: { getCurrentWindow: () => ({ label: "settings" }) },
+      event: { listen: async (name: string, callback: (event: { payload: string }) => void) => {
+        const handle = (event: Event) => {
+          const detail = (event as CustomEvent).detail;
+          version = detail.version;
+          restarting = false;
+          callback({ payload: detail.reason });
+        };
+        window.addEventListener(name, handle);
+        return () => window.removeEventListener(name, handle);
+      } },
+      core: { invoke: async (command: string, args: { checkNow?: boolean }) => {
+        if (command === "desktop_restart_to_update") restarting = true;
+        if (command === "desktop_update_status") {
+          if (args.checkNow) version = "1.2.4";
+          return { version, restarting };
+        }
+      } },
+    } });
+  });
+  await page.goto("/settings.html#general");
+  const cancel = (version: string | null, reason: string) => page.evaluate(detail => {
+    window.dispatchEvent(new CustomEvent("desktop-quit-cancelled", { detail }));
+  }, { version, reason });
+  const restart = page.getByRole("button", { name: "Restart to update" });
+  await restart.press("Enter");
+  await expect(page.getByRole("button", { name: "Restarting…" })).toBeDisabled();
+  await page.getByRole("button", { name: "Shortcuts" }).press("Enter");
+  await page.getByRole("button", { name: "General", exact: true }).press("Enter");
+  await expect(page.getByRole("button", { name: "Restarting…" })).toBeDisabled();
+  await cancel("1.2.3", "Could not save the workspace.");
+  await expect(page.getByRole("alert")).toContainText("Could not save");
+  await expect(restart).toBeEnabled();
+  await restart.press("Enter");
+  await cancel(null, "Download unavailable.");
+  await expect(page.getByRole("alert")).toContainText("Download unavailable");
+  await page.getByRole("button", { name: "Check for updates" }).press("Enter");
+  await expect(page.getByText(/Version 1\.2\.4 is ready/)).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(restart).toBeEnabled();
+});
+
 async function heldSettings(page: Page) {
   await page.clock.install({ time: new Date("2026-05-04T10:00:00Z") });
   await page.clock.pauseAt(new Date("2026-05-04T10:00:01Z"));

@@ -57,6 +57,11 @@ impl DesktopState {
 }
 
 impl Desktop {
+    pub(super) fn restarting_for_update(&self) -> Result<bool> {
+        let state = self.state()?;
+        Ok(state.exiting || state.quitting.as_ref().is_some_and(|quit| quit.update))
+    }
+
     pub fn new(store: Store) -> Self {
         Self(Mutex::new(DesktopState {
             store,
