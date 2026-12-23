@@ -97,6 +97,7 @@ test("keep a draft and its files on the selected host across reload, loss and re
 });
 
 test("brief interruptions keep the reader's place and never paint a retry notice", async ({ page, hosts }) => {
+  await page.clock.install();
   const host = hosts.laptop;
   const session = { sessionId: "resume" };
   await host.rpc("session.create", { ...session, loginId: "codex", cwd: host.home });
@@ -123,6 +124,8 @@ test("brief interruptions keep the reader's place and never paint a retry notice
       document.dispatchEvent(new Event("visibilitychange"));
     }, offset);
     await expect(button(page, "New chat")).toBeDisabled();
+    // Time spent in the background should not count as a slow reconnect.
+    await page.clock.fastForward(30_000);
     await page.evaluate(() => {
       Reflect.deleteProperty(document, "hidden");
       document.dispatchEvent(new Event("visibilitychange"));
