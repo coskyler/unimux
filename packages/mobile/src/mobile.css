@@ -210,7 +210,7 @@ h3 { font-size: 17px; margin: 0; letter-spacing: -.2px; }
 @container agent-pane (max-width: 350px) {
   .chat-page .agent-composer-actions:has(.agent-turn-button + .agent-turn-button) .agent-folder .agent-control-label { display: none; }
 }
-.chat-page .agent-context-meter { margin-left: auto; flex: 0 1 34px; min-width: 16px; }
+.chat-page .agent-context-meter { margin-left: auto; align-self: stretch; flex: 0 1 34px; min-width: 16px; }
 .chat-page .agent-context-meter svg { width: 16px; height: 16px; }
 .chat-page .agent-turn-button { margin-left: auto; }
 .chat-page :is(.agent-context-meter, .agent-turn-button) + .agent-turn-button { margin-left: 0; }

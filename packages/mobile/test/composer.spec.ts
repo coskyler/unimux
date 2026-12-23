@@ -172,7 +172,9 @@ test("touch hints toggle on information and dismiss outside without taking the n
   await catalog(page, options);
   const meter = page.getByRole("progressbar", { name: "Context window utilization" });
   const tip = page.getByRole("tooltip");
-  await meter.tap();
+  await expect(meter).toBeVisible();
+  expect((await meter.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await meter.tap({ position: { x: 8, y: 5 } });
   await expect(tip).toContainText(/context/i);
   await expect(meter).toHaveAttribute("aria-describedby", (await tip.getAttribute("id"))!);
   await meter.tap();
