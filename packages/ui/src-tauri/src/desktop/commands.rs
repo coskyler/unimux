@@ -26,21 +26,55 @@ struct DesktopState {
     bounds_save_scheduled: bool,
     opening: BTreeMap<String, watch::Receiver<()>>,
     ready: BTreeSet<String>,
-    quitting: Option<Quit>,
+    shutdown: Shutdown,
     next_quit_id: u64,
-    exiting: bool,
 }
 
-struct Quit {
-    update: bool,
-    id: u64,
-    remaining: BTreeSet<String>,
+enum Shutdown {
+    Running,
+    Saving {
+        update: bool,
+        id: u64,
+        remaining: BTreeSet<String>,
+    },
+    Installing,
+    Exiting,
+}
+
+enum QuitStep {
+    Exit,
+    Wait,
+    Save(u64, BTreeSet<String>),
 }
 
 impl DesktopState {
+    fn request_quit(&mut self, update: bool) -> QuitStep {
+        match &mut self.shutdown {
+            Shutdown::Exiting => QuitStep::Exit,
+            Shutdown::Installing => QuitStep::Wait,
+            Shutdown::Saving {
+                update: install, ..
+            } => {
+                // Reuse the save already in flight without losing an explicit restart.
+                *install |= update;
+                QuitStep::Wait
+            }
+            Shutdown::Running if self.ready.is_empty() => QuitStep::Exit,
+            Shutdown::Running => {
+                self.next_quit_id += 1;
+                let id = self.next_quit_id;
+                self.shutdown = Shutdown::Saving {
+                    update,
+                    id,
+                    remaining: self.ready.clone(),
+                };
+                QuitStep::Save(id, self.ready.clone())
+            }
+        }
+    }
+
     fn needs_window(&self) -> bool {
-        !self.exiting
-            && self.quitting.is_none()
+        matches!(self.shutdown, Shutdown::Running)
             && self.opening.is_empty()
             && self.store.catalog.windows.is_empty()
     }
@@ -48,7 +82,9 @@ impl DesktopState {
     // Ready windows normally unregister before destruction. A window that failed
     // startup can be closed by the OS without ever reaching that handshake.
     fn forget_destroyed(&mut self, label: &str) -> bool {
-        if self.exiting || self.store.catalog.windows.remove(label).is_none() {
+        if matches!(self.shutdown, Shutdown::Installing | Shutdown::Exiting)
+            || self.store.catalog.windows.remove(label).is_none()
+        {
             return false;
         }
         self.ready.remove(label);
@@ -59,7 +95,10 @@ impl DesktopState {
 impl Desktop {
     pub(super) fn restarting_for_update(&self) -> Result<bool> {
         let state = self.state()?;
-        Ok(state.exiting || state.quitting.as_ref().is_some_and(|quit| quit.update))
+        Ok(matches!(
+            state.shutdown,
+            Shutdown::Installing | Shutdown::Saving { update: true, .. }
+        ))
     }
 
     pub fn new(store: Store) -> Self {
@@ -68,9 +107,8 @@ impl Desktop {
             bounds_save_scheduled: false,
             opening: BTreeMap::new(),
             ready: BTreeSet::new(),
-            quitting: None,
+            shutdown: Shutdown::Running,
             next_quit_id: 0,
-            exiting: false,
         }))
     }
 
@@ -468,7 +506,7 @@ pub async fn desktop_delete_workspace(
 ) -> Result<View> {
     let label = window.label();
     let mut state = desktop.state()?;
-    if state.quitting.is_some() {
+    if !matches!(state.shutdown, Shutdown::Running) {
         return Err("The desktop app is quitting".into());
     }
     let (replacement, removed) = state.store.commit(|catalog| {
@@ -518,7 +556,7 @@ fn create_registered_window(
     let (registered, opening) = watch::channel(());
     {
         let mut state = desktop.state()?;
-        if state.quitting.is_some() || state.exiting {
+        if !matches!(state.shutdown, Shutdown::Running) {
             return Err("The desktop app is quitting".into());
         }
         if state.opening.contains_key(label) {
@@ -533,7 +571,7 @@ fn create_registered_window(
         let mut state = desktop.state()?;
         let result = match &target {
             Err(error) => Err(error.clone()),
-            Ok(_) if state.quitting.is_some() || state.exiting => {
+            Ok(_) if !matches!(state.shutdown, Shutdown::Running) => {
                 Err("The desktop app is quitting".into())
             }
             Ok(_) => state.store.commit(|catalog| register(catalog, bounds)),
@@ -559,7 +597,7 @@ pub async fn desktop_close_window(
 ) -> Result<()> {
     let app = window.app_handle();
     let mut state = desktop.state()?;
-    if state.quitting.is_some() {
+    if !matches!(state.shutdown, Shutdown::Running) {
         return Err("The desktop app is quitting".into());
     }
     state.store.catalog.window(window.label())?;
@@ -634,43 +672,31 @@ fn begin_quit(app: &AppHandle, update: bool) -> bool {
     let Ok(mut state) = desktop.state() else {
         return false;
     };
-    if state.exiting || state.ready.is_empty() {
-        return false;
+    let (request_id, labels) = match state.request_quit(update) {
+        QuitStep::Exit => return false,
+        QuitStep::Wait => return true,
+        QuitStep::Save(id, labels) => (id, labels),
+    };
+    drop(state);
+    for label in labels {
+        let _ = app.emit_to(label, QUIT_REQUESTED, request_id);
     }
-    if state.quitting.is_none() {
-        state.next_quit_id += 1;
-        let request_id = state.next_quit_id;
-        let labels = state.ready.clone();
-        state.quitting = Some(Quit {
-            update,
-            id: request_id,
-            remaining: labels.clone(),
-        });
-        drop(state);
-        for label in labels {
-            let _ = app.emit_to(label, QUIT_REQUESTED, request_id);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        let desktop = app.state::<Desktop>();
+        let Ok(mut state) = desktop.state() else {
+            return;
+        };
+        if matches!(state.shutdown, Shutdown::Saving {id, ..} if id == request_id) {
+            state.shutdown = Shutdown::Running;
+            drop(state);
+            let _ = app.emit(
+                QUIT_CANCELLED,
+                "A desktop window did not finish saving. Try quitting again.",
+            );
         }
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(20)).await;
-            let desktop = app.state::<Desktop>();
-            let Ok(mut state) = desktop.state() else {
-                return;
-            };
-            if state
-                .quitting
-                .as_ref()
-                .is_some_and(|quit| quit.id == request_id)
-            {
-                state.quitting = None;
-                drop(state);
-                let _ = app.emit(
-                    QUIT_CANCELLED,
-                    "A desktop window did not finish saving. Try quitting again.",
-                );
-            }
-        });
-    }
+    });
     true
 }
 
@@ -689,14 +715,19 @@ pub async fn desktop_quit_ready(
     saved: bool,
 ) -> Result<()> {
     let mut state = desktop.state()?;
-    let Some(quit) = &mut state.quitting else {
+    let Shutdown::Saving {
+        id,
+        update,
+        remaining,
+    } = &mut state.shutdown
+    else {
         return Ok(());
     };
-    if quit.id != request_id || !quit.remaining.remove(window.label()) {
+    if *id != request_id || !remaining.remove(window.label()) {
         return Ok(());
     }
     if !saved {
-        state.quitting = None;
+        state.shutdown = Shutdown::Running;
         drop(state);
         let _ = window.app_handle().emit(
             QUIT_CANCELLED,
@@ -704,24 +735,28 @@ pub async fn desktop_quit_ready(
         );
         return Ok(());
     }
-    if !quit.remaining.is_empty() {
+    if !remaining.is_empty() {
         return Ok(());
     }
-    let update = quit.update;
-    state.quitting = None;
+    let update = *update;
+    state.shutdown = Shutdown::Running;
     if let Err(error) = state.store.checkpoint() {
         drop(state);
         let _ = window.app_handle().emit(QUIT_CANCELLED, &error);
         return Err(error);
     }
-    state.exiting = true;
+    state.shutdown = if update {
+        Shutdown::Installing
+    } else {
+        Shutdown::Exiting
+    };
     drop(state);
     if update {
         let app = window.app_handle().clone();
         tauri::async_runtime::spawn(async move {
             if let Err(error) = super::updates::install(&app).await {
                 if let Ok(mut state) = app.state::<Desktop>().state() {
-                    state.exiting = false;
+                    state.shutdown = Shutdown::Running;
                 }
                 let _ = app.emit(QUIT_CANCELLED, error);
             }
@@ -795,6 +830,34 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn quitting_and_restarting_share_one_save_and_cannot_interrupt_installation() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("catalog.json")).unwrap();
+        let desktop = Desktop::new(store);
+        let mut state = desktop.state().unwrap();
+        assert!(matches!(state.request_quit(false), QuitStep::Exit));
+        state.ready.insert(FIRST_WINDOW.into());
+        assert!(matches!(state.request_quit(false), QuitStep::Save(1, _)));
+        assert!(matches!(state.request_quit(true), QuitStep::Wait));
+        assert!(matches!(state.request_quit(false), QuitStep::Wait));
+        assert!(matches!(
+            state.shutdown,
+            Shutdown::Saving {
+                update: true,
+                id: 1,
+                ..
+            }
+        ));
+        state.shutdown = Shutdown::Installing;
+        assert!(matches!(state.request_quit(false), QuitStep::Wait));
+        assert!(!state.forget_destroyed(FIRST_WINDOW));
+        state.shutdown = Shutdown::Running;
+        assert!(matches!(state.request_quit(true), QuitStep::Save(2, _)));
+        state.shutdown = Shutdown::Exiting;
+        assert!(matches!(state.request_quit(false), QuitStep::Exit));
+    }
+
+    #[test]
     fn a_failed_secondary_window_releases_its_workspace_when_closed() {
         let directory = tempfile::tempdir().unwrap();
         let mut store = Store::open(directory.path().join("catalog.json")).unwrap();
@@ -818,7 +881,7 @@ mod tests {
             Some(FIRST_WINDOW)
         );
         assert!(state.ready.contains(FIRST_WINDOW));
-        state.exiting = true;
+        state.shutdown = Shutdown::Exiting;
         assert!(!state.forget_destroyed(FIRST_WINDOW));
         assert!(state.store.catalog.window(FIRST_WINDOW).is_ok());
     }
@@ -839,7 +902,7 @@ mod tests {
         state.opening.insert(FIRST_WINDOW.into(), opening);
         assert!(!state.needs_window());
         state.opening.clear();
-        state.exiting = true;
+        state.shutdown = Shutdown::Exiting;
         assert!(!state.needs_window());
     }
 

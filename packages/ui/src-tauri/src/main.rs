@@ -96,8 +96,8 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("unable to launch unimux")
         .run(|app, event| match event {
-            RunEvent::ExitRequested { api, .. } => {
-                if commands::request_quit(app) {
+            RunEvent::ExitRequested { api, code, .. } => {
+                if code != Some(tauri::RESTART_EXIT_CODE) && commands::request_quit(app) {
                     api.prevent_exit();
                 }
             }
