@@ -116,6 +116,30 @@ test("plain folders browse outside Git and preserve PDF and image bytes", async 
   if (image.kind === "image") assert.equal(Buffer.from(image.data, "base64").toString(), "<svg/>");
 });
 
+test("external opens can retry after the temp directory becomes available", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "unimux-export-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "report.pdf");
+  await writeFile(file, "report");
+  const blob = await (await SourceRepository.open({ cwd: dir })).blob("report.pdf");
+  const opened: string[] = [];
+  const exports = new SourceExports(async path => { opened.push(path); });
+  const key = process.platform === "win32" ? "TEMP" : "TMPDIR";
+  const original = process.env[key];
+  try {
+    const unavailable = join(dir, "unavailable");
+    process.env[key] = unavailable;
+    await assert.rejects(exports.open("report.pdf", blob));
+    await mkdir(unavailable);
+    await exports.open("report.pdf", blob);
+    assert.equal(await readFile(opened[0]!, "utf8"), "report");
+  } finally {
+    if (original == null) delete process.env[key];
+    else process.env[key] = original;
+    await exports.close();
+  }
+});
+
 test("renamed binaries preserve exact before and after files for external applications", async t => {
   const cwd = await mkdtemp(join(tmpdir(), "unimux-rename-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));

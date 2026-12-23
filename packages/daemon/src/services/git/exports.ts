@@ -18,7 +18,10 @@ export class SourceExports {
 
   open(path: string, blob: Pick<SourceBlob, "stream">) {
     if (this.closed) throw new Error("Daemon is stopping");
-    const root = this.root ??= mkdtemp(join(tmpdir(), "unimux-source-"));
+    const root = this.root ??= mkdtemp(join(tmpdir(), "unimux-source-")).catch(error => {
+      this.root = undefined;
+      throw error;
+    });
     const write = async () => {
       const directory = join(await root, randomUUID());
       await mkdir(directory);
