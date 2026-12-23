@@ -102,6 +102,12 @@ func TestNetworkRecoveryDoesNotWaitForThePeriodicScan(t *testing.T) {
 	if n.rechecks.Load() != 1 {
 		t.Fatal("explicit refresh did not wake the embedded node")
 	}
+	// Discovery has already backed off. The first sample on a new path
+	// can still be disconnected while the interface acquires an address.
+	n.events <- tailnet.Snapshot{State: "connecting"}
+	wait("connecting")
+	n.events <- s
+	wait("connected")
 }
 
 func (n *stubNode) Watch(ctx context.Context, changed func()) error {

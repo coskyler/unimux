@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coskyler/unimux/packages/tailnet"
@@ -26,13 +27,14 @@ type node interface {
 
 // Service is a client only. The native shell owns opt-in and credential lifetime.
 type Service struct {
-	node    node
-	cancel  context.CancelFunc
-	workers sync.WaitGroup
-	gateway *gateway
-	changed chan struct{}
-	mu      sync.Mutex
-	view    View
+	node       node
+	cancel     context.CancelFunc
+	workers    sync.WaitGroup
+	gateway    *gateway
+	changed    chan struct{}
+	resetRetry atomic.Bool
+	mu         sync.Mutex
+	view       View
 }
 
 func networkFor(appID string) (hostname string, port uint16, err error) {
@@ -100,6 +102,9 @@ func (s *Service) discover(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-s.changed:
+			if s.resetRetry.Swap(false) {
+				retry = time.Second
+			}
 		case <-timer.C:
 		}
 		timeout, done := context.WithTimeout(ctx, 5*time.Second)
@@ -136,6 +141,8 @@ func (s *Service) discover(ctx context.Context) {
 func (s *Service) Refresh() {
 	s.node.RecheckNetwork()
 	s.gateway.checkStreams()
+	// A new path must not inherit the backoff of a sleeping computer.
+	s.resetRetry.Store(true)
 	s.wake()
 }
 
