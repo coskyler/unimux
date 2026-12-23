@@ -18,7 +18,7 @@ test("partial replies extend the response deadline while a silent request still 
     const release = client.retain();
     await Promise.resolve();
     const read = () => client.request("logins.list", {}).then((rows: unknown[]) => rows.length, (e: Error) => e.message);
-    return { receive, release, ids, first: read(), second: read() };
+    return { receive, release, ids, read, first: read(), second: read() };
   });
   const id = await fixture.evaluate(f => f.ids[0]);
   const frames = [...messageFrames(JSON.stringify({ jsonrpc: "2.0", id, result: [{ name: "x".repeat(260_000) }] }))];
@@ -27,8 +27,21 @@ test("partial replies extend the response deadline while a silent request still 
     await fixture.evaluate((f, frame) => f.receive(frame), frame);
   }
   expect(await fixture.evaluate(f => f.first)).toBe(1);
+  await page.clock.runFor(7000);
+  const other = await fixture.evaluate(f => {
+    void f.read();
+    return f.ids.at(-1);
+  });
+  for (const frame of messageFrames(JSON.stringify({ jsonrpc: "2.0", id: other, result: ["x".repeat(80_000)] }))) {
+    await fixture.evaluate((f, frame) => f.receive(frame), frame);
+  }
+  // A quick fragmented reply to another request cannot reset the silent one's budget.
+  await page.clock.runFor(3000);
+  expect(await fixture.evaluate(f => Promise.race([f.second, "still waiting"]))).toBe("The daemon did not reply.");
+  const stalled = await fixture.evaluateHandle(f => ({ result: f.read() }));
+  await fixture.evaluate((f, frame) => f.receive(frame), frames[0]!);
   await page.clock.runFor(16_000);
-  expect(await fixture.evaluate(f => f.second)).toBe("The daemon did not reply.");
+  expect(await stalled.evaluate(f => f.result)).toBe("The daemon did not reply.");
   await fixture.evaluate(f => f.release());
 });
 

@@ -75,7 +75,7 @@ interface SessionEntry {
 interface Pending {
   finish(value: unknown): void;
   fail(error: Error): void;
-  progress?(): void;
+  receiving?(partial: boolean): void;
 }
 
 const SYNCING: SessionView = { phase: "syncing" };
@@ -92,6 +92,7 @@ export class AgentClient {
   readonly sessionList = new SessionList(this);
   private connection?: AgentConnection;
   private readonly frames = new MessageFrames();
+  private receiving = false;
   private status: ConnectionView;
   private listeners = new Set<Listener>();
   private sessions = new Map<string, SessionEntry>();
@@ -406,12 +407,20 @@ export class AgentClient {
         // Transmission time is not provider/daemon response time. Disk-backed
         // media acquisition can run as long as needed; disconnect still fails it.
         if (!this.pending.has(id) || method.startsWith("git.") || method === "connections.open" || method === "attachment.stage") return;
-        request.progress = () => {
+        const limit = method === "connections.read" ? 35_000 : 15_000;
+        let remaining = limit;
+        let started: number | undefined;
+        request.receiving = partial => {
+          // An in-flight message blocks all replies. Pause each request's own
+          // budget only for that transfer, and still time out a stalled stream.
+          const now = performance.now();
+          if (started !== undefined) remaining -= now - started;
+          started = partial ? undefined : now;
           clearTimeout(timeout);
           timeout = setTimeout(() => request.fail(new AgentConnectionError("The daemon did not reply.")),
-            method === "connections.read" ? 35_000 : 15_000);
+            partial ? limit : remaining);
         };
-        request.progress();
+        request.receiving(this.receiving);
       }, (error: unknown) => {
         this.pending.get(id)?.fail(new AgentConnectionError(errorText(error)));
       });
@@ -461,10 +470,10 @@ export class AgentClient {
     let packet: unknown;
     try {
       packet = this.frames.accept(frame);
-      if (packet === undefined) {
-        // Fragments are contiguous. No other reply can arrive mid-transfer.
-        for (const request of this.pending.values()) request.progress?.();
-        return;
+      if (packet === undefined || this.receiving) {
+        this.receiving = packet === undefined;
+        for (const request of this.pending.values()) request.receiving?.(this.receiving);
+        if (this.receiving) return;
       }
     } catch {
       this.lost("The daemon sent an unreadable message.");
@@ -533,6 +542,7 @@ export class AgentClient {
   private reset() {
     this.sessionList.disconnected();
     this.frames.reset();
+    this.receiving = false;
     ++this.generation;
     clearTimeout(this.reconnect);
     this.reconnect = undefined;
