@@ -530,3 +530,54 @@ test("a failed local checkpoint blocks the send until the draft can be saved", a
   await expect(page.getByText("Laptop received save first")).toBeVisible();
   expect(await hosts.laptop.rpc("sessions.list")).toHaveLength(1);
 });
+
+test("a host switch keeps the latest unsaved draft in memory after a storage failure", async ({ page, hosts }) => {
+  await page.addInitScript(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key.includes(".draft.") && value.includes("new edit") && !sessionStorage.getItem("space")) {
+        throw new DOMException("No space", "QuotaExceededError");
+      }
+      write.call(this, key, value);
+    };
+  });
+  await page.goto("/");
+  await button(page, "New chat").tap();
+  await message(page).fill("original");
+  await message(page).fill("new edit");
+  await expect(page.getByRole("alert").filter({ hasText: "Cannot save" })).toBeVisible();
+  await button(page, "Back to chats").tap();
+  await button(page, "Host: laptop").tap();
+  await page.getByRole("menuitemradio", { name: "studio" }).tap();
+  await expect(page.getByText("No chats yet")).toBeVisible();
+  await button(page, "Host: studio").tap();
+  await page.getByRole("menuitemradio", { name: "laptop" }).tap();
+  await expect(page.getByRole("listitem")).toContainText("new edit");
+  await page.evaluate(() => sessionStorage.setItem("space", "available"));
+  await page.getByRole("listitem").getByRole("button").tap();
+  await page.reload();
+  await expect(message(page)).toHaveValue("new edit");
+  expect(await hosts.laptop.rpc("sessions.list")).toEqual([]);
+});
+
+test("optional composer preferences cannot turn a successful send into a failure", async ({ page, hosts }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.addInitScript(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key.startsWith("unimux.host.")) throw new DOMException("No space", "QuotaExceededError");
+      write.call(this, key, value);
+    };
+  });
+  await page.goto("/");
+  await button(page, "New chat").tap();
+  await button(page, "Model: Laptop One").tap();
+  await page.getByRole("menuitemradio", { name: /Laptop Two/ }).tap();
+  await message(page).fill("save only the draft");
+  await button(page, "Send").tap();
+  await expect(page.getByText("Laptop received save only the draft")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(errors).toEqual([]);
+  expect(await hosts.laptop.rpc("sessions.list")).toMatchObject([{ model: "Two" }]);
+});

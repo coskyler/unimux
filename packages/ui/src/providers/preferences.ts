@@ -5,6 +5,13 @@ function key(hostId: string, name: string) {
 
 type AgentConfiguration = ChatSettings & { loginId: string; cwd: string };
 
+// The draft and prompt receipt have their own durable checkpoint. Remembering
+// a default for the next chat must never change the outcome of this send.
+function remember(key: string, value: string) {
+  try { localStorage.setItem(key, value); }
+  catch { /* Preferences are optional. */ }
+}
+
 export function lastAgentConfiguration(hostId: string): (ChatSettings & { cwd: string; loginId?: string }) | undefined {
   try {
     const value = JSON.parse(localStorage.getItem(key(hostId, "lastAgentConfiguration")) ?? "null");
@@ -29,7 +36,7 @@ export function reusableOptions(model: ProviderModel | undefined, options?: Opti
 export function rememberAgentConfiguration(hostId: string, session: AgentConfiguration, selected: ProviderModel | undefined) {
   const { loginId, cwd, model } = session;
   const options = reusableOptions(selected, session.options);
-  localStorage.setItem(key(hostId, "lastAgentConfiguration"), JSON.stringify({ loginId, cwd, model, options }));
+  remember(key(hostId, "lastAgentConfiguration"), JSON.stringify({ loginId, cwd, model, options }));
 }
 
 type CatalogModel = ProviderModel & { loginId: string };
@@ -59,7 +66,8 @@ function readOptions(key: string): OptionSelections {
 }
 
 export function rememberedModel(hostId: string, loginId: string) {
-  return localStorage.getItem(key(hostId, "model." + loginId)) ?? undefined;
+  try { return localStorage.getItem(key(hostId, "model." + loginId)) ?? undefined; }
+  catch { return undefined; }
 }
 
 export function optionsForModel(hostId: string, next: CatalogModel, current?: CatalogModel, options: OptionSelections = {}) {
@@ -92,7 +100,7 @@ export function rememberModel(hostId: string, model: CatalogModel, options: Opti
       if (Object.hasOwn(explicit ?? {}, option.id) || !Object.hasOwn(shared, option.id)) shared[option.id] = value;
     } else specific[option.id] = value;
   }
-  localStorage.setItem(key(hostId, "model." + model.loginId), model.id);
-  localStorage.setItem(preferenceKey(hostId, model.loginId), JSON.stringify(shared));
-  localStorage.setItem(preferenceKey(hostId, model.loginId, model.id), JSON.stringify(specific));
+  remember(key(hostId, "model." + model.loginId), model.id);
+  remember(preferenceKey(hostId, model.loginId), JSON.stringify(shared));
+  remember(preferenceKey(hostId, model.loginId, model.id), JSON.stringify(specific));
 }

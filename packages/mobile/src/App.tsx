@@ -41,35 +41,46 @@ function Connect({ net, settings }: { net: Network; settings(): void }) {
   </main>;
 }
 
-function bind(owner: string, peer: PeerHost, recover: Network["recover"]) {
-  return { peer, host: new MobileHost(peer.id, peer.homeDirectory, recover), drafts: new Drafts(owner, peer.id) };
+// Each enrollment keeps unsaved edits across host switches. Connections
+// still belong exclusively to the selected host and its live advertisement.
+function hostBindings(owner: string, recover: Network["recover"]) {
+  const records = new Map<string, Drafts>();
+  return (peer: PeerHost) => {
+    let drafts = records.get(peer.id);
+    if (!drafts) {
+      drafts = new Drafts(owner, peer.id);
+      records.set(peer.id, drafts);
+    }
+    return { peer, host: new MobileHost(peer.id, peer.homeDirectory, recover), drafts };
+  };
 }
 
 // A previous advertisement can label an offline draft. Only the live
 // directory below can authorize a connection, even to the same host ID.
-function restore(owner: string, preference: string, peers: PeerHost[], recover: Network["recover"]) {
+function restore(bind: ReturnType<typeof hostBindings>, preference: string, peers: PeerHost[]) {
   try {
     const { name, ...value } = JSON.parse(localStorage.getItem(preference) ?? "{}");
     const identity = hostIdentity.safeParse(value);
     if (identity.success && typeof name === "string") {
       const current = peers.find(peer => peer.id === identity.data.id);
-      const previous = bind(owner, current ?? { ...identity.data, name, online: false }, recover);
+      const previous = bind(current ?? { ...identity.data, name, online: false });
       if (current || previous.drafts.active || previous.drafts.list().length) return previous;
     }
   } catch { /* Invalid host preferences carry no authority. */ }
   const first = peers.find(p => !peerIssue(p)) ?? peers[0];
-  return first && bind(owner, first, recover);
+  return first && bind(first);
 }
 
 function Hosts({ net, owner, settings }: { net: Network; owner: string; settings(): void }) {
   const peers = net.view!.peers;
   const preference = "unimux.mobile.host." + owner;
-  const [selection, setSelection] = useState(() => restore(owner, preference, peers, net.recover));
+  const [bind] = useState(() => hostBindings(owner, net.recover));
+  const [selection, setSelection] = useState(() => restore(bind, preference, peers));
   const list = useRef<HTMLElement>(null);
   const [, changed] = useReducer(n => n + 1, 0);
   useLayoutEffect(() => {
-    if (!selection && peers.length) setSelection(restore(owner, preference, peers, net.recover));
-  }, [selection, peers, preference, owner, net.recover]);
+    if (!selection && peers.length) setSelection(restore(bind, preference, peers));
+  }, [selection, peers, preference, bind]);
   useLayoutEffect(() => () => selection?.host.pause(), [selection]);
   const active = peers.find(p => p.id === selection?.peer.id);
   useLayoutEffect(() => {
@@ -95,7 +106,7 @@ function Hosts({ net, owner, settings }: { net: Network; owner: string; settings
     select(id: string) {
       const target = peers.find(peer => peer.id === id);
       if (!target || target.id === host.id) return;
-      const next = bind(owner, target, net.recover);
+      const next = bind(target);
       if (drafts.active) {
         const { state } = drafts.active;
         if (state.mode !== "setup" || state.attachments?.length || state.pending || peerIssue(target)) return;
