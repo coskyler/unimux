@@ -23,7 +23,8 @@ export function HostPicker({ host, peers, select, compact, locked }: HostChoice 
       <Button variant="ghost" className={compact ? "agent-control host-control" : "current-host"}
         aria-label={label} aria-haspopup="dialog" aria-expanded={!!anchor} disabled={locked}
         onClick={e => setAnchor(anchor ? undefined : e.currentTarget)}>
-        <Laptop size={compact ? 19 : 17}/>{!compact && <><span>{host.name}</span><ChevronDown size={15}/></>}
+        {/* Trim the laptop's extra whitespace inside the shared composer icon box. */}
+        {compact ? <Laptop viewBox="1 2 22 22"/> : <><Laptop size={17}/><span>{host.name}</span><ChevronDown size={15}/></>}
       </Button>
     </Tooltip>
     {anchor && !locked && <ChoicePicker title="Host" anchor={{ element: anchor, placement: compact ? "above" : "below" }}
