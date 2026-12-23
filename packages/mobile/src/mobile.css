@@ -216,7 +216,7 @@ h3 { font-size: 17px; margin: 0; letter-spacing: -.2px; }
 .chat-page .agent-context .agent-control:first-child { color: var(--text); }
 .chat-page .agent-context .agent-control-label {
   --font-size-small: 10px;
-  display: flex; flex-direction: column; line-height: 1.05; text-align: left;
+  display: flex; flex-direction: column; gap: 1px; line-height: 1.05; text-align: left;
 }
 .chat-page .agent-control-label > span { overflow: hidden; text-overflow: ellipsis; }
 .chat-page .agent-control-label > span + span { font-size: var(--font-size-small); color: var(--text-muted); }
