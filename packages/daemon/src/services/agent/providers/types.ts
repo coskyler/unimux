@@ -23,6 +23,7 @@ export interface PromptInput {
   attachmentInputs?: AttachmentInputs;
 }
 export interface SteeringInput extends PromptInput {
+  turnId: string;
   clientMessageId: string;
   report(delivery: SteeringDelivery): void;
 }
@@ -88,7 +89,7 @@ export interface ProviderSession {
   permissionSummary?(): string | undefined;
   stopBackgroundWork?(workId: string): Promise<void>;
   configureLive?(settings: ChatSettings): Promise<void>;
-  interrupt(): Promise<void>;
+  interrupt(turnId: string): Promise<void>;
   close(): Promise<void>;
 }
 

@@ -618,7 +618,7 @@ export class SessionManager {
       const pending = active.steering.get(clientMessageId);
       if (!pending) return;
       pending.dispatched = true;
-      try { await steer(text, { clientMessageId, attachments: resolved, attachmentInputs: active.attachmentInputs, report, ...(literal && { literal }) }); }
+      try { await steer(text, { turnId: active.id, clientMessageId, attachments: resolved, attachmentInputs: active.attachmentInputs, report, ...(literal && { literal }) }); }
       catch (error) { report({ status: error instanceof SteeringRejected ? "rejected" : "uncertain", detail: errorMessage(error) }); }
     }).catch(error => console.error("Unable to record steering outcome:", errorMessage(error)));
     return { turnId: active.id };
@@ -736,7 +736,7 @@ export class SessionManager {
       // ownership until the turn settles or the exact runtime is retired.
       const retire = () => { void this.retireInterruptedRuntime(session, turn, runtime); };
       turn.interruptTimer = setTimeout(retire, this.timing.interruptTimeoutMs ?? DEFAULT_INTERRUPT_TIMEOUT_MS);
-      void runtime.interrupt().catch(retire);
+      void runtime.interrupt(turn.id).catch(retire);
     }
     turn.controller.abort();
     return { accepted: true };

@@ -918,7 +918,7 @@ test("Claude keeps live and next-turn flags consistent and drops superseded obse
   const context = {
     signal: new AbortController().signal, saveSessionId() {}, update() { started.resolve(); }, async request() { throw new Error(); },
   };
-  const turn = runtime.run("hold", { ...context,
+  const turn = runtime.run("hold", { ...context, turnId: "held",
     settings: { model: "large", options: { speed: "fast", effort: "high", ultracode: true } },
   });
   await started.promise;
@@ -928,7 +928,7 @@ test("Claude keeps live and next-turn flags consistent and drops superseded obse
   assert.equal(runtime.appliedSettings?.()?.model, "large");
   assert.equal(runtime.appliedSettings?.()?.options?.effort, undefined);
   assert.equal(runtime.appliedSettings?.()?.options?.ultracode, undefined);
-  await runtime.interrupt();
+  await runtime.interrupt("held");
   await turn;
   await runtime.run("next", { ...context, settings: { model: "small" } });
   assert.deepEqual(flags, [

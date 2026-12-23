@@ -147,7 +147,8 @@ lines.on("line", (line) => {
     reply(id, { outcome: typeof params?.idempotencyKey === "string" && params.creditId === expected ? "reset" : "noCredit" });
   }
   if (method === "account/read" && process.argv.includes("--wake-on-verify") && ++accountReads === 2) {
-    notify("turn/started", { turn: { id: "wake", status: "inProgress" } });
+    turnId = "wake";
+    notify("turn/started", { turn: { id: turnId, status: "inProgress" } });
   }
   if (method === "skills/list" && process.argv.includes("--wake-on-verify")) {
     notify("turn/completed", { turn: { id: "wake", status: "completed" } });

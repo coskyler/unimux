@@ -13,7 +13,7 @@ import { codexPermissionBaseline, CodexPermissions, codexPermissionChoices } fro
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-codex.js", import.meta.url));
 
-test("Codex waits for a wake during login verification and checks the login again before submission", async t => {
+test("Codex waits for a wake during login verification and checks the login again before submission", { timeout: 5000 }, async t => {
   const events: string[] = [];
   const checking = Promise.withResolvers<void>();
   const context = {
@@ -26,14 +26,17 @@ test("Codex waits for a wake during login verification and checks the login agai
     cwd: process.cwd(),
     openTurn(run) {
       events.push("wake");
-      void run(context).then(result => events.push(result.outcome));
+      void run({ ...context, turnId: "wake" }).then(result => events.push(result.outcome));
       return true;
     },
   });
   t.after(() => runtime.close());
-  const turn = runtime.run("previous command", { ...context, saveSessionId() { events.push("sent"); } });
+  const turn = runtime.run("previous command", { ...context, turnId: "prompt", saveSessionId() { events.push("sent"); } });
   await checking.promise;
   await new Promise(resolve => setImmediate(resolve));
+  const steering = { turnId: "prompt", clientMessageId: "next", report() {} };
+  await assert.rejects(runtime.steer!("new instruction", steering), /not accepting steering/);
+  await runtime.interrupt("prompt");
   await runtime.commands!(); // The fixture ends the wake on this request.
   assert.equal((await turn).outcome, "completed");
   assert.deepEqual(events, ["verified", "wake", "verified", "completed", "verified", "sent"]);

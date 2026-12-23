@@ -52,7 +52,7 @@ hostTest("the official Claude executable releases an idle process and resumes th
           return {
             get closed() { return runtime.closed; },
             run: (text, turn) => runtime.run(text, turn),
-            interrupt: () => runtime.interrupt(),
+            interrupt: turnId => runtime.interrupt(turnId),
             canReleaseIdle: () => allowIdleRelease && (runtime.canReleaseIdle?.() ?? false),
             async close() {
               await runtime.close();

@@ -334,7 +334,7 @@ class ClaudeSession implements ProviderSession {
 
   async steer(text: string, input: SteeringInput) {
     const active = this.active ?? this.wake;
-    if (!active || this.owner !== active || !this.query || active.context.signal.aborted) throw new SteeringRejected("Claude is not accepting steering input yet; queue the message instead");
+    if (!active || active.context.turnId !== input.turnId || this.owner !== active || !this.query || active.context.signal.aborted) throw new SteeringRejected("Claude is not accepting steering input yet; queue the message instead");
     try { await this.verify?.(this.query); }
     catch (error) { throw new SteeringRejected(errorMessage(error)); }
     const content = await claudeContent(input.literal ? text.replace(/^(\s*)\//, "$1\\/") : text, input)
@@ -475,9 +475,9 @@ class ClaudeSession implements ProviderSession {
     return this.inventory ??= new ClaudeConnections(this.query);
   }
 
-  async interrupt(): Promise<void> {
+  async interrupt(turnId: string): Promise<void> {
     const active = this.active ?? this.wake;
-    if (!active || !this.query) return;
+    if (!active || active.context.turnId !== turnId || !this.query) return;
     for (const [uuid, report] of active.steers) {
       if (active.startedSteers.has(uuid)) continue;
       if (!await this.query.cancelAsyncMessage?.(uuid)) throw new Error("Claude could not confirm cancellation of queued steering input");

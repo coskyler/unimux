@@ -385,9 +385,10 @@ class CodexSession implements ProviderSession {
 
   async steer(text: string, input: SteeringInput) {
     const active = this.controlledTurn();
+    if (!active || active.context.turnId !== input.turnId) throw new SteeringRejected("Codex is not accepting steering input yet");
     try { await verifyCodexLogin(this.rpc, this.login); }
     catch (error) { throw new SteeringRejected(errorMessage(error)); }
-    if (!active || active.terminal || active.compaction || active.context.signal.aborted) throw new SteeringRejected("Codex is not accepting steering input yet");
+    if (active.terminal || active.compaction || active.context.signal.aborted) throw new SteeringRejected("Codex is not accepting steering input yet");
     const expectedTurnId = await active.started?.catch(() => undefined);
     if (!expectedTurnId || this.controlledTurn() !== active || active.terminal || active.context.signal.aborted) throw new SteeringRejected("The Codex turn finished before steering");
     active.steers.set(input.clientMessageId, input.report);
@@ -485,9 +486,9 @@ class CodexSession implements ProviderSession {
     return this.active ?? this.wakes.values().next().value;
   }
 
-  async interrupt(): Promise<void> {
+  async interrupt(turnId: string): Promise<void> {
     const active = this.controlledTurn();
-    if (!active) return;
+    if (!active || active.context.turnId !== turnId) return;
     await (active.interruption ??= this.interruptTurn(active));
   }
 
