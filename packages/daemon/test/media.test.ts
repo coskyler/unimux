@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -13,6 +13,25 @@ import { AttachmentStore } from "../src/services/agent/sessions/attachments.js";
 // Only headers are needed for type detection. Decoding belongs to the webview.
 const container = (brand: string) => Buffer.from("\0\0\0\x14ftyp" + brand + "\0\0\0\0" + brand);
 const svg = Buffer.from('\uFEFF<?xml version="1.0"?>\n<!-- icon -->\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle r="4"/></svg>');
+
+test("draft signing retries temporary read errors and refuses incomplete keys", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "unimux-draft-key-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const key = join(dir, ".draft-key");
+  const store = new AttachmentStore(dir);
+  const file = { id: "a".repeat(64), name: "file.txt", size: 1, mimeType: "text/plain" };
+  const signed = await new AttachmentStore(dir).draft(file);
+  const original = await readFile(key);
+  await rm(key);
+  await mkdir(key);
+  await assert.rejects(store.draft(file));
+  await rm(key, { recursive: true });
+  await writeFile(key, original.subarray(0, 10));
+  await assert.rejects(store.draft(file), /invalid draft key/i);
+  assert.deepEqual(await readFile(key), original.subarray(0, 10));
+  await writeFile(key, original);
+  assert.equal(await store.canPreviewDraft(signed), true);
+});
 
 test("file references, staged files and provider output agree on media types", async t => {
   const dir = await mkdtemp(join(tmpdir(), "unimux-formats-"));

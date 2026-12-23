@@ -71,20 +71,26 @@ export class AttachmentStore {
   }
 
   private secret() {
-    return this.draftSecret ??= (async () => {
-      await mkdir(this.directory,{recursive:true,mode:0o700});
-      const path = join(this.directory,".draft-key");
-      try { return await readFile(path); }
+    return this.draftSecret ??= this.loadDraftKey().catch(error => {
+      this.draftSecret = undefined;
+      throw error;
+    });
+  }
+
+  private async loadDraftKey() {
+    await mkdir(this.directory, { recursive: true, mode: 0o700 });
+    const path = join(this.directory, ".draft-key");
+    let key = await readFile(path).catch(missing);
+    if (!key) {
+      key = randomBytes(32);
+      try { await writeFile(path, key, { mode: 0o600, flag: "wx" }); return key; }
       catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        const key = randomBytes(32);
-        try { await writeFile(path,key,{mode:0o600,flag:"wx"}); return key; }
-        catch (failure) {
-          if ((failure as NodeJS.ErrnoException).code !== "EEXIST") throw failure;
-          return readFile(path);
-        }
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        key = await readFile(path);
       }
-    })();
+    }
+    if (key.length !== 32) throw new Error("Invalid draft key");
+    return key;
   }
 
   private async draftSignature(file: Attachment) {
