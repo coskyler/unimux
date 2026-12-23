@@ -114,6 +114,26 @@ func TestDelayedPongBehindIncomingData(t *testing.T) {
 	})
 }
 
+func TestUploadProgressKeepsAnOutstandingProbeAlive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var replies replyProgress
+		err := replies.probe(t.Context(), func(ctx context.Context) error {
+			for range 4 {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(3 * time.Second):
+					replies.pong(ctx, nil)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal("the daemon was still receiving the upload", err)
+		}
+	})
+}
+
 func TestHandoffChecksTheLiveStreamEvenWhenDiscoveryWorks(t *testing.T) {
 	var stalled atomic.Bool
 	checked := make(chan struct{}, 2)

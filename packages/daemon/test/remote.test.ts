@@ -7,7 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { WebSocket, WebSocketServer } from "ws";
-import { PROTOCOL_VERSION, type HostCatalog, type LoginStatus, type SessionSummary } from "@unimux/daemon-protocol";
+import { messageFrames, PROTOCOL_VERSION, type HostCatalog, type LoginStatus, type SessionSummary } from "@unimux/daemon-protocol";
 import { startDaemon } from "../src/daemon.js";
 import { connectPeer } from "../src/hosts/client.js";
 import { PeerDirectory } from "../src/hosts/peers.js";
@@ -125,6 +125,22 @@ test("the Tailscale listener verifies identity for discovery, upgrades and signe
     const result = await fetch(origin + path, { headers: { Connection: "close" } });
     assert.equal(result.status, 403);
   }
+});
+
+test("a peer reports progress before a queued ping can reach the end of an upload", async t => {
+  const server = await host(t);
+  const client = await server.remote();
+  t.after(client.close);
+  const frames = [...messageFrames(JSON.stringify({
+    jsonrpc: "2.0", id: 30, method: "logins.list", params: { padding: "x".repeat(150_000) },
+  }))];
+  const progress = once(client.socket, "pong", { signal: AbortSignal.timeout(2000) });
+  client.socket.send(frames.shift()!);
+  await progress;
+  const response = once(client.socket, "message", { signal: AbortSignal.timeout(2000) });
+  for (const frame of frames) client.socket.send(frame);
+  assert.equal(JSON.parse(String((await response)[0])).id, 30);
+  assert.ok(await client.rpc("logins.list"));
 });
 
 test("remote sessions use local accounts without granting account, quota, update or machine controls", async t => {

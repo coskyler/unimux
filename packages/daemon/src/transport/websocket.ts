@@ -87,6 +87,7 @@ function rpcServer(options: Endpoint, access: Access) {
     const httpOrigin = "http://" + authority(stream?.address ?? "127.0.0.1", port);
     let client: RpcClient | undefined;
     const frames = new MessageFrames();
+    let nextProgress = 0;
     const authTimer = setTimeout(() => socket.close(1008, "Authentication required"), AUTH_TIMEOUT_MS);
     socket.on("error", () => socket.terminate());
     socket.on("close", () => {
@@ -102,7 +103,15 @@ function rpcServer(options: Endpoint, access: Access) {
         let parsed: unknown;
         try {
           parsed = frames.accept(data.toString(), !!client);
-          if (parsed === undefined) return;
+          if (parsed === undefined) {
+            // A health check can be queued behind this upload in the sender's
+            // tunnel. A WebSocket pong reports peer progress without an RPC.
+            if (access.kind === "tailnet" && performance.now() >= nextProgress) {
+              nextProgress = performance.now() + 1000;
+              socket.pong();
+            }
+            return;
+          }
         } catch {
           frames.reset();
           throw new RpcError(rpcError.parse, "Invalid JSON transfer");

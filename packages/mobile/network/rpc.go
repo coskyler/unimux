@@ -31,7 +31,10 @@ func (g *gateway) serveRPC(w http.ResponseWriter, r *http.Request, rt *route) {
 		Timeout:       8 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	peer, _, err := websocket.Dial(r.Context(), "ws://"+rt.addr.String()+"/rpc", &websocket.DialOptions{HTTPClient: client})
+	var replies replyProgress
+	peer, _, err := websocket.Dial(r.Context(), "ws://"+rt.addr.String()+"/rpc", &websocket.DialOptions{
+		HTTPClient: client, OnPongReceived: replies.pong,
+	})
 	if err != nil {
 		w.WriteHeader(http.StatusBadGateway)
 		return
@@ -48,7 +51,6 @@ func (g *gateway) serveRPC(w http.ResponseWriter, r *http.Request, rt *route) {
 	// The request context no longer owns the upgraded connections.
 	ctx, cancel := context.WithCancel(rt.lifetime)
 	defer cancel()
-	var replies replyProgress
 	go forward(ctx, cancel, peer, local, &replies)
 	go forward(ctx, cancel, local, peer, nil)
 	heartbeat := time.NewTicker(15 * time.Second)
@@ -70,6 +72,12 @@ func (g *gateway) serveRPC(w http.ResponseWriter, r *http.Request, rt *route) {
 // A pong shares the ordered stream with potentially large replies. Check
 // progress on this stream only and keep just one outstanding ping.
 type replyProgress struct{ received atomic.Uint64 }
+
+// The daemon sends an unsolicited pong while reading a fragmented upload.
+// Count it as progress while Ping still waits for its own matching response.
+func (p *replyProgress) pong(context.Context, []byte) {
+	p.received.Add(1)
+}
 
 func (p *replyProgress) Write(data []byte) (int, error) {
 	p.received.Add(uint64(len(data)))
