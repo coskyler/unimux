@@ -82,6 +82,11 @@ test("a pinned folder can reopen after a file replaces it or its parent", async 
   await rm(parent);
   await symlink(sibling, parent, "junction");
   assert.deepEqual(await (await SourceRepository.open(target)).directory(), [{ path: "original", directory: false }]);
+  await rm(parent, { recursive: true });
+  await symlink(root, parent, "junction");
+  assert.deepEqual(await (await SourceRepository.open(target)).directory(), [{ path: "original", directory: false }]);
+  const diff = await SourceRepository.open(comparison.target);
+  assert.deepEqual((await diff.changes()).map(c => c.path), ["original"]);
 });
 
 test("untracked comparisons work when the repository path contains the path-list delimiter", async t => {

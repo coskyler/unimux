@@ -18,11 +18,22 @@ async function checkoutDirectory(cwd: string) {
     if (!missing(error) && error.code !== "ENOTDIR" && error.code !== "ELOOP") throw error;
   };
   let existing: string | undefined;
+  let checkout: string | undefined;
   for (let dir = cwd; ; dir = dirname(dir)) {
-    if (await lstat(join(dir, ".git")).catch(absent)) return dir;
-    if (!existing && (await stat(dir).catch(absent))?.isDirectory()) existing = dir;
+    // A marker reached through a link is only a fallback. A tracked directory
+    // may have been replaced by a link to the root or even another checkout.
+    const entry = await lstat(dir).catch(absent);
+    if (entry?.isSymbolicLink()) {
+      existing = checkout ?? existing;
+      checkout = undefined;
+      if (!existing && (await stat(dir).catch(absent))?.isDirectory()) existing = dir;
+    } else if (entry?.isDirectory()) {
+      existing ??= dir;
+      if (!checkout && await lstat(join(dir, ".git")).catch(absent)) checkout = dir;
+    }
     if (dir === dirname(dir)) break;
   }
+  if (checkout) return checkout;
   if (!existing) throw new Error("No accessible parent directory");
   return existing;
 }
