@@ -2,15 +2,20 @@ package tailnet
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coskyler/unimux/packages/tailnet/internal/identity"
 	"github.com/zalando/go-keyring"
+	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
@@ -20,6 +25,39 @@ import (
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
 )
+
+func TestFailedStartReleasesServer(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(dir, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := &tsnet.Server{Dir: dir, Logf: logger.Discard, UserLogf: logger.Discard}
+	if _, err := Start(server, 46897); err == nil {
+		t.Fatal("started with a file as the state directory")
+	}
+	if err := server.Close(); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("startup did not close the partial server: %v", err)
+	}
+}
+
+func TestWatchRetriesAndHonorsCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		attempts := 0
+		n := &Node{client: &local.Client{OmitAuth: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+			attempts++
+			return nil, net.ErrClosed
+		}}}
+		go n.Watch(ctx, func() { t.Error("unexpected event") })
+		time.Sleep(6 * time.Second)
+		cancel()
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		if attempts != 2 {
+			t.Fatalf("got %d attempts, want one retry and none after cancellation", attempts)
+		}
+	})
+}
 
 func coordinator(t *testing.T, same, login bool) *testcontrol.Server {
 	t.Helper()

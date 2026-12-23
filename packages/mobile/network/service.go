@@ -17,7 +17,7 @@ import (
 
 type node interface {
 	Status(context.Context) (tailnet.Snapshot, error)
-	Watch(context.Context, func()) error
+	Watch(context.Context, func())
 	RecheckNetwork()
 	Login(context.Context) (string, error)
 	Dial(context.Context, tailnet.Identity, netip.Addr) (*tailnet.Stream, error)
@@ -75,16 +75,7 @@ func start(n node, version int, port uint16) (*Service, error) {
 		return nil, errors.New("Cannot open the local connection to Unimux.")
 	}
 	s := &Service{node: n, cancel: cancel, gateway: g, changed: make(chan struct{}, 1), view: View{State: "connecting", Peers: []hostInfo{}}}
-	s.workers.Go(func() {
-		for ctx.Err() == nil {
-			n.Watch(ctx, s.wake)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(5 * time.Second):
-			}
-		}
-	})
+	s.workers.Go(func() { n.Watch(ctx, s.wake) })
 	s.workers.Go(func() { s.discover(ctx) })
 	s.wake()
 	return s, nil

@@ -110,11 +110,11 @@ func TestNetworkRecoveryDoesNotWaitForThePeriodicScan(t *testing.T) {
 	wait("connected")
 }
 
-func (n *stubNode) Watch(ctx context.Context, changed func()) error {
+func (n *stubNode) Watch(ctx context.Context, changed func()) {
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return
 		case <-n.next:
 			changed()
 		}

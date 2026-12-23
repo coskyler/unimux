@@ -31,6 +31,7 @@ type Node struct {
 func Start(server *tsnet.Server, port uint16) (*Node, error) {
 	client, err := server.LocalClient()
 	if err != nil {
+		server.Close()
 		return nil, err
 	}
 	return &Node{server: server, client: client, port: port, streams: make(map[*Stream]struct{})}, nil
@@ -70,16 +71,28 @@ func (n *Node) Status(ctx context.Context) (Snapshot, error) {
 }
 
 // Watch treats LocalAPI events only as invalidations. Status is authoritative.
-func (n *Node) Watch(ctx context.Context, changed func()) error {
+// A dropped event stream must not disable change notifications for the node.
+func (n *Node) Watch(ctx context.Context, changed func()) {
+	for ctx.Err() == nil {
+		n.watchOnce(ctx, changed)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
+func (n *Node) watchOnce(ctx context.Context, changed func()) {
 	w, err := n.client.WatchIPNBus(ctx, ipn.NotifyInitialState|ipn.NotifyInitialStatus|ipn.NotifyPeerChanges)
 	if err != nil {
-		return err
+		return
 	}
 	defer w.Close()
 	for {
 		event, err := w.Next()
 		if err != nil {
-			return err
+			return
 		}
 		if event.State != nil || event.SelfChange != nil || event.BrowseToURL != nil || event.LoginFinished != nil || len(event.PeersRemoved)+len(event.PeersChanged) > 0 {
 			changed()
