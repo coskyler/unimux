@@ -5,6 +5,7 @@ import { AgentClientContext, MediaViewerProvider, newAgentSetup, peerIssue, Prov
 import { Button, IconButton } from "@unimux/ui/design";
 import { ChatList } from "./chats/ChatList";
 import { ChatPage } from "./chats/ChatPage";
+import { RefreshableList } from "./chats/RefreshableList";
 import { Drafts } from "./chats/drafts";
 import { MobileHost } from "./network/transport";
 import { useNetwork, type Network } from "./network/useNetwork";
@@ -28,13 +29,15 @@ function Connect({ net, settings }: { net: Network; settings(): void }) {
   const connecting = net.enabled && (!net.view || net.view.state === "connecting") && !net.error;
   return <main className="screen">
     <header className="bar"><h1>unimux</h1><IconButton aria-label="Settings" onClick={settings}><Gear/></IconButton></header>
-    <div className="empty">
-      <Laptop size={38} strokeWidth={1.5}/>
-      <h2>{connected ? "No hosts found" : connecting ? "Connecting…" : "Connect a computer"}</h2>
-      <p>{net.error || net.view?.issue || (connected ? "Enable remote access in Unimux on your computer." :
-        "Start and resume chats on your computers with Tailscale.")}</p>
-      <Button variant="primary" shape="pill" onClick={settings}>{net.enabled ? "Connection settings" : "Set up Tailscale"}</Button>
-    </div>
+    <RefreshableList label="Hosts" enabled={net.visible && net.enabled} refresh={net.refresh}>
+      <div className="empty">
+        <Laptop size={38} strokeWidth={1.5}/>
+        <h2>{connected ? "No hosts found" : connecting ? "Connecting…" : "Connect a computer"}</h2>
+        <p>{net.error || net.view?.issue || (connected ? "Enable remote access in Unimux on your computer." :
+          "Start and resume chats on your computers with Tailscale.")}</p>
+        <Button variant="primary" shape="pill" onClick={settings}>{net.enabled ? "Connection settings" : "Set up Tailscale"}</Button>
+      </div>
+    </RefreshableList>
   </main>;
 }
 
@@ -79,6 +82,10 @@ function Hosts({ net, owner, settings }: { net: Network; owner: string; settings
     } catch { /* Draft persistence reports its own errors before sending. */ }
   }, [selection, active, net.view, net.visible, preference]);
   const back = useCallback(() => { selection?.drafts.leave(); changed(); }, [selection]);
+  const refresh = useCallback(async () => {
+    net.refresh();
+    await selection?.host.refresh();
+  }, [net.refresh, selection]);
   if (!selection) return <Connect net={net} settings={settings}/>;
 
   const { drafts, host: { client } } = selection;
@@ -110,7 +117,7 @@ function Hosts({ net, owner, settings }: { net: Network; owner: string; settings
     <Providers>
       <MediaViewerProvider>
         <ChatList ref={list} choice={choice} drafts={drafts} visible={net.visible && !drafts.active}
-          settings={settings} create={create} retry={() => { net.refresh(); client.retry(); }}
+          settings={settings} create={create} refresh={refresh}
           open={({ draft, session }) => {
             if (draft) { drafts.open(draft.state, draft.key); changed(); }
             else if (session) resume(session.id);

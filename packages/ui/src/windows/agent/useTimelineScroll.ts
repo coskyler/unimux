@@ -77,7 +77,7 @@ export function useTimelineScroll(
   const capture = useEffectEvent(() => {
     const list = viewport.current;
     const state = position.current;
-    if (!visible || !list?.clientHeight || state.height !== list.clientHeight) return false;
+    if (!list?.clientHeight || state.height !== list.clientHeight) return false;
     const max = Math.max(0, list.scrollHeight - list.clientHeight);
     const next = Math.min(max, Math.max(0, -list.scrollTop));
     if (next === Math.min(state.distance, max)) return false;
@@ -154,6 +154,8 @@ export function useTimelineScroll(
     };
     list.addEventListener("scroll", scroll);
     return () => {
+      // The webview can suspend between native scrolling and its next scroll event.
+      if (!restoring.current) capture();
       restoring.current = true;
       list.removeEventListener("scroll", scroll);
       resizeObserver.disconnect();

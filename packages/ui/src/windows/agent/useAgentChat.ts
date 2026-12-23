@@ -398,7 +398,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: ChatBinding
   }
 
   const notice = session?.phase === "missing" ? "This saved session could not be found." :
-    !ready ? connection.error ?? "Connecting to the daemon…" :
+    !ready ? undefined :
     session?.phase === "error" ? session.error :
     accounts.listError ? accounts.listError :
     accounts.listSettled && loginId && (!selectedProvider || selectedProvider.retired) ? "This login is no longer available." :

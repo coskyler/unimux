@@ -2,6 +2,8 @@ import { MAX_OUTPUT_BUFFER_BYTES, messageFrames, PROTOCOL_VERSION, type PeerHost
 import { AgentClient, chooseFiles, peerIssue, type AgentConnection, type AgentTransport } from "@unimux/ui/chat";
 import { openLink, type NetworkView } from "../native";
 
+export const unverifiedHost = "Host is unavailable or its identity changed.";
+
 function stream(socket: WebSocket): AgentConnection {
   let outbound = Promise.resolve();
   return {
@@ -58,6 +60,17 @@ export class MobileHost implements AgentTransport {
     this.failures = 0;
   }
 
+  refresh() {
+    // An explicit pull can supersede an unfinished handshake. A healthy
+    // connection keeps its subscriptions and gets a native ping instead.
+    if (this.cancelOpening) {
+      this.client.setUnavailable("Reconnecting…");
+      this.cancelOpening();
+      this.client.setUnavailable();
+    } else this.client.retry();
+    return this.client.sessionList.refresh();
+  }
+
   homeDirectory = async () => this.home;
   chooseAttachments = chooseFiles;
   openExternalLink = openLink;
@@ -99,7 +112,7 @@ export class MobileHost implements AgentTransport {
             return;
           }
         } catch { /* Treat invalid replies as an unverified endpoint. */ }
-        fail("Host is unavailable or its identity changed.");
+        fail(unverifiedHost);
       };
     });
   }

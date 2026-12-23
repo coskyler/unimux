@@ -4,10 +4,11 @@ import { keyboardVisible, refreshFeedback } from "../native";
 const threshold = 60;
 const spokes = 8;
 
-export function RefreshableList({ enabled, refresh, onScroll, children }: {
+export function RefreshableList({ enabled, refresh, onScroll, children, label = "Chats" }: {
   enabled: boolean;
-  refresh(): Promise<void>;
-  onScroll: UIEventHandler<HTMLDivElement>;
+  label?: string;
+  refresh(): Promise<void> | void;
+  onScroll?: UIEventHandler<HTMLDivElement>;
   children: ReactNode;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
@@ -88,7 +89,7 @@ export function RefreshableList({ enabled, refresh, onScroll, children }: {
       {Array.from({ length: spokes }, (_, i) => <line key={i} x1="12" x2="12" y1="2" y2="6"
         transform={`rotate(${360 * i / spokes} 12 12)`} style={{ "--spoke": i } as CSSProperties}/>)}
     </svg>
-    <div className="chat-rows scroll-y" role="list" aria-label="Chats" ref={list} onScroll={onScroll}>
+    <div className="chat-rows scroll-y" role="list" aria-label={label} ref={list} onScroll={onScroll}>
       {children}
     </div>
   </div>;

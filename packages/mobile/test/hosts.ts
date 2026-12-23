@@ -16,6 +16,7 @@ export const test = base.extend<{ hosts: {
   laptop: Host;
   studio: Host;
   feedback: string[];
+  refreshes(): number;
   control?: string;
   read(action?: string): Promise<NetworkView>;
 } }>({
@@ -25,6 +26,8 @@ export const test = base.extend<{ hosts: {
     resources.defer(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
     const native = !!process.env.UNIMUX_SIMULATOR_APP;
     const feedback: string[] = [];
+    let refreshCount = 0;
+    const refreshes = () => refreshCount;
     const share = async (name: string, port: number) => {
       const host = await machine(root, name);
       resources.defer(() => host.close());
@@ -65,7 +68,7 @@ export const test = base.extend<{ hosts: {
       if (line.done) throw new Error("Missing test coordinator");
       const control = JSON.parse(line.value);
       expect(control).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
-      await use({ laptop, studio, read, control, feedback });
+      await use({ laptop, studio, read, control, feedback, refreshes });
       return;
     }
     await expect.poll(async () => (await read("refresh")).peers.length, { timeout: 20_000 }).toBe(2);
@@ -76,12 +79,13 @@ export const test = base.extend<{ hosts: {
       }
       expect(name).toBe("network");
       expect(args.version).toBe(PROTOCOL_VERSION);
+      if (args.action === "refresh") refreshCount++;
       return read(args.action);
     });
     await page.addInitScript(() => {
       Object.assign(window, { __TAURI__: { core: { invoke: Reflect.get(window, "native") } } });
       localStorage.setItem("unimux.mobile.tailscale", "on");
     });
-    await use({ laptop, studio, read, feedback });
+    await use({ laptop, studio, read, feedback, refreshes });
   },
 });

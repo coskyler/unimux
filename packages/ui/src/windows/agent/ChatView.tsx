@@ -13,11 +13,12 @@ import { SignInCard } from "./SignInCard";
 import { Transcript, type TranscriptHandle } from "./Transcript";
 import "./agent.css";
 
-export function ChatView({ chat, input, messages, hostControl, onRecent, isVisible, isActive, savedState, setSavedState, runTask }: ChatBinding & {
+export function ChatView({ chat, input, messages, hostControl, inlineConnection = true, onRecent, isVisible, isActive, savedState, setSavedState, runTask }: ChatBinding & {
   chat: ReturnType<typeof useAgentChat>;
   input: RefObject<HTMLTextAreaElement | null>;
   messages: RefObject<HTMLDivElement | null>;
   hostControl?: ReactNode;
+  inlineConnection?: boolean;
   onRecent(session: SessionSummary): boolean;
   isVisible: boolean;
   isActive: boolean;
@@ -48,7 +49,8 @@ export function ChatView({ chat, input, messages, hostControl, onRecent, isVisib
           onError={chat.setError}
           activeSignInFailure={chat.selectedProvider && chat.loginId ? chat.authFailure : undefined} />
       </WidgetTextInput>
-      <ChatComposer chat={chat} telemetry={telemetry} input={input} visible={isVisible} onSignIn={chat.signIn} hostControl={hostControl} onRecent={onRecent}>
+      <ChatComposer chat={chat} telemetry={telemetry} input={input} visible={isVisible} onSignIn={chat.signIn}
+        inlineConnection={inlineConnection} hostControl={hostControl} onRecent={onRecent}>
         {chat.loginId && chat.selectedProvider && (chat.signedOut || chat.authFailure) && (
           <SignInCard name={chat.selectedProvider.name} signedIn={chat.authState === "signed_in"}
             disabled={!chat.ready} onSignIn={chat.canSignIn ? chat.signIn : undefined} onRetry={chat.canRetryPrompt ? chat.retryPrompt : undefined} />

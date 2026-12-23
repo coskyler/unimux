@@ -1,4 +1,5 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, test as browserTest, type Locator, type Page } from "@playwright/test";
+import { PROTOCOL_VERSION } from "@unimux/daemon-protocol";
 import { test } from "./hosts";
 
 type Point = [x: number, y: number, time: number];
@@ -137,6 +138,92 @@ test("a pull dismisses the search keyboard before the next pull can refresh", as
   expect(await pull(0)).toBe(true);
   await expect.poll(requests).toBe(2);
   await expect.poll(() => hosts.feedback).toEqual(["prepare", "impact"]);
+});
+
+browserTest("a cold start with no reachable hosts still offers pull to discover", async ({ page }) => {
+  const peer = { id: "00000000-0000-4000-8000-000000000001", version: PROTOCOL_VERSION, homeDirectory: "/home/me", name: "laptop", online: false };
+  let available = false;
+  await page.exposeFunction("native", (_: string, { action }: { action?: string }) => {
+    if (action === "refresh") available = true;
+    return { state: "connected", peers: available ? [peer] : [], owner: "test:phone", port: 41512, token: "test" };
+  });
+  await page.addInitScript(() => {
+    Object.assign(window, { __TAURI__: { core: { invoke: Reflect.get(window, "native") } } });
+    localStorage.setItem("unimux.mobile.tailscale", "on");
+  });
+  await page.goto("/");
+  const empty = page.getByRole("heading", { name: "No hosts found" });
+  await expect(empty).toBeVisible();
+  await touch(empty, "touchstart", [110, 250, 0]);
+  expect(await touch(empty, "touchmove", [110, 470, 140])).toBe(true);
+  await touch(empty, "touchend", [110, 470, 165]);
+  await expect(page.getByText(peer.name, { exact: true })).toBeVisible();
+});
+
+test("offline status never moves the chat list and pulling still wakes discovery", async ({ page, hosts }) => {
+  const host = hosts.laptop;
+  await host.rpc("session.create", { sessionId: "saved", loginId: "codex", cwd: host.home });
+  await page.goto("/");
+  const list = page.getByRole("list", { name: "Chats" });
+  const row = list.getByRole("listitem").first();
+  await expect(row).toBeVisible();
+  const before = await row.boundingBox();
+  await host.rpc("hosts.update", { sharing: false });
+  await hosts.read("refresh");
+  const notice = page.getByRole("status").filter({ hasText: /Host is offline/ });
+  await expect(notice).toBeVisible({ timeout: 10_000 });
+  if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/offline-list.png" });
+  expect(await row.boundingBox()).toEqual(before);
+  await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New chat" })).toBeDisabled();
+  const pull = async () => {
+    const requests = hosts.refreshes();
+    await touch(list, "touchstart", [110, 260, 0]);
+    expect(await touch(list, "touchmove", [110, 470, 140])).toBe(true);
+    await touch(list, "touchend", [110, 470, 165]);
+    await expect.poll(hosts.refreshes).toBeGreaterThan(requests);
+    await expect.poll(() => row.boundingBox()).toEqual(before);
+  };
+  await pull();
+  await expect(notice).toBeVisible();
+  await host.rpc("session.create", { sessionId: "during", loginId: "codex", cwd: host.home });
+  await host.rpc("hosts.update", { sharing: true });
+  await pull();
+  await expect(notice).toHaveCount(0);
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  expect(hosts.feedback).toEqual(["prepare", "impact", "prepare", "impact"]);
+});
+
+test("pulling during a hung handshake starts another attempt and leaves healthy sockets alone", async ({ page, hosts }) => {
+  await page.addInitScript(() => {
+    let attempt = 0;
+    window.WebSocket = class extends WebSocket {
+      override send(data: Parameters<WebSocket["send"]>[0]) {
+        if (typeof data === "string" && data.startsWith("{") && JSON.parse(data).method === "hello") {
+          if (++attempt === 1) return;
+        }
+        super.send(data);
+      }
+    };
+  });
+  const sockets: string[] = [];
+  page.on("websocket", socket => { if (socket.url().includes("/rpc/")) sockets.push(socket.url()); });
+  await page.goto("/");
+  const list = page.getByRole("list", { name: "Chats" });
+  const notice = page.getByRole("status").filter({ hasText: "Reconnecting…" });
+  await expect(notice).toBeVisible();
+  const pull = async () => {
+    await touch(list, "touchstart", [110, 260, 0]);
+    await touch(list, "touchmove", [110, 470, 140]);
+    await touch(list, "touchend", [110, 470, 165]);
+    await expect(page.locator(".refresh-viewport")).not.toHaveAttribute("aria-busy", "true");
+  };
+  await pull();
+  await expect(list.getByText("No chats yet")).toBeVisible({ timeout: 2_000 });
+  await expect(notice).toHaveCount(0);
+  await pull();
+  await expect.poll(() => hosts.feedback).toEqual(["prepare", "impact", "prepare", "impact"]);
+  expect(sockets).toHaveLength(2);
 });
 
 test("pulling at the top gives one light tap and refreshes the selected host on release", async ({ page, hosts }) => {

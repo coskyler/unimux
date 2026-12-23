@@ -5,6 +5,7 @@ import { IconButton } from "@unimux/ui/design";
 import type { Drafts } from "./drafts";
 import { HostPicker, type HostChoice } from "./HostPicker";
 import { useSlide } from "../useSlide";
+import { ConnectionNotice } from "../network/ConnectionNotice";
 
 export function ChatPage({ list, choice, drafts, visible, back, create, resume }: {
   list: RefObject<HTMLElement | null>;
@@ -32,11 +33,14 @@ export function ChatPage({ list, choice, drafts, visible, back, create, resume }
   return <main className="screen chat-page" ref={handle} aria-label={title}>
     <header className="bar">
       <IconButton aria-label="Back to chats" disabled={pending} onClick={close}><ChevronLeft/></IconButton>
-      <div className="chat-title"><h2>{title}</h2><span>{choice.host.name}</span></div>
+      <div className="chat-title">
+        <h2>{title}</h2>
+        <ConnectionNotice host={choice.host} fallback={choice.host.name}/>
+      </div>
       <IconButton aria-label="New chat" disabled={pending || !chat.ready} onClick={create}><SquarePen/></IconButton>
     </header>
     {drafts.error && <p className="connection" role="alert">{drafts.error}</p>}
-    <ChatView {...binding} chat={chat} messages={messages} input={input}
+    <ChatView {...binding} chat={chat} messages={messages} input={input} inlineConnection={false}
       hostControl={<HostPicker {...choice} compact select={chat.selectHost} locked={!chat.canChangeHost}/>}
       isVisible={visible} isActive={visible} onRecent={session => {
         if (!pending && !chat.unconfirmed && !chat.withdrawal) resume(session.id);

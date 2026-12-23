@@ -4,6 +4,7 @@ import type { SessionListEntry } from "@unimux/daemon-protocol";
 import { SessionRow, sessionTitle, useAgentConnection, useSessionList } from "@unimux/ui/chat";
 import { Button, IconButton, Input } from "@unimux/ui/design";
 import { RefreshableList } from "./RefreshableList";
+import { ConnectionNotice } from "../network/ConnectionNotice";
 import { HostPicker, type HostChoice } from "./HostPicker";
 import { type Draft, type Drafts, sessionId } from "./drafts";
 
@@ -27,14 +28,14 @@ function rows(sessions: SessionListEntry[], drafts: Drafts) {
   return [...unsent, ...saved];
 }
 
-export function ChatList({ ref, choice, drafts, visible, open, settings, create, retry }: {
+export function ChatList({ ref, choice, drafts, visible, open, settings, create, refresh }: {
   ref: Ref<HTMLElement>;
   choice: HostChoice; drafts: Drafts; visible: boolean;
-  open(row: Row): void; settings(): void; create(): void; retry(): void;
+  open(row: Row): void; settings(): void; create(): void; refresh(): Promise<void>;
 }) {
   const connection = useAgentConnection();
   const ready = connection.phase === "ready";
-  const { sessions, error, refresh } = useSessionList();
+  const { sessions, error } = useSessionList();
   const [query, setQuery] = useState<string>();
   const field = useRef<HTMLInputElement>(null);
   const search = useRef<HTMLButtonElement>(null);
@@ -43,7 +44,6 @@ export function ChatList({ ref, choice, drafts, visible, open, settings, create,
   const term = query?.trim().toLowerCase();
   const filtered = term ? items.filter(row =>
     [row.title, row.cwd, row.session?.model, row.draft?.state.draft].some(text => text?.toLowerCase().includes(term))) : items;
-  const issue = ready ? error : connection.error;
   const today = new Date().toDateString();
   function cancelSearch() {
     setQuery(undefined);
@@ -77,13 +77,10 @@ export function ChatList({ ref, choice, drafts, visible, open, settings, create,
     </header>
     <div className="list-tools">
       <HostPicker {...choice}/>
+      {visible && <ConnectionNotice host={choice.host} error={error}/>}
     </div>
-    {issue && <div className="connection">
-      <p role="status">{issue}</p>
-      <Button variant="ghost" onClick={ready ? refresh : retry}>Retry</Button>
-    </div>}
     {drafts.error && <p className="connection" role="alert">{drafts.error}</p>}
-    <RefreshableList enabled={visible && ready} refresh={refresh} onScroll={e => {
+    <RefreshableList enabled={visible} refresh={refresh} onScroll={e => {
       const el = e.currentTarget;
       if (el.scrollHeight - el.scrollTop - el.clientHeight < 300 && limit < filtered.length) setLimit(limit + pageSize);
     }}>
@@ -92,7 +89,7 @@ export function ChatList({ ref, choice, drafts, visible, open, settings, create,
           <SessionRow title={row.title} cwd={row.cwd} draft={!!row.draft} session={row.session} today={today}/>
         </Button>
       </div>)}
-      {!filtered.length && !issue && <div className="empty">
+      {!filtered.length && !error && (sessions || ready) && <div className="empty">
         {term ? <h2>No matching chats</h2> : !sessions ? <p role="status">Loading chats…</p> :
           <><h2>No chats yet</h2><p>Start a chat on {choice.host.name}.</p>
             <Button variant="primary" shape="pill" disabled={!ready} onClick={create}>Start a chat</Button></>}

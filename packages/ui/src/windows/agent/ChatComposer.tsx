@@ -33,7 +33,7 @@ function fitInput(field: HTMLTextAreaElement) {
   mirror.remove();
 }
 
-export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSignIn, hostControl, children }: {
+export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSignIn, hostControl, inlineConnection, children }: {
   chat: Chat;
   telemetry: ReturnType<typeof useSessionTelemetry>;
   input: RefObject<HTMLTextAreaElement | null>;
@@ -41,6 +41,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
   onRecent(session: SessionSummary): boolean;
   onSignIn(): void;
   hostControl?: ReactNode;
+  inlineConnection: boolean;
   children?: ReactNode;
 }) {
   const client = useAgentClient();
@@ -79,6 +80,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
   const localReady = chat.ready && !chat.operation && !chat.attaching && !chat.withdrawal;
   const canChooseFolder = localReady && !chat.unconfirmed && !!chat.setup && !!chat.cwd;
   const showRetry = !chat.operation && (chat.unconfirmed || chat.withdrawal);
+  const notice = chat.notice ?? (inlineConnection && !chat.ready ? chat.connection.error ?? "Connecting to the daemon…" : undefined);
   function openCommandPopup(kind: ComposerPopup["kind"]) {
     if (!input.current) return;
     edit("");
@@ -214,16 +216,16 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
     <div className="agent-dock">
       <div className="agent-lane">
         {children}
-        {(chat.notice || chat.error || showRetry || commandError) && (
+        {(notice || chat.error || showRetry || commandError) && (
           <div className="agent-feedback scroll-y">
-            {chat.notice && <span role="status">{chat.notice}</span>}
+            {notice && <span role="status">{notice}</span>}
             {chat.error && <span role="alert">{chat.error}</span>}
             {commandError && <span role="alert">{commandError}</span>}
             {commandError && !command && chat.canSend && <Button onClick={() => {
               setCommandError(undefined);
               chat.sendDraft({ literal: true });
             }}>Send as text</Button>}
-            {chat.connection.phase === "offline" && <Button onClick={client.retry}>Reconnect</Button>}
+            {inlineConnection && chat.connection.phase === "offline" && <Button onClick={client.retry}>Reconnect</Button>}
             {chat.id && chat.session?.phase === "error" && chat.ready &&
               <Button onClick={() => client.retrySession(chat.id!)}>Retry loading</Button>}
             {chat.session?.phase === "missing" && <Button onClick={chat.resetMissing}>New chat</Button>}

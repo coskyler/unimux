@@ -71,9 +71,17 @@ test("keep a draft and its files on the selected host across reload, loss and re
   await button(page, "Send").tap();
   const reply = page.getByText("Studio received read memo private bytes");
   await expect(reply).toBeVisible();
+  const composer = page.locator(".agent-composer");
+  const transcript = page.getByRole("region", { name: "Conversation" });
+  const layout = async () => [await composer.boundingBox(), await reply.boundingBox(), await transcript.boundingBox()];
+  await expect(button(page, "Send")).toBeVisible();
+  const before = await layout();
   await hosts.studio.rpc("hosts.update", { sharing: false });
   await hosts.read("refresh");
-  await expect(page.getByRole("region", { name: "Agent" }).getByText(/Host is offline/)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("status").filter({ hasText: /Host is offline/ })).toBeVisible({ timeout: 10_000 });
+  await capture(page, "offline-chat");
+  expect(await layout()).toEqual(before);
+  await expect(page.getByRole("button", { name: "Reconnect" })).toHaveCount(0);
   await expect(reply).toBeVisible();
   await message(page).fill("wait for host");
   await expect(button(page, "Send")).toBeDisabled();
@@ -86,6 +94,43 @@ test("keep a draft and its files on the selected host across reload, loss and re
   await expect(page.getByText("Studio received wait for host")).toBeVisible();
   expect(await hosts.laptop.rpc("sessions.list")).toEqual([]);
   expect(await hosts.studio.rpc("sessions.list")).toHaveLength(1);
+});
+
+test("brief interruptions keep the reader's place and never paint a retry notice", async ({ page, hosts }) => {
+  const host = hosts.laptop;
+  const session = { sessionId: "resume" };
+  await host.rpc("session.create", { ...session, loginId: "codex", cwd: host.home });
+  await host.rpc("session.send", { ...session, clientMessageId: "read", text: "A long message.\n\n".repeat(50) + "End of message" });
+  await page.goto("/");
+  await page.getByRole("listitem").getByRole("button").tap();
+  const transcript = page.getByRole("region", { name: "Conversation" });
+  await expect(transcript.getByText("End of message", { exact: true }).last()).toBeVisible();
+  await expect(page.locator(".chat-page")).toHaveCSS("transform", "none");
+  const top = () => transcript.evaluate(e => e.scrollTop);
+  const shown = await page.evaluateHandle(() => {
+    const messages: string[] = [];
+    new MutationObserver(() => {
+      const notice = document.querySelector(".connection-notice, .agent-feedback");
+      if (notice) messages.push(notice.textContent ?? "");
+    }).observe(document.body, { subtree: true, childList: true });
+    return messages;
+  });
+  for (const offset of [-285, -562]) {
+    // WebKit can suspend the page before the last scroll event is delivered.
+    await transcript.evaluate((el, y) => {
+      el.scrollTop = y;
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, offset);
+    await expect(button(page, "New chat")).toBeDisabled();
+    await page.evaluate(() => {
+      Reflect.deleteProperty(document, "hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(button(page, "New chat")).toBeEnabled();
+    await expect.poll(top).toBe(offset);
+  }
+  expect(await shown.jsonValue()).toEqual([]);
 });
 
 test("silent handoffs resubscribe to the same chat without replacing the draft or replaying messages", async ({ page, hosts }) => {

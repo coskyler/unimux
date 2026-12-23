@@ -57,7 +57,7 @@ You can install both apps on one iPhone. Each keeps its own Keychain entry, Tail
 | Unimux | Installed desktop apps and headless hosts | 46897 | `pnpm --filter @unimux/mobile ios ipa` |
 | Unimux Dev | Development daemons | 46898 | `pnpm --filter @unimux/mobile ios ipa dev` |
 
-Choose a computer under **unimux** to see its chats. Tap the magnifying glass to search. The list updates as work changes. To refresh manually, pull down at the top and release after the light tap.
+Choose a computer under **unimux** to see its chats. Tap the magnifying glass to search. The list updates as work changes. When networks change, the app reconnects to the same host and catches up on messages. You can keep drafting while offline. To retry discovery and refresh chats, pull down at the top of the list and release after the light tap. This also works when no hosts are visible.
 
 The phone list and `/resume` show the same dots beside each timestamp. A pulsing dot means the agent is working. A blue dot marks an unread result or request. Viewing the chat on either device clears it in both lists. Desktop workspace notices stay separate.
 
