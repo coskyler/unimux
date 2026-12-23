@@ -285,10 +285,14 @@ test("a work label stays centered in its tap area without covering the reply", a
   expect(hit.y + hit.height).toBeLessThanOrEqual(answer.y);
   expect(label.y + label.height / 2).toBeCloseTo(hit.y + hit.height / 2, 0);
   const color = await details.evaluate(el => getComputedStyle(el).color);
+  const arrow = details.locator(".agent-work-chevron");
   for (const expanded of [true, false]) {
     await details.tap();
     await expect(details).toHaveAttribute("aria-expanded", String(expanded));
     await expect(details).toHaveCSS("color", color);
+    await expect(details.locator(".lucide-clock")).toBeVisible();
+    await expect(arrow).toBeVisible();
+    await expect(arrow).toHaveCSS("rotate", expanded ? "90deg" : "none");
   }
 });
 

@@ -54,16 +54,17 @@ export const WorkDisclosure = memo(function WorkDisclosure({header,visible,onTog
   }, [text, visible]);
   const StatusIcon = header.working ? LoaderCircle : Clock;
   const label = <>
-    <span className="agent-work-summary-icon" aria-hidden="true">
-      <StatusIcon size={14} className={header.working ? "agent-work-summary-state agent-work-spinner" : "agent-work-summary-state"}/>
-      {header.expandable && <ChevronRight size={14} className="agent-work-chevron"/>}
-    </span>
+    <StatusIcon size={14} className={header.working ? "agent-work-spinner" : undefined} aria-hidden="true"/>
     <span ref={labelRef} className="agent-work-summary-label">{text}</span>
     {header.ticking && header.startedAt && <Elapsed startedAt={header.startedAt} visible={visible}/>}
   </>;
   return <div data-chat-row={header.id} className="agent-work-summary">
     {header.expandable ?
-      <Button variant="ghost" className="agent-work-summary-control" aria-label={text} aria-expanded={header.expanded} onClick={event=>onToggle(header.id,event.currentTarget.parentElement!)}>{label}</Button> :
+      <Button variant="ghost" className="agent-work-summary-control" aria-label={text} aria-expanded={header.expanded}
+        onClick={event=>onToggle(header.id,event.currentTarget.parentElement!)}>
+        {label}
+        <ChevronRight size={14} className="agent-work-chevron" aria-hidden="true"/>
+      </Button> :
       <span className="agent-work-summary-control" role={header.ticking || header.working ? "status" : undefined}>{label}</span>}
   </div>;
 });
