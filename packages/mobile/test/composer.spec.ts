@@ -156,3 +156,75 @@ test("active turns fit stop, queue and send above the model row on a small phone
   await button(page, "Stop").tap();
   await expect(button(page, "Stop")).toHaveCount(0);
 });
+
+async function finger(page: Page, name: string, type: "touchstart" | "touchmove" | "touchend" | "touchcancel", dy = 0) {
+  return button(page, name).evaluate((el, { type, dy }) => {
+    const target = el.getBoundingClientRect();
+    const touch = { identifier: 1, target: el, clientX: target.x + 12, clientY: target.y + 12 + dy };
+    const touches = type === "touchend" || type === "touchcancel" ? [] : [touch];
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.assign(event, { touches, changedTouches: [touch] });
+    return !el.dispatchEvent(event);
+  }, { type, dy });
+}
+
+test("touch hints toggle on information and dismiss outside without taking the next tap", async ({ page, hosts }) => {
+  await catalog(page, options);
+  const meter = page.getByRole("progressbar", { name: "Context window utilization" });
+  const tip = page.getByRole("tooltip");
+  await meter.tap();
+  await expect(tip).toContainText(/context/i);
+  await expect(meter).toHaveAttribute("aria-describedby", (await tip.getAttribute("id"))!);
+  await meter.tap();
+  await expect(tip).toHaveCount(0);
+  await meter.tap();
+  await expect(tip).toBeVisible();
+  await button(page, "Plan mode").tap();
+  await expect(tip).toHaveCount(0);
+  await expect(button(page, "Plan mode")).toHaveAttribute("aria-pressed", "true");
+  expect(hosts.feedback).toEqual([]);
+});
+
+test("holding a touch action previews its label without toggling, submitting or opening a menu", async ({ page, hosts }) => {
+  await catalog(page, options);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.fill("stay a draft");
+  const tip = page.getByRole("tooltip");
+  const hints = [
+    ["Plan mode", "Plan mode: Off"], ["Permissions: Ask first", "Permissions: Ask first"],
+    ["Send", "Send"], ["Attach files", "Attach files"], ["Host: laptop", "Host: laptop"],
+  ] as const;
+  for (const [name, label] of hints) {
+    await finger(page, name, "touchstart");
+    await expect(tip).toHaveCount(0);
+    await expect(tip).toHaveText(label);
+    expect(await finger(page, name, "touchend")).toBe(true);
+    await expect(tip).toHaveCount(0);
+  }
+  await expect(message).toHaveValue("stay a draft");
+  await expect(button(page, "Plan mode")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(hosts.feedback.filter(event => event === "impact")).toHaveLength(hints.length);
+  await button(page, "Permissions: Ask first").tap();
+  await expect(page.getByRole("menuitemradio", { name: "Review" })).toBeVisible();
+});
+
+test("dragging, cancellation and leaving a chat disarm touch hints", async ({ page, hosts }) => {
+  await catalog(page, options);
+  const tip = page.getByRole("tooltip");
+  await finger(page, "Plan mode", "touchstart");
+  await finger(page, "Plan mode", "touchmove", 24);
+  await page.waitForTimeout(600);
+  await expect(tip).toHaveCount(0);
+  await finger(page, "Plan mode", "touchend");
+  expect(hosts.feedback).toEqual([]);
+  await finger(page, "Plan mode", "touchstart");
+  await expect(tip).toBeVisible();
+  await finger(page, "Plan mode", "touchcancel");
+  await expect(tip).toHaveCount(0);
+  await finger(page, "Plan mode", "touchstart");
+  await button(page, "Back to chats").tap();
+  await expect(page.locator(".chat-page")).toHaveCount(0);
+  await page.waitForTimeout(600);
+  expect(hosts.feedback).toEqual(["impact"]);
+});

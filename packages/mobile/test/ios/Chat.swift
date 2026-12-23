@@ -52,6 +52,11 @@ final class Chat: XCTestCase {
             XCTAssertTrue(model.isHittable, app.webViews.firstMatch.debugDescription)
             XCTAssertGreaterThanOrEqual(model.frame.minY, submit.frame.maxY)
             XCTAssertLessThan(model.frame.maxY, keyboard.frame.minY)
+            let draft = app.textViews.firstMatch.value as? String
+            submit.press(forDuration: 0.75)
+            XCTAssertEqual(app.textViews.firstMatch.value as? String, draft)
+            XCTAssertTrue(submit.isEnabled)
+            XCTAssertTrue(keyboard.exists)
             submit.tap()
         }
         func reply(_ text: String) -> XCUIElement {

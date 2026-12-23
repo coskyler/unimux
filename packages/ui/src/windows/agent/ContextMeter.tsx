@@ -15,7 +15,8 @@ export function ContextMeter({ state }: { state?: SessionTelemetry }) {
   const context = state?.context.value;
   const percent = context ? Math.round(100 * context.used / context.max) : undefined;
   const progress = percent === undefined ? undefined : Math.min(100, percent);
-  return <Tooltip content={context && <code>{context.used.toLocaleString()} / {context.max.toLocaleString()}</code>}>
+  return <Tooltip tapToToggle touchContent={!context ? "Context usage not yet reported" : undefined}
+    content={context && <code>{context.used.toLocaleString()} / {context.max.toLocaleString()}</code>}>
     <span className="agent-context-meter" role="progressbar"
       aria-label="Context window utilization" aria-valuenow={progress}
       aria-valuetext={percent === undefined ? "Not yet reported" : `${percent}%${state?.context.status !== "ready" ? " (last reported)" : ""}`}>

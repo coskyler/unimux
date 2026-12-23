@@ -218,7 +218,7 @@ h3 { font-size: 17px; margin: 0; letter-spacing: -.2px; }
 .media-viewer .media-toolbar { top: calc(var(--top) + 8px); right: 12px; max-width: calc(100% - 24px); }
 .media-viewer .media-toolbar .icon-button { width: 39px; }
 .chat-page .agent-feedback { font-size: 14px; }
-.popup-surface { --font-size-compact: 15px; --font-size-small: 14px; }
+.tooltip, .popup-surface { --font-size-compact: 15px; --font-size-small: 14px; }
 .popup-surface.choice-picker { --popup-min-width: min(260px, 86vw); }
 .popup-list .popup-search, .popup-list .popup-search:placeholder-shown {
   position: sticky; width: 100%; height: var(--field-height); min-height: var(--field-height); padding-inline: 10px;

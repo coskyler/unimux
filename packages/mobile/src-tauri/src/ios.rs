@@ -9,7 +9,7 @@ extern "C" {
         action: *const c_char,
         version: i32,
     ) -> *mut c_char;
-    fn unimuxRefreshFeedback(prepare: bool);
+    fn unimuxLightHaptic(prepare: bool);
     fn unimuxOpenLink(url: *const c_char);
     fn unimuxLayoutWebView(view: *mut c_void);
 }
@@ -51,8 +51,8 @@ pub async fn network(app: tauri::AppHandle, action: String, version: i32) -> Res
 }
 
 #[tauri::command]
-pub fn refresh_feedback(prepare: bool) {
-    unsafe { unimuxRefreshFeedback(prepare) }
+pub fn light_haptic(prepare: bool) {
+    unsafe { unimuxLightHaptic(prepare) }
 }
 
 #[tauri::command]

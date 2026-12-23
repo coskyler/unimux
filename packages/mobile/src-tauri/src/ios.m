@@ -1,7 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 
-static UIImpactFeedbackGenerator *refreshFeedback;
+static UIImpactFeedbackGenerator *lightHaptic;
 
 // The guide follows the finger even while WebKit's visual viewport stays fixed.
 // Measure the covered area without changing the web view's backing surface.
@@ -53,7 +53,7 @@ static UIImpactFeedbackGenerator *refreshFeedback;
 
 void unimuxLayoutWebView(void *nativeView) {
     WKWebView *web = (__bridge WKWebView *)nativeView;
-    refreshFeedback = [UIImpactFeedbackGenerator feedbackGeneratorWithStyle:UIImpactFeedbackStyleLight forView:web];
+    lightHaptic = [UIImpactFeedbackGenerator feedbackGeneratorWithStyle:UIImpactFeedbackStyleLight forView:web];
     // The page already pads its controls with CSS safe-area insets.
     web.scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     web.scrollView.scrollEnabled = NO;
@@ -92,10 +92,10 @@ void unimuxLayoutWebView(void *nativeView) {
     ]];
 }
 
-void unimuxRefreshFeedback(bool prepare) {
+void unimuxLightHaptic(bool prepare) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (prepare) [refreshFeedback prepare];
-        else [refreshFeedback impactOccurred];
+        if (prepare) [lightHaptic prepare];
+        else [lightHaptic impactOccurred];
     });
 }
 

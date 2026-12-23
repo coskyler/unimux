@@ -36,7 +36,7 @@ export function keyboardVisible() {
   return parseFloat(document.body.style.getPropertyValue("--keyboard-height")) > 0;
 }
 
-export function refreshFeedback(phase: "prepare" | "impact") {
+export function lightHaptic(phase: "prepare" | "impact") {
   // A missing haptic engine must not interrupt the gesture.
-  void invoke("refresh_feedback", { prepare: phase === "prepare" }).catch(() => {});
+  void invoke("light_haptic", { prepare: phase === "prepare" }).catch(() => {});
 }

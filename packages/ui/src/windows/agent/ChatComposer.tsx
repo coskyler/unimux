@@ -215,27 +215,30 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
 
   const modelControls = <ComposerOptions chat={chat} visible={visible} controller={controller} slots={optionRowSlots}/>;
   const actionButtons = <>
-    {!!chat.attachmentTypes.length && <IconButton aria-label="Attach files"
-      className="agent-control" disabled={!chat.canAttach}
-      onClick={() => void chat.chooseAttachments()}><Paperclip size={16} /></IconButton>}
+    {!!chat.attachmentTypes.length && <Tooltip touchContent="Attach files">
+      <IconButton aria-label="Attach files" className="agent-control" disabled={!chat.canAttach}
+        onClick={() => void chat.chooseAttachments()}><Paperclip size={16} /></IconButton>
+    </Tooltip>}
     {optionRowSlots === undefined && modelControls}
     {hostControl}
-    {folderName && <Button variant="ghost" size="compact" className="agent-control agent-folder"
-      aria-label={`Folder: ${folderName}`} aria-haspopup="dialog" aria-expanded={popup?.kind === "folder"}
-      disabled={!canChooseFolder} onClick={event =>
-        setPopup(popup?.kind === "folder" ? undefined : { kind: "folder", anchor: above(event.currentTarget) })}>
-      <Folder size={14} aria-hidden="true" />
-      <span className="agent-control-label">{folderName}</span>
-    </Button>}
+    {folderName && <Tooltip touchContent={chat.cwd ?? folderName}>
+      <Button variant="ghost" size="compact" className="agent-control agent-folder"
+        aria-label={`Folder: ${folderName}`} aria-haspopup="dialog" aria-expanded={popup?.kind === "folder"}
+        disabled={!canChooseFolder} onClick={event =>
+          setPopup(popup?.kind === "folder" ? undefined : { kind: "folder", anchor: above(event.currentTarget) })}>
+        <Folder size={14} aria-hidden="true" />
+        <span className="agent-control-label">{folderName}</span>
+      </Button>
+    </Tooltip>}
     {hasModel && <ContextMeter state={telemetry}/>}
     {chat.busy && <>
-      <Tooltip content={`Stop (${bindingLabel(shortcuts.stop.binding)})`}>
+      <Tooltip content={`Stop (${bindingLabel(shortcuts.stop.binding)})`} touchContent="Stop">
         <IconButton className="agent-turn-button" aria-label="Stop"
           disabled={!canStop} onClick={() => void chat.stop()}>
           <Square size={13} fill="currentColor" aria-hidden="true" />
         </IconButton>
       </Tooltip>
-      <Tooltip content={`Queue follow-up (${queueKeys})`}>
+      <Tooltip content={`Queue follow-up (${queueKeys})`} touchContent="Queue follow-up">
         <IconButton className="agent-turn-button" aria-label="Queue follow-up"
           disabled={!canQueue} onClick={() => submit("queue")}>
           <ArrowUp size={16} aria-hidden="true" />
@@ -243,10 +246,13 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
       </Tooltip>
     </>}
     {closed && !localCommand ? (
-      <IconButton className="agent-turn-button" aria-label="Resume session"
-        disabled={!live || !!chat.operation} onClick={() => void chat.resume()}><Play size={14} aria-hidden="true" /></IconButton>
+      <Tooltip touchContent="Resume session">
+        <IconButton className="agent-turn-button" aria-label="Resume session"
+          disabled={!live || !!chat.operation} onClick={() => void chat.resume()}><Play size={14} aria-hidden="true" /></IconButton>
+      </Tooltip>
     ) : (
-      <Tooltip content={enterQueues ? "Steering unavailable for this turn" : `${sendLabel} (${bindingLabel(shortcuts.submit.binding)})`}>
+      <Tooltip content={enterQueues ? "Steering unavailable for this turn" : `${sendLabel} (${bindingLabel(shortcuts.submit.binding)})`}
+        touchContent={enterQueues ? undefined : sendLabel}>
         <IconButton type="submit" className="agent-turn-button agent-send-button"
           aria-label={sendLabel} disabled={!canUsePrimary}>
           <SubmitIcon size={16} aria-hidden="true" />

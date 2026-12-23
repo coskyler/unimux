@@ -8,7 +8,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             ios::network,
             ios::open_link,
-            ios::refresh_feedback
+            ios::light_haptic
         ])
         .run(tauri::generate_context!())
         .expect("could not run Unimux");

@@ -76,7 +76,7 @@ export const test = base.extend<{ hosts: {
     }
     await expect.poll(async () => (await read("refresh")).peers.length, { timeout: 20_000 }).toBe(2);
     await page.exposeFunction("native", async (name: string, args: { action: string; version: number; prepare?: boolean }) => {
-      if (name === "refresh_feedback") {
+      if (name === "light_haptic") {
         feedback.push(args.prepare ? "prepare" : "impact");
         return;
       }

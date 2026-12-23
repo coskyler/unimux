@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode, type UIEventHandler } from "react";
-import { keyboardVisible, refreshFeedback } from "../native";
+import { keyboardVisible, lightHaptic } from "../native";
 
 const threshold = 60;
 const spokes = 8;
@@ -38,7 +38,7 @@ export function RefreshableList({ enabled, refresh, onScroll, children, label = 
         if (Math.max(Math.abs(delta), cross) < 4) return;
         if (delta <= cross) return cancel();
         area.dataset.pulling = "";
-        refreshFeedback("prepare");
+        lightHaptic("prepare");
       }
       if (event.cancelable) event.preventDefault();
       // Match the diminishing travel of a rubber-banded scroll view.
@@ -48,7 +48,7 @@ export function RefreshableList({ enabled, refresh, onScroll, children, label = 
       area.style.setProperty("--progress", String(spokes * drag.distance / threshold));
       if (!drag.tapped && drag.distance >= threshold) {
         drag.tapped = true;
-        refreshFeedback("impact");
+        lightHaptic("impact");
       }
     }
 

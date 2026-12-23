@@ -293,7 +293,8 @@ sessions started through unimux and can resume saved conversations.
   Shared control styles live in [controls.css](packages/ui/src/design/controls.css).
 - Opt controls into hover hints with the shared [Tooltip](packages/ui/src/design/Tooltip.tsx).
   Pass text or formatted React content and an optional hover delay in milliseconds.
-  Keep accessible names on the controls themselves.
+  Keep accessible names on the controls themselves. The mobile TooltipProvider
+  enables hold previews for actions. Reserve `tapToToggle` for information-only triggers.
 - Use [Dialog](packages/ui/src/design/Dialog.tsx) for modal flows. It owns the
   backdrop, title, dismissal and focus handling. Use the shared controls inside it.
   Use `--radius-control` for controls and rows, `--radius-surface` for surfaces

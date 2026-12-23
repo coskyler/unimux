@@ -119,14 +119,16 @@ export function ComposerOptions({ chat, controller, visible, slots }: {
     else apply({ model: next.id, options: optionsForModel(chat.hostId, next, chat.model, options) }, next.loginId);
   }
   return <div className="agent-context">
-    <Button variant="ghost" size="compact" className="agent-control" aria-label={`Model: ${modelLabel}`}
-      aria-haspopup="dialog" aria-expanded={open?.field === "model"} disabled={disabled}
-      onClick={e => controller.model(e.currentTarget)}>
-      <ProviderIcon loginId={chat.loginId} size={slots === undefined ? 12 : 16} />
-      <span className="agent-control-label">{slots === undefined ? modelLabel : <>
-        <span>{currentName || "Model"}</span>{currentName && effort && <span>{effort}</span>}
-      </>}</span>
-    </Button>
+    <Tooltip touchContent={modelLabel}>
+      <Button variant="ghost" size="compact" className="agent-control" aria-label={`Model: ${modelLabel}`}
+        aria-haspopup="dialog" aria-expanded={open?.field === "model"} disabled={disabled}
+        onClick={e => controller.model(e.currentTarget)}>
+        <ProviderIcon loginId={chat.loginId} size={slots === undefined ? 12 : 16} />
+        <span className="agent-control-label">{slots === undefined ? modelLabel : <>
+          <span>{currentName || "Model"}</span>{currentName && effort && <span>{effort}</span>}
+        </>}</span>
+      </Button>
+    </Tooltip>
     {direct.map(({ option, current, toggle, overridden, unavailable, expanded, activate }) => {
       const selected = option.type === "select" ? option.choices.find(choice => choice.id === current) : undefined;
       const icon = !overridden && (toggle?.icon ?? selected?.icon);
@@ -151,11 +153,13 @@ export function ComposerOptions({ chat, controller, visible, slots }: {
         </Trigger>
       </Tooltip>;
     })}
-    {more.length > 0 && <IconButton size="compact" className="agent-control" aria-label="More model settings"
-      aria-haspopup="dialog" aria-expanded={open?.field === "more"} disabled={disabled}
-      onClick={e => setOpen(open?.field === "more" ? undefined : { field: "more", anchor: above(e.currentTarget) })}>
-      <Ellipsis size={14} aria-hidden="true"/>
-    </IconButton>}
+    {more.length > 0 && <Tooltip touchContent="More model settings">
+      <IconButton size="compact" className="agent-control" aria-label="More model settings"
+        aria-haspopup="dialog" aria-expanded={open?.field === "more"} disabled={disabled}
+        onClick={e => setOpen(open?.field === "more" ? undefined : { field: "more", anchor: above(e.currentTarget) })}>
+        <Ellipsis size={14} aria-hidden="true"/>
+      </IconButton>
+    </Tooltip>}
     {open?.field === "more" && <ChoicePicker title="More model settings" anchor={open.anchor} onClose={close}
       choices={more.map(({ option }) => ({ id: option.id, name: option.name + ": " + optionLabel(option, options) }))}
       onPick={id => more.find(c => c.option.id === id)?.activate(open.anchor.element)}/>}
