@@ -68,13 +68,14 @@ async function twoRows(page: Page) {
 test("unknown effort stays unselected until a real level is chosen", async ({ page, hosts }) => {
   await catalog(page, [{ id: "reason", name: "Effort", role: "reasoning", type: "select",
     choices: [{ id: "low", name: "Low" }, { id: "high", name: "High" }] }], "Sample Pro");
+  await expect(button(page, "Model: Sample Pro")).toHaveCSS("column-gap", "4px");
   await button(page, "Model: Sample Pro").tap();
   await page.getByRole("menuitemradio", { name: "Sample Pro" }).tap();
   const picker = page.getByRole("dialog", { name: "Effort" });
   await expect(picker.getByRole("menuitemradio")).toHaveCount(2);
   await expect(picker.getByRole("menuitemradio", { checked: true })).toHaveCount(0);
   await picker.getByRole("menuitemradio", { name: "High" }).tap();
-  await expect(button(page, "Model: Sample Pro High")).toBeVisible();
+  await expect(button(page, "Model: Sample Pro High")).toHaveCSS("column-gap", "5px");
 });
 
 test("the compact composer keeps the send arrow unfilled and grows only as the draft wraps", async ({ page, hosts }) => {
@@ -420,6 +421,7 @@ test("four settings fit an iPhone 13 and overflow stays reachable on narrower ph
 
 test("both composer rows share the message inset and evenly spaced icon columns", async ({ page, hosts }) => {
   await catalog(page, withUltracode);
+  await expect(button(page, "Folder: ~")).toHaveCSS("column-gap", "4px");
   const [actions, settings] = await page.locator(".agent-composer-actions, .agent-context").evaluateAll(rows =>
     rows.map(row => Array.from(row.querySelectorAll("svg, .provider-icon"), icon => icon.getBoundingClientRect().left)));
   const text = await page.locator(".agent-composer textarea").evaluate(el =>

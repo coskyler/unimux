@@ -187,6 +187,8 @@ h3 { font-size: 17px; margin: 0; letter-spacing: -.2px; }
 .chat-page .agent-composer {
   --composer-size: 38px;
   --composer-icon-size: 16px;
+  --composer-label-gap: 4px;
+  --composer-stacked-label-gap: 5px;
   --composer-inset: calc((var(--composer-size) - var(--composer-icon-size)) / 2);
 }
 .chat-page .agent-window[data-active] .agent-composer { border-color: var(--border); }
@@ -209,7 +211,8 @@ h3 { font-size: 17px; margin: 0; letter-spacing: -.2px; }
 .chat-page .agent-composer-tools svg { width: var(--composer-icon-size); height: var(--composer-icon-size); flex: none; }
 .chat-page .agent-composer-tools :is(.agent-folder, .agent-context > .agent-control:first-child) {
   flex: 1; max-width: none; justify-content: flex-start;
-  padding-inline: var(--composer-inset) var(--surface-padding); gap: var(--surface-padding);
+  padding-inline: var(--composer-inset) var(--surface-padding); gap: var(--composer-label-gap);
+  &:has(> .agent-control-label > span + span) { gap: var(--composer-stacked-label-gap); }
 }
 .chat-page .agent-composer-tools .agent-control-label { display: block; font-size: var(--font-size-compact); }
 .chat-page .agent-context { border-top: var(--surface-border-width) solid var(--border); }
