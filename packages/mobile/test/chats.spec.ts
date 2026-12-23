@@ -278,7 +278,7 @@ test("the keyboard leaves the composer and slash picker on screen, back restores
     const target = button(page, name);
     await expect(target).toBeInViewport({ ratio: 1 });
     const { width, height } = (await target.boundingBox())!;
-    expect(Math.min(width, height), name).toBeGreaterThanOrEqual(44);
+    expect(Math.min(width, height), name).toBeGreaterThanOrEqual(38);
   }
   await message(page).tap();
   await keyboard(page, 295);

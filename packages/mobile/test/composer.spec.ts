@@ -59,7 +59,7 @@ async function twoRows(page: Page) {
   expect(lines, JSON.stringify(rows.buttons)).toHaveLength(2);
   for (const b of rows.buttons) {
     expect(b.fits, b.name ?? "").toBe(true);
-    expect(Math.min(b.width, b.height), b.name ?? "").toBeGreaterThanOrEqual(44);
+    expect(Math.min(b.width, b.height), b.name ?? "").toBeGreaterThanOrEqual(38);
     expect(b.row, b.name ?? "").toBe(lines[b.option ? 1 : 0]);
   }
   await expect(tools).toBeInViewport({ ratio: 1 });
@@ -72,7 +72,7 @@ test("the compact composer keeps the send arrow unfilled and grows only as the d
   const send = button(page, "Send");
   const height = async () => (await composer.boundingBox())!.height;
   const resting = await height();
-  expect(resting).toBeLessThanOrEqual(122);
+  expect(resting).toBeLessThanOrEqual(110);
   const ghost = await button(page, "Attach files").evaluate(el => getComputedStyle(el).backgroundColor);
   await expect(send).toHaveCSS("background-color", ghost);
   await input.fill("Review the latest changes");
@@ -155,7 +155,7 @@ test("active turns fit stop, queue and send above the model row on a small phone
   await expect(button(page, "Queue follow-up")).toBeVisible();
   await page.evaluate(() => document.body.style.setProperty("--keyboard-height", "295px"));
   await twoRows(page);
-  await expect(button(page, "Host: laptop")).toBeHidden();
+  await expect(button(page, "Host: laptop")).toBeVisible();
   await expect(page.locator(".chat-title")).toContainText("laptop");
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/composer-busy.png" });
   await button(page, "Stop").tap();
@@ -178,7 +178,7 @@ test("touch hints toggle on information and dismiss outside without taking the n
   const meter = page.getByRole("progressbar", { name: "Context window utilization" });
   const tip = page.getByRole("tooltip");
   await expect(meter).toBeVisible();
-  expect((await meter.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect((await meter.boundingBox())!.height).toBeGreaterThanOrEqual(38);
   await meter.tap({ position: { x: 8, y: 5 } });
   await expect(tip).toContainText(/context/i);
   await expect(meter).toHaveAttribute("aria-describedby", (await tip.getAttribute("id"))!);
@@ -406,16 +406,16 @@ test("four settings fit an iPhone 13 and overflow stays reachable on narrower ph
   }
 });
 
-test("both composer rows share left and right icon columns", async ({ page, hosts }) => {
-  await catalog(page, options);
-  const edges = await page.locator(".agent-composer-actions, .agent-context").evaluateAll(rows =>
-    rows.map(row => {
-      const icons = row.querySelectorAll("button svg, button .provider-icon");
-      return [icons[0]!, icons[icons.length - 1]!].map(icon => {
-        const rect = icon.getBoundingClientRect();
-        return rect.left + rect.width / 2;
-      });
-    }));
-  expect(edges).toHaveLength(2);
-  expect(edges[0]).toEqual(edges[1]);
+test("both composer rows share the message inset and evenly spaced icon columns", async ({ page, hosts }) => {
+  await catalog(page, withUltracode);
+  const [actions, settings] = await page.locator(".agent-composer-actions, .agent-context").evaluateAll(rows =>
+    rows.map(row => Array.from(row.querySelectorAll("svg, .provider-icon"), icon => icon.getBoundingClientRect().left)));
+  const text = await page.locator(".agent-composer textarea").evaluate(el =>
+    el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft));
+  expect(actions!.slice(0, 3)).toEqual([text, text + 38, text + 76]);
+  expect(settings![0]).toBe(text);
+  expect(settings!.slice(-2)).toEqual(actions!.slice(-2));
+  for (const [index, x] of settings!.entries()) {
+    if (index > 1) expect(x - settings![index - 1]!).toBe(38);
+  }
 });

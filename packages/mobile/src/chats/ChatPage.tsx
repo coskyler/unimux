@@ -7,7 +7,7 @@ import { HostPicker, type HostChoice } from "./HostPicker";
 import { useSlide } from "../useSlide";
 import { ConnectionNotice } from "../network/ConnectionNotice";
 
-// Five 44pt targets (including Connections) leave 125pt for the model at 375pt.
+// Reserve room for the model beside four settings and Connections.
 const wideComposer = window.matchMedia("(min-width: 375px)");
 function watchWidth(change: () => void) {
   wideComposer.addEventListener("change", change);
