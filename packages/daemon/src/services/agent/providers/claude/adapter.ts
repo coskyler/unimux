@@ -53,7 +53,6 @@ interface ActiveTurn {
   steers: Map<string, SteeringInput["report"]>;
   heldSuccess?: true;
   startedSteers: Set<string>;
-  prepared?: true;
   submitted: boolean;
   acknowledged?: boolean;
   correlationTimer?: NodeJS.Timeout;
@@ -239,7 +238,7 @@ class ClaudeSession implements ProviderSession {
   private owner?: ActiveTurn;
   private wake?: ActiveTurn;
   private readonly notifications = new Set<string>();
-  private mainTurnInFlight = false;
+  private mainTurn?: PromiseWithResolvers<void>;
   private receivedRuntimeActivity = false;
   private query?: ClaudeQuery;
   private sent: ChatSettings = {};
@@ -271,7 +270,7 @@ class ClaudeSession implements ProviderSession {
   }
 
   canReleaseIdle(): boolean {
-    return !this.inventory?.authenticating && !this.active && !this.mainTurnInFlight && (!this.query || !this.receivedRuntimeActivity || this.runtimeSafety.canRelease());
+    return !this.inventory?.authenticating && !this.active && !this.mainTurn && (!this.query || !this.receivedRuntimeActivity || this.runtimeSafety.canRelease());
   }
 
   stopBackgroundWork(id: string) { return this.background.stop(id); }
@@ -315,14 +314,32 @@ class ClaudeSession implements ProviderSession {
     try {
       if (!this.query) await this.prepare();
       if (this.query && this.verify) await this.verify(this.query);
-      if (context.signal.aborted) return { outcome: "interrupted" };
-      if (context.settings) {
-        try { await this.configure(context.settings); }
-        catch (error) { return { outcome: "failed", error: errorMessage(error) }; }
+      // One owner submits the prompt. Native wakes can start and change
+      // permissions during configuration, so check again at the handoff.
+      let configured = false;
+      let corrected = false;
+      for (;;) {
+        if (context.signal.aborted) return { outcome: "interrupted" };
+        if (this.closed) return failedTurn("Claude session closed before submission", active.diagnostic);
+        if (this.mainTurn) {
+          const result = await Promise.race([this.mainTurn.promise, active.done.promise]);
+          if (result) return result;
+          continue;
+        }
+        if (!context.settings) break;
+        try {
+          if (configured) {
+            if (!this.permissionMode || this.permissionMode === claudePermissionMode(context.settings.options ?? {})) break;
+            if (corrected) throw new Error("Claude changed the selected permission mode before submission.");
+            corrected = true;
+          }
+          await this.configure(context.settings);
+          configured = true;
+        } catch (error) { return { outcome: "failed", error: errorMessage(error) }; }
       }
-      if (context.signal.aborted) return { outcome: "interrupted" };
-      active.prepared = true;
-      this.submit(active);
+      active.submitted = true;
+      this.runtimeSafety.submitted(active.text);
+      this.prompts.emit("prompt", active.prompt);
       return await active.done.promise;
     } finally {
       this.finishMessage(active);
@@ -375,7 +392,7 @@ class ClaudeSession implements ProviderSession {
   async configureLive(settings: ChatSettings) {
     const query = this.query;
     const active = this.active ?? this.wake;
-    if (!query?.applyFlagSettings || !active?.prepared || this.owner !== active || active.context.signal.aborted) throw new Error("Native turn is not ready for live settings");
+    if (!query?.applyFlagSettings || !active?.submitted || this.owner !== active || active.context.signal.aborted) throw new Error("Native turn is not ready for live settings");
     await this.applyFlags(query, { ...this.sent, options: { ...this.sent.options, ...settings.options } });
   }
 
@@ -587,22 +604,20 @@ class ClaudeSession implements ProviderSession {
     }
   }
 
-  private submit(active: ActiveTurn): void {
-    if (!active.prompt || !active.prepared || this.mainTurnInFlight || active.submitted || active.context.signal.aborted) return;
-    active.submitted = true;
-    this.runtimeSafety.submitted(active.text);
-    this.prompts.emit("prompt", active.prompt);
+  private finishMainTurn() {
+    this.mainTurn?.resolve();
+    this.mainTurn = undefined;
   }
 
   private route(message: SDKMessage): void {
     const local = this.active;
     const init = message.type === "system" && message.subtype === "init";
-    const unclaimedReply = this.mainTurnInFlight && !replyTo(message)?.length &&
+    const unclaimedReply = this.mainTurn && !replyTo(message)?.length &&
       (message.type === "assistant" && message.parent_tool_use_id === null || message.type === "result");
     if ((init && !local || unclaimedReply) && this.hasConversation && !this.owner && !this.wake) {
       this.config.openTurn?.(context => {
         const wake: ActiveTurn = { context, done: Promise.withResolvers(), text: "", steers: new Map(),
-          startedSteers: new Set(), prepared: true, submitted: true, acknowledged: true, hasAnswer: false, tools: new Map() };
+          startedSteers: new Set(), submitted: true, acknowledged: true, hasAnswer: false, tools: new Map() };
         this.wake = this.owner = wake;
         return wake.done.promise.finally(() => {
           if (this.wake === wake) this.wake = undefined;
@@ -614,8 +629,7 @@ class ClaudeSession implements ProviderSession {
     if (message.type === "system" && message.subtype === "session_state_changed" && message.state === "idle" && this.wake) {
       this.finishMessage(this.wake);
       this.wake.done.resolve({ outcome: "completed" });
-      this.mainTurnInFlight = false;
-      if (local) this.submit(local);
+      this.finishMainTurn();
       return;
     }
     if (message.type === "rate_limit_event") {
@@ -641,7 +655,7 @@ class ClaudeSession implements ProviderSession {
       this.acknowledge(active);
       if (lifecycle.state === "started") this.claim(active);
       if (lifecycle.state === "discarded" || lifecycle.state === "refused") {
-        if (this.owner === active) this.mainTurnInFlight = false;
+        if (this.owner === active) this.finishMainTurn();
         active.done.resolve({ outcome: "failed", error: `Claude ${lifecycle.state} the prompt.` });
       }
       if (lifecycle.state === "cancelled" && this.owner !== active) active.done.resolve({ outcome: "interrupted" });
@@ -652,7 +666,7 @@ class ClaudeSession implements ProviderSession {
     if (message.type === "system" && message.subtype === "init") {
       this.inventory?.changed();
       // Claude emits a main-stream init/result pair for autonomous work too.
-      this.mainTurnInFlight = true;
+      this.mainTurn ??= Promise.withResolvers<void>();
       this.nativeSessionId = message.session_id;
       active?.context.saveSessionId(message.session_id);
     }
@@ -668,7 +682,7 @@ class ClaudeSession implements ProviderSession {
       if (owned && active.prompt && promptIds && !matches) return;
       this.observeNativeSettings(message);
       this.owner = undefined;
-      this.mainTurnInFlight = false;
+      this.finishMainTurn();
       if (!active) return;
       if (owned) {
         this.finishMessage(active);
@@ -684,7 +698,6 @@ class ClaudeSession implements ProviderSession {
           return;
         }
         this.receive(active, message);
-        if (active === this.wake && local) this.submit(local);
         if (active.steers.size) {
           // The foreground failed, so do not leave accepted steers running
           // against a different native turn in the same runtime.
@@ -692,8 +705,7 @@ class ClaudeSession implements ProviderSession {
           this.query?.close();
         }
       }
-      else if (!active.submitted) this.submit(active);
-      else if (!active.acknowledged && !active.correlationTimer) {
+      else if (active.submitted && !active.acknowledged && !active.correlationTimer) {
         // A legacy executable may emit only unlabeled results. Fail clearly
         // if no correlated acknowledgement follows, since the result could
         // belong to a wake-up rather than to the submitted prompt.
@@ -721,7 +733,7 @@ class ClaudeSession implements ProviderSession {
 
   private claim(active: ActiveTurn): void {
     this.acknowledge(active);
-    this.mainTurnInFlight = true;
+    this.mainTurn ??= Promise.withResolvers<void>();
     this.owner = active;
   }
 

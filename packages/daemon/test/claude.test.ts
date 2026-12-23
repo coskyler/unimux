@@ -849,6 +849,55 @@ test("Claude restores the requested permission mode after a partial or uncertain
   assert.equal(runtime.permissionSummary?.(), undefined);
 });
 
+for (const wake of [false, true]) {
+  test(`Claude restores permissions changed during ${wake ? "a native wake" : "flag application"} before sending`, async t => {
+    const flags = Promise.withResolvers<void>();
+    const changed = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const modes: string[] = [];
+    const inputs: string[] = [];
+    let permission = "";
+    const result = (input?: SDKUserMessage) => ({ type: "result", subtype: "success", session_id: "native",
+      result: "done", uuid: input ? "reply" : "wake", user_message_uuid: input?.uuid }) as unknown as SDKMessage;
+    const provider = claudeProvider({ executable: process.execPath, loadQuery: async () => ({ prompt }) => ({
+      async *[Symbol.asyncIterator]() {
+        await flags.promise;
+        if (wake) {
+          yield { type: "system", subtype: "init", session_id: "native" } as SDKMessage;
+          yield { type: "assistant", parent_tool_use_id: null, message: { id: "background", content: [] } } as unknown as SDKMessage;
+        }
+        permission = "acceptEdits";
+        yield { type: "system", subtype: "status", permissionMode: permission, status: null } as SDKMessage;
+        changed.resolve();
+        if (wake) {
+          await finish.promise;
+          yield result();
+        }
+        for await (const input of prompt) {
+          inputs.push(permission);
+          yield started(input);
+          yield result(input);
+        }
+      },
+      async setPermissionMode(mode) { permission = mode; modes.push(mode); return { mode }; },
+      async applyFlagSettings() { flags.resolve(); await changed.promise; },
+      async interrupt() {}, close() { finish.resolve(); },
+    }) });
+    const context = { signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); } };
+    const runtime = await provider.open({ cwd: process.cwd(), nativeSessionId: "native",
+      openTurn(run) { void run({ ...context, turnId: "wake" }); return true; },
+    });
+    t.after(() => runtime.close());
+    const response = runtime.run("prompt", { ...context, turnId: "user", settings: { model: "model", options: { permissions: "default" } } });
+    await changed.promise;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    finish.resolve();
+    assert.equal((await response).outcome, "completed");
+    assert.deepEqual(inputs, ["default"]);
+    assert.deepEqual(modes, ["default", "default"]);
+  });
+}
+
 test("Claude late model observations cannot overwrite newer settings or manufacture permission confirmation", async t => {
   const first = Promise.withResolvers<unknown>();
   let pending = true;
