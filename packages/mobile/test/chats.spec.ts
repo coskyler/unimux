@@ -557,6 +557,42 @@ test("blocked draft storage still allows navigation and preserves the in-memory 
   expect(await hosts.laptop.rpc("sessions.list")).toEqual([]);
 });
 
+test("every draft for a session stays reachable after a temporary storage outage", async ({ page, hosts }) => {
+  await hosts.laptop.rpc("session.create", { sessionId: "shared", loginId: "codex", cwd: hosts.laptop.home });
+  await page.goto("/");
+  const rows = page.getByRole("listitem");
+  const back = button(page, "Back to chats");
+  for (const text of ["first edit", "second edit"]) {
+    await expect(rows).toHaveCount(1);
+    await rows.getByRole("button").tap();
+    await message(page).fill(text);
+    await back.tap();
+    await expect(back).toHaveCount(0);
+    if (text === "first edit") {
+      await page.addInitScript(() => {
+        const read = Storage.prototype.getItem;
+        Storage.prototype.getItem = function(key) {
+          if (key.endsWith(".current") && !sessionStorage.getItem("failed")) {
+            sessionStorage.setItem("failed", "true");
+            throw new DOMException("Temporary outage", "SecurityError");
+          }
+          return read.call(this, key);
+        };
+      });
+    }
+    await page.reload();
+  }
+  await expect(rows).toHaveCount(2);
+  const edits: string[] = [];
+  for (const row of await rows.all()) {
+    await row.getByRole("button").tap();
+    edits.push(await message(page).inputValue());
+    await back.tap();
+    await expect(back).toHaveCount(0);
+  }
+  expect(edits.sort()).toEqual(["first edit", "second edit"]);
+});
+
 test("a host switch keeps the latest unsaved draft in memory after a storage failure", async ({ page, hosts }) => {
   await page.addInitScript(() => {
     const write = Storage.prototype.setItem;

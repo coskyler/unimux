@@ -48,7 +48,9 @@ export class Drafts {
 
   open(state: AgentState, key?: string) {
     const id = sessionId(state);
-    const saved = id && this.list().find(draft => sessionId(draft.state) === id);
+    // Storage can recover after another draft for this session was edited in memory.
+    const saved = key ? { key, state: this.records.get(key) ?? state }
+      : id && this.list().find(draft => sessionId(draft.state) === id);
     if (saved && saved.key === this.active?.key) return;
     this.leave();
     this.save(saved || { state, key: key ?? "draft." + crypto.getRandomValues(new Uint32Array(4)).join("-") });
