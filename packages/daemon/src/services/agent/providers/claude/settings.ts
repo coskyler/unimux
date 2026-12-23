@@ -36,7 +36,7 @@ export function claudeFlagChanges(previous: ChatSettings, next: ChatSettings, re
   const { effort, speed, ultracode } = options;
   const flags: ClaudeFlags = {};
   if ((model && model !== previous.model) || "model" in retry) flags.model = !model || model === "default" ? null : model;
-  if (effort !== previous.options?.effort || "effortLevel" in retry) flags.effortLevel = !effort || effort === "default" ? null : effort as EffortLevel;
+  if (effort !== previous.options?.effort || "effortLevel" in retry) flags.effortLevel = (effort as EffortLevel | undefined) ?? null;
   if (speed !== previous.options?.speed || "fastMode" in retry) flags.fastMode = speed === "fast";
   // Claude can change workflow mode when changing effort. Send the pair together.
   if ("ultracode" in retry) flags.ultracode = ultracode === true;

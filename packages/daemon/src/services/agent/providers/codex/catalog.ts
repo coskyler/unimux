@@ -1,4 +1,5 @@
 import type { ProviderDetails, ProviderModel, ProviderOption, SettingChoice, SettingIcon } from "@unimux/daemon-protocol";
+import { effortOption, optionName } from "../options.js";
 import type { CollaborationModeMask } from "./generated/v2/CollaborationModeMask.js";
 import type { Model } from "./generated/v2/Model.js";
 import type { ModelListParams } from "./generated/v2/ModelListParams.js";
@@ -14,7 +15,6 @@ const speedIcons = new Map<string, SettingIcon>([
 ]);
 
 function text(value: unknown) { return typeof value === "string" && value.trim() ? value : undefined; }
-function label(id: string) { return id === "xhigh" ? "Extra high" : id.charAt(0).toUpperCase() + id.slice(1); }
 
 function speedOption(model: Model, managed: unknown, configured: unknown): ProviderOption {
   // Only older servers omit serviceTiers. An empty list is authoritative.
@@ -30,7 +30,7 @@ function speedOption(model: Model, managed: unknown, configured: unknown): Provi
       standard.description = text(row.description);
       continue;
     }
-    tiers.set(id, { id, name: text(row.name) ?? label(id), description: text(row.description), icon: speedIcons.get(id) ?? "gauge" });
+    tiers.set(id, { id, name: text(row.name) ?? optionName(id), description: text(row.description), icon: speedIcons.get(id) ?? "gauge" });
   }
   function listed(value: unknown) {
     if (value === "default") return "normal";
@@ -72,13 +72,11 @@ export async function codexCatalog(rpc: Reader, cwd?: string): Promise<ProviderD
       const isDefault = preferred ? model.model === preferred : model.isDefault;
       const permissions = codexPermissionChoices(requirements, autoReview, { model: model.model, configuredProfile: config.default_permissions, profiles });
       const options: ProviderOption[] = [];
-      const efforts = (model.supportedReasoningEfforts ?? []).map(({ reasoningEffort: id, description }) =>
-        ({ id, name: label(id), description: text(description) }));
-      if (efforts.length) {
-        const defaults = [isDefault && managed?.modelReasoningEffort, config.model_reasoning_effort, model.defaultReasoningEffort];
-        const defaultValue = defaults.find((id): id is string => efforts.some(choice => choice.id === id));
-        options.push({ id: "effort", command: "effort", role: "reasoning", name: "Effort", type: "select", choices: efforts, defaultValue });
-      }
+      const effort = effortOption(
+        (model.supportedReasoningEfforts ?? []).map(({ reasoningEffort: id, description }) => ({ id, description: text(description) })),
+        [isDefault && managed?.modelReasoningEffort, config.model_reasoning_effort, model.defaultReasoningEffort],
+      );
+      if (effort) options.push(effort);
       options.push({ id: "permissions", command: "permissions", role: "permissions", preferenceScope: "login", name: "Permissions", type: "select", choices: permissions, defaultValue: "default" },
         speedOption(model, managed?.serviceTier, config.service_tier));
       if (modes.length) options.push({ id: "agentMode", command: "plan", role: "mode", preferenceScope: "login", name: "Plan mode", type: "select",

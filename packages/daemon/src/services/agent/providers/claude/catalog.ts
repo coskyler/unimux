@@ -1,9 +1,8 @@
 import type { AccountInfo, ModelInfo, ResolvedSettings } from "@anthropic-ai/claude-agent-sdk";
-import type { ProviderDetails, ProviderOption } from "@unimux/daemon-protocol";
+import { validOption, type ProviderDetails, type ProviderOption } from "@unimux/daemon-protocol";
+import { effortOption } from "../options.js";
 import { probeClaudeModel } from "./settings.js";
 import { claudePermissionChoices, claudePolicyAvailable } from "./permissions.js";
-
-function effortName(id: string) { return id === "xhigh" ? "Extra high" : id.charAt(0).toUpperCase() + id.slice(1); }
 
 /** Native model rows and effective non-permission configuration are the catalog authority. */
 export function claudeCatalog(models: ModelInfo[], settings: ResolvedSettings | undefined, apiProvider?: AccountInfo["apiProvider"]): ProviderDetails {
@@ -20,16 +19,13 @@ export function claudeCatalog(models: ModelInfo[], settings: ResolvedSettings | 
   return { models: catalog.map(model => {
     const effective = settings?.effective;
     const modelSettings = effective?.modelSettings?.[model.resolvedModel ?? model.value] ?? effective?.modelSettings?.[model.value];
-    const configuredEffort = modelSettings?.effortLevel ?? effective?.effortLevel;
     // supportedModels already resolves caps and canonical per-model exemptions.
     const levels = model.supportedEffortLevels;
-    const efforts = model.supportsEffort === false || !Array.isArray(levels) ? [] :
-      [...new Set(levels.filter(id => typeof id === "string" && id.length))];
+    const effort = model.supportsEffort === false || !Array.isArray(levels) ? undefined :
+      effortOption(levels.map(id => ({ id })), [modelSettings?.effortLevel, effective?.effortLevel]);
     const fast = model.supportsFastMode === true;
-    const defaultEffort = configuredEffort && efforts.includes(configuredEffort) ? configuredEffort : "default";
     const options: ProviderOption[] = [
-      ...(efforts.length ? [{ id: "effort", command: "effort", name: "Effort", role: "reasoning", type: "select", live: true,
-        choices: [{ id: "default", name: "Default" }, ...efforts.map(id => ({id, name: effortName(id)}))], defaultValue: defaultEffort } satisfies ProviderOption] : []),
+      ...(effort ? [{ ...effort, live: true }] : []),
       { id: "permissions", command: "permissions", role: "permissions", preferenceScope: "login", name: "Permissions", type: "select", choices: claudePermissionChoices(model, settings), defaultValue: "default", overriddenBy: { id: "agentMode", value: "plan", label: "Plan permissions" } },
       { id: "speed", command: "speed", role: "speed", name: "Speed", type: "select",
         choices: [{ id: "normal", name: "Normal", icon: "gauge" }, ...(fast ? [{ id: "fast", name: "Fast", icon: "zap" as const }] : [])],
@@ -53,11 +49,9 @@ export async function enrichClaudeCatalog(details: ProviderDetails, discovery: P
   }
   for (const model of details.models) {
     const option = model.options.find(o => o.id === "effort");
-    if (option?.type !== "select") continue;
+    if (option?.type !== "select" || option.defaultValue !== undefined) continue;
     const applied = await probeClaudeModel(discovery, model, signal, { effortLevel: null });
     if (signal.aborted) return;
-    const level = option.choices.find(c => c.id === applied?.effort && c.id !== "default");
-    const fallback = option.choices.find(c => c.id === "default");
-    if (fallback && level) fallback.name = `Default (${level.name})`;
+    if (validOption(option, applied?.effort)) option.defaultValue = applied.effort;
   }
 }

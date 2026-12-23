@@ -320,6 +320,22 @@ test("Codex managed defaults override project preferences only where the model a
   assert.equal(effort.choices[1]?.description, "Provider's deep reasoning");
 });
 
+test("Codex lists distinct native efforts and leaves an unverified default unset", async () => {
+  const { models } = await codexCatalog({ async request(method) {
+    if (method === "model/list") return { data: ["xhigh", "missing"].map(id => ({
+      model: id, displayName: id, defaultReasoningEffort: id,
+      supportedReasoningEfforts: ["xhigh", "deep", "deep"].map(reasoningEffort => ({ reasoningEffort })),
+    })), nextCursor: null };
+    return {};
+  } });
+  assert.deepEqual(models.map(model => {
+    const effort = model.options.find(o => o.role === "reasoning");
+    assert.ok(effort?.type === "select" && !effort.live);
+    assert.deepEqual(effort.choices.map(c => c.name), ["Extra high", "Deep"]);
+    return effort.defaultValue;
+  }), ["xhigh", undefined]);
+});
+
 test("Codex speed choices and defaults belong to each model, even with an unlisted configured tier", async () => {
   const provider = codexProvider(process.execPath, [fixture, "unimux/1.0.0", "--mixed-tiers"]);
   const { models } = await provider.details!();

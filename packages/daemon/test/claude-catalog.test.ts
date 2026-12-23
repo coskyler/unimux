@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ModelInfo, ResolvedSettings } from "@anthropic-ai/claude-agent-sdk";
+import { modelOptions } from "@unimux/daemon-protocol";
 import { claudeProvider } from "../src/services/agent/providers/claude/adapter.js";
 
 const model = (value: string, fields: Partial<ModelInfo> = {}): ModelInfo =>
@@ -43,9 +44,9 @@ test("Claude discovers Ultracode per resolved model, independently of effort and
   assert.ok(!JSON.stringify(models).includes("never expose"));
 });
 
-test("Claude distinguishes the model default effort from configured effort without changing the saved choice", async () => {
+test("Claude selects configured or verified native effort without adding a synthetic choice", async () => {
   let selected = "";
-  let reset = false;
+  const resets: string[] = [];
   const rows = ["configured", "automatic", "mismatch", "unknown"].map(value =>
     model(value, { resolvedModel: value + "-id", supportedEffortLevels: ["low", "high"] }));
   const provider = claudeProvider({
@@ -58,13 +59,13 @@ test("Claude distinguishes the model default effort from configured effort witho
       async supportedModels() { return rows; },
       async applyFlagSettings(flags) {
         selected = flags.model!;
-        if (flags.effortLevel === null) reset = true;
+        if (flags.effortLevel === null) resets.push(selected);
       },
       async getSettings() {
         return { applied: {
           model: selected === "mismatch" ? "some-other-model" : selected + "-id",
-          effort: selected === "unknown" ? "unsupported" : reset ? "low" : "high",
-          ultracodeAvailable: true, ultracode: !reset,
+          effort: selected === "unknown" ? "unsupported" : resets.length ? "low" : "high",
+          ultracodeAvailable: true, ultracode: !resets.length,
         } };
       },
     }),
@@ -73,11 +74,16 @@ test("Claude distinguishes the model default effort from configured effort witho
   assert.deepEqual(models.map(row => {
     const effort = row.options.find(o => o.id === "effort");
     const workflow = row.options.find(o => o.id === "ultracode");
-    return [effort?.defaultValue, effort?.type === "select" && effort.choices.find(c => c.id === "default")?.name, workflow?.defaultValue];
+    assert.ok(effort?.type === "select" && effort.live);
+    assert.deepEqual(effort.choices.map(c => c.id), ["low", "high"]);
+    return [modelOptions(row).effort, workflow?.defaultValue];
   }), [
-    ["high", "Default (Low)", true], ["default", "Default (Low)", true],
-    ["default", "Default", undefined], ["default", "Default", true],
+    ["high", true], ["low", true], [undefined, undefined], [undefined, true],
   ]);
+  assert.deepEqual(resets, ["automatic", "mismatch", "unknown"]);
+  assert.equal(modelOptions(models[1], { effort: "high" }).effort, "high");
+  assert.equal(modelOptions(models[1], { effort: "default" }).effort, "low");
+  assert.ok(!Object.hasOwn(modelOptions(models[3]), "effort"));
 });
 
 test("Claude omits unverifiable controls, respects both Auto restrictions and explicit effort opt-out", async () => {
@@ -204,7 +210,7 @@ test("Claude respects the native list after canonical model overrides and effort
   assert.deepEqual(models.map(row => {
     const option = row.options.find(o => o.id === "effort");
     return option?.type === "select" && option.choices.map(c => c.id);
-  }), [["default", "low", "medium", "high", "max"], ["default", "low", "medium"]]);
+  }), [["low", "medium", "high", "max"], ["low", "medium"]]);
 });
 
 test("unverified Claude feature flags never enable Fast or Auto-review", async () => {
