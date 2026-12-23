@@ -197,9 +197,9 @@ h3 { font-size: 17px; margin: 0; letter-spacing: -.2px; }
 .chat-page .agent-composer-tools {
   --button-height: var(--composer-size);
   --button-compact-height: var(--composer-size);
+  --font-size-compact: 13px;
   flex-direction: column; align-items: stretch; gap: 0; padding: 0; color: var(--text-muted);
 }
-.chat-page .agent-composer-actions { --font-size-compact: 13px; }
 .chat-page .agent-composer-tools > :is(.agent-composer-actions, .agent-context) {
   display: flex; align-items: center; flex: none; gap: 0; container-type: normal;
 }
