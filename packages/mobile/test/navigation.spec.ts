@@ -118,6 +118,27 @@ function listRequests(page: Page) {
   return () => count;
 }
 
+test("a pull dismisses the search keyboard before the next pull can refresh", async ({ page, hosts }) => {
+  const requests = listRequests(page);
+  await page.goto("/");
+  const list = page.getByRole("list", { name: "Chats" });
+  await expect(list.getByText("No chats yet")).toBeVisible();
+  await page.getByRole("button", { name: "Search chats" }).tap();
+  const pull = async (height: number) => {
+    await page.evaluate(h => document.body.style.setProperty("--keyboard-height", h + "px"), height);
+    await touch(list, "touchstart", [195, 285, 0]);
+    const claimed = await touch(list, "touchmove", [195, 485, 150]);
+    await touch(list, "touchend", [195, 485, 200]);
+    return claimed;
+  };
+  expect(await pull(328)).toBe(false);
+  expect(hosts.feedback).toEqual([]);
+  expect(requests()).toBe(1);
+  expect(await pull(0)).toBe(true);
+  await expect.poll(requests).toBe(2);
+  await expect.poll(() => hosts.feedback).toEqual(["prepare", "impact"]);
+});
+
 test("pulling at the top gives one light tap and refreshes the selected host on release", async ({ page, hosts }) => {
   const requests = listRequests(page);
   await page.goto("/");

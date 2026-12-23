@@ -30,6 +30,12 @@ export async function openLink(value: string) {
   await invoke("open_link", { url: url.href });
 }
 
+export function keyboardVisible() {
+  // Interactive dismissal can leave the field focused. Read the native inset
+  // at touch-down without forcing style or layout.
+  return parseFloat(document.body.style.getPropertyValue("--keyboard-height")) > 0;
+}
+
 export function refreshFeedback(phase: "prepare" | "impact") {
   // A missing haptic engine must not interrupt the gesture.
   void invoke("refresh_feedback", { prepare: phase === "prepare" }).catch(() => {});

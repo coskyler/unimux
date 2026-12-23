@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode, type UIEventHandler } from "react";
-import { refreshFeedback } from "../native";
+import { keyboardVisible, refreshFeedback } from "../native";
 
 const threshold = 60;
 const spokes = 8;
@@ -22,7 +22,7 @@ export function RefreshableList({ enabled, refresh, onScroll, children }: {
 
     function start(event: TouchEvent) {
       if (drag) cancel();
-      if (event.touches.length !== 1 || rows.scrollTop > 0 || area.ariaBusy === "true") return;
+      if (event.touches.length !== 1 || keyboardVisible() || rows.scrollTop > 0 || area.ariaBusy === "true") return;
       const { clientX: x, clientY: y } = event.touches[0]!;
       drag = { x, y, height: rows.clientHeight, distance: 0, tapped: false };
     }
