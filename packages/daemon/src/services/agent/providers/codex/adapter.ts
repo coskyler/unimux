@@ -1051,7 +1051,7 @@ function codexErrorCode(info: unknown, onUsage: ProviderConfig["onUsage"]): Turn
 }
 
 async function generateCodexTitle(request: TitleRequest, rpc: CodexRpc, env: NodeJS.ProcessEnv, context: LoginContext) {
-  const cancel = () => { void rpc.close(); };
+  const cancel = () => { void rpc.close().catch(() => {}); }; // Awaited in finally.
   request.signal.addEventListener("abort", cancel, { once: true });
   try {
     request.signal.throwIfAborted();

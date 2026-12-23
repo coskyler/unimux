@@ -27,6 +27,9 @@ export function codexAccount(connect: (cwd: string) => CodexRpc, initialize: (rp
       await current.rpc.close();
     }
   }
+  function finishLogin() {
+    void shutdown().catch(error => console.error("Codex sign-in cleanup failed:", error));
+  }
   async function status(): Promise<ProviderAuthState> {
     if (login) return { status: "signing_in", browserUrl: login.url };
     const account = await read(async rpc => await rpc.request("account/read", {}) as { account: unknown; requiresOpenaiAuth: boolean });
@@ -48,19 +51,19 @@ export function codexAccount(connect: (cwd: string) => CodexRpc, initialize: (rp
     if (input.action === "status" || login) return status();
     failure = undefined;
     const rpc = connect(homedir());
-    const current = login = { rpc, timeout: setTimeout(() => void shutdown(), 300_000).unref() };
+    const current = login = { rpc, timeout: setTimeout(finishLogin, 300_000).unref() };
     try {
       rpc.onClose(() => {
         if (login !== current) return;
         failure = "Codex closed before sign-in finished.";
-        void shutdown();
+        finishLogin();
       });
       rpc.onNotification((method, params) => {
         if (login !== current || method !== "account/login/completed") return;
         const id = fields(params).loginId;
         if (login.id && id && id !== login.id) return;
         if (!(params as { success?: boolean })?.success) failure = "Codex sign-in did not finish.";
-        void shutdown();
+        finishLogin();
       });
       await initialize(rpc);
       const result = await rpc.request("account/login/start", { type: "chatgpt" }) as { loginId: string; authUrl: string };

@@ -14,6 +14,25 @@ import { codexPermissionBaseline, CodexPermissions, codexPermissionChoices } fro
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-codex.js", import.meta.url));
 
+test("Codex cannot confirm shutdown while a launcher's child still holds the App Server pipes", { timeout: 6000 }, async t => {
+  const server = `
+    process.on("SIGTERM", () => {});
+    process.stdin.once("data", data => {
+      process.stdout.write(JSON.stringify({id: JSON.parse(data).id, result: process.pid}) + "\\n");
+    });
+    setTimeout(() => process.exit(0), 8000);
+  `;
+  const rpc = new CodexRpc(process.execPath, process.cwd(), ["-e", `
+    require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(server)}], { stdio: "inherit" });
+    process.on("SIGTERM", () => {});
+  `]);
+  const pid = await rpc.request("ping") as number;
+  t.after(() => {
+    try { process.kill(pid, "SIGKILL"); } catch (error) { assert.equal((error as NodeJS.ErrnoException).code, "ESRCH"); }
+  });
+  await assert.rejects(rpc.close(), /confirm.*shutdown/i);
+});
+
 test("Codex shutdown escalates when the server ignores EOF and termination", { timeout: 4000 }, async t => {
   const rpc = new CodexRpc(process.execPath, process.cwd(), ["-e", `
     process.on("SIGTERM", () => {});

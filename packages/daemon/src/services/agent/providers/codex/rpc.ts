@@ -91,17 +91,21 @@ export class CodexRpc {
       if (this.child.exitCode === null && this.child.signalCode === null) this.child.kill(signal);
     };
     const graceful = setTimeout(() => terminate("SIGTERM"), 1500);
-    const force = setTimeout(() => {
-      terminate("SIGKILL");
-      // Descendants can keep the pipes open after the app server exits.
+    const force = setTimeout(() => terminate("SIGKILL"), 2500);
+    const unconfirmed = setTimeout(() => {
+      // A launcher may have exited with a descendant still using its pipes.
+      // Closing our handles cannot confirm that the native runtime stopped.
+      this.exit.reject(new Error("Could not confirm Codex App Server shutdown"));
       this.child.stdin.destroy();
       this.child.stdout.destroy();
-    }, 2500);
+      this.child.unref();
+    }, 3500);
     try {
       await this.exit.promise;
     } finally {
       clearTimeout(graceful);
       clearTimeout(force);
+      clearTimeout(unconfirmed);
     }
   }
 
@@ -111,7 +115,7 @@ export class CodexRpc {
     this.peer.rejectAllPendingRequests(error.message);
     this.closedListener?.(error);
     // A malformed frame or a broken pipe can leave the child alive.
-    queueMicrotask(() => { void this.close(); });
+    queueMicrotask(() => { void this.close().catch(() => {}); });
   }
 
   private onData(chunk: Buffer): void {
