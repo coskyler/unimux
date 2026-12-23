@@ -452,6 +452,7 @@ test("a lost admission reply survives a cold reload and retries the same receipt
 });
 
 test("return from suspension with the host's latest turn and queued work", async ({ page, hosts }) => {
+  const stream = page.waitForEvent("websocket", socket => socket.url().includes("/rpc/"));
   await page.goto("/");
   await button(page, "New chat").tap();
   await message(page).fill("work");
@@ -460,11 +461,13 @@ test("return from suspension with the host's latest turn and queued work", async
   await message(page).fill("do next");
   await button(page, "Queue follow-up").tap();
   await expect(page.getByRole("region", { name: "Queued follow-ups" })).toContainText("do next");
+  const paused = (await stream).waitForEvent("close");
   await page.evaluate(() => {
     Object.defineProperty(document, "hidden", { configurable: true, value: true });
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await expect(page.getByRole("region", { name: "Agent" }).getByText("Connection paused.")).toBeAttached();
+  await paused;
+  await expect(page.locator(".agent-feedback")).toHaveCount(0);
   const [session] = await hosts.laptop.rpc<{ id: string; turnId: string }[]>("sessions.list");
   await hosts.laptop.rpc("session.interrupt", { sessionId: session!.id, turnId: session!.turnId });
   await page.evaluate(() => {
