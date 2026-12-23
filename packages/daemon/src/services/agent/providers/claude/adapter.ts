@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter, on } from "node:events";
 import { promisify } from "node:util";
 import type {
-  CanUseTool, Options, Query, ResolvedSettings, SDKMessage, SDKUserMessage,
+  CanUseTool, Options, PermissionMode, Query, ResolvedSettings, SDKMessage, SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ApprovalChoice, ApprovalDetail, ChatSettings, ProviderDetails, ProviderCommand, Question, TurnResult, WebCitation, ToolUpdate } from "@unimux/daemon-protocol";
 import { errorMessage } from "../../../../errors.js";
@@ -243,8 +243,12 @@ class ClaudeSession implements ProviderSession {
   private receivedRuntimeActivity = false;
   private query?: ClaudeQuery;
   private sent: ChatSettings = {};
+  private uncertainFlags?: ClaudeFlags;
   private observed?: ChatSettings;
   private settingsRevision = 0;
+  // Permissions and model flags are independent native writes. A lost
+  // permission reply (null) requires reapplying even the previous selection.
+  private sentMode?: PermissionMode | null;
   private permissionMode?: string;
   private fullAccessAvailable = false;
   private pump?: Promise<void>;
@@ -352,12 +356,18 @@ class ClaudeSession implements ProviderSession {
     if (mode === "bypassPermissions" && (!this.fullAccessAvailable || !claudeFullAccessAvailable(await this.readSettings()))) {
       throw new Error("Claude does not currently allow Full access.");
     }
-    if (permissions !== this.sent.options?.permissions || agentMode !== this.sent.options?.agentMode ||
-        this.permissionMode !== undefined && this.permissionMode !== mode) {
-      const response = await this.query!.setPermissionMode!(mode);
-      this.permissionMode = response?.mode;
-      this.config.onTelemetryChanged?.("metadata");
-      if (this.permissionMode !== undefined && this.permissionMode !== mode) throw new Error("Claude refused to apply the selected permission mode.");
+    const selected = permissions === undefined && agentMode === undefined ? undefined : mode;
+    if (selected !== this.sentMode || this.permissionMode !== undefined && this.permissionMode !== mode) {
+      this.sentMode = null;
+      this.permissionMode = undefined;
+      try {
+        const response = await this.query!.setPermissionMode!(mode);
+        if (response?.mode) this.permissionMode = response.mode;
+        if (this.permissionMode !== undefined && this.permissionMode !== mode) throw new Error("Claude refused to apply the selected permission mode.");
+        this.sentMode = selected;
+      } finally {
+        this.config.onTelemetryChanged?.("metadata");
+      }
     }
     await this.applyFlags(this.query!, { model, options: { ...options } });
   }
@@ -370,10 +380,17 @@ class ClaudeSession implements ProviderSession {
   }
 
   private async applyFlags(query: ClaudeQuery, settings: ChatSettings) {
-    const flags = claudeFlagChanges(this.sent, settings);
-    if (Object.keys(flags).length) await query.applyFlagSettings!(flags);
-    this.sent = settings;
-    this.observeSettings(flags);
+    const flags = claudeFlagChanges(this.sent, settings, this.uncertainFlags);
+    try {
+      if (Object.keys(flags).length) await query.applyFlagSettings!(flags);
+      this.sent = settings;
+      this.uncertainFlags = undefined;
+    } catch (error) {
+      this.uncertainFlags = flags;
+      throw error;
+    } finally {
+      this.observeSettings(flags);
+    }
   }
 
   appliedSettings(): ChatSettings | undefined {

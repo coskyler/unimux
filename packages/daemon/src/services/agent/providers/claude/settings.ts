@@ -31,15 +31,16 @@ export async function readClaudeSettings(cwd: string, profile?: NodeJS.ProcessEn
 
 export type ClaudeFlags = Parameters<Query["applyFlagSettings"]>[0];
 
-export function claudeFlagChanges(previous: ChatSettings, next: ChatSettings): ClaudeFlags {
+export function claudeFlagChanges(previous: ChatSettings, next: ChatSettings, retry: ClaudeFlags = {}): ClaudeFlags {
   const { model, options = {} } = next;
   const { effort, speed, ultracode } = options;
   const flags: ClaudeFlags = {};
-  if (model && model !== previous.model) flags.model = model === "default" ? null : model;
-  if (effort !== previous.options?.effort) flags.effortLevel = !effort || effort === "default" ? null : effort as EffortLevel;
-  if (speed !== previous.options?.speed) flags.fastMode = speed === "fast";
+  if ((model && model !== previous.model) || "model" in retry) flags.model = !model || model === "default" ? null : model;
+  if (effort !== previous.options?.effort || "effortLevel" in retry) flags.effortLevel = !effort || effort === "default" ? null : effort as EffortLevel;
+  if (speed !== previous.options?.speed || "fastMode" in retry) flags.fastMode = speed === "fast";
   // Claude can change workflow mode when changing effort. Send the pair together.
-  if (typeof ultracode === "boolean" && (ultracode !== previous.options?.ultracode || flags.effortLevel !== undefined)) flags.ultracode = ultracode;
+  if ("ultracode" in retry) flags.ultracode = ultracode === true;
+  else if (typeof ultracode === "boolean" && (ultracode !== previous.options?.ultracode || flags.effortLevel !== undefined)) flags.ultracode = ultracode;
   else if (ultracode === undefined && previous.options?.ultracode === true) flags.ultracode = false;
   return flags;
 }

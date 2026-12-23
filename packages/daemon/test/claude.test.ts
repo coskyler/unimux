@@ -796,6 +796,38 @@ test("Claude distinguishes applied settings from successful flag writes and nati
   });
 });
 
+test("Claude restores the requested permission mode after a partial or uncertain settings write", async t => {
+  const modes: string[] = [];
+  const inputs: SDKUserMessage[] = [];
+  let loseReply = false;
+  const provider = claudeProvider({ executable: process.execPath, loadQuery: async () => input => ({
+    ...claudeFixture([], inputs)(input),
+    async setPermissionMode(mode) {
+      modes.push(mode);
+      if (loseReply) throw new Error("lost reply");
+    },
+    async applyFlagSettings(flags) {
+      if (flags.model === "unavailable") throw new Error("unsupported model");
+    },
+  }) });
+  const runtime = await provider.open({ cwd: process.cwd() });
+  t.after(() => runtime.close());
+  const run = (permissions: string, model = "original") => runtime.run("hello", {
+    settings: { model, options: { permissions } },
+    signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+  });
+  assert.equal((await run("default")).outcome, "completed");
+  assert.equal((await run("acceptEdits", "unavailable")).outcome, "failed");
+  assert.equal((await run("default")).outcome, "completed");
+  loseReply = true;
+  assert.equal((await run("acceptEdits")).outcome, "failed");
+  loseReply = false;
+  assert.equal((await run("default")).outcome, "completed");
+  assert.equal(inputs.length, 3);
+  assert.deepEqual(modes, ["default", "acceptEdits", "default", "acceptEdits", "default"]);
+  assert.equal(runtime.permissionSummary?.(), undefined);
+});
+
 test("Claude late model observations cannot overwrite newer settings or manufacture permission confirmation", async t => {
   const first = Promise.withResolvers<unknown>();
   let pending = true;
@@ -836,6 +868,38 @@ test("Claude reports model, speed and permission events even without a settings 
     model: "native", options: { speed: "fast", agentMode: "plan" },
   });
   assert.equal(runtime.permissionSummary?.(), "plan");
+});
+
+test("Claude retries uncertain flags even when the next turn restores the previous selection", async t => {
+  const flags: unknown[] = [];
+  const provider = claudeProvider({ executable: process.execPath, loadQuery: async () => input => ({
+    ...claudeFixture([])(input),
+    async setPermissionMode() {},
+    async applyFlagSettings(update) {
+      flags.push(update);
+      if (flags.length === 2) throw new Error("lost reply");
+    },
+  }) });
+  const runtime = await provider.open({ cwd: process.cwd() });
+  t.after(() => runtime.close());
+  const context = {
+    signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+  };
+  const original = { model: "native" };
+  await runtime.run("native settings", { ...context, settings: original });
+  assert.equal(runtime.appliedSettings?.()?.model, "native");
+  const failed = await runtime.run("change", { ...context,
+    settings: { model: "small", options: { effort: "high", speed: "fast", ultracode: true } },
+  });
+  assert.equal(failed.outcome, "failed");
+  assert.equal(runtime.appliedSettings?.()?.model, undefined);
+  await runtime.run("restore", { ...context, settings: original });
+  await runtime.run("unchanged", { ...context, settings: original });
+  assert.deepEqual(flags, [
+    { model: "native" },
+    { model: "small", effortLevel: "high", fastMode: true, ultracode: true },
+    { model: "native", effortLevel: null, fastMode: false, ultracode: false },
+  ]);
 });
 
 test("Claude keeps live and next-turn flags consistent and drops superseded observations", async t => {
