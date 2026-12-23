@@ -1,5 +1,6 @@
 import { codexLaunch } from "./executable.js";
 import { spawn, type ChildProcessByStdio } from "node:child_process";
+import { Socket } from "node:net";
 import type { Readable, Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { JSONRPCClient, JSONRPCServer, JSONRPCServerAndClient, type JSONRPCParams } from "json-rpc-2.0";
@@ -81,27 +82,30 @@ export class CodexRpc {
   }
 
   close(): Promise<void> {
-    return this.closing ??= this.stop();
+    return this.closing ??= this.stop().catch(error => {
+      this.closing = undefined;
+      throw error;
+    });
   }
 
   private async stop(): Promise<void> {
     this.fail(new Error("Codex App Server closed"));
-    this.child.stdin.end();
+    if (!this.child.stdin.writableEnded) this.child.stdin.end();
     const terminate = (signal: NodeJS.Signals) => {
       if (this.child.exitCode === null && this.child.signalCode === null) this.child.kill(signal);
     };
     const graceful = setTimeout(() => terminate("SIGTERM"), 1500);
     const force = setTimeout(() => terminate("SIGKILL"), 2500);
+    const deadline = Promise.withResolvers<never>();
     const unconfirmed = setTimeout(() => {
       // A launcher may have exited with a descendant still using its pipes.
-      // Closing our handles cannot confirm that the native runtime stopped.
-      this.exit.reject(new Error("Could not confirm Codex App Server shutdown"));
-      this.child.stdin.destroy();
-      this.child.stdout.destroy();
+      // Keep observing EOF for a later retry without keeping the daemon alive.
+      if (this.child.stdout instanceof Socket) this.child.stdout.unref();
       this.child.unref();
+      deadline.reject(new Error("Could not confirm Codex App Server shutdown"));
     }, 3500);
     try {
-      await this.exit.promise;
+      await Promise.race([this.exit.promise, deadline.promise]);
     } finally {
       clearTimeout(graceful);
       clearTimeout(force);
