@@ -5,6 +5,11 @@ import { network, openLink, type NetworkView } from "../native";
 const preference = "unimux.mobile.tailscale";
 type Wake = "refresh" | "restart";
 
+function optedIn() {
+  try { return localStorage.getItem(preference) === "on"; }
+  catch { return false; }
+}
+
 // Retain the screen and its drafts across an outage, never gateway authority.
 function snapshot(previous: NetworkView | undefined, next: NetworkView): NetworkView {
   return next.state === "connecting" && previous?.owner ? {
@@ -13,7 +18,7 @@ function snapshot(previous: NetworkView | undefined, next: NetworkView): Network
 }
 
 export function useNetwork() {
-  const [enabled, setEnabled] = useState(() => localStorage.getItem(preference) === "on");
+  const [enabled, setEnabled] = useState(optedIn);
   const [view, setView] = useState<NetworkView>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -94,13 +99,17 @@ export function useNetwork() {
         const link = await network("login");
         await openLink(link);
         setOpened(true);
+      } else if (action === "on") {
+        localStorage.setItem(preference, "on");
+        setEnabled(true);
       } else {
-        const on = action === "on";
-        localStorage.setItem(preference, on ? "on" : "off");
-        setEnabled(on);
+        // Storage failure must never keep this device connected.
+        setEnabled(false);
         setOpened(false);
         setView(undefined);
-        if (!on) await network(action);
+        try { localStorage.removeItem(preference); }
+        catch { setError("Could not save this setting. Tailscale may start when you reopen Unimux."); }
+        await network(action);
       }
     } catch (e) { setError(errorText(e)); }
     finally { setBusy(false); }

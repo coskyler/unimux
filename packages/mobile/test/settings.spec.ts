@@ -93,3 +93,45 @@ test("a short settings drag cancels, a downward swipe dismisses, and Done still 
   await sheet.getByRole("button", { name: "Done" }).tap();
   await expect(sheet).toHaveCount(0);
 });
+
+test("Tailscale stays off when its startup preference cannot be read", async ({ page }) => {
+  const calls: string[] = [];
+  await page.exposeFunction("native", (name: string) => calls.push(name));
+  await page.addInitScript(() => {
+    Object.assign(window, { __TAURI__: { core: { invoke: Reflect.get(window, "native") } } });
+    const get = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      if (key === "unimux.mobile.tailscale") throw new DOMException("No storage", "SecurityError");
+      return get.call(this, key);
+    };
+  });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Set up Tailscale" })).toBeVisible();
+  expect(calls).toEqual([]);
+});
+
+for (const action of ["stop", "logout"]) {
+  test(`storage failure cannot prevent native Tailscale ${action}`, async ({ page }) => {
+    const calls: string[] = [];
+    await page.exposeFunction("native", (_command: string, params: { action: string }) => {
+      calls.push(params.action);
+      return { state: "connected", owner: "user:device", account: "user@example.org", peers: [] };
+    });
+    await page.addInitScript(() => {
+      Object.assign(window, { __TAURI__: { core: { invoke: Reflect.get(window, "native") } } });
+      localStorage.setItem("unimux.mobile.tailscale", "on");
+      Storage.prototype.removeItem = Storage.prototype.setItem = () => { throw new DOMException("No storage", "QuotaExceededError"); };
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Settings", exact: true }).tap();
+    await expect(page.getByText("user@example.org")).toBeVisible();
+    const toggle = page.getByRole("switch", { name: /Use Tailscale/ });
+    await (action === "stop" ? toggle : page.getByRole("button", { name: "Sign out" })).tap();
+    await expect(page.getByRole("alert")).toBeVisible();
+    expect(calls.at(-1)).toBe(action);
+    await expect(toggle).not.toBeChecked();
+    await expect(page.getByRole("alert")).toContainText(/reopen/);
+    await page.getByRole("button", { name: "Done" }).tap();
+    await expect(page.getByRole("button", { name: "Set up Tailscale" })).toBeVisible();
+  });
+}
