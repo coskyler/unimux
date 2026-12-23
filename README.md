@@ -129,7 +129,7 @@ The daemon suite runs the same session scenarios locally and through a second da
 
 Before the first UI test run, install the browsers with `pnpm --filter @unimux/ui exec playwright install chromium webkit`.
 
-Mobile tests run two isolated daemons with test providers on a private tailnet. WebKit drives the mobile frontend on port 1421. The native test requires an installed iPhone simulator runtime. It checks that each app discovers only its matching host, sends a message to the intended daemon, and retains its session across relaunch and sign-out in the other app. It also exercises the keyboard, file menu, backgrounding, swipe navigation and pull-to-refresh. Both suites run without personal accounts.
+Mobile tests run two isolated daemons with test providers on a private tailnet. WebKit drives the mobile frontend on port 1421. The native test requires an installed iPhone simulator runtime. It checks that each app discovers only its matching host, sends a message to the intended daemon, and retains its session across relaunch and sign-out in the other app. It also exercises the keyboard, file menu, backgrounding, swipe navigation and pull-to-refresh. Both suites drop replies on an open chat while keeping host discovery available, then check that the app recovers missed messages. Neither suite uses personal accounts.
 
 Set `UNIMUX_DATA_DIR` to the same absolute path for the development daemon and desktop app to override their data location. Use `UNIMUX_PORT` for a fixed port or `UNIMUX_ORIGIN` for a browser origin. Set `UNIMUX_DISABLE_TAILSCALE=1` to run an isolated daemon without discovery, network sharing or login registration.
 

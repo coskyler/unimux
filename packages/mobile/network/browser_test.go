@@ -103,7 +103,14 @@ func TestBrowserTailnet(t *testing.T) {
 		if err := output.Encode(control.HTTPTestServer.URL); err != nil {
 			t.Fatal(err)
 		}
-		input.Scan()
+		for input.Scan() {
+			if input.Text() != "stall" {
+				t.Fatal("the app owns native network commands")
+			}
+			if err := output.Encode(path.Add(1)); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if control.NumNodes() > len(setup.Hosts)+2 {
 			t.Error("mobile recovery registered an extra device")
 		}

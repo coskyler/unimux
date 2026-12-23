@@ -19,6 +19,7 @@ export const test = base.extend<{ hosts: {
   refreshes(): number;
   control?: string;
   read(action?: string): Promise<NetworkView>;
+  stall(): Promise<void>;
 } }>({
   hosts: async ({ page }, use) => {
     const root = await realpath(await mkdtemp(join(tmpdir(), "unimux-mobile-")));
@@ -57,18 +58,20 @@ export const test = base.extend<{ hosts: {
       expect((await exited)[0]).toBe(0);
     });
     const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-    async function read(action = "status"): Promise<NetworkView> {
+    async function command(action: string) {
       child.stdin.write(action + "\n");
       const line = await lines.next();
       if (line.done) throw new Error("Test network exited");
       return JSON.parse(line.value);
     }
+    const read = (action = "status"): Promise<NetworkView> => command(action);
+    const stall = async () => { await command("stall"); };
     if (config.native) {
       const line = await lines.next();
       if (line.done) throw new Error("Missing test coordinator");
       const control = JSON.parse(line.value);
       expect(control).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
-      await use({ laptop, studio, read, control, feedback, refreshes });
+      await use({ laptop, studio, read, stall, control, feedback, refreshes });
       return;
     }
     await expect.poll(async () => (await read("refresh")).peers.length, { timeout: 20_000 }).toBe(2);
@@ -86,6 +89,6 @@ export const test = base.extend<{ hosts: {
       Object.assign(window, { __TAURI__: { core: { invoke: Reflect.get(window, "native") } } });
       localStorage.setItem("unimux.mobile.tailscale", "on");
     });
-    await use({ laptop, studio, read, feedback, refreshes });
+    await use({ laptop, studio, read, stall, feedback, refreshes });
   },
 });

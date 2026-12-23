@@ -5,6 +5,8 @@ final class Chat: XCTestCase {
     func testRemoteChat() async throws {
         continueAfterFailure = false
         let control = try XCTUnwrap(ProcessInfo.processInfo.environment["CONTROL_URL"])
+        let seed = try XCTUnwrap(ProcessInfo.processInfo.environment["CREATE_CHAT_URL"])
+        let fixture = try XCTUnwrap(URL(string: seed))
         XCTAssertTrue(control.hasPrefix("http://127.0.0.1:"))
         let dev = XCUIApplication(bundleIdentifier: "app.unimux.mobile.dev")
         let official = XCUIApplication(bundleIdentifier: "app.unimux.mobile")
@@ -45,7 +47,11 @@ final class Chat: XCTestCase {
             XCTAssertTrue(app.buttons["Back to chats"].isHittable)
             let submit = app.buttons["Send"].firstMatch
             XCTAssertTrue(submit.isHittable)
-            XCTAssertLessThan(submit.frame.maxY, keyboard.frame.minY)
+            let model = app.webViews.firstMatch.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS %@", app === dev ? "Laptop One" : "Studio One")).firstMatch
+            XCTAssertTrue(model.isHittable, app.webViews.firstMatch.debugDescription)
+            XCTAssertGreaterThanOrEqual(model.frame.minY, submit.frame.maxY)
+            XCTAssertLessThan(model.frame.maxY, keyboard.frame.minY)
             submit.tap()
         }
         func reply(_ text: String) -> XCUIElement {
@@ -91,6 +97,13 @@ final class Chat: XCTestCase {
         XCTAssertEqual(devReply.frame.minY, replyY, accuracy: 2)
         XCTAssertTrue(back.isHittable)
 
+        // Losing only the existing socket leaves discovery and iOS connectivity intact.
+        let (handoff, _) = try await URLSession.shared.data(from: fixture.appendingPathComponent("handoff"))
+        XCTAssertEqual(handoff, Data("ready".utf8))
+        XCTAssertTrue(reply("Laptop received after handoff").waitForExistence(timeout: 26), app.debugDescription)
+        XCTAssertTrue(devReply.exists)
+        XCTAssertEqual(back.frame.minY, headerY, accuracy: 2)
+
         XCUIDevice.shared.press(.home)
         app.activate()
         XCTAssertTrue(devReply.waitForExistence(timeout: 20))
@@ -119,9 +132,8 @@ final class Chat: XCTestCase {
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
         tap("Cancel")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
-        let seed = try XCTUnwrap(ProcessInfo.processInfo.environment["CREATE_CHAT_URL"])
         let incoming = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'checkout'")).firstMatch
-        let (data, _) = try await URLSession.shared.data(from: XCTUnwrap(URL(string: seed)))
+        let (data, _) = try await URLSession.shared.data(from: fixture)
         XCTAssertEqual(data, Data("ready".utf8))
         XCTAssertTrue(incoming.waitForExistence(timeout: 4), app.debugDescription)
         let restingFrame = incoming.frame

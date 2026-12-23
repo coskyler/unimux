@@ -148,7 +148,7 @@ test("silent handoffs resubscribe to the same chat without replacing the draft o
   await expect(page.getByText("Laptop received first")).toBeVisible();
   await message(page).fill("unsent");
   for (const [i, signal] of [true, false].entries()) {
-    await hosts.read("stall");
+    await hosts.stall();
     const text = "missed " + i;
     await host.rpc("session.send", { ...session, clientMessageId: text, text });
     const reply = page.getByText("Laptop received " + text);

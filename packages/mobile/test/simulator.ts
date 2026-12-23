@@ -27,13 +27,26 @@ test("dev and official iPhone apps keep separate hosts, credentials and chats af
   const dir = await mkdtemp(join(tmpdir(), "unimux-iphone-"));
   resources.defer(() => rm(dir, { recursive: true, force: true }));
   await cp("test/ios", dir, { recursive: true });
-  // Let XCTest create a chat on the host after the list is already visible.
-  await using seed = createServer((_, response) => {
-    hosts.laptop.rpc("session.create", { sessionId: "incoming", loginId: "codex", cwd: join(hosts.laptop.home, "checkout") })
-      .then(() => hosts.laptop.rpc("session.send", {
-        sessionId: "incoming", clientMessageId: "history", text: "A long transcript.\n\n".repeat(60) + "End of history",
-      }))
-      .then(() => response.end("ready"), () => response.writeHead(500).end());
+  // XCTest controls only the remote side. The app must detect the lost stream itself.
+  await using seed = createServer(async (request, response) => {
+    try {
+      if (request.url === "/handoff") {
+        const [chat] = await hosts.laptop.rpc<{ id: string }[]>("sessions.list");
+        await hosts.stall();
+        await hosts.laptop.rpc("session.send", {
+          sessionId: chat!.id, clientMessageId: "handoff", text: "after handoff",
+        });
+      } else {
+        await hosts.laptop.rpc("session.create", { sessionId: "incoming", loginId: "codex", cwd: join(hosts.laptop.home, "checkout") });
+        await hosts.laptop.rpc("session.send", {
+          sessionId: "incoming", clientMessageId: "history", text: "A long transcript.\n\n".repeat(60) + "End of history",
+        });
+      }
+      response.end("ready");
+    } catch (error) {
+      console.error(error);
+      response.writeHead(500).end();
+    }
   });
   seed.listen(0, "127.0.0.1");
   await once(seed, "listening");
@@ -51,7 +64,7 @@ test("dev and official iPhone apps keep separate hosts, credentials and chats af
   try {
     await run("xcodebuild", ["test", "-scheme", "Mobile", "-destination", "platform=iOS Simulator,id=" + id,
       "-derivedDataPath", "./Derived", "-parallel-testing-enabled", "NO", "-jobs", "2"],
-      { cwd: dir, maxBuffer: 8 * 1024 * 1024, timeout: 150_000 });
+      { cwd: dir, maxBuffer: 8 * 1024 * 1024, timeout: 185_000 });
   } catch (e) {
     const { stdout } = e as { stdout?: string };
     console.error(stdout?.slice(-9000));
