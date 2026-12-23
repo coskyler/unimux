@@ -3,6 +3,7 @@ import { AgentClient, chooseFiles, peerIssue, type AgentConnection, type AgentTr
 import { openLink, type NetworkView } from "../native";
 
 export const unverifiedHost = "Host is unavailable or its identity changed.";
+export const reconnecting = "Reconnecting…";
 
 function stream(socket: WebSocket): AgentConnection {
   let outbound = Promise.resolve();
@@ -46,14 +47,16 @@ export class MobileHost implements AgentTransport {
     if (current) this.home = current.homeDirectory;
     const next = view?.state === "connected" && view.port && view.token
       ? { port: view.port, token: view.token } : undefined;
-    const issue = !visible ? "Connection paused." : !next ? "Reconnecting…" : peerIssue(current);
+    // Only a live directory can say that the remote computer is offline.
+    if (!visible || !next) return this.pause();
+    const issue = current?.online ? peerIssue(current) : "Host is offline";
     if (issue) return this.pause(issue);
-    if (this.endpoint && (this.endpoint.port !== next?.port || this.endpoint.token !== next?.token)) this.pause();
+    if (this.endpoint && (this.endpoint.port !== next.port || this.endpoint.token !== next.token)) this.pause();
     this.endpoint = next;
     this.client.setUnavailable();
   }
 
-  pause(reason = "Reconnecting…") {
+  pause(reason = reconnecting) {
     this.client.setUnavailable(reason);
     this.cancelOpening?.();
     this.endpoint = undefined;
@@ -64,7 +67,7 @@ export class MobileHost implements AgentTransport {
     // An explicit pull can supersede an unfinished handshake. A healthy
     // connection keeps its subscriptions and gets a native ping instead.
     if (this.cancelOpening) {
-      this.client.setUnavailable("Reconnecting…");
+      this.client.setUnavailable(reconnecting);
       this.cancelOpening();
       this.client.setUnavailable();
     } else this.client.retry();

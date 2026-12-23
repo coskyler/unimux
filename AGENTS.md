@@ -39,7 +39,12 @@ sessions started through unimux and can resume saved conversations.
   without a local daemon or workspace. Scope drafts and pending receipts to the
   enrolled identity and host. Only the live directory can authorize connections.
   The [mobile gateway](packages/mobile/network) routes WebSockets and signed media
-  through the shared embedded node. The iOS bridge owns the Keychain key.
+  through the shared embedded node and checks live streams independently of host
+  discovery. The iOS bridge owns the Keychain key and reports network changes.
+  The [mobile transport](packages/mobile/src/network/transport.ts) binds one
+  host and reports failed handshakes to the [network hook](packages/mobile/src/network/useNetwork.ts),
+  which owns native service recovery. The shared agent client owns reconnection
+  and subscription recovery.
   The compiled Tauri identifier selects the host port and Tailscale device name.
   Keep the dev and official apps isolated even when a personal signer rewrites
   their installed bundle identifiers.

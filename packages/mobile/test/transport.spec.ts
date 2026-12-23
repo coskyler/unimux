@@ -6,6 +6,7 @@ test("repeated pre-hello failures on an advertised host recover without a page r
   const peer = { id: "00000000-0000-4000-8000-000000000001", version: PROTOCOL_VERSION, homeDirectory: "/home/me", name: "laptop", online: true };
   let attempts = 0;
   let port = 41512;
+  let recovering = false;
   await page.routeWebSocket("ws://127.0.0.1:41512/**", socket => {
     socket.onMessage(() => { attempts++; void socket.close(); });
   });
@@ -20,8 +21,9 @@ test("repeated pre-hello failures on an advertised host recover without a page r
     actions.push(action);
     if (action === "restart") {
       port = 41513;
-      return { state: "connecting", peers: [] };
+      recovering = true;
     }
+    if (recovering) return { state: "connecting", peers: [] };
     return { state: "connected", peers: [peer], owner: "user:phone", token: "test", port };
   });
   await page.addInitScript(() => {
@@ -29,6 +31,9 @@ test("repeated pre-hello failures on an advertised host recover without a page r
     localStorage.setItem("unimux.mobile.tailscale", "on");
   });
   await page.goto("/");
+  await expect.poll(() => recovering).toBe(true);
+  await expect(page.getByRole("status")).toHaveText("Reconnecting…");
+  recovering = false;
   await expect(page.getByText("No chats yet")).toBeVisible({ timeout: 8_000 });
   expect(attempts).toBe(3);
   expect(actions.filter(a => a !== "status" && a !== "refresh")).toEqual(["start", "restart"]);

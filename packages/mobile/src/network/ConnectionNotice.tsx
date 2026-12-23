@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { LoaderCircle, WifiOff } from "lucide-react";
-import type { PeerHost } from "@unimux/daemon-protocol";
-import { peerIssue, useAgentConnection } from "@unimux/ui/chat";
-import { unverifiedHost } from "./transport";
+import { useAgentConnection } from "@unimux/ui/chat";
+import { reconnecting, unverifiedHost } from "./transport";
 
-export function ConnectionNotice({ host, error, fallback }: { host: PeerHost; error?: string; fallback?: string }) {
+export function ConnectionNotice({ error, fallback }: { error?: string; fallback?: string }) {
   const connection = useAgentConnection();
   const interrupted = connection.phase !== "ready";
   const [show, setShow] = useState(false);
@@ -16,11 +15,11 @@ export function ConnectionNotice({ host, error, fallback }: { host: PeerHost; er
     return () => clearTimeout(timer);
   }, [interrupted]);
 
-  const issue = !interrupted ? error : connection.error === unverifiedHost ? unverifiedHost :
-    !host.online ? "Host is offline" : peerIssue(host);
-  if (interrupted ? !show : !issue) return fallback && <span>{fallback}</span>;
+  const problem = connection.phase === "unavailable" || connection.error === unverifiedHost;
+  const message = !interrupted ? error : problem ? connection.error : reconnecting;
+  if (!message || (interrupted && !show)) return fallback && <span>{fallback}</span>;
   return <div className="connection-notice" role="status">
-    {issue ? <WifiOff size={15}/> : <LoaderCircle size={15} className="connecting"/>}
-    <span>{issue ?? "Reconnecting…"}</span>
+    {message === reconnecting ? <LoaderCircle size={15} className="connecting"/> : <WifiOff size={15}/>}
+    <span>{message}</span>
   </div>;
 }

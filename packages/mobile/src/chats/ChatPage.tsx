@@ -35,7 +35,7 @@ export function ChatPage({ list, choice, drafts, visible, back, create, resume }
       <IconButton aria-label="Back to chats" disabled={pending} onClick={close}><ChevronLeft/></IconButton>
       <div className="chat-title">
         <h2>{title}</h2>
-        {visible ? <ConnectionNotice host={choice.host} fallback={choice.host.name}/> : <span>{choice.host.name}</span>}
+        {visible ? <ConnectionNotice fallback={choice.host.name}/> : <span>{choice.host.name}</span>}
       </div>
       <IconButton aria-label="New chat" disabled={pending || !chat.ready} onClick={create}><SquarePen/></IconButton>
     </header>

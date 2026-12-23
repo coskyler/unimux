@@ -77,7 +77,7 @@ export function ChatList({ ref, choice, drafts, visible, open, settings, create,
     </header>
     <div className="list-tools">
       <HostPicker {...choice}/>
-      {visible && <ConnectionNotice host={choice.host} error={error}/>}
+      {visible && <ConnectionNotice error={error}/>}
     </div>
     {drafts.error && <p className="connection" role="alert">{drafts.error}</p>}
     <RefreshableList enabled={visible} refresh={refresh} onScroll={e => {
