@@ -17,7 +17,7 @@ type Props = FileReference & { online: boolean; alt: string; dimensions?: ImageD
 export function MarkdownFile({ sessionId, source, online, alt, dimensions }: Props) {
   const client = useAgentClient();
   const [file, setFile] = useState<{ url: string; mimeType: string } | null>();
-  const [failedPreview, setFailedPreview] = useState<string>();
+  const [failedPreview, setFailedPreview] = useState<typeof file>();
 
   useEffect(() => {
     if (!online) return;
@@ -34,13 +34,13 @@ export function MarkdownFile({ sessionId, source, online, alt, dimensions }: Pro
   let content: ReactNode;
   if (file === null) {
     content = <span className="agent-muted">{label} — File unavailable</span>;
-  } else if (file && (failedPreview === file.url || !kind)) {
+  } else if (file && (failedPreview === file || !kind)) {
     content = <>{alt && <span>{alt} · </span>}<WebLink href={file.url} source={source}>Open file</WebLink></>;
   } else if (file && kind === "audio") {
-    content = <audio src={file.url} aria-label={label} controls preload="metadata" onError={() => setFailedPreview(file.url)}/>;
+    content = <audio src={file.url} aria-label={label} controls preload="metadata" onError={() => setFailedPreview(file)}/>;
   } else {
     content = <MediaPreviewContent dimensions={dimensions} name={label} imageKey={source} video={kind === "video"} url={file?.url}
-      loading={false} caption={kind === "video"} onError={() => setFailedPreview(file?.url)}/>;
+      loading={false} caption={kind === "video"} onError={() => setFailedPreview(file)}/>;
   }
   return <span data-layout-pending={online && file === undefined || undefined} className={kind === "video" ? "agent-image agent-media-video" : "agent-image"}>{content}</span>;
 }

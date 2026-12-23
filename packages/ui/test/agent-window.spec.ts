@@ -7598,6 +7598,22 @@ test.describe("transcript stability", () => {
     });
   }
 
+  test("reconnecting retries failed previews even when the host renews the same URLs", async ({ page }) => {
+    let available = false;
+    await page.route("**/fixture-media/*.png", route => route.fulfill(available
+      ? { contentType: "image/png", body: previewImage } : { status: 503 }));
+    const { daemon, list } = await start(page, { fileBase: "http://127.0.0.1:1420/fixture-media/" });
+    await daemon.emit({ type: "message.assistant", turnId, itemId: "images", startedAt: startAt,
+      startSequence: daemon.nextSequence(), text: "![Chart](chart.png)",
+      attachments: [{ id: "a".repeat(64), name: "Attachment.png", size: previewImage.length, mimeType: "image/png" }] });
+    await expect(list.getByText("Open file", { exact: true })).toBeVisible();
+    await expect(list.getByText(/Preview unavailable/)).toBeVisible();
+    available = true;
+    await daemon.disconnect();
+    await expect(list.getByAltText("Chart")).toHaveJSProperty("naturalWidth", 320);
+    await expect(list.getByAltText("Attachment.png")).toHaveJSProperty("naturalWidth", 320);
+  });
+
   test("starting a list while streaming keeps an earlier local image painted", async ({ page }) => {
     await page.route("**/fixture-media/chart.png", route => route.fulfill({ contentType: "image/png", body: previewImage }));
     const options: { fileReady?: Promise<void>; fileBase?: string } = {};

@@ -13,9 +13,8 @@ import { IconButton } from "../../design/Button";
 function useMediaPreview(file:Attachment,sessionId:string|undefined,online:boolean) {
   const kind = previewMediaKind(file.mimeType);
   const source = useAttachmentUrl(file,sessionId,online && !!kind);
-  const [failedUrl,setFailed] = useState<string>();
-  const url = source?.url;
-  return {kind,url,failed:source?.failed || !!url && failedUrl === url,onError:()=>setFailed(url)};
+  const [failedSource,setFailed] = useState<typeof source>();
+  return {kind,url:source?.url,failed:source?.failed || !!source && failedSource === source,onError:()=>setFailed(source)};
 }
 
 function fileIcon(mimeType:string) {
