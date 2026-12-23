@@ -9,8 +9,21 @@
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: var(--transparent);
 }
-body { font-size: 16px; }
-#root { position: fixed; inset: 0; }
+/* Keep per-frame keyboard values out of the transcript's inherited styles. */
+@property --keyboard-height { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --keyboard-duration { syntax: "<time>"; inherits: false; initial-value: 0s; }
+/* Screens and popup portals share one usable rectangle. The keyboard
+   covers the home indicator, so their insets overlap. */
+body {
+  font-size: 16px;
+  position: fixed;
+  height: auto;
+  inset: var(--top) 0 max(var(--bottom), var(--keyboard-height, 0px) + 7px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  body { transition: bottom var(--keyboard-duration, 0s) cubic-bezier(.22,.72,.3,1); }
+}
+#root { position: relative; }
 .button, .button--compact { font-size: 15px; }
 .button--ghost { color: var(--text); }
 .icon-button { width: var(--button-height); height: var(--button-height); }
@@ -29,7 +42,7 @@ h3 { font-size: 17px; margin: 0; letter-spacing: -.2px; }
   background: var(--canvas);
   display: flex;
   flex-direction: column;
-  padding: calc(var(--top) + 7px) 0 var(--bottom);
+  padding-top: 7px;
 }
 .screen > .bar { padding-inline: var(--gutter) 10px; min-height: 50px; }
 .empty {
@@ -142,7 +155,7 @@ h3 { font-size: 17px; margin: 0; letter-spacing: -.2px; }
   padding: 8px var(--gutter); color: var(--text-muted); font-size: 15px; gap: 10px;
 }
 .connection .button { color: var(--accent); }
-.chat-page { box-shadow: 0 0 32px var(--scrim); padding-bottom: max(var(--bottom), 7px); }
+.chat-page { box-shadow: 0 0 32px var(--scrim); }
 .chat-page > .bar { padding: 0 9px 7px; }
 .chat-title { text-align: center; display: grid; gap: 2px; min-width: 0; }
 .chat-title h2 { font-size: 17px; font-weight: 600; }

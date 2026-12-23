@@ -11,6 +11,14 @@ const capture = async (page: Page, name: string) => {
 };
 const message = (page: Page) => page.getByRole("textbox", { name: "Message", exact: true });
 
+async function keyboard(page: Page, height: number, duration = 0) {
+  await page.evaluate(({ height, duration }) => {
+    const { style } = document.body;
+    style.setProperty("--keyboard-height", height + "px");
+    style.setProperty("--keyboard-duration", duration + "s");
+  }, { height, duration });
+}
+
 test("create on a selected host with its folder and model, then return to its chat list", async ({ page, hosts }) => {
   await page.goto("/");
   await button(page, "Host: laptop").tap();
@@ -196,8 +204,7 @@ test("the keyboard leaves the composer and slash picker on screen, back restores
     expect(Math.min(width, height), name).toBeGreaterThanOrEqual(44);
   }
   await message(page).tap();
-  // UIKit fits the web view to the available space above the keyboard.
-  await page.setViewportSize({ width: 320, height: 345 });
+  await keyboard(page, 295);
   await message(page).fill("/folder");
   const option = page.getByRole("option", { name: /\/folder/ });
   await expect(option).toBeVisible();
@@ -207,6 +214,13 @@ test("the keyboard leaves the composer and slash picker on screen, back restores
   await option.tap();
   await button(page, "Run command").tap();
   await expect(page.getByRole("menuitem", { name: "checkout" })).toBeVisible();
+  const folder = page.getByRole("dialog", { name: "Choose folder" });
+  const bottom = () => folder.evaluate(el => el.getBoundingClientRect().bottom);
+  await expect.poll(bottom).toBeLessThanOrEqual(345);
+  await keyboard(page, 0, .32);
+  await expect.poll(bottom).toBeGreaterThan(480);
+  await keyboard(page, 295);
+  await expect.poll(bottom).toBeLessThanOrEqual(345);
   const search = page.getByRole("textbox", { name: "Search choose folder" });
   await search.fill("checkout");
   await page.getByRole("menuitem", { name: "checkout" }).tap();
@@ -219,6 +233,57 @@ test("the keyboard leaves the composer and slash picker on screen, back restores
   await expect(message(page)).toHaveValue("draft\n");
   await expect(button(page, "Folder: checkout")).toBeVisible();
   expect(await hosts.laptop.rpc("sessions.list")).toEqual([]);
+});
+
+test("interactive keyboard moves only the bottom boundary, including cancellation and early release", async ({ page, hosts }) => {
+  await hosts.laptop.rpc("session.create", { sessionId: "sizing", loginId: "codex", cwd: hosts.laptop.home });
+  await hosts.laptop.rpc("session.send", {
+    sessionId: "sizing", clientMessageId: "1", text: "One\n\nTwo\n\nThree\n\nFour\n\nFive",
+  });
+  await page.goto("/");
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty("--bottom", "34px");
+    document.documentElement.style.setProperty("--top", "47px");
+  });
+  await page.getByRole("listitem").getByRole("button").tap();
+  await expect(page.getByText(/Laptop received One/)).toBeVisible();
+  await message(page).fill("one\ntwo\nthree");
+  await expect(page.locator(".chat-page")).toHaveCSS("transform", "none");
+  const composer = page.locator(".agent-composer");
+  const bottom = () => composer.evaluate(el => el.getBoundingClientRect().bottom);
+  const resting = await bottom();
+  const header = button(page, "Back to chats");
+  const top = (await header.boundingBox())!.y;
+  const transcript = page.locator(".agent-transcript");
+  const overflow = () => transcript.evaluate(el => el.scrollHeight - el.clientHeight);
+  await expect.poll(overflow).toBe(0);
+  for (const height of [328, 256, 184, 264, 328, 233]) {
+    await keyboard(page, height);
+    expect(await bottom()).toBe(844 - height - 9);
+    expect((await header.boundingBox())!.y).toBe(top);
+    if (height === 328) await expect.poll(overflow).toBeGreaterThan(0);
+  }
+  await keyboard(page, 0, .32);
+  const frames = await composer.evaluate(el => {
+    const movement = document.getAnimations().find(a => a instanceof CSSTransition && a.transitionProperty === "bottom")!;
+    const duration = Number(movement.effect!.getComputedTiming().endTime);
+    const positions = [0, .25, .5, .75, 1].map(progress => {
+      movement.currentTime = progress * duration;
+      return el.getBoundingClientRect().bottom;
+    });
+    movement.finish();
+    return positions;
+  });
+  expect(frames.at(-1)).toBe(resting);
+  expect(frames.some(y => y > 844 - 233 - 9 && y < resting)).toBe(true);
+  expect(frames).toEqual([...frames].sort((a, b) => a - b));
+  await expect.poll(overflow).toBe(0);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await keyboard(page, 328, .3);
+  expect(await bottom()).toBe(844 - 328 - 9);
+  await keyboard(page, 0, .32);
+  expect(await bottom()).toBe(resting);
+  await expect(message(page)).toHaveValue("one\ntwo\nthree");
 });
 
 test("image previews use the signed host route, including byte ranges after reload", async ({ page, hosts }) => {

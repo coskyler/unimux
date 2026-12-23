@@ -15,7 +15,7 @@ final class Chat: XCTestCase {
 
         func tap(_ label: String) {
             let button = app.buttons[label].firstMatch
-            XCTAssertTrue(button.waitForExistence(timeout: 20), "Missing " + label)
+            XCTAssertTrue(button.exists || button.waitForExistence(timeout: 20), "Missing " + label)
             button.tap()
         }
 
@@ -73,6 +73,9 @@ final class Chat: XCTestCase {
         let back = app.buttons["Back to chats"]
         let headerY = back.frame.minY
         let replyY = devReply.frame.minY
+        let web = app.webViews.firstMatch
+        // Resizing the backing view to the keyboard exposes the host between WebKit paints.
+        XCTAssertEqual(web.frame, app.frame)
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.18))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.40))
         end.press(forDuration: 0.07, thenDragTo: start)
@@ -81,8 +84,11 @@ final class Chat: XCTestCase {
         XCTAssertEqual(devReply.frame.minY, replyY, accuracy: 2)
         XCTAssertTrue(keyboard.exists)
         message.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.07, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.93)))
+            .press(forDuration: 0.07, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)))
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(web.frame, app.frame)
+        XCTAssertEqual(back.frame.minY, headerY, accuracy: 2)
+        XCTAssertEqual(devReply.frame.minY, replyY, accuracy: 2)
         XCTAssertTrue(back.isHittable)
 
         XCUIDevice.shared.press(.home)
