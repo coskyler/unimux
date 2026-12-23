@@ -51,6 +51,13 @@ func key(fresh bool) ([]byte, error) {
 	return buf, nil
 }
 
+func stop(logout bool) error {
+	C.stopWatchingPath()
+	err := service.Stop(logout)
+	service = nil
+	return err
+}
+
 func run(dir, appID, action string, version int) (any, error) {
 	commands.Lock()
 	defer commands.Unlock()
@@ -59,6 +66,15 @@ func run(dir, appID, action string, version int) (any, error) {
 	}
 	dir = filepath.Join(dir, "tailnet")
 	switch action {
+	case "restart":
+		// A late retry cannot re-enable networking after the user opts out.
+		if service == nil {
+			return nil, errors.New("Tailscale is turned off.")
+		}
+		if err := stop(false); err != nil {
+			return nil, errors.New("Could not close the previous Tailscale connection.")
+		}
+		fallthrough
 	case "start":
 		if service == nil {
 			s, err := network.Start(dir, appID, version, key)
@@ -72,9 +88,7 @@ func run(dir, appID, action string, version int) (any, error) {
 	case "stop", "logout":
 		var err error
 		if service != nil {
-			C.stopWatchingPath()
-			err = service.Stop(action == "logout")
-			service = nil
+			err = stop(action == "logout")
 		} else if action == "logout" {
 			// A missing Keychain item prevents remote logout, but the user
 			// can still explicitly clear the unreadable local profile.

@@ -31,8 +31,10 @@ export class MobileHost implements AgentTransport {
   readonly client: AgentClient;
   private endpoint?: { port: number; token: string };
   private home: string;
+  private failures = 0;
+  private cancelOpening?: () => void;
 
-  constructor(readonly id: string, home: string) {
+  constructor(readonly id: string, home: string, private recover: (failures: number) => void) {
     this.home = home;
     this.client = new AgentClient(this, id);
   }
@@ -42,11 +44,18 @@ export class MobileHost implements AgentTransport {
     if (current) this.home = current.homeDirectory;
     const next = view?.state === "connected" && view.port && view.token
       ? { port: view.port, token: view.token } : undefined;
-    if (this.endpoint && (this.endpoint.port !== next?.port || this.endpoint.token !== next?.token)) {
-      this.client.setUnavailable("Reconnecting…");
-    }
+    const issue = !visible ? "Connection paused." : !next ? "Reconnecting…" : peerIssue(current);
+    if (issue) return this.pause(issue);
+    if (this.endpoint && (this.endpoint.port !== next?.port || this.endpoint.token !== next?.token)) this.pause();
     this.endpoint = next;
-    this.client.setUnavailable(!visible ? "Connection paused." : !next ? "Reconnecting…" : peerIssue(current));
+    this.client.setUnavailable();
+  }
+
+  pause(reason = "Reconnecting…") {
+    this.client.setUnavailable(reason);
+    this.cancelOpening?.();
+    this.endpoint = undefined;
+    this.failures = 0;
   }
 
   homeDirectory = async () => this.home;
@@ -59,30 +68,33 @@ export class MobileHost implements AgentTransport {
       if (!this.endpoint || this.id !== hostId) throw new Error("Host is offline.");
       const { port, token } = this.endpoint;
       const socket = new WebSocket("ws://127.0.0.1:" + port + "/rpc/" + token + "/" + hostId);
-      let ready = false;
-      const timeout = setTimeout(() => fail("Timed out connecting to host."), 12_000);
-      function fail(reason: string) {
+      const timeout = setTimeout(() => fail("Timed out connecting to host.", true), 12_000);
+      const fail = (reason: string, unreachable = false) => {
+        if (this.cancelOpening !== cancel) return;
+        this.cancelOpening = undefined;
         clearTimeout(timeout);
         reject(new Error(reason));
         socket.close();
-      }
-      socket.onclose = () => {
-        clearTimeout(timeout);
-        if (ready) closed();
-        else reject(new Error("Cannot reach this host. Retrying…"));
+        if (unreachable) this.recover(++this.failures);
       };
+      const cancel = () => fail("Connection paused.");
+      this.cancelOpening = cancel;
+      socket.onclose = () => fail("Cannot reach this host. Retrying…", true);
       socket.onopen = () => socket.send(JSON.stringify({
         jsonrpc: "2.0", id: 0, method: "hello", params: { version: PROTOCOL_VERSION, hostId, mediaPort: port },
       }));
       socket.onmessage = ({ data }) => {
+        if (this.cancelOpening !== cancel) return;
         if (typeof data !== "string") return fail("Unexpected binary frame.");
-        if (ready) return receive(data);
         try {
           const reply = JSON.parse(data);
           if (reply.jsonrpc === "2.0" && reply.id === 0 && reply.result?.hostId === hostId &&
               reply.result.version === PROTOCOL_VERSION && typeof reply.result.instanceId === "string" && reply.result.instanceId) {
             clearTimeout(timeout);
-            ready = true;
+            this.cancelOpening = undefined;
+            this.failures = 0;
+            socket.onclose = closed;
+            socket.onmessage = ({ data }) => typeof data === "string" ? receive(data) : socket.close();
             resolve(stream(socket));
             return;
           }

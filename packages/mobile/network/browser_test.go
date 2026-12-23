@@ -82,7 +82,16 @@ func TestBrowserTailnet(t *testing.T) {
 			}
 			return nil
 		}, ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { w.WriteHeader(http.StatusBadGateway) }}
-		srv := &http.Server{Handler: proxy}
+		// Exercise the iOS bridge's recovery path. Let discovery succeed but
+		// reject the first few connections to the development host.
+		var attempts atomic.Int32
+		srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if setup.Native && name == "laptop" && r.URL.Path == "/rpc" && attempts.Add(1) <= 3 {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			proxy.ServeHTTP(w, r)
+		})}
 		t.Cleanup(func() { srv.Close() })
 		go srv.Serve(listener)
 	}
@@ -95,6 +104,9 @@ func TestBrowserTailnet(t *testing.T) {
 			t.Fatal(err)
 		}
 		input.Scan()
+		if control.NumNodes() > len(setup.Hosts)+2 {
+			t.Error("mobile recovery registered an extra device")
+		}
 		return
 	}
 	phone, err := tailnet.Start(server("phone"), 46898)

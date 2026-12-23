@@ -1,8 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText } from "@unimux/ui/chat";
 import { network, openLink, type NetworkView } from "../native";
 
 const preference = "unimux.mobile.tailscale";
+type Wake = "refresh" | "restart";
+
+// Retain the screen and its drafts across an outage, never gateway authority.
+function snapshot(previous: NetworkView | undefined, next: NetworkView): NetworkView {
+  return next.state === "connecting" && previous?.owner ? {
+    ...next, owner: previous.owner, peers: previous.peers.map(peer => ({ ...peer, online: false })),
+  } : next;
+}
 
 export function useNetwork() {
   const [enabled, setEnabled] = useState(() => localStorage.getItem(preference) === "on");
@@ -11,12 +19,14 @@ export function useNetwork() {
   const [busy, setBusy] = useState(false);
   const [opened, setOpened] = useState(false);
   const [visible, setVisible] = useState(!document.hidden);
-  const refreshRef = useRef<() => void>(() => {});
+  const wake = useRef<(action: Wake) => void>(() => {});
+  const refresh = useCallback(() => wake.current("refresh"), []);
+  const recover = useCallback((failures: number) => wake.current(failures >= 3 ? "restart" : "refresh"), []);
 
   useEffect(() => {
     const changed = () => {
       setVisible(!document.hidden);
-      if (!document.hidden) refreshRef.current();
+      if (!document.hidden) refresh();
     };
     document.addEventListener("visibilitychange", changed);
     window.addEventListener("pageshow", changed);
@@ -26,11 +36,13 @@ export function useNetwork() {
       window.removeEventListener("pageshow", changed);
       window.removeEventListener("online", changed);
     };
-  }, []);
+  }, [refresh]);
 
   useEffect(() => {
     if (!enabled) return;
-    let active = true, pending = false, started = false, refresh = false;
+    let active = true, pending = false, started = false;
+    let requested: Wake | undefined;
+    let restartAfter = 0;
     let timer: ReturnType<typeof setTimeout>;
     // Native discovery watches the network. Sample its in-memory snapshot
     // only while visible, independently of sessions and the settings sheet.
@@ -38,18 +50,19 @@ export function useNetwork() {
       if (!active || pending || document.hidden) return;
       clearTimeout(timer);
       pending = true;
-      const action = !started ? "start" : refresh ? "refresh" : "status";
-      refresh = false;
+      const action = !started ? "start" : requested ?? "status";
+      requested = undefined;
+      if (action === "restart") {
+        // Back off if a persistently advertised host is refusing handshakes.
+        restartAfter = Date.now() + 60_000;
+        setView(previous => snapshot(previous, { state: "connecting", peers: [] }));
+      }
       let delay = 2500;
       try {
         const next = await network(action);
         if (!active) return;
         started = true;
-        // Keep the last list and active draft mounted across an outage, but
-        // never reuse the old gateway or display chats after an account change.
-        setView(previous => next.state === "connecting" && previous?.owner ? {
-          ...next, owner: previous.owner, peers: previous.peers.map(peer => ({ ...peer, online: false })),
-        } : next);
+        setView(previous => snapshot(previous, next));
         if (action !== "status") setError(undefined);
         if (next.state !== "signIn") setOpened(false);
         if (next.state !== "connected" || action !== "status") delay = 750;
@@ -60,12 +73,15 @@ export function useNetwork() {
         delay = 5000;
       } finally {
         pending = false;
-        if (active && !document.hidden) timer = setTimeout(read, refresh ? 0 : delay);
+        if (active && !document.hidden) timer = setTimeout(read, requested ? 0 : delay);
       }
     }
-    refreshRef.current = () => { refresh = true; void read(); };
+    wake.current = action => {
+      if (requested !== "restart") requested = action === "restart" && Date.now() < restartAfter ? "refresh" : action;
+      void read();
+    };
     void read();
-    return () => { active = false; clearTimeout(timer); refreshRef.current = () => {}; };
+    return () => { active = false; clearTimeout(timer); wake.current = () => {}; };
   }, [enabled]);
 
   async function run(action: "on" | "stop" | "logout" | "login") {
@@ -89,7 +105,7 @@ export function useNetwork() {
     } catch (e) { setError(errorText(e)); }
     finally { setBusy(false); }
   }
-  return { enabled, view, visible, busy, opened, error, run, refresh: () => refreshRef.current() };
+  return { enabled, view, visible, busy, opened, error, run, refresh, recover };
 }
 
 export type Network = ReturnType<typeof useNetwork>;

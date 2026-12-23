@@ -1,6 +1,40 @@
 import { expect, test } from "@playwright/test";
 import { PROTOCOL_VERSION } from "@unimux/daemon-protocol";
 
+test("repeated pre-hello failures on an advertised host recover without a page reload or sign-out", async ({ page }) => {
+  const actions: string[] = [];
+  const peer = { id: "00000000-0000-4000-8000-000000000001", version: PROTOCOL_VERSION, homeDirectory: "/home/me", name: "laptop", online: true };
+  let attempts = 0;
+  let port = 41512;
+  await page.routeWebSocket("ws://127.0.0.1:41512/**", socket => {
+    socket.onMessage(() => { attempts++; void socket.close(); });
+  });
+  await page.routeWebSocket("ws://127.0.0.1:41513/**", socket => {
+    socket.onMessage(data => {
+      const { method, id, params } = JSON.parse(String(data));
+      const result = method === "hello" ? { hostId: params.hostId, version: PROTOCOL_VERSION, instanceId: "a" } : [];
+      socket.send(JSON.stringify({ jsonrpc: "2.0", id, result }));
+    });
+  });
+  await page.exposeFunction("native", (_: string, { action }: { action: string }) => {
+    actions.push(action);
+    if (action === "restart") {
+      port = 41513;
+      return { state: "connecting", peers: [] };
+    }
+    return { state: "connected", peers: [peer], owner: "user:phone", token: "test", port };
+  });
+  await page.addInitScript(() => {
+    Object.assign(window, { __TAURI__: { core: { invoke: Reflect.get(window, "native") } } });
+    localStorage.setItem("unimux.mobile.tailscale", "on");
+  });
+  await page.goto("/");
+  await expect(page.getByText("No chats yet")).toBeVisible({ timeout: 8_000 });
+  expect(attempts).toBe(3);
+  expect(actions.filter(a => a !== "status" && a !== "refresh")).toEqual(["start", "restart"]);
+  await expect(page.getByRole("button", { name: "New chat" })).toBeEnabled();
+});
+
 test("mismatched hello never gets a prompt or login request", async ({ page }) => {
   const received: string[] = [];
   const peer = { id: "00000000-0000-4000-8000-000000000001", version: PROTOCOL_VERSION, homeDirectory: "/home/me", name: "laptop", online: true };

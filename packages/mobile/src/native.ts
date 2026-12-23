@@ -17,7 +17,7 @@ function invoke<T>(name: string, params: object) {
   return bridge.core.invoke<T>(name, params);
 }
 
-export function network(action: "start" | "refresh" | "status"): Promise<NetworkView>;
+export function network(action: "start" | "refresh" | "status" | "restart"): Promise<NetworkView>;
 export function network(action: "stop" | "logout"): Promise<void>;
 export function network(action: "login"): Promise<string>;
 export function network(action: string) {
