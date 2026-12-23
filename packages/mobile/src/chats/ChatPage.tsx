@@ -40,7 +40,7 @@ export function ChatPage({ list, choice, drafts, visible, back, create, resume }
       <IconButton aria-label="New chat" disabled={pending || !chat.ready} onClick={create}><SquarePen/></IconButton>
     </header>
     {drafts.error && <p className="connection" role="alert">{drafts.error}</p>}
-    <ChatView {...binding} chat={chat} messages={messages} input={input} inlineConnection={false}
+    <ChatView {...binding} chat={chat} messages={messages} input={input} inlineConnection={false} optionRowSlots={3}
       hostControl={<HostPicker {...choice} compact select={chat.selectHost} locked={!chat.canChangeHost}/>}
       isVisible={visible} isActive={visible} onRecent={session => {
         if (!pending && !chat.unconfirmed && !chat.withdrawal) resume(session.id);

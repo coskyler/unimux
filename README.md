@@ -61,7 +61,9 @@ Choose a computer under **unimux** to see its chats. Tap the magnifying glass to
 
 The phone list and `/resume` show the same dots beside each timestamp. A pulsing dot means the agent is working. A blue dot marks an unread result or request. Viewing the chat on either device clears it in both lists. Desktop workspace notices stay separate.
 
-Tap the compose icon to start a chat, choose a model and folder, or attach photos and files. Drag down over the composer to dismiss the keyboard. Swipe right across the chat to return to the list. Agents keep running on the host while the app is suspended. Returning reconnects and loads the latest conversation. Unsent drafts stay on the phone. Push notifications are unavailable.
+Tap the compose icon to start a chat. The first row below the message contains attachments, host, folder and send controls. The second row contains the model and its settings. Tap the ellipsis for additional settings when available. Drag down over the composer to dismiss the keyboard. Swipe right across the chat to return to the list.
+
+Agents keep running on the host while the app is suspended. Returning reconnects and loads the latest conversation. Unsent drafts stay on the phone. Push notifications are unavailable.
 
 To build for personal use, install the [development prerequisites](#development) on an Apple silicon Mac, including Rust via rustup and full Xcode with iOS support. Open Xcode once to complete setup. Install XcodeGen, libimobiledevice and CocoaPods with Homebrew, then build from the repository root.
 

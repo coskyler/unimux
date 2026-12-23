@@ -1,6 +1,6 @@
 import { optionsForModel } from "../../providers/preferences";
 import { Tooltip } from "../../design/Tooltip";
-import { Ban, Clock, CodeXml, FastForward, Gauge, ListChecks, LockKeyhole, PenLine, Settings2, Shield, ShieldAlert, ShieldCheck, Waypoints, Zap, type LucideIcon } from "lucide-react";
+import { Ban, Clock, CodeXml, Ellipsis, FastForward, Gauge, ListChecks, LockKeyhole, PenLine, Settings2, Shield, ShieldAlert, ShieldCheck, Waypoints, Zap, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { type ChatSettings, type ProviderOption, type OptionSelections, type SettingIcon, type OptionValue } from "@unimux/daemon-protocol";
 import { Button, IconButton } from "../../design/Button";
@@ -11,7 +11,11 @@ import { above, type PopupAnchor } from "../../design/PopupMenu";
 import { ProviderIcon } from "../../providers/icons";
 import { type useAgentChat } from "./useAgentChat";
 
-type Panel = { anchor: PopupAnchor } & ({ field: "model"; candidate?: string } | { field: "option"; id: string } | { field: "connections" });
+type Panel = { anchor: PopupAnchor } & (
+  | { field: "model"; candidate?: string }
+  | { field: "option"; id: string; fromMore: boolean }
+  | { field: "connections" | "more" }
+);
 const settingIcons = {
   shield: Shield, "shield-alert": ShieldAlert, "shield-check": ShieldCheck, "pen-line": PenLine, ban: Ban,
   "lock-keyhole": LockKeyhole, gauge: Gauge, zap: Zap, clock: Clock, "fast-forward": FastForward,
@@ -80,15 +84,17 @@ export function useComposerOptions(chat: Chat, visible: boolean, focus: () => vo
       if (disabled || unavailable) return;
       if (toggle) {
         if (toggle.next !== undefined) apply({ options: { [option.id]: toggle.next } });
-      } else setOpen(expanded ? undefined : { field: "option", id: option.id, anchor: above(element) });
+      } else setOpen(expanded ? undefined : {
+        field: "option", id: option.id, anchor: above(element), fromMore: open?.field === "more",
+      });
     }
     return { option, current, toggle, overridden, unavailable, expanded, activate };
   });
   return { open, setOpen, close, apply, model, connections, controls, commands, disabled };
 }
 
-export function ComposerOptions({ chat, controller, visible }: {
-  chat: Chat; controller: ReturnType<typeof useComposerOptions>; visible: boolean;
+export function ComposerOptions({ chat, controller, visible, slots }: {
+  chat: Chat; controller: ReturnType<typeof useComposerOptions>; visible: boolean; slots?: number;
 }) {
   const { open, setOpen, close, apply, controls, disabled } = controller;
   const { settings, models } = chat;
@@ -96,8 +102,12 @@ export function ComposerOptions({ chat, controller, visible }: {
   const selectedModel = modelKey(chat.loginId ?? "", chat.model?.id ?? settings.model ?? "");
   const modelChoices = models.map(m => ({ id: modelKey(m.loginId, m.id), name: m.name, group: m.group, groupId: m.loginId, groupIcon: <ProviderIcon loginId={m.loginId} size={13}/>, description: m.description }));
   const reasoning = chat.model?.options.find(o => o.role === "reasoning");
+  const buttons = controls.filter(control => control.option !== reasoning);
+  const direct = slots !== undefined && buttons.length > slots ? buttons.slice(0, slots - 1) : buttons;
+  const more = buttons.slice(direct.length).filter(control => !control.unavailable);
   const currentName = modelChoices.find(m => m.id === selectedModel)?.name ?? settings.model;
-  const modelLabel = currentName ? `${currentName}${reasoning ? " " + optionLabel(reasoning, options) : ""}` : "Model";
+  const effort = reasoning && optionLabel(reasoning, options);
+  const modelLabel = currentName ? `${currentName}${effort ? " " + effort : ""}` : "Model";
   const candidate = open?.field === "model" && open.candidate ? models.find(m => modelKey(m.loginId, m.id) === open.candidate) : undefined;
   const candidateReasoning = candidate?.options.find(o => o.role === "reasoning" && (o.type === "toggle" || o.choices.length));
   const candidateOptions = candidate ? optionsForModel(chat.hostId, candidate, chat.model, options) : {};
@@ -112,10 +122,12 @@ export function ComposerOptions({ chat, controller, visible }: {
     <Button variant="ghost" size="compact" className="agent-control" aria-label={`Model: ${modelLabel}`}
       aria-haspopup="dialog" aria-expanded={open?.field === "model"} disabled={disabled}
       onClick={e => controller.model(e.currentTarget)}>
-      <ProviderIcon loginId={chat.loginId} size={12} /><span className="agent-control-label">{modelLabel}</span>
+      <ProviderIcon loginId={chat.loginId} size={slots === undefined ? 12 : 16} />
+      <span className="agent-control-label">{slots === undefined ? modelLabel : <>
+        <span>{currentName || "Model"}</span>{currentName && effort && <span>{effort}</span>}
+      </>}</span>
     </Button>
-    {controls.map(({ option, current, toggle, overridden, unavailable, expanded, activate }) => {
-      if (option === reasoning) return null;
+    {direct.map(({ option, current, toggle, overridden, unavailable, expanded, activate }) => {
       const selected = option.type === "select" ? option.choices.find(choice => choice.id === current) : undefined;
       const icon = !overridden && (toggle?.icon ?? selected?.icon);
       const Icon = icon ? settingIcons[icon] : option.role ? roleIcons[option.role] : Settings2;
@@ -127,7 +139,7 @@ export function ComposerOptions({ chat, controller, visible }: {
           <Icon size={14} aria-hidden="true" />
         </IconButton>
       </Tooltip>;
-      const compact = option.role === "permissions" || option.role === "speed";
+      const compact = slots !== undefined || option.role === "permissions" || option.role === "speed";
       const Trigger = compact ? IconButton : Button;
       const label = `${option.name}: ${value}`;
       return <Tooltip key={option.id} content={label}>
@@ -139,6 +151,14 @@ export function ComposerOptions({ chat, controller, visible }: {
         </Trigger>
       </Tooltip>;
     })}
+    {more.length > 0 && <IconButton size="compact" className="agent-control" aria-label="More model settings"
+      aria-haspopup="dialog" aria-expanded={open?.field === "more"} disabled={disabled}
+      onClick={e => setOpen(open?.field === "more" ? undefined : { field: "more", anchor: above(e.currentTarget) })}>
+      <Ellipsis size={14} aria-hidden="true"/>
+    </IconButton>}
+    {open?.field === "more" && <ChoicePicker title="More model settings" anchor={open.anchor} onClose={close}
+      choices={more.map(({ option }) => ({ id: option.id, name: option.name + ": " + optionLabel(option, options) }))}
+      onPick={id => more.find(c => c.option.id === id)?.activate(open.anchor.element)}/>}
     {open?.field === "model" && (candidate && candidateReasoning ?
       <ChoicePicker key="reasoning" title={candidateReasoning.name} anchor={open.anchor}
         selected={[String(candidateOptions[candidateReasoning.id] ?? "")]}
@@ -148,6 +168,8 @@ export function ComposerOptions({ chat, controller, visible }: {
       <ChoicePicker key="model" title="Model" anchor={open.anchor} choices={modelChoices} selected={[selectedModel]}
         onClose={close} onPick={pickModel} empty={chat.setup && !modelChoices.length ? (chat.notice?.startsWith("Select a provider") ? "No providers selected" : "No models available") : undefined}/>)}
     {open?.field === "option" && activeOption && <ChoicePicker title={activeOption.name} anchor={open.anchor} choices={choices(activeOption)}
+      back={open.fromMore ? { current: activeOption.name, label: "Back to model settings",
+        run: () => setOpen({ field: "more", anchor: open.anchor }) } : undefined}
       selected={[String(options[activeOption.id] ?? activeOption.defaultValue ?? "")]} onClose={close}
       onPick={id=>apply({options:{[activeOption.id]:activeOption.type==="toggle" ? id==="true" : id}})}/>}
     {(chat.model || settings.model) && <Connections key={JSON.stringify([chat.loginId, chat.cwd, chat.id])}

@@ -13,12 +13,14 @@ import { SignInCard } from "./SignInCard";
 import { Transcript, type TranscriptHandle } from "./Transcript";
 import "./agent.css";
 
-export function ChatView({ chat, input, messages, hostControl, inlineConnection = true, onRecent, isVisible, isActive, savedState, setSavedState, runTask }: ChatBinding & {
+export function ChatView({ chat, input, messages, hostControl, inlineConnection = true, optionRowSlots, onRecent, isVisible, isActive, savedState, setSavedState, runTask }: ChatBinding & {
   chat: ReturnType<typeof useAgentChat>;
   input: RefObject<HTMLTextAreaElement | null>;
   messages: RefObject<HTMLDivElement | null>;
   hostControl?: ReactNode;
   inlineConnection?: boolean;
+  /** Place settings after the actions in their own row, with this many option buttons. */
+  optionRowSlots?: number;
   onRecent(session: SessionSummary): boolean;
   isVisible: boolean;
   isActive: boolean;
@@ -50,7 +52,7 @@ export function ChatView({ chat, input, messages, hostControl, inlineConnection 
           activeSignInFailure={chat.selectedProvider && chat.loginId ? chat.authFailure : undefined} />
       </WidgetTextInput>
       <ChatComposer chat={chat} telemetry={telemetry} input={input} visible={isVisible} onSignIn={chat.signIn}
-        inlineConnection={inlineConnection} hostControl={hostControl} onRecent={onRecent}>
+        inlineConnection={inlineConnection} optionRowSlots={optionRowSlots} hostControl={hostControl} onRecent={onRecent}>
         {chat.loginId && chat.selectedProvider && (chat.signedOut || chat.authFailure) && (
           <SignInCard name={chat.selectedProvider.name} signedIn={chat.authState === "signed_in"}
             disabled={!chat.ready} onSignIn={chat.canSignIn ? chat.signIn : undefined} onRetry={chat.canRetryPrompt ? chat.retryPrompt : undefined} />

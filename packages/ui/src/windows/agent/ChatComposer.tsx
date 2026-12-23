@@ -33,7 +33,7 @@ function fitInput(field: HTMLTextAreaElement) {
   mirror.remove();
 }
 
-export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSignIn, hostControl, inlineConnection, children }: {
+export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSignIn, hostControl, inlineConnection, optionRowSlots, children }: {
   chat: Chat;
   telemetry: ReturnType<typeof useSessionTelemetry>;
   input: RefObject<HTMLTextAreaElement | null>;
@@ -42,6 +42,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
   onSignIn(): void;
   hostControl?: ReactNode;
   inlineConnection: boolean;
+  optionRowSlots?: number;
   children?: ReactNode;
 }) {
   const client = useAgentClient();
@@ -212,6 +213,48 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
     },
   }, input);
 
+  const modelControls = <ComposerOptions chat={chat} visible={visible} controller={controller} slots={optionRowSlots}/>;
+  const actionButtons = <>
+    {!!chat.attachmentTypes.length && <IconButton aria-label="Attach files"
+      className="agent-control" disabled={!chat.canAttach}
+      onClick={() => void chat.chooseAttachments()}><Paperclip size={16} /></IconButton>}
+    {optionRowSlots === undefined && modelControls}
+    {hostControl}
+    {folderName && <Button variant="ghost" size="compact" className="agent-control agent-folder"
+      aria-label={`Folder: ${folderName}`} aria-haspopup="dialog" aria-expanded={popup?.kind === "folder"}
+      disabled={!canChooseFolder} onClick={event =>
+        setPopup(popup?.kind === "folder" ? undefined : { kind: "folder", anchor: above(event.currentTarget) })}>
+      <Folder size={14} aria-hidden="true" />
+      <span className="agent-control-label">{folderName}</span>
+    </Button>}
+    {hasModel && <ContextMeter state={telemetry}/>}
+    {chat.busy && <>
+      <Tooltip content={`Stop (${bindingLabel(shortcuts.stop.binding)})`}>
+        <IconButton className="agent-turn-button" aria-label="Stop"
+          disabled={!canStop} onClick={() => void chat.stop()}>
+          <Square size={13} fill="currentColor" aria-hidden="true" />
+        </IconButton>
+      </Tooltip>
+      <Tooltip content={`Queue follow-up (${queueKeys})`}>
+        <IconButton className="agent-turn-button" aria-label="Queue follow-up"
+          disabled={!canQueue} onClick={() => submit("queue")}>
+          <ArrowUp size={16} aria-hidden="true" />
+        </IconButton>
+      </Tooltip>
+    </>}
+    {closed && !localCommand ? (
+      <IconButton className="agent-turn-button" aria-label="Resume session"
+        disabled={!live || !!chat.operation} onClick={() => void chat.resume()}><Play size={14} aria-hidden="true" /></IconButton>
+    ) : (
+      <Tooltip content={enterQueues ? "Steering unavailable for this turn" : `${sendLabel} (${bindingLabel(shortcuts.submit.binding)})`}>
+        <IconButton type="submit" className="agent-turn-button agent-send-button"
+          aria-label={sendLabel} disabled={!canUsePrimary}>
+          <SubmitIcon size={16} aria-hidden="true" />
+        </IconButton>
+      </Tooltip>
+    )}
+  </>;
+
   return (
     <div className="agent-dock">
       <div className="agent-lane">
@@ -263,44 +306,10 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
             }} />
           <div className="agent-composer-tools" data-loading={chat.footerLoading || undefined}
             data-sending={chat.ready && chat.operation === "sending" || undefined}>
-            {!!chat.attachmentTypes.length && <IconButton aria-label="Attach files"
-              className="agent-control" disabled={!chat.canAttach}
-              onClick={() => void chat.chooseAttachments()}><Paperclip size={16} /></IconButton>}
-            <ComposerOptions chat={chat} visible={visible} controller={controller}/>
-            {hostControl}
-            {folderName && <Button variant="ghost" size="compact" className="agent-control agent-folder"
-              aria-label={`Folder: ${folderName}`} aria-haspopup="dialog" aria-expanded={popup?.kind === "folder"}
-              disabled={!canChooseFolder} onClick={event =>
-                setPopup(popup?.kind === "folder" ? undefined : { kind: "folder", anchor: above(event.currentTarget) })}>
-              <Folder size={14} aria-hidden="true" />
-              <span className="agent-control-label">{folderName}</span>
-            </Button>}
-            {hasModel && <ContextMeter state={telemetry}/>}
-            {chat.busy && <>
-              <Tooltip content={`Stop (${bindingLabel(shortcuts.stop.binding)})`}>
-                <IconButton className="agent-turn-button" aria-label="Stop"
-                  disabled={!canStop} onClick={() => void chat.stop()}>
-                  <Square size={13} fill="currentColor" aria-hidden="true" />
-                </IconButton>
-              </Tooltip>
-              <Tooltip content={`Queue follow-up (${queueKeys})`}>
-                <IconButton className="agent-turn-button" aria-label="Queue follow-up"
-                  disabled={!canQueue} onClick={() => submit("queue")}>
-                  <ArrowUp size={16} aria-hidden="true" />
-                </IconButton>
-              </Tooltip>
+            {optionRowSlots === undefined ? actionButtons : <>
+              <div className="agent-composer-actions">{actionButtons}</div>
+              {modelControls}
             </>}
-            {closed && !localCommand ? (
-              <IconButton className="agent-turn-button" aria-label="Resume session"
-                disabled={!live || !!chat.operation} onClick={() => void chat.resume()}><Play size={14} aria-hidden="true" /></IconButton>
-            ) : (
-              <Tooltip content={enterQueues ? "Steering unavailable for this turn" : `${sendLabel} (${bindingLabel(shortcuts.submit.binding)})`}>
-                <IconButton type="submit" className="agent-turn-button agent-send-button"
-                  aria-label={sendLabel} disabled={!canUsePrimary}>
-                  <SubmitIcon size={16} aria-hidden="true" />
-                </IconButton>
-              </Tooltip>
-            )}
           </div>
         </form>
         {popup?.kind === "folder" && visible && canChooseFolder && chat.cwd &&
