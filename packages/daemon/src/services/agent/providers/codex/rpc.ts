@@ -87,13 +87,21 @@ export class CodexRpc {
   private async stop(): Promise<void> {
     this.fail(new Error("Codex App Server closed"));
     this.child.stdin.end();
-    const timer = setTimeout(() => {
-      if (this.child.exitCode === null && this.child.signalCode === null) this.child.kill();
-    }, 1500);
+    const terminate = (signal: NodeJS.Signals) => {
+      if (this.child.exitCode === null && this.child.signalCode === null) this.child.kill(signal);
+    };
+    const graceful = setTimeout(() => terminate("SIGTERM"), 1500);
+    const force = setTimeout(() => {
+      terminate("SIGKILL");
+      // Descendants can keep the pipes open after the app server exits.
+      this.child.stdin.destroy();
+      this.child.stdout.destroy();
+    }, 2500);
     try {
       await this.exit.promise;
     } finally {
-      clearTimeout(timer);
+      clearTimeout(graceful);
+      clearTimeout(force);
     }
   }
 

@@ -9,9 +9,27 @@ import { hostTest } from "./fixtures/host-test.js";
 import { codexActivity } from "../src/services/agent/providers/codex/activity.js";
 import { codexProvider } from "../src/services/agent/providers/codex/adapter.js";
 import { codexCatalog } from "../src/services/agent/providers/codex/catalog.js";
+import { CodexRpc } from "../src/services/agent/providers/codex/rpc.js";
 import { codexPermissionBaseline, CodexPermissions, codexPermissionChoices } from "../src/services/agent/providers/codex/permissions.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-codex.js", import.meta.url));
+
+test("Codex shutdown escalates when the server ignores EOF and termination", { timeout: 4000 }, async t => {
+  const rpc = new CodexRpc(process.execPath, process.cwd(), ["-e", `
+    process.on("SIGTERM", () => {});
+    process.stdin.once("data", data => {
+      process.stdout.write(JSON.stringify({id: JSON.parse(data).id, result: process.pid}) + "\\n");
+    });
+    setTimeout(() => process.exit(1), 8000);
+  `]);
+  const pid = await rpc.request("ping") as number;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const closing = rpc.close();
+  assert.equal(closing, rpc.close());
+  t.mock.timers.tick(3000);
+  await closing;
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
 
 test("Codex waits for a wake during login verification and checks the login again before submission", { timeout: 5000 }, async t => {
   const events: string[] = [];
