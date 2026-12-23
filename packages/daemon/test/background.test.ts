@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { type BackgroundWork, type SessionEvent, type SessionSnapshot, type SessionSummary } from "@unimux/daemon-protocol";
 import { ClaudeBackgroundWork } from "../src/services/agent/providers/claude/background.js";
+import { ClaudeRuntimeSafety } from "../src/services/agent/providers/claude/runtime-safety.js";
 import { codexProvider } from "../src/services/agent/providers/codex/adapter.js";
 import { CodexBackgroundWork } from "../src/services/agent/providers/codex/background.js";
 import { hostTest } from "./fixtures/host-test.js";
@@ -23,6 +24,33 @@ async function until(predicate: () => boolean) {
   }
   assert.ok(predicate(), "Timed out waiting for background state");
 }
+
+test("a late Claude roster cannot hide a resumed task or discharge its notification", () => {
+  const updates: BackgroundWork[] = [];
+  const observer = new ClaudeBackgroundWork(work => updates.push(work), () => async () => {});
+  const safety = new ClaudeRuntimeSafety();
+  const emit = (subtype: string, data: Record<string, unknown>) => {
+    const frame = { type: "system", subtype, ...data } as SDKMessage;
+    observer.observe(frame, () => undefined);
+    safety.observe(frame);
+  };
+  const current = { task_id: "build", run_id: "2", task_type: "local_bash", description: "Build" };
+  const old = { ...current, run_id: "1" };
+  emit("background_tasks_changed", { tasks: [current] });
+  emit("background_tasks_changed", { tasks: [old] });
+  emit("background_tasks_changed", { tasks: [{ ...old, ambient: true }] });
+  assert.equal(updates.at(-1)?.status, "running");
+  assert.equal(updates.at(-1)?.canStop, true);
+  emit("background_tasks_changed", { tasks: [] });
+  emit("task_notification", { ...old, status: "completed" });
+  emit("session_state_changed", { state: "idle" });
+  assert.equal(safety.canRelease(), false);
+  assert.equal(updates.at(-1)?.status, "finishing");
+  emit("task_notification", { ...current, status: "completed" });
+  emit("session_state_changed", { state: "idle" });
+  assert.equal(safety.canRelease(), true);
+  assert.equal(updates.at(-1)?.status, "completed");
+});
 
 test("Claude roster changes can hide and restore an ordinary task without changing its identity", () => {
   const updates: BackgroundWork[] = [];

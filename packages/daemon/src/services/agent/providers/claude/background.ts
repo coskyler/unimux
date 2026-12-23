@@ -47,7 +47,12 @@ export class ClaudeBackgroundWork {
         for (const row of message.tasks) {
           if (typeof row.task_id !== "string" || !row.task_id) continue;
           const task = this.identify(row.task_id, row.run_id, true);
-          if (!task) continue;
+          if (!task) {
+            // A late row from an earlier run is not evidence the current run disappeared.
+            const current = this.tasks.get(row.task_id);
+            if (current) present.add(current.key);
+            continue;
+          }
           task.ambient = !!row.ambient;
           if (task.ambient) {
             this.tracker.settle(task.key, "unconfirmed");

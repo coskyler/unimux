@@ -43,14 +43,23 @@ export class ClaudeRuntimeSafety {
           if (!this.inventorySupported) break;
           // A completion can arrive before its run leaves the roster.
           // Only newly visible runs create a notification obligation.
+          const next: typeof this.roster = new Map();
           for (const task of message.tasks) {
-            const previous = this.roster.get(task.task_id);
-            if (task.ambient) this.awaitingNotifications.delete(task.task_id);
-            else if (!previous || previous.ambient || previous.run_id !== task.run_id) {
-              this.awaitingNotifications.set(task.task_id, task.run_id);
+            const id = task.task_id;
+            const previous = next.get(id) ?? this.roster.get(id);
+            const latest = previous?.run_id ?? this.awaitingNotifications.get(id);
+            if (latest && task.run_id && task.run_id < latest) {
+              if (previous) next.set(id, previous);
+              continue;
+            }
+            const run = task.run_id ?? latest;
+            next.set(id, { run_id: run, ambient: task.ambient });
+            if (task.ambient) this.awaitingNotifications.delete(id);
+            else if (!previous || previous.ambient || previous.run_id !== run) {
+              this.awaitingNotifications.set(id, run);
             }
           }
-          this.roster = new Map(message.tasks.map(task => [task.task_id, task]));
+          this.roster = next;
           break;
         }
         case "task_notification": {
