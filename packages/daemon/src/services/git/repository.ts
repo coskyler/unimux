@@ -1,9 +1,9 @@
-import { copyFile, lstat, mkdir, mkdtemp, readdir, readlink, realpath, rm } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, readdir, readlink, realpath, rm, stat } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import { binaryFormat, type SourceBlob } from "./preview.js";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { SourceChange, SourceEndpoint, SourceTarget } from "@unimux/daemon-protocol";
 import { git, gitLine, gitStream, records } from "./command.js";
 
@@ -21,9 +21,17 @@ export class SourceRepository {
       if (!(await lstat(await realpath(cwd))).isDirectory()) throw new Error("Expected a directory");
       return new SourceRepository({ cwd }, cwd, "");
     }
-    // A historical folder can be absent from the current checkout.
+    // A historical folder or its parent can now be missing or a regular file.
     let existing = cwd;
-    while (!(await lstat(existing).catch(error => { if (!missing(error)) throw error; }))) existing = dirname(existing);
+    for (;;) {
+      const entry = await stat(existing).catch(error => {
+        if (!missing(error) && error.code !== "ENOTDIR") throw error;
+      });
+      if (entry?.isDirectory()) break;
+      const parent = dirname(existing);
+      if (parent === existing) throw new Error("No accessible parent directory");
+      existing = parent;
+    }
     const root = await gitLine(existing, ["rev-parse", "--show-toplevel"]);
     const prefix = (await gitLine(existing, ["rev-parse", "--show-prefix"])) + relative(existing, cwd).split(sep).join("/");
     const pin = (ref: string) => gitLine(root, ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]);
@@ -137,8 +145,9 @@ export class SourceRepository {
       await copyFile(await this.indexPath(), index).catch(error => { if (!missing(error)) throw error; });
       const objects = join(temporary, "objects");
       await mkdir(objects);
+      const alternate = await gitLine(this.root, ["rev-parse", "--path-format=absolute", "--git-path", "objects"]);
       const env = { GIT_INDEX_FILE: index, GIT_OBJECT_DIRECTORY: objects,
-        GIT_ALTERNATE_OBJECT_DIRECTORIES: await gitLine(this.root, ["rev-parse", "--path-format=absolute", "--git-path", "objects"]) };
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: alternate.includes(delimiter) ? JSON.stringify(alternate) : alternate };
       await git(this.root, ["-c", "core.splitIndex=false", "-c", "core.hooksPath=" + temporary, "add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul"], env, others);
       return await git(this.root, args, env);
     } finally { await rm(temporary, { recursive: true, force: true }); }

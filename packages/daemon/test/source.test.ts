@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import test from "node:test";
 import type { SourceEndpoint } from "@unimux/daemon-protocol";
@@ -53,6 +53,41 @@ test("scoped source comparisons preserve the real index and work in either direc
   const restored = await SourceRepository.open(old.target);
   assert.deepEqual(await restored.directory(), [{ path: name, directory: false }]);
   assert.deepEqual(await preview(name, await restored.blob(name)), { kind: "text", text: "one\n", lines: 1 });
+});
+
+test("a pinned folder can reopen after a file replaces it or its parent", async t => {
+  const root = await mkdtemp(join(tmpdir(), "unimux-history-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const parent = join(root, "lib");
+  const cwd = join(parent, "code");
+  await mkdir(cwd, { recursive: true });
+  await writeFile(join(cwd, "original"), "old");
+  const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args]);
+  git("init", "-q");
+  git("add", ".");
+  git("-c", "user.email=test@example.org", "-c", "user.name=Test", "commit", "-qm", "first");
+  const { target } = await SourceRepository.open({ cwd, ref: "HEAD" });
+  for (const replaced of [cwd, parent]) {
+    await rm(replaced, { recursive: true });
+    await writeFile(replaced, "new");
+    const restored = await SourceRepository.open(target);
+    assert.deepEqual(await restored.directory(), [{ path: "original", directory: false }]);
+  }
+});
+
+test("untracked comparisons work when the repository path contains the path-list delimiter", async t => {
+  const cwd = await mkdtemp(join(tmpdir(), "unimux" + delimiter + "diff-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const git = (...args: string[]) => execFileSync("git", ["-C", cwd, ...args]);
+  git("init", "-q");
+  await writeFile(join(cwd, "tracked"), "old");
+  git("add", ".");
+  git("-c", "user.email=test@example.org", "-c", "user.name=Test", "commit", "-qm", "first");
+  await writeFile(join(cwd, "untracked"), "new");
+  for (const from of [{ ref: "HEAD" }, "index"] as const) {
+    const source = await SourceRepository.open({ cwd, diff: { from, to: "workingTree" } });
+    assert.deepEqual((await source.changes()).map(c => c.path), ["untracked"]);
+  }
 });
 
 test("plain folders browse outside Git and preserve PDF and image bytes", async t => {
