@@ -57,6 +57,46 @@ async function queueFixture(t: TestContext) {
 }
 
 for (const reason of ["interrupted", "failed"] as const) {
+  test(`a provider wake that ends as ${reason} revokes an earlier explicit queue start`, async t => {
+    const f = await queueFixture(t);
+    f.stop();
+    await settle();
+    f.delayCatalog();
+    const starting = f.manager.startQueued(f.id);
+    await settle();
+    f.startWake();
+    if (reason === "interrupted") f.stop();
+    else f.wake.resolve({ outcome: "failed", error: "test" });
+    await settle();
+    f.preflight.resolve();
+    await starting;
+    await settle();
+    assert.deepEqual(f.runs, ["first"]);
+    assert.deepEqual(f.manager.snapshot(f.id).queued?.map(item => item.text), ["second"]);
+    await f.manager.startQueued(f.id);
+    await settle();
+    assert.deepEqual(f.runs, ["first", "second"]);
+  });
+
+  test(`a follow-up stays held when the previous turn ends as ${reason} during preflight`, async t => {
+    const f = await queueFixture(t);
+    f.manager.removeQueued(f.id, "second");
+    f.delayCatalog();
+    const pending = f.queue("third");
+    if (reason === "interrupted") f.stop();
+    else f.first.resolve({ outcome: "failed", error: "test" });
+    await settle();
+    f.preflight.resolve();
+    const receipt = await pending;
+    assert.deepEqual(await f.queue("third"), receipt);
+    await settle();
+    assert.deepEqual(f.runs, ["first"]);
+    assert.deepEqual(f.manager.snapshot(f.id).queued?.map(item => item.text), ["third"]);
+    await f.manager.startQueued(f.id);
+    await settle();
+    assert.deepEqual(f.runs, ["first", "third"]);
+  });
+
   test(`a provider wake cannot restart a queue held after a ${reason === "interrupted" ? "stopped" : "failed"} turn`, async t => {
     const f = await queueFixture(t);
     if (reason === "interrupted") f.stop();
@@ -73,6 +113,19 @@ for (const reason of ["interrupted", "failed"] as const) {
     assert.deepEqual(f.runs, reason === "interrupted" ? ["first", "second", "third"] : ["first", "second"]);
   });
 }
+
+test("a deferred follow-up can start normally after successful settlement", async t => {
+  const f = await queueFixture(t);
+  f.manager.removeQueued(f.id, "second");
+  f.delayCatalog();
+  const pending = f.queue("third");
+  f.first.resolve({ outcome: "completed" });
+  await settle();
+  f.preflight.resolve();
+  await pending;
+  await settle();
+  assert.deepEqual(f.runs, ["first", "third"]);
+});
 
 test("interrupting a wake revokes automatic dispatch already awaiting the catalog", async t => {
   const f = await queueFixture(t);

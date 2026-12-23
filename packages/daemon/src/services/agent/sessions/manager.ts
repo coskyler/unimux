@@ -104,6 +104,7 @@ interface ManagedSession extends StoredSession {
 export class SessionManager {
   readonly titles: SessionTitles;
   private readonly sessions = new Map<string, ManagedSession>();
+  private readonly queuePreflights = new Map<string, { pending: number }>();
   private readonly configuration = new Map<string, Promise<SessionSummary>>();
   private readonly listeners = new Set<(event: SessionEvent) => void>();
   private readonly listListeners = new Set<(entry: SessionListEntry) => void>();
@@ -524,6 +525,7 @@ export class SessionManager {
     };
     const already = receipt();
     if (already) return already;
+    using queue = delivery === "queue" ? this.queuePreflight(id) : undefined;
     const configuration = this.configuration.get(id);
     if (configuration) await configuration;
     // New inputs must be staged user attachments or belong to this conversation.
@@ -579,14 +581,14 @@ export class SessionManager {
     }
     const item: QueuedMessage = { clientMessageId, turnId: randomUUID(), text, ...(mode ?? {}), ...(attachments?.length ? { attachments } : {}) };
     const queued = this.store.queued(id);
-    if (active || session.pending?.size || queued.length) {
+    if (active || session.pending?.size || queued.length || queue?.held) {
       if (delivery !== "queue") throw new RpcError(rpcError.conflict, "Session must be idle to accept a prompt");
       validateAttachments(inputsFor(catalog, session.summary), resolved);
       const event = this.event(session, { type: "queue.changed", queued: [...queued, item] }, closedRequest ? closedRequest.sequence + 1 : undefined);
       this.store.record(session.summary, closedRequest ? [closedRequest] : [], event.sequence, { enqueue: item, receipt: { clientMessageId, turnId: item.turnId, promptHash } });
       // Only the first follow-up can arm a new queue. An unrelated provider
       // wake or another append must never restart an already held queue.
-      if (!queued.length) session.drainWhenIdle = !active?.cancelled;
+      if (!queued.length) session.drainWhenIdle = !queue?.held && !active?.cancelled;
       this.publish(session, ...(closedRequest ? [closedRequest] : []), event);
       return { turnId: item.turnId };
     }
@@ -691,16 +693,37 @@ export class SessionManager {
     return this.admitSteering(session, active, queued, resolved, catalog);
   }
 
-  async startQueued(id: string, source: "manual" | "automatic" = "manual") {
+  // All requests already in preflight when Stop arrives lose permission to
+  // dispatch. A new start gets a fresh group, even across idle session eviction.
+  private queuePreflight(id: string) {
+    const groups = this.queuePreflights;
+    const group = groups.get(id) ?? { pending: 0 };
+    groups.set(id, group);
+    group.pending++;
+    return {
+      get held() { return groups.get(id) !== group; },
+      [Symbol.dispose]() {
+        if (--group.pending === 0 && groups.get(id) === group) groups.delete(id);
+      },
+    };
+  }
+
+  private holdQueue(session: ManagedSession) {
+    this.queuePreflights.delete(session.summary.id);
+    session.drainWhenIdle = false;
+  }
+
+  async startQueued(id: string) {
     if (!this.canStartQueue(this.get(id))) return;
     const item = this.store.queued(id)[0];
     if (!item) return;
+    using queue = this.queuePreflight(id);
     const configuration = this.configuration.get(id);
     if (configuration) await configuration;
     const attachments = await this.resolveAttachments(item.attachments);
     const catalog = await this.turnCatalog(this.get(id), attachments);
     const session = this.get(id);
-    if (source === "automatic" && !session.drainWhenIdle) return;
+    if (queue.held) return;
     if (!this.canStartQueue(session) || this.store.queueHeadId(id) !== item.clientMessageId) return;
     this.registry.get(session.summary.loginId);
     this.startTurn(session, item, attachments, catalog);
@@ -729,7 +752,7 @@ export class SessionManager {
     if (!turn || turn.id !== turnId || turn.cancelled || turn.settlement) return { accepted: false };
     turn.cancelled = true;
     this.turnPhase(session, turn, "stopping");
-    session.drainWhenIdle = false;
+    this.holdQueue(session);
     const runtime = turn.runtime;
     if (runtime) {
       // A control acknowledgement can precede a missing terminal event. Keep
@@ -870,7 +893,7 @@ export class SessionManager {
   }
 
   private async closeRuntime(session: ManagedSession): Promise<void> {
-    session.drainWhenIdle = false;
+    this.holdQueue(session);
     session.deferredTurnId = undefined;
     const overlapping = [...(session.overlapping ?? [])];
     for (const turn of overlapping) {
@@ -1123,7 +1146,7 @@ export class SessionManager {
     }
     session.summary = summary;
     session.active = undefined;
-    if (terminal.outcome !== "completed") session.drainWhenIdle = false;
+    if (terminal.outcome !== "completed") this.holdQueue(session);
     session.deferredTurnId = after === "working" && terminal.outcome !== "interrupted" ? turn.id : undefined;
     this.syncTelemetry(session);
     session.idleSince = performance.now();
@@ -1298,10 +1321,10 @@ export class SessionManager {
     const id = session.summary.id;
     const head = this.store.queueHeadId(id);
     if (!head) return;
-    void this.startQueued(id, "automatic").catch(error => {
+    void this.startQueued(id).catch(error => {
       console.error("Unable to start queued message:", errorMessage(error));
-      if (session.active || this.store.queueHeadId(id) !== head) return;
-      session.drainWhenIdle = false;
+      if (!session.drainWhenIdle || session.active || this.store.queueHeadId(id) !== head) return;
+      this.holdQueue(session);
       this.releaseCompletion(session);
     });
   }
