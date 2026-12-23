@@ -849,8 +849,8 @@ test("Claude restores the requested permission mode after a partial or uncertain
   assert.equal(runtime.permissionSummary?.(), undefined);
 });
 
-for (const wake of [false, true]) {
-  test(`Claude restores permissions changed during ${wake ? "a native wake" : "flag application"} before sending`, async t => {
+for (const wake of ["flag application", "a native wake", "an idle-only wake"]) {
+  test(`Claude restores permissions changed during ${wake} before sending`, { timeout: 5000 }, async t => {
     const flags = Promise.withResolvers<void>();
     const changed = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
@@ -862,16 +862,16 @@ for (const wake of [false, true]) {
     const provider = claudeProvider({ executable: process.execPath, loadQuery: async () => ({ prompt }) => ({
       async *[Symbol.asyncIterator]() {
         await flags.promise;
-        if (wake) {
+        if (wake !== "flag application") {
           yield { type: "system", subtype: "init", session_id: "native" } as SDKMessage;
-          yield { type: "assistant", parent_tool_use_id: null, message: { id: "background", content: [] } } as unknown as SDKMessage;
+          if (wake === "a native wake") yield { type: "assistant", parent_tool_use_id: null, message: { id: "background", content: [] } } as unknown as SDKMessage;
         }
         permission = "acceptEdits";
         yield { type: "system", subtype: "status", permissionMode: permission, status: null } as SDKMessage;
         changed.resolve();
-        if (wake) {
+        if (wake !== "flag application") {
           await finish.promise;
-          yield result();
+          yield wake === "a native wake" ? result() : { type: "system", subtype: "session_state_changed", state: "idle" } as SDKMessage;
         }
         for await (const input of prompt) {
           inputs.push(permission);

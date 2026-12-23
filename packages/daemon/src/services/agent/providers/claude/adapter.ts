@@ -626,10 +626,15 @@ class ClaudeSession implements ProviderSession {
       });
     }
     const active = this.wake ?? local;
-    if (message.type === "system" && message.subtype === "session_state_changed" && message.state === "idle" && this.wake) {
-      this.finishMessage(this.wake);
-      this.wake.done.resolve({ outcome: "completed" });
-      this.finishMainTurn();
+    if (message.type === "system" && message.subtype === "session_state_changed" && message.state === "idle") {
+      if (this.wake) {
+        this.finishMessage(this.wake);
+        this.wake.done.resolve({ outcome: "completed" });
+        this.finishMainTurn();
+      } else if (!this.owner && !local?.submitted) {
+        // A wake during configuration can end after init without a reply or result.
+        this.finishMainTurn();
+      }
       return;
     }
     if (message.type === "rate_limit_event") {
