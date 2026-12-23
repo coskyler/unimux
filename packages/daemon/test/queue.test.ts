@@ -52,7 +52,7 @@ async function queueFixture(t: TestContext) {
     manager, id, runs, first, wake, queue, preflight,
     stop() { assert.ok(manager.interrupt(id, manager.snapshot(id).activeTurn!.id).accepted); },
     startWake() { active = wake; assert.ok(runtime.openTurn!(() => wake.promise)); },
-    delayCatalog() { t.mock.method(registry, "details", async () => { await preflight.promise; return details; }); },
+    delayCatalog(times = Infinity) { t.mock.method(registry, "details", async () => { await preflight.promise; return details; }, { times }); },
   };
 }
 
@@ -113,6 +113,26 @@ for (const reason of ["interrupted", "failed"] as const) {
     assert.deepEqual(f.runs, reason === "interrupted" ? ["first", "second", "third"] : ["first", "second"]);
   });
 }
+
+test("a revoked follow-up cannot join an armed queue during a subsequent wake", async t => {
+  const f = await queueFixture(t);
+  f.manager.removeQueued(f.id, "second");
+  f.delayCatalog(1);
+  const pending = f.queue("stale");
+  f.stop();
+  await settle();
+  f.startWake();
+  await f.queue("fresh");
+  f.preflight.resolve();
+  await pending;
+  f.wake.resolve({ outcome: "completed" });
+  await settle();
+  assert.deepEqual(f.runs, ["first"]);
+  assert.deepEqual(f.manager.snapshot(f.id).queued?.map(item => item.text), ["fresh", "stale"]);
+  await f.manager.startQueued(f.id);
+  await settle();
+  assert.deepEqual(f.runs, ["first", "fresh", "stale"]);
+});
 
 test("a deferred follow-up can start normally after successful settlement", async t => {
   const f = await queueFixture(t);

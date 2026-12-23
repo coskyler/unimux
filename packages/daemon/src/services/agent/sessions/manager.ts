@@ -588,7 +588,8 @@ export class SessionManager {
       this.store.record(session.summary, closedRequest ? [closedRequest] : [], event.sequence, { enqueue: item, receipt: { clientMessageId, turnId: item.turnId, promptHash } });
       // Only the first follow-up can arm a new queue. An unrelated provider
       // wake or another append must never restart an already held queue.
-      if (!queued.length) session.drainWhenIdle = !queue?.held && !active?.cancelled;
+      if (queue?.held) this.holdQueue(session);
+      else if (!queued.length) session.drainWhenIdle = !active?.cancelled;
       this.publish(session, ...(closedRequest ? [closedRequest] : []), event);
       return { turnId: item.turnId };
     }
