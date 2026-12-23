@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   holdsCompletion, isBackgroundActive, acceptsAttachmentType, attachmentKey, parseSlash, type BackgroundWork, mergeSettings, selectModel, validOption, conversationActivity, mergeConversationItems, normalizeWebCitations, rpcError, mergeActivity, type Attachment, type AttachmentInputs, type Delivery, type QueuedMessage, validForm, type ChatSettings, type AssistantMessage, type Interaction, type InteractionResponse, type PendingRequest,
   type ProviderCommand, type ProviderDetails, type ProviderUpdate, type SessionEvent, type SessionEventBody, type SessionListCursor, type SessionListEntry, type SessionWorkState,
-  type SessionTelemetry, type SessionSnapshot, type SessionSummary, type SteeringDelivery, type ActivityUpdate, type ActiveTurnView, type TurnOutcome, type TurnResult, type InteractionResolution,
+  type SessionTelemetry, type SessionSnapshot, type SessionSummary, type SteeringDelivery, type ConversationItem, type ActiveTurnView, type TurnOutcome, type TurnResult, type InteractionResolution,
 } from "@unimux/daemon-protocol";
 import { errorMessage, RpcError } from "../../../errors.js";
 import { SessionTitles } from "./titles.js";
@@ -125,8 +125,11 @@ export class SessionManager {
     store.recoverInteractions();
     for (const session of store.unfinished()) {
       const turnId = session.summary.turnId;
-      if (!turnId) continue;
-      const tools = this.terminalActivityEvents(session, turnId, store.runningActivities(session.summary.id, turnId), "interrupted");
+      const tools = this.terminalActivityEvents(session, store.activeItems(session.summary.id), "interrupted");
+      if (!turnId) {
+        if (tools.length) store.record(session.summary, tools, tools.at(-1)!.sequence);
+        continue;
+      }
       this.status(session, "idle", null, {
         outcome: "interrupted", error: "Daemon stopped during the turn",
       }, turnId, tools);
@@ -1089,9 +1092,10 @@ export class SessionManager {
 
   private commitSettlement(session: ManagedSession, turn: ActiveTurn, terminal: TurnResult): void {
     let sequence = session.sequence;
-    const messages = this.store.activeItems(session.summary.id).flatMap(item => item.type === "message.assistant" && item.turnId === turn.id && item.streaming
+    const active = this.store.activeItems(session.summary.id).filter(item => "turnId" in item && item.turnId === turn.id);
+    const messages = active.flatMap(item => item.type === "message.assistant" && item.streaming
       ? [this.assistantEvent(session, {turnId:turn.id,itemId:item.itemId,text:item.text,startSequence:item.startSequence,startedAt:item.startedAt,phase:item.phase,delivery:item.delivery,interrupted:true}, ++sequence)] : []);
-    const tools = this.terminalActivityEvents(session, turn.id, this.store.runningActivities(session.summary.id,turn.id),
+    const tools = this.terminalActivityEvents(session, active,
       terminal.outcome === "completed" ? "unconfirmed" : terminal.outcome, sequence);
     sequence += tools.length;
     const deliveries = [...turn.steering.entries()].flatMap(([clientMessageId, record]) => {
@@ -1143,10 +1147,13 @@ export class SessionManager {
   }
 
   private terminalActivityEvents(
-    session: ManagedSession, turnId: string, activities: Iterable<ActivityUpdate>, status: "failed" | "interrupted" | "unconfirmed",
+    session: ManagedSession, items: ConversationItem[], status: "failed" | "interrupted" | "unconfirmed",
     sequence = session.sequence,
   ): SessionEvent[] {
-    return Array.from(activities, activity => this.event(session, { ...activity, turnId, status }, ++sequence));
+    return items.flatMap(item => {
+      if (item.type !== "tool.updated" && item.type !== "activity.updated") return [];
+      return [this.event(session, { ...conversationActivity(item)!, turnId: item.turnId, status }, ++sequence)];
+    });
   }
 
   private update(session: ManagedSession, turn: ActiveTurn, update: ProviderUpdate | ToolResult): void {

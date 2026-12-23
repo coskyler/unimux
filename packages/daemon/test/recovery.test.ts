@@ -7,8 +7,42 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { SessionSnapshot, SessionSummary } from "@unimux/daemon-protocol";
+import { ProviderRegistry } from "../src/services/agent/providers/registry.js";
+import { SessionManager } from "../src/services/agent/sessions/manager.js";
+import { SessionStore } from "../src/services/agent/sessions/store.js";
 import type { Discovery } from "../src/transport/auth.js";
 import { connect } from "./client.js";
+
+test("crash recovery interrupts overlapping tools even between foreground turns", async t => {
+  const store = new SessionStore(":memory:");
+  const at = new Date().toISOString();
+  const output = "large output ".repeat(2000);
+  for (const turnId of ["main", null]) {
+    const sessionId = turnId ?? "between";
+    const session: SessionSummary = { id: sessionId, createdAt: at, updatedAt: at, loginId: "fixture",
+      cwd: process.cwd(), status: turnId ? "running" : "idle", turnId };
+    store.create(session);
+    store.record(session, [
+      { type: "tool.updated", sessionId, turnId: "wake", itemId: "run", name: "test", output,
+        status: "running", sequence: 1, at },
+      { type: "activity.updated", sessionId, turnId: turnId ?? "wake", itemId: "plan", name: "plan",
+        category: "plan", status: "running", sequence: 2, at },
+    ], 2);
+  }
+  const manager = new SessionManager(new ProviderRegistry([]), store);
+  t.after(async () => { await manager.shutdown(); store.close(); });
+  for (const id of ["main", "between"]) {
+    const { session, timeline } = manager.snapshot(id);
+    assert.equal(session.status, "idle");
+    assert.deepEqual(timeline.flatMap(item => item.type === "tool.updated" || item.type === "activity.updated"
+      ? [[item.turnId, item.sequence, item.revision, item.status]] : []),
+      [["wake", 1, 3, "interrupted"], [id === "main" ? "main" : "wake", 2, 4, "interrupted"]]);
+    assert.equal(store.activeItems(id).length, 0);
+    const tool = store.item(id, "activity:wake:run");
+    assert.ok(tool?.type === "tool.updated");
+    assert.equal(tool.output, output);
+  }
+});
 
 test("a hard daemon exit clears pending approvals, interrupts the turn, and never resubmits it", { timeout: 10_000 }, async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "unimux-crash-"));

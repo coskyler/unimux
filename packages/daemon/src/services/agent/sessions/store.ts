@@ -2,9 +2,9 @@ import { LoginStore } from "../providers/logins.js";
 import { dirname } from "node:path";
 import { splitItem, itemMetadata, hydrateItem, ConversationBodies } from "./content.js";
 import { DatabaseSync } from "node:sqlite";
-import { isConversationItemActive, holdsCompletion, applyConversationEvent, conversationActivity, conversationItemId, mergeConversationItems, type ConversationItem, type PendingRequest, type Attachment } from "@unimux/daemon-protocol";
+import { isConversationItemActive, holdsCompletion, applyConversationEvent, conversationItemId, mergeConversationItems, type ConversationItem, type PendingRequest, type Attachment } from "@unimux/daemon-protocol";
 import { finishedTurn, type SessionListEntry } from "@unimux/daemon-protocol";
-import type { ContextWindow, FinishedTurn, Observation, QueuedMessage, SessionEvent, SessionListCursor, SessionSummary, SteeringDelivery, ActivityUpdate } from "@unimux/daemon-protocol";
+import type { ContextWindow, FinishedTurn, Observation, QueuedMessage, SessionEvent, SessionListCursor, SessionSummary, SteeringDelivery } from "@unimux/daemon-protocol";
 
 const SESSION_FROM = "FROM sessions LEFT JOIN session_options ON session_options.session_id = sessions.id";
 const SESSION_ROWS = "SELECT sessions.*, options " + SESSION_FROM;
@@ -276,15 +276,12 @@ export class SessionStore {
   }
 
   unfinished(): StoredSession[] {
-    const rows = this.db.prepare(`${SESSION_ROWS} WHERE turn_id IS NOT NULL`).all() as unknown as SessionRow[];
+    // A provider wake can outlive the foreground turn. A crash can also
+    // happen before the wake is promoted to replace that turn.
+    const rows = this.db.prepare(`${SESSION_ROWS} WHERE turn_id IS NOT NULL OR sessions.id IN (
+      SELECT session_id FROM conversation_items WHERE (${ACTIVE_ITEM}) AND json_extract(item,'$.status')='running'
+    )`).all() as unknown as SessionRow[];
     return rows.map(readSession);
-  }
-
-  runningActivities(id: string, turnId: string): ActivityUpdate[] {
-    return this.activeItems(id).flatMap(item => {
-      if ((item.type !== "tool.updated" && item.type !== "activity.updated") || item.turnId !== turnId) return [];
-      return [conversationActivity(item)!];
-    });
   }
 
   item(sessionId:string,id:string): ConversationItem | undefined {
