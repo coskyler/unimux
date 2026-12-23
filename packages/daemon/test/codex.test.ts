@@ -50,10 +50,11 @@ test("Codex shutdown escalates when the server ignores EOF and termination", { t
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 });
 
-for (const denied of [false, true]) {
-  test(`a Codex child report waits for the foreground turn even if preflight ${denied ? "fails" : "succeeds"}`, { timeout: 5000 }, async t => {
+for (const outcome of ["completed", "denied", "failed", "interrupted"] as const) {
+  test(`a Codex child report during preflight respects the foreground outcome (${outcome})`, { timeout: 5000 }, async t => {
     const events: string[] = [];
-    const child = Promise.withResolvers<void>();
+    const child = Promise.withResolvers<string>();
+    const settled = new Set<string>();
     const report = Promise.withResolvers<string>();
     const context = {
       signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
@@ -62,7 +63,8 @@ for (const denied of [false, true]) {
     const provider = codexProvider(process.execPath, [fixture, "--review-on-config"]);
     const runtime = await provider.open({
       cwd: process.cwd(),
-      onBackgroundWork(work) { if (submitting && work.status === "completed") child.resolve(); },
+      onBackgroundWork(work) { if (submitting && work.status === "completed") child.resolve(work.id); },
+      backgroundReported(id) { settled.add(id); },
       openTurn(run) {
         events.push("report");
         void run({ ...context, turnId: "continuation" }).then(result => report.resolve(result.outcome), report.reject);
@@ -72,15 +74,24 @@ for (const denied of [false, true]) {
     t.after(() => runtime.close());
     assert.equal((await runtime.run("dispatch reviewer", { ...context, turnId: "parent" })).outcome, "completed");
     submitting = true;
-    const turn = runtime.run("previous command", {
+    const denied = outcome === "denied";
+    const prompt = outcome === "failed" ? "rate limit failure" : outcome === "interrupted" ? "interrupted turn" : "previous command";
+    const turn = runtime.run(prompt, {
       ...context, turnId: "foreground", saveSessionId() { events.push("prompt"); },
       settings: { model: "model", options: denied ? { permissions: "askUntrusted" } : {} },
     });
-    await child.promise;
+    const taskId = await child.promise;
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(events, []);
     await runtime.commands!(); // Complete the fixture's delayed policy read.
-    assert.equal((await turn).outcome, denied ? "failed" : "completed");
+    assert.equal((await turn).outcome, denied ? "failed" : outcome);
+    if (outcome === "failed" || outcome === "interrupted") {
+      assert.ok(settled.has(taskId), "the child must not keep a stopped chat working");
+      await runtime.run("previous command", { ...context, turnId: "unrelated" });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(events, ["prompt"]);
+      return;
+    }
     assert.equal(await report.promise, "completed");
     assert.deepEqual(events, denied ? ["report"] : ["prompt", "report"]);
   });

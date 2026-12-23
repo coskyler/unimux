@@ -500,6 +500,9 @@ lines.on("line", (line) => {
         notify("item/agentMessage/delta", { itemId: "waiting", delta: "provider started" });
         break;
       case "interrupt": break;
+      case "interrupted turn":
+        notify("turn/completed", { turn: { id: turnId, status: "interrupted" } });
+        break;
       case "previous command":
         commands.set("previous", "previous-process");
         finish("previous");

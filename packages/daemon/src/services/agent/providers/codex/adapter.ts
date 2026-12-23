@@ -705,8 +705,13 @@ class CodexSession implements ProviderSession {
     }
     if (threadId === this.threadId && method === "turn/completed") {
       void this.restoreBackgroundWork();
-      if (this.reports.size) setImmediate(() => this.continueParent());
-      else if (!this.parentCompleted || !this.background.hasActiveChild(this.directChildren)) this.siblingResults.clear();
+      if (!this.parentCompleted) {
+        // A stopped parent must not carry a deferred report into an unrelated prompt.
+        for (const { taskId } of this.reports.values()) if (taskId) this.telemetry.backgroundReported?.(taskId);
+        this.reports.clear();
+        this.siblingResults.clear();
+      } else if (this.reports.size) setImmediate(() => this.continueParent());
+      else if (!this.background.hasActiveChild(this.directChildren)) this.siblingResults.clear();
     }
     if (key && (method === "item/started" || method === "item/completed")) {
       const item = record(params.item);
