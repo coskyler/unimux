@@ -121,7 +121,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { failDetails?: string; rejectDismiss?: boolean; rejectTitleModel?: (loginId: string, model?: string) => boolean; directoryReady?: Promise<void>; homeFolders?: string[]; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; failItemRead?: boolean; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number; fail?:boolean}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean; sessionSpeed?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { failDetails?: string; rejectDismiss?: boolean; rejectTitleModel?: (loginId: string, model?: string) => boolean; directoryReady?: Promise<void>; homeFolders?: string[]; sourceFileReady?: Promise<void>; sourceImage?: Buffer; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; failItemRead?: boolean; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number; fail?:boolean}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean; sessionSpeed?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -255,10 +255,12 @@ async function agentDaemon(page: Page, options: { failDetails?: string; rejectDi
           { path, parent: "C:/", directories: [] });
       }
       case "git.open": return respond({handle:"fixture-source"});
+      case "git.external":
       case "git.close": return respond(null);
       case "git.changes": return respond([{path:"file.ts", status:"modified", binary:false, added:1, deleted:1}]);
       case "git.file":
         await options.sourceFileReady;
+        if (options.sourceImage) return respond({kind:"image", mime:"image/png", data:options.sourceImage.toString("base64"), size:options.sourceImage.length});
         return respond({kind:"patch", patch:"diff --git a/file.ts b/file.ts\n--- a/file.ts\n+++ b/file.ts\n@@ -1 +1 @@\n-before\n+after\n"});
 
       case "logins.list":
@@ -6216,6 +6218,28 @@ test("long live assistant text keeps its visible prefix while successive ranges 
   } finally {
     gate.resolve();
   }
+});
+
+test("the Source Viewer offers a fallback for an undecodable image and recovers on a fresh read", async ({page}) => {
+  const options = {sourceImage:Buffer.from("invalid image")};
+  const daemon = await agentDaemon(page, options);
+  await page.addInitScript(() => localStorage.setItem("unimux.workspaces.v3", JSON.stringify({
+    shell: { activeId:"review", sidebarVisible:true, workspaces:[{id:"review", name:"Review"}] },
+    boards: { review: { windows: { s: { kind:"source", version:1, state:{
+      title:"Picture", target:{cwd:"/repo"}, path:"picture.png", sidebarOpen:false,
+    } } } } },
+  })));
+  await page.goto("/");
+  const viewer = page.locator(".source-viewer");
+  const external = viewer.getByRole("button", { name:"Open externally" });
+  await expect(external).toBeVisible();
+  await expect(viewer.locator("img")).toHaveCount(0);
+  await external.click();
+  await expect.poll(() => daemon.calls.find(call => call.method === "git.external")?.params.path).toBe("picture.png");
+  options.sourceImage = previewImage;
+  await daemon.disconnect();
+  await expect(viewer.getByAltText("picture.png")).toHaveJSProperty("naturalWidth", 320);
+  await expect(external).toHaveCount(0);
 });
 
 test("the Source Viewer presents its tree and diff together and keeps them on tab return", async ({page}) => {
