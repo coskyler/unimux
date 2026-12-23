@@ -268,6 +268,26 @@ test("resume a desktop chat, resolve a request, search and keep drafts separate 
   await expect(page.getByText("Laptop received confirm")).toHaveCount(0);
 });
 
+test("a work label sits close to its reply without its tap area covering the text", async ({ page, hosts }) => {
+  await page.goto("/");
+  await button(page, "New chat").tap();
+  await message(page).fill("confirm");
+  await button(page, "Send").tap();
+  await button(page, "Allow on Laptop").tap();
+  const reply = page.getByText("Laptop received confirm");
+  await expect(reply).toBeVisible();
+  const details = page.getByRole("button", { name: /^Worked/ });
+  await expect(details).toBeVisible();
+  const hit = (await details.boundingBox())!;
+  const label = (await details.locator(".agent-work-summary-label").boundingBox())!;
+  const answer = (await reply.boundingBox())!;
+  expect(hit.height).toBeGreaterThanOrEqual(44);
+  expect(hit.y + hit.height).toBeLessThanOrEqual(answer.y);
+  expect(answer.y - label.y - label.height).toBeLessThan(8);
+  await details.tap();
+  await expect(details).toHaveAttribute("aria-expanded", "true");
+});
+
 test("the keyboard leaves the composer and slash picker on screen, back restores a draft", async ({ page, hosts }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto("/");

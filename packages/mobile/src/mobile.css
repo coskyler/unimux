@@ -177,6 +177,12 @@ h3 { font-size: 17px; margin: 0; letter-spacing: -.2px; }
 .chat-title h2 { font-size: 17px; font-weight: 600; }
 .chat-title span { font-size: 13px; line-height: 18px; color: var(--text-muted); }
 .chat-page .agent-window { height: auto; flex: 1; font-size: 16px; }
+.chat-page .agent-work-summary { --work-line: 20px; display: flex; font-size: 14px; }
+.chat-page .agent-work-summary > .agent-work-summary-control {
+  /* Measure one line in the timeline and use its surrounding gaps for taps. */
+  margin-block: calc((var(--work-line) - var(--button-height)) / 2);
+  min-height: var(--button-height); line-height: var(--work-line); padding: var(--work-line) 0 0;
+}
 .chat-page .agent-dock { padding: 0 10px 2px; }
 .chat-page .agent-composer {
   --composer-size: 38px;
