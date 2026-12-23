@@ -609,6 +609,27 @@ for (const continuation of [true, false]) hostTest(`Claude releases an awaited t
   assert.ok(!client.events.some(e => e.sequence < final.latestFinishedTurn!.sequence && e.workState === "idle" && continuation));
 });
 
+test("Claude replacement rosters do not rearm a delivered notification or await an ambient task", () => {
+  const runtime = new ClaudeRuntimeSafety();
+  const run = { task_id: "build", run_id: "1" };
+  const system = (subtype: string, data: Record<string, unknown> = {}) =>
+    runtime.observe({ type: "system", subtype, ...data } as SDKMessage);
+  const roster = (...tasks: object[]) => system("background_tasks_changed", { tasks });
+  roster(run);
+  system("task_notification", run);
+  roster(run);
+  system("session_state_changed", { state: "idle" });
+  assert.equal(runtime.canRelease(), false);
+  roster();
+  assert.equal(runtime.canRelease(), true);
+  const resumed = { ...run, run_id: "2" };
+  roster(resumed);
+  roster({ ...resumed, ambient: true });
+  assert.equal(runtime.canRelease(), false);
+  roster();
+  assert.equal(runtime.canRelease(), true);
+});
+
 test("Claude keeps runtimes with active background tasks, pending delivery, or schedules", () => {
   const runtime = new ClaudeRuntimeSafety();
   const system = (subtype: string, data: Record<string, unknown> = {}) =>

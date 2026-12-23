@@ -13,9 +13,11 @@ export class BackgroundWorkTracker {
   get(key: string) { return this.entries.get(key)?.work; }
   active() { return [...this.entries.entries()].filter(([, entry]) => isBackgroundActive(entry.work)); }
 
-  observe(key: string, input: WorkInput, stop?: () => Promise<void>, restart = false): void {
+  observe(key: string, input: WorkInput, stop?: () => Promise<void>, reactivation?: "restart" | "resume"): void {
     const previous = this.entries.get(key);
-    if (previous && !isBackgroundActive(previous.work) && !restart) {
+    const restart = reactivation === "restart";
+    const resume = reactivation === "resume" && previous?.work.status === "unconfirmed";
+    if (previous && !isBackgroundActive(previous.work) && !restart && !resume) {
       if (!input.status || input.status === "running" || input.status === "finishing") return;
     }
     const prior = restart && previous && !isBackgroundActive(previous.work) ? undefined : previous?.work;

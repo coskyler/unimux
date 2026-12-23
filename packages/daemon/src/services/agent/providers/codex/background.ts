@@ -97,7 +97,7 @@ export class CodexBackgroundWork {
         const key = childKey(thread);
         const previous = this.tracker.get(key);
         this.tracker.observe(key, { kind: "subagent", title: this.childTitles.get(thread) ?? previous?.title ?? "Subagent", status: "running" },
-          this.childStop(thread), true);
+          this.childStop(thread), "restart");
       }
     } else if (method === "turn/completed" && turn) {
       if (settled) return;
@@ -232,7 +232,7 @@ export class CodexBackgroundWork {
             if (this.terminals.has(key)) this.stopConfirmed.add(key);
             else if (work.status === "exited") this.tracker.observe(key, { ...work, status: "interrupted" });
             this.changed();
-          }, !existing);
+          }, existing ? undefined : "restart");
       }
       for (const [key, terminal] of this.terminals) if (!seen.has(key)) {
         // Absence is not success; use an explicit exit code or stop acknowledgement.

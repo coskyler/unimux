@@ -48,8 +48,8 @@ export class ClaudeBackgroundWork {
           if (typeof row.task_id !== "string" || !row.task_id) continue;
           const task = this.identify(row.task_id, row.run_id, true);
           if (!task) continue;
-          if (row.ambient || task.ambient) {
-            task.ambient = true;
+          task.ambient = !!row.ambient;
+          if (task.ambient) {
             this.tracker.settle(task.key, "unconfirmed");
             continue;
           }
@@ -57,7 +57,7 @@ export class ClaudeBackgroundWork {
           task.kind = kind(row.task_type);
           if (typeof row.description === "string" && row.description) task.title = row.description;
           this.link(task, origin);
-          this.show(task, "running");
+          this.show(task, "running", undefined, "resume");
         }
         for (const [key, entry] of this.tracker.active()) {
           if (entry.work.status === "running" && !present.has(key)) this.tracker.settle(key, "finishing");
@@ -120,13 +120,13 @@ export class ClaudeBackgroundWork {
     return task;
   }
 
-  private show(task: Task, status: "running" | "finishing", progress?: string) {
+  private show(task: Task, status: "running" | "finishing", progress?: string, reactivation?: "resume") {
     const stop = this.nativeStop();
     this.tracker.observe(task.key, { kind: task.kind, title: task.title, status, originTurnId: task.originTurnId, command: task.command, progress },
       stop ? async () => {
         if (this.tasks.get(task.id) !== task || this.tracker.get(task.key)?.status !== "running") throw new Error("Background task is no longer running");
         await stop(task.id);
-      } : undefined);
+      } : undefined, reactivation);
   }
   stop(id: string) { return this.tracker.stop(id); }
   close() { this.tracker.close(); }

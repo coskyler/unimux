@@ -24,6 +24,25 @@ async function until(predicate: () => boolean) {
   assert.ok(predicate(), "Timed out waiting for background state");
 }
 
+test("Claude roster changes can hide and restore an ordinary task without changing its identity", () => {
+  const updates: BackgroundWork[] = [];
+  const observer = new ClaudeBackgroundWork(work => updates.push(work), () => async () => {});
+  const roster = (ambient: boolean) => observer.observe({
+    type: "system", subtype: "background_tasks_changed",
+    tasks: [{ task_id: "task", run_id: "1", task_type: "local_agent", description: "Review", ambient }],
+  } as SDKMessage, () => undefined);
+  roster(true);
+  assert.equal(updates.length, 0);
+  roster(false);
+  assert.equal(updates.at(-1)?.canStop, true);
+  roster(true);
+  assert.equal(updates.at(-1)?.canStop, undefined);
+  roster(false);
+  assert.deepEqual(updates.map(work => work.status), ["running", "unconfirmed", "running"]);
+  assert.equal(updates.at(-1)?.canStop, true);
+  assert.equal(new Set(updates.map(work => work.id)).size, 1);
+});
+
 test("Claude roster absence awaits authoritative completion and resumed runs do not accept old task events", async () => {
   const updates: BackgroundWork[] = [];
   const stops: string[] = [];

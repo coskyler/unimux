@@ -7,7 +7,7 @@ const SCHEDULE_TOOLS = new Set(["CronCreate", "CronDelete", "ScheduleWakeup"]);
 export class ClaudeRuntimeSafety {
   private inventorySupported = false;
   private idle = false;
-  private liveTasks = 0;
+  private roster = new Map<string, { run_id?: string; ambient?: boolean }>();
   private readonly awaitingNotifications = new Map<string, string | undefined>();
   private scheduled = false;
   private scheduleUnknown = false;
@@ -38,14 +38,21 @@ export class ClaudeRuntimeSafety {
         case "status":
           if (message.status !== null) this.idle = false;
           break;
-        case "background_tasks_changed":
+        case "background_tasks_changed": {
           this.inventorySupported = Array.isArray(message.tasks);
           if (!this.inventorySupported) break;
-          this.liveTasks = message.tasks.length;
+          // A completion can arrive before its run leaves the roster.
+          // Only newly visible runs create a notification obligation.
           for (const task of message.tasks) {
-            if (!task.ambient) this.awaitingNotifications.set(task.task_id, task.run_id);
+            const previous = this.roster.get(task.task_id);
+            if (task.ambient) this.awaitingNotifications.delete(task.task_id);
+            else if (!previous || previous.ambient || previous.run_id !== task.run_id) {
+              this.awaitingNotifications.set(task.task_id, task.run_id);
+            }
           }
+          this.roster = new Map(message.tasks.map(task => [task.task_id, task]));
           break;
+        }
         case "task_notification": {
           if (!this.awaitingNotifications.has(message.task_id)) break;
           const runId = this.awaitingNotifications.get(message.task_id);
@@ -66,7 +73,7 @@ export class ClaudeRuntimeSafety {
   }
 
   canRelease(): boolean {
-    return this.inventorySupported && this.idle && this.liveTasks === 0 &&
+    return this.inventorySupported && this.idle && !this.roster.size &&
       this.awaitingNotifications.size === 0 && !this.scheduled && !this.scheduleUnknown;
   }
 }
