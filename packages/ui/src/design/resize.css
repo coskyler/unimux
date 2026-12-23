@@ -8,10 +8,13 @@
   cursor: col-resize;
   touch-action: none;
 }
-.resize-divider:is(:hover, :active)::after {
-  content: "";
+.resize-divider::after {
   position: absolute;
   inset: 0 50% 0 auto;
   width: 1px;
   background: var(--border-strong);
+}
+.resize-divider:active::after { content: ""; }
+@media (hover: hover) {
+  .resize-divider:hover::after { content: ""; }
 }

@@ -284,8 +284,12 @@ test("a work label stays centered in its tap area without covering the reply", a
   expect(hit.height).toBeGreaterThanOrEqual(44);
   expect(hit.y + hit.height).toBeLessThanOrEqual(answer.y);
   expect(label.y + label.height / 2).toBeCloseTo(hit.y + hit.height / 2, 0);
-  await details.tap();
-  await expect(details).toHaveAttribute("aria-expanded", "true");
+  const color = await details.evaluate(el => getComputedStyle(el).color);
+  for (const expanded of [true, false]) {
+    await details.tap();
+    await expect(details).toHaveAttribute("aria-expanded", String(expanded));
+    await expect(details).toHaveCSS("color", color);
+  }
 });
 
 test("the keyboard leaves the composer and slash picker on screen, back restores a draft", async ({ page, hosts }) => {

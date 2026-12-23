@@ -18,7 +18,6 @@
   background: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent-border);
 }
-.button--primary:not(:disabled):is(:hover, [data-tooltip-open]) { filter: brightness(1.1); }
 .button--primary:focus-visible { outline-color: var(--canvas); }
 .button--primary:disabled {
   color: var(--text-muted);
@@ -27,9 +26,7 @@
   opacity: 1;
 }
 .button--ghost { color: var(--text-muted); background: var(--transparent); font-weight: inherit; }
-.button--ghost:not(:disabled):is(:hover, [data-tooltip-open]) { color: var(--text); }
 .button--text { all: unset; cursor: pointer; text-decoration: underline; }
-.button--text:enabled:is(:hover, [data-tooltip-open]) { color: var(--text); }
 .button--pill {
   min-height: var(--button-pill-height);
   padding: 5px 14px;
@@ -61,8 +58,13 @@
 .button--compact.button--secondary {
   box-shadow: inset 0 0 0 1px var(--border);
 }
-.button--compact.button--secondary:enabled:is(:hover, [data-tooltip-open]) {
-  box-shadow: inset 0 0 0 1px var(--border-strong);
+@media (hover: hover) {
+  .button--primary:not(:disabled):is(:hover, [data-tooltip-open]) { filter: brightness(1.1); }
+  .button--ghost:not(:disabled):is(:hover, [data-tooltip-open]),
+  .button--text:enabled:is(:hover, [data-tooltip-open]) { color: var(--text); }
+  .button--compact.button--secondary:enabled:is(:hover, [data-tooltip-open]) {
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+  }
 }
 
 .input {
