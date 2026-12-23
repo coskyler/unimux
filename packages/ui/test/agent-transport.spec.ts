@@ -1,4 +1,36 @@
 import { expect, test } from "@playwright/test";
+import { messageFrames } from "@unimux/daemon-protocol";
+
+test("partial replies extend the response deadline while a silent request still times out", async ({ page }) => {
+  await page.route("**/transport-fixture.html", route => route.fulfill({ contentType: "text/html", body: "<title>Transport</title>" }));
+  await page.clock.install({ time: new Date("2026-06-01T10:00:00Z") });
+  await page.goto("/transport-fixture.html");
+  await page.clock.pauseAt(new Date("2026-06-01T10:01:00Z"));
+  const fixture = await page.evaluateHandle(async () => {
+    const path = "/src/agentClient/client.ts";
+    const { AgentClient } = await import(path);
+    let receive!: (frame: string) => void;
+    const ids: number[] = [];
+    const client = new AgentClient({ async connect(handler: typeof receive) {
+      receive = handler;
+      return { close() {}, async send(frame: string) { ids.push(JSON.parse(frame).id); } };
+    } });
+    const release = client.retain();
+    await Promise.resolve();
+    const read = () => client.request("logins.list", {}).then((rows: unknown[]) => rows.length, (e: Error) => e.message);
+    return { receive, release, ids, first: read(), second: read() };
+  });
+  const id = await fixture.evaluate(f => f.ids[0]);
+  const frames = [...messageFrames(JSON.stringify({ jsonrpc: "2.0", id, result: [{ name: "x".repeat(260_000) }] }))];
+  for (const frame of frames) {
+    await page.clock.runFor(6000);
+    await fixture.evaluate((f, frame) => f.receive(frame), frame);
+  }
+  expect(await fixture.evaluate(f => f.first)).toBe(1);
+  await page.clock.runFor(16_000);
+  expect(await fixture.evaluate(f => f.second)).toBe("The daemon did not reply.");
+  await fixture.evaluate(f => f.release());
+});
 
 test("a failed fragment retires the stream before the next queued request", async ({ page }) => {
   await page.route("**/transport-fixture.html", route => route.fulfill({ contentType: "text/html", body: "<title>Transport fixture</title>" }));

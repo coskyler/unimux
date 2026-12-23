@@ -75,6 +75,7 @@ interface SessionEntry {
 interface Pending {
   finish(value: unknown): void;
   fail(error: Error): void;
+  progress?(): void;
 }
 
 const SYNCING: SessionView = { phase: "syncing" };
@@ -396,17 +397,21 @@ export class AgentClient {
         clearTimeout(timeout);
         this.pending.delete(id);
       };
-      this.pending.set(id, {
+      const request: Pending = {
         finish: (value) => { complete(); resolve(value as Results[M]); },
         fail: (error) => { complete(); reject(error); },
-      });
+      };
+      this.pending.set(id, request);
       void connection.send(JSON.stringify({ jsonrpc: "2.0", id, method, params })).then(() => {
         // Transmission time is not provider/daemon response time. Disk-backed
         // media acquisition can run as long as needed; disconnect still fails it.
         if (!this.pending.has(id) || method.startsWith("git.") || method === "connections.open" || method === "attachment.stage") return;
-        timeout = setTimeout(() => {
-          this.pending.get(id)?.fail(new AgentConnectionError("The daemon did not reply."));
-        }, method === "connections.read" ? 35_000 : 15_000);
+        request.progress = () => {
+          clearTimeout(timeout);
+          timeout = setTimeout(() => request.fail(new AgentConnectionError("The daemon did not reply.")),
+            method === "connections.read" ? 35_000 : 15_000);
+        };
+        request.progress();
       }, (error: unknown) => {
         this.pending.get(id)?.fail(new AgentConnectionError(errorText(error)));
       });
@@ -456,7 +461,11 @@ export class AgentClient {
     let packet: unknown;
     try {
       packet = this.frames.accept(frame);
-      if (packet === undefined) return;
+      if (packet === undefined) {
+        // Fragments are contiguous. No other reply can arrive mid-transfer.
+        for (const request of this.pending.values()) request.progress?.();
+        return;
+      }
     } catch {
       this.lost("The daemon sent an unreadable message.");
       return;
