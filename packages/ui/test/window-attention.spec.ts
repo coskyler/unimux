@@ -1,7 +1,47 @@
 import { expect, test } from "@playwright/test";
+import { AgentClient } from "../src/agentClient/client";
+import { fromSnapshot } from "../src/agentClient/session";
+import { agentAttention } from "../src/windows/agent/attention";
 import { WindowAttention } from "../src/windows/attention";
 import type { NoticeRecord, NoticeTransport } from "../src/windows/attentionLedger";
 import { createWindowRegistry, defineWindow, isObject } from "../src/windows/registry";
+
+test("uncheckpointed streaming events cannot suppress requests or completions after restart", () => {
+  const client = new AgentClient(undefined);
+  const at = "2026-01-01T00:00:00Z";
+  let data = fromSnapshot({
+    workState: "working",
+    session: { id: "s", cwd: "/", loginId: "codex", status: "running", turnId: "b", createdAt: at, updatedAt: at },
+    latestFinishedTurn: { turnId: "a", outcome: "completed", sequence: 1 },
+    sequence: 103, historyBefore: null, timeline: [], pendingRequests: [],
+  });
+  let update!: () => void;
+  client.follow = (_, listener) => { update = listener; return () => {}; };
+  client.getSession = () => ({ phase: "ready", data });
+  const kind = defineWindow({
+    kind: "agent", title: "Agent", version: 1, Component: () => null, readState: () => ({}),
+    attention: () => agentAttention(client, "s"),
+  });
+  const attention = new WindowAttention(() => undefined);
+  attention.reconcile("workspace", { tab: kind.create({}) }, createWindowRegistry(kind));
+  expect(attention.workspaceCount("workspace")).toBe(0);
+  data = { ...data, sequence: 3, pending: [] };
+  update();
+  expect(attention.workspaceCount("workspace")).toBe(0);
+  data = { ...data, sequence: 5, pending: [{
+    id: "new", kind: "approval", turnId: "b", title: "Approve?",
+    choices: [{ id: "deny", label: "Deny", effect: "deny" }],
+  }] };
+  update();
+  expect(attention.workspaceCount("workspace")).toBe(1);
+  data = { ...data, sequence: 6, pending: [] };
+  update();
+  expect(attention.workspaceCount("workspace")).toBe(0);
+  data = { ...data, sequence: 7, latestFinishedTurn: { turnId: "b", outcome: "completed", sequence: 7 } };
+  update();
+  expect(attention.workspaceCount("workspace")).toBe(1);
+  attention.dispose();
+});
 
 test("window attention is independent of window kind, uses stable sources, and ignores retired notifications", () => {
   const events: { key: string; notify: () => void; released: boolean }[] = [];

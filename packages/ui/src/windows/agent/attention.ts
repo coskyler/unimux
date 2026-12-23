@@ -20,7 +20,8 @@ export function agentAttention(client: AgentClient, id: string): WindowAttention
           previousPending.some((request, i) => request.id !== pending[i]);
         previousPending = data.pending;
         lastCompletion = completion;
-        if (changed) notify({ sequence: data.sequence, latestNotice: completion, active: pending });
+        // Stream events can run ahead of the last checkpoint. Only completions advance the durable cursor.
+        if (changed) notify({ sequence: completion ?? 0, latestNotice: completion, active: pending });
       };
       const release = client.follow(id, changed);
       changed();
