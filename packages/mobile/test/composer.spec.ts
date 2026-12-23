@@ -45,7 +45,8 @@ async function twoRows(page: Page) {
   const tools = page.locator(".agent-composer-tools");
   const rows = await tools.evaluate(el => {
     const bounds = el.getBoundingClientRect();
-    const buttons = Array.from(el.querySelectorAll("button")).map(node => {
+    const controls = Array.from(el.querySelectorAll("button, [role=progressbar]"));
+    const buttons = controls.filter(node => node.getClientRects().length).map(node => {
       const { left, right, top, bottom, width, height } = node.getBoundingClientRect();
       return { name: node.getAttribute("aria-label"), row: Math.round(top + height / 2),
         fits: left >= bounds.left && right <= bounds.right && top >= bounds.top && bottom <= bounds.bottom,
@@ -154,6 +155,8 @@ test("active turns fit stop, queue and send above the model row on a small phone
   await expect(button(page, "Queue follow-up")).toBeVisible();
   await page.evaluate(() => document.body.style.setProperty("--keyboard-height", "295px"));
   await twoRows(page);
+  await expect(button(page, "Host: laptop")).toBeHidden();
+  await expect(page.locator(".chat-title")).toContainText("laptop");
   if (process.env.UNIMUX_VISUAL_AUDIT_DIR) await page.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/composer-busy.png" });
   await button(page, "Stop").tap();
   await expect(button(page, "Stop")).toHaveCount(0);
@@ -375,4 +378,44 @@ test("pickers start at the trigger's left edge and shift only enough to fit", as
       await expect(popup).toHaveCount(0);
     }
   }
+});
+
+test("four settings fit an iPhone 13 and overflow stays reachable on narrower phones", async ({ page, hosts }) => {
+  await catalog(page, withUltracode);
+  const toggle = button(page, "Ultracode");
+  const more = button(page, "More model settings");
+  await expect(toggle).toBeVisible();
+  await toggle.tap();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  for (const width of [390, 320, 375, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    if (width === 320) {
+      await expect(more).toBeVisible();
+      await expect(toggle).toHaveCount(0);
+      await more.tap();
+      await page.getByRole("menuitem", { name: "Ultracode: On" }).tap();
+    } else {
+      await expect(more).toHaveCount(0);
+      await expect(toggle).toHaveAttribute("aria-pressed", String(width === 390));
+      await expect(button(page, "Plan mode")).toBeVisible();
+    }
+    await twoRows(page);
+    if (process.env.UNIMUX_VISUAL_AUDIT_DIR) {
+      await page.screenshot({ path: process.env.UNIMUX_VISUAL_AUDIT_DIR + "/four-" + width + ".png" });
+    }
+  }
+});
+
+test("both composer rows share left and right icon columns", async ({ page, hosts }) => {
+  await catalog(page, options);
+  const edges = await page.locator(".agent-composer-actions, .agent-context").evaluateAll(rows =>
+    rows.map(row => {
+      const icons = row.querySelectorAll("button svg, button .provider-icon");
+      return [icons[0]!, icons[icons.length - 1]!].map(icon => {
+        const rect = icon.getBoundingClientRect();
+        return rect.left + rect.width / 2;
+      });
+    }));
+  expect(edges).toHaveLength(2);
+  expect(edges[0]).toEqual(edges[1]);
 });
