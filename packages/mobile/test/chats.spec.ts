@@ -531,6 +531,32 @@ test("a failed local checkpoint blocks the send until the draft can be saved", a
   expect(await hosts.laptop.rpc("sessions.list")).toHaveLength(1);
 });
 
+test("blocked draft storage still allows navigation and preserves the in-memory draft", async ({ page, hosts }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.addInitScript(() => {
+    const get = Storage.prototype.getItem;
+    Storage.prototype.getItem = function(key) {
+      if (key.endsWith(".current")) throw new DOMException("Unavailable", "SecurityError");
+      return get.call(this, key);
+    };
+  });
+  await page.goto("/");
+  await expect(page.getByRole("alert")).toContainText(/draft/i);
+  await button(page, "New chat").tap();
+  await message(page).fill("private note");
+  await page.evaluate(() => {
+    Storage.prototype.removeItem = () => { throw new DOMException("Unavailable", "SecurityError"); };
+  });
+  await button(page, "Back to chats").tap();
+  await expect(page.getByRole("listitem")).toContainText("private note");
+  await expect(page.getByRole("alert")).toContainText(/draft/i);
+  await page.getByRole("listitem").getByRole("button").tap();
+  await expect(message(page)).toHaveValue("private note");
+  expect(errors).toEqual([]);
+  expect(await hosts.laptop.rpc("sessions.list")).toEqual([]);
+});
+
 test("a host switch keeps the latest unsaved draft in memory after a storage failure", async ({ page, hosts }) => {
   await page.addInitScript(() => {
     const write = Storage.prototype.setItem;

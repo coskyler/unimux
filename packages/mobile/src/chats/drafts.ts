@@ -20,8 +20,16 @@ export class Drafts {
 
   constructor(owner: string, hostId: string) {
     this.prefix = "unimux.mobile." + JSON.stringify([owner, hostId]) + ".";
-    const current = localStorage.getItem(this.prefix + "current");
-    for (const name of Object.keys(localStorage)) {
+    let current: string | null;
+    let names: string[];
+    try {
+      current = localStorage.getItem(this.prefix + "current");
+      names = Object.keys(localStorage);
+    } catch {
+      this.error = "Saved drafts could not be read on this device.";
+      return;
+    }
+    for (const name of names) {
       if (!name.startsWith(this.prefix + "draft.")) continue;
       const key = name.slice(this.prefix.length);
       try {
@@ -50,11 +58,13 @@ export class Drafts {
     const draft = this.active;
     if (!draft) return;
     this.active = undefined;
-    localStorage.removeItem(this.prefix + "current");
-    if (discard || !hasWork(draft.state)) {
-      this.records.delete(draft.key);
-      localStorage.removeItem(this.prefix + draft.key);
-    }
+    try {
+      localStorage.removeItem(this.prefix + "current");
+      if (discard || !hasWork(draft.state)) {
+        localStorage.removeItem(this.prefix + draft.key);
+        this.records.delete(draft.key);
+      }
+    } catch { this.error = "Could not update saved drafts on this device."; }
   }
 
   private save(draft: Draft) {

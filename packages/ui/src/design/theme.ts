@@ -3,12 +3,20 @@ export type Theme = typeof themes[number];
 
 const key = "unimux.theme";
 const changes = new EventTarget();
+let selection: Theme | undefined;
 // Both HTML entry points apply the saved palette before their stylesheets can paint.
-export const initialThemeScript = `document.documentElement.dataset.unimuxTheme = localStorage.getItem("${key}") || "${themes[0]}";`;
+export const initialThemeScript = `{
+  let theme;
+  try { theme = localStorage.getItem("${key}"); } catch {}
+  document.documentElement.dataset.unimuxTheme = theme || "${themes[0]}";
+}`;
 
 export function currentTheme(): Theme {
-  const stored = localStorage.getItem(key);
-  return themes.find(theme => theme === stored) ?? themes[0];
+  if (selection) return selection;
+  try {
+    const stored = localStorage.getItem(key);
+    return themes.find(theme => theme === stored) ?? themes[0];
+  } catch { return themes[0]; }
 }
 
 function applyTheme() {
@@ -21,14 +29,17 @@ function applyTheme() {
 
 export function initializeTheme() {
   window.addEventListener("storage", event => {
-    if (event.storageArea === localStorage && (event.key === key || event.key === null)) applyTheme();
+    if (event.storageArea !== localStorage || event.key !== key && event.key !== null) return;
+    selection = undefined;
+    applyTheme();
   });
   applyTheme();
 }
 
 export function selectTheme(theme: Theme) {
   if (currentTheme() === theme) return;
-  localStorage.setItem(key, theme);
+  selection = theme;
+  try { localStorage.setItem(key, theme); } catch { /* Keep this window's choice in memory. */ }
   applyTheme();
 }
 

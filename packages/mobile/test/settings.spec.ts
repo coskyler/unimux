@@ -94,19 +94,22 @@ test("a short settings drag cancels, a downward swipe dismisses, and Done still 
   await expect(sheet).toHaveCount(0);
 });
 
-test("Tailscale stays off when its startup preference cannot be read", async ({ page }) => {
+test("blocked storage keeps Tailscale off and leaves the theme usable in memory", async ({ page }) => {
   const calls: string[] = [];
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
   await page.exposeFunction("native", (name: string) => calls.push(name));
   await page.addInitScript(() => {
     Object.assign(window, { __TAURI__: { core: { invoke: Reflect.get(window, "native") } } });
-    const get = Storage.prototype.getItem;
-    Storage.prototype.getItem = function (key) {
-      if (key === "unimux.mobile.tailscale") throw new DOMException("No storage", "SecurityError");
-      return get.call(this, key);
-    };
+    Storage.prototype.getItem = Storage.prototype.setItem = () => { throw new DOMException("No storage", "SecurityError"); };
   });
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Set up Tailscale" })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-unimux-theme", "Unimux");
+  await page.getByRole("button", { name: "Settings", exact: true }).tap();
+  await page.getByRole("combobox", { name: "Theme" }).selectOption("Grove");
+  await expect(page.locator("html")).toHaveAttribute("data-unimux-theme", "Grove");
+  expect(errors).toEqual([]);
   expect(calls).toEqual([]);
 });
 
