@@ -268,7 +268,7 @@ test("resume a desktop chat, resolve a request, search and keep drafts separate 
   await expect(page.getByText("Laptop received confirm")).toHaveCount(0);
 });
 
-test("a work label sits close to its reply without its tap area covering the text", async ({ page, hosts }) => {
+test("a work label stays centered in its tap area without covering the reply", async ({ page, hosts }) => {
   await page.goto("/");
   await button(page, "New chat").tap();
   await message(page).fill("confirm");
@@ -283,7 +283,7 @@ test("a work label sits close to its reply without its tap area covering the tex
   const answer = (await reply.boundingBox())!;
   expect(hit.height).toBeGreaterThanOrEqual(44);
   expect(hit.y + hit.height).toBeLessThanOrEqual(answer.y);
-  expect(answer.y - label.y - label.height).toBeLessThan(8);
+  expect(label.y + label.height / 2).toBeCloseTo(hit.y + hit.height / 2, 0);
   await details.tap();
   await expect(details).toHaveAttribute("aria-expanded", "true");
 });
