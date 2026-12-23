@@ -125,7 +125,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: ChatBinding
   const wanted = setup ?? summary;
   // Never redirect a saved draft, explicit selection, or retry to another login.
   const wantedProvider = fixedProvider ?? setup?.loginId;
-  const pendingCatalog = eligible.some(p => (!wantedProvider || p.id === wantedProvider) && p.available && !p.details && p.error === undefined);
+  const pendingCatalog = eligible.some(p => (!wantedProvider || p.id === wantedProvider) && p.available && !p.details && !p.retry);
   const footerLoading = !connection.error && session?.phase !== "missing" && session?.phase !== "error" &&
     (!accounts.listSettled || (session?.phase === "syncing" && !summary) || pendingCatalog);
   // Until the initial list settles, the fastest login may not be the default.
@@ -397,6 +397,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: ChatBinding
     }
   }
 
+  const retryModels = ready && !signedOut && (selectedProvider?.retry ?? (!loginId && eligible.every(p => p.retry) && eligible[0]?.retry));
   const notice = session?.phase === "missing" ? "This saved session could not be found." :
     !ready ? undefined :
     session?.phase === "error" ? session.error :
@@ -404,7 +405,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: ChatBinding
     accounts.listSettled && loginId && (!selectedProvider || selectedProvider.retired) ? "This login is no longer available." :
     setup && loginId && accounts.listSettled && !accounts.selected.includes(loginId) ? "This login is disabled. Choose another login or enable it in Settings." :
     setup && accounts.selected.length === 0 ? "Select a provider to start a chat." :
-    setup && eligible.length && eligible.every(p => p.error) ? "Model catalog unavailable." :
+    retryModels ? "Model catalog unavailable." :
     setup && detachedWork ? "Previous conversation was left active. Use /resume to return." : undefined;
 
   return {
@@ -415,7 +416,7 @@ export function useAgentChat({ savedState, setSavedState, runTask }: ChatBinding
     id, setup, loginId, cwd, homeDirectory, data, ready, connection, session, footerLoading,
     draft, draftIntent, scope, setDraft, attachments, attaching, attachmentTypes, canAttach, chooseAttachments, receiveAttachments, canSteer, queueAction, canRestore, restoreQueued, steerQueued, withdrawal,
     removeAttachment: (key: string) => setSavedState(current => ({ ...current, attachments: (current.attachments ?? []).filter(file => attachmentKey(file) !== key) })),
-    operation, unconfirmed, notice, error, setError, canSend, busy, stopping, draftDelivery,
+    operation, unconfirmed, notice, retryModels, error, setError, canSend, busy, stopping, draftDelivery,
     canSignIn, signedOut, authState, authFailure, rateLimitFailure, canRetryPrompt, models, model, settings, selectedProvider,
     signIn: () => { if (loginId) accounts.signIn(loginId); },
     selectFolder, stop, resume, attach, canFreshChat, freshChat,

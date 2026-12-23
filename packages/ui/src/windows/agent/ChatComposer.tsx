@@ -268,6 +268,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
         {(notice || chat.error || showRetry || commandError) && (
           <div className="agent-feedback scroll-y">
             {notice && <span role="status">{notice}</span>}
+            {chat.retryModels && <Button onClick={chat.retryModels}>Retry models</Button>}
             {chat.error && <span role="alert">{chat.error}</span>}
             {commandError && <span role="alert">{commandError}</span>}
             {commandError && !command && chat.canSend && <Button onClick={() => {

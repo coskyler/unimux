@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import type { ProviderDetails } from "@unimux/daemon-protocol";
 import { useAgentClient } from "../agentClient/context";
-import { errorText } from "../agentClient/client";
 import type { Catalog } from "./Providers";
 
-type Details = { details?: ProviderDetails; error?: string };
+type Details = { details?: ProviderDetails; retry?: () => void };
 type CatalogRead = { cwd: string; auth: string | null; value: Details };
 
 /** A catalog belongs to one login and working directory. */
@@ -28,15 +27,23 @@ export function useProviderCatalogs(entries: Catalog[], ids: string[], cwd: stri
       return retained;
     });
     function load() {
+      if (cancelled) return;
       for (const [loginId, auth] of providers) {
         if (reading.has(loginId) || Date.now() - (fetched.get(loginId) ?? 0) < 45_000) continue;
         reading.add(loginId);
         const publish = (value: Details) => {
-          if (!cancelled) setSnapshot(current => ({ ...current, [loginId]: { cwd: cwd!, auth, value } }));
+          if (cancelled) return;
+          setSnapshot(current => {
+            const read = current[loginId];
+            // A failed background refresh must not remove working controls.
+            if (!value.details && read && read.cwd === cwd && read.auth === auth && read.value.details) return current;
+            return { ...current, [loginId]: { cwd: cwd!, auth, value } };
+          });
         };
+        publish({});
         void client.request("login.details", { loginId, cwd: cwd! }).then(details => {
           fetched.set(loginId, Date.now()); publish({ details });
-        }, error => publish({ error: errorText(error) })).finally(() => reading.delete(loginId));
+        }, () => publish({ retry: load })).finally(() => reading.delete(loginId));
       }
     }
     load();
@@ -47,6 +54,6 @@ export function useProviderCatalogs(entries: Catalog[], ids: string[], cwd: stri
     const read = snapshot[entry.id];
     const value = entry.available && ids.includes(entry.id) && read && read.cwd === cwd && read.auth === (entry.auth?.status ?? null)
       ? read.value : undefined;
-    return { ...entry, details: value?.details, error: value?.error };
+    return { ...entry, details: value?.details, retry: value?.retry };
   });
 }

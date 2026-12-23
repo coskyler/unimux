@@ -121,7 +121,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: string, model?: string) => boolean; directoryReady?: Promise<void>; homeFolders?: string[]; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; failItemRead?: boolean; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number; fail?:boolean}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean; sessionSpeed?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { failDetails?: string; rejectDismiss?: boolean; rejectTitleModel?: (loginId: string, model?: string) => boolean; directoryReady?: Promise<void>; homeFolders?: string[]; sourceFileReady?: Promise<void>; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; failItemRead?: boolean; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number; fail?:boolean}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean; sessionSpeed?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -229,6 +229,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
     const { id, method, params } = JSON.parse(args.frame) as { id: number; method: string; params: Record<string, unknown> };
     calls.push({ method, params });
     const respond = (result: unknown) => send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", id, result }) }, sender);
+    const reject = (message: string) => send({ type: "frame", frame: JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32009, message } }) }, sender);
     const target = params.sessionId ? sessions.get(String(params.sessionId)) : latest;
     const session = target?.summary;
     const queued = target?.queued ?? [];
@@ -301,6 +302,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
         return respond({ model: selected ?? models[0], models: models.map(id => ({ id, name: id })) });
       }
       case "login.details":
+        if (options.failDetails === params.loginId) return reject("Catalog unreachable");
         await options.detailsReady;
         const mode = { id: "agentMode", command: "plan", name: "Plan mode", role: "mode", preferenceScope: "login", type: "select", toggleChoice: "plan", defaultValue: "agent",
           choices: [{ id: "agent", name: "Agent" }, { id: "plan", name: "Plan", icon: "list-checks" }] };
@@ -506,6 +508,7 @@ async function agentDaemon(page: Page, options: { rejectTitleModel?: (loginId: s
       case "session.respond": {
         const request = pendingRequests.find(request=>request.id===params.requestId);
         const response = params.response as InteractionResponse;
+        if (options.rejectDismiss && "cancel" in response) return reject("Dismiss failed");
         await options.responseReady;
         await publish({ type: "request.closed", requestId: String(params.requestId), resolution:"cancel" in response ? {status:"cancelled"} : {status:"answered",response} });
         if (request?.responseMode !== "message") await publish({ type: "session.status", status: "running", turnId: session!.turnId });
@@ -1301,6 +1304,28 @@ test("the first send keeps the composer steady through subscription and catalog 
     await expect(model).toBeEnabled();
     expect(await monitor.evaluate(stop => stop())).toEqual([]);
   } finally { snapshot.resolve(); details.resolve(); receipt.resolve(); }
+});
+
+test("a saved login with a failed catalog can retry without losing the draft or switching providers", async ({ page }) => {
+  const options: { failDetails?: string } = {};
+  const daemon = await agentDaemon(page, options);
+  await page.goto("/");
+  await selectProvider(page, "Codex");
+  await composer(page).fill("Keep this on Codex");
+  options.failDetails = "codex";
+  await page.reload();
+  await expect(composer(page)).toHaveValue("Keep this on Codex");
+  await expect(sendButton(page)).toBeDisabled();
+  await expect(page.getByText("Model catalog unavailable.")).toBeVisible();
+  const reads = () => daemon.calls.filter(c => c.method === "login.details" && c.params.loginId === "claude").length;
+  const before = reads();
+  options.failDetails = undefined;
+  await page.getByRole("button", { name: "Retry models" }).click();
+  await expect(sendButton(page)).toBeEnabled();
+  expect(reads()).toBe(before);
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toHaveText("Keep this on Codex");
+  expect(daemon.calls.find(c => c.method === "session.create")?.params.loginId).toBe("codex");
 });
 
 test("a fresh draft cannot send through whichever login finishes loading first", async ({page}) => {
@@ -4917,6 +4942,36 @@ test("queue restore preserves text-only drafts and native steer promotion stays 
   await expect(queue).toHaveCount(0);
   expect(daemon.calls.find(c=>c.method==="session.queue.withdraw")).toBeTruthy();
   expect(daemon.calls.find(c=>c.method==="session.queue.steer")?.params.expectedTurnId).toBe("turn-1");
+});
+
+test("a failed question dismissal cannot send deferred answers when attachment support arrives", async ({ page }) => {
+  const ready = Promise.withResolvers<void>();
+  const options = { parity: true, rejectDismiss: true, claudeDetailsReady: undefined as Promise<void> | undefined };
+  const daemon = await agentDaemon(page, options);
+  await page.goto("/");
+  await selectProvider(page, "Claude");
+  await composer(page).fill("Ask a question");
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toBeVisible();
+  await daemon.emit({ type: "request.opened", request: { id: "question", turnId: "turn-1", kind: "question", responseMode: "message",
+    questions: [{ id: "note", prompt: "Add a note" }] } });
+  const card = page.getByRole("region", { name: "Agent questions" });
+  await card.getByRole("button", { name: "Attach to answers" }).click();
+  await expect(card.getByRole("button", { name: "Remove diagram.png from answers" })).toBeVisible();
+  await card.getByRole("textbox").fill("private answer");
+  options.claudeDetailsReady = ready.promise;
+  try {
+    await page.reload();
+    await expect(card.getByRole("textbox")).toHaveValue("private answer");
+    await card.getByRole("textbox").press("Enter");
+    await expect(card.getByText("Checking attachment support…")).toBeVisible();
+    await card.getByRole("button", { name: "Dismiss" }).click();
+    await expect(card.getByText("Dismiss failed")).toBeVisible();
+  } finally { ready.resolve(); }
+  await expect(page.getByRole("button", { name: /^Model: Sonnet/ })).toBeVisible();
+  await expect(card.getByText("Checking attachment support…")).toHaveCount(0);
+  await expect(card.getByRole("textbox")).toHaveValue("private answer");
+  expect(daemon.calls.filter(c => c.method === "session.respond").map(c => c.params.response)).toEqual([{ cancel: true }]);
 });
 
 test("asynchronous question drafts and answer attachments survive reload, rich previews remain selectable",async({page})=>{

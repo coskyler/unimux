@@ -150,6 +150,7 @@ function QuestionForm({ sessionId, request, online, active, pendingCount, saved,
 
   async function attachFiles() {
     if (!enabled || !attachmentTypes.length) return;
+    setDeferredAnswers(undefined);
     setAttaching(true);
     setAttachmentError(undefined);
     try {
@@ -218,7 +219,10 @@ function QuestionForm({ sessionId, request, online, active, pendingCount, saved,
         {pendingCount > 1 && <span aria-live="polite">{pendingCount} pending</span>}
         {!!attachmentTypes.length && <IconButton aria-label="Attach to answers" disabled={!enabled} onClick={()=>void attachFiles()}><Paperclip size={14}/></IconButton>}
         <IconButton aria-label={dismissLabel} disabled={!enabled}
-          onClick={() => void respond({ cancel: true })}><X size={14} aria-hidden="true"/></IconButton>
+          onClick={() => {
+            setDeferredAnswers(undefined);
+            void respond({ cancel: true });
+          }}><X size={14} aria-hidden="true"/></IconButton>
       </header>
       <div className="agent-question-body scroll-y scroll-isolated" key={question.id}>
         <QuestionField question={question} draft={draft} disabled={!enabled} onChange={update}/>
