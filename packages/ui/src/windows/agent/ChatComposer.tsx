@@ -1,8 +1,9 @@
+import { preserveEditorFocus, TouchControls } from "../../design/touch";
 import { Tooltip } from "../../design/Tooltip";
 import { AttachmentStrip } from "./AttachmentPreview";
 import { parseSlash, type AppCommandAction, type Delivery, type SessionSummary } from "@unimux/daemon-protocol";
 import { ArrowUp, ArrowUpRight, Folder, Paperclip, Play, Square } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
 import { useAgentClient } from "../../agentClient/context";
 import { agentShortcuts as shortcuts } from "./shortcuts";
 import { bindingLabel } from "../../shortcuts/commands";
@@ -60,7 +61,8 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
   const provider = chat.loginId ? chat.selectedProvider?.name ?? "Provider" : "Provider";
   const slash = chat.draftIntent && "literal" in chat.draftIntent ? undefined : parseSlash(chat.draft);
   const focus = () => input.current?.focus({ preventScroll: true });
-  const controller = useComposerOptions(chat, visible, focus);
+  const touch = useContext(TouchControls);
+  const controller = useComposerOptions(chat, visible, touch ? undefined : focus);
   const catalog = useSlashCommands({
     loginId: chat.loginId, sessionId: chat.id, cwd: chat.cwd, canSignIn: chat.canSignIn,
     actions: controller.commands,
@@ -311,7 +313,8 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
                 if (!event.repeat) pick(options[active ?? 0]!, event.key === "Tab");
               }
             }} />
-          <div className="agent-composer-tools" data-loading={chat.footerLoading || undefined}
+          <div className="agent-composer-tools" onMouseDown={touch ? preserveEditorFocus : undefined}
+            data-loading={chat.footerLoading || undefined}
             data-sending={chat.ready && chat.operation === "sending" || undefined}>
             {optionRowSlots === undefined ? actionButtons : <>
               <div className="agent-composer-actions">{actionButtons}</div>
@@ -321,7 +324,7 @@ export function ChatComposer({ chat, telemetry, input, visible, onRecent, onSign
         </form>
         {popup?.kind === "folder" && visible && canChooseFolder && chat.cwd &&
           <FolderPicker anchor={popup.anchor} current={chat.cwd} onClose={closePopup}
-            onSelect={cwd => { closePopup(); chat.selectFolder(cwd); focus(); }} />}
+            onSelect={cwd => { closePopup(); chat.selectFolder(cwd); if (!touch) focus(); }} />}
         {popup?.kind === "resume" && (
           <RecentSessions anchor={popup.anchor} onClose={closePopup} onSelect={(session) => {
             if (onRecent(session)) input.current?.focus({ preventScroll: true });

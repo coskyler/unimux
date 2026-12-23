@@ -63,7 +63,7 @@ The phone list and `/resume` show the same dots beside each timestamp. A pulsing
 
 Tap the compose icon to start a chat. The first row below the message contains attachments, host, folder and send controls. The second row contains the model and its settings. Tap the ellipsis for additional settings when available. Drag down over the composer to dismiss the keyboard. Swipe right across the chat to return to the list.
 
-Tap the context meter to see usage details. Tap again or elsewhere to dismiss them. Hold a composer button to see its label and release without activating it.
+Choosing a setting keeps the keyboard open if you were typing. Tap the context meter to see usage details. Tap again or elsewhere to dismiss them. Hold a composer button to see its label and release without activating it.
 
 Agents keep running on the host while the app is suspended. Returning reconnects and loads the latest conversation. Unsent drafts stay on the phone. Push notifications are unavailable.
 

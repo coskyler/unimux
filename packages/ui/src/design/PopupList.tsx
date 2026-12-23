@@ -1,9 +1,10 @@
 import { Check, TriangleAlert } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "./Button";
 import { Input } from "./Input";
 import { PopupRow } from "./PopupRow";
 import { searchPopupItems } from "./popupSearch";
+import { TouchControls } from "./touch";
 import { Tooltip } from "./Tooltip";
 
 export type PopupItem = {
@@ -24,6 +25,7 @@ export function PopupList({ title, items, selected, multiple, onPick, onDismiss,
   empty?: string;
   pageSize?: number;
 }) {
+  const touch = useContext(TouchControls);
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -33,7 +35,19 @@ export function PopupList({ title, items, selected, multiple, onPick, onDismiss,
   const shown = searchPopupItems(items, query);
   // An item can move while the menu is open, for example when a chat finishes.
   const active = activeId === undefined ? 0 : Math.max(0, shown.findIndex(item => item.id === activeId));
+  const highlight = !touch || activeId !== undefined || query.length > 0;
   const visible = limit ? shown.slice(0, Math.max(active + 1, limit)) : shown;
+
+  useLayoutEffect(() => {
+    // Search can temporarily borrow the software keyboard, including in a nested picker.
+    if (!touch) return;
+    const editor = touch.activeEditor();
+    const search = field.current;
+    if (!editor || !search) return;
+    return () => {
+      if (touch.activeEditor() === search && editor.isConnected) editor.focus({ preventScroll: true });
+    };
+  }, [touch]);
 
   useLayoutEffect(() => {
     const menu = list.current?.closest(".popup-menu");
@@ -50,7 +64,7 @@ export function PopupList({ title, items, selected, multiple, onPick, onDismiss,
     if (!query || document.activeElement !== field.current) current?.focus({ preventScroll: true });
     if (active || query) current?.scrollIntoView({ block: "nearest" });
     else list.current?.closest(".popup-menu")?.scrollTo(0, 0);
-  }, [active, query]);
+  }, [active, highlight, query]);
 
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     if (event.nativeEvent.isComposing) return;
@@ -98,13 +112,13 @@ export function PopupList({ title, items, selected, multiple, onPick, onDismiss,
 
   return <div className="popup-list" onKeyDown={navigate}>
     {items.length > 0 && <Input ref={field} tabIndex={-1} className="popup-search" aria-label={title ? `Search ${title.toLowerCase()}` : "Search actions"}
-      placeholder="Search…" value={query} aria-controls={id} aria-activedescendant={shown.length ? `${id}-${active}` : undefined}
+      placeholder="Search…" value={query} aria-controls={id} aria-activedescendant={highlight && shown.length ? `${id}-${active}` : undefined}
       onChange={event => { setQuery(event.currentTarget.value); setActiveId(undefined); }} />}
     <div id={id} ref={list} role={title ? "menu" : undefined} aria-label={title}>
       {visible.map((item, i) => <div key={item.id}>
         {item.group && (item.groupId ?? item.group) !== (shown[i-1]?.groupId ?? shown[i-1]?.group) && <div className="choice-group">{item.groupIcon}{item.group}</div>}
         <Tooltip content={item.description}>
-          <Button variant="ghost" id={`${id}-${i}`} data-active={active === i || undefined}
+          <Button variant="ghost" id={`${id}-${i}`} data-active={highlight && active === i || undefined}
             role={!selected ? "menuitem" : multiple ? "menuitemcheckbox" : "menuitemradio"}
             aria-checked={selected?.includes(item.id)} tabIndex={title && active === i ? 0 : -1}
             className="popup-action" onFocus={() => setActiveId(item.id)} onClick={item.open ?? (() => onPick(item.id))}>

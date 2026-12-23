@@ -7,7 +7,8 @@ import { HostPicker, type HostChoice } from "./HostPicker";
 import { useSlide } from "../useSlide";
 import { ConnectionNotice } from "../network/ConnectionNotice";
 
-export function ChatPage({ list, choice, drafts, visible, back, create, resume }: {
+export function ChatPage({ focusDraft, list, choice, drafts, visible, back, create, resume }: {
+  focusDraft: boolean;
   list: RefObject<HTMLElement | null>;
   choice: HostChoice;
   drafts: Drafts;
@@ -27,7 +28,7 @@ export function ChatPage({ list, choice, drafts, visible, back, create, resume }
   const title = chat.data?.session.title || (chat.id ? "Chat" : "New chat");
 
   useLayoutEffect(() => {
-    if (!chat.id) input.current?.focus({ preventScroll: true });
+    if (focusDraft && !chat.id) input.current?.focus({ preventScroll: true });
   }, []);
 
   return <main className="screen chat-page" ref={handle} aria-label={title}>

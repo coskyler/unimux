@@ -10,6 +10,7 @@ import { Drafts } from "./chats/drafts";
 import { MobileHost } from "./network/transport";
 import { useNetwork, type Network } from "./network/useNetwork";
 import { Settings } from "./Settings";
+import { activeEditor } from "./native";
 
 export function App() {
   const net = useNetwork();
@@ -75,6 +76,7 @@ function Hosts({ net, owner, settings }: { net: Network; owner: string; settings
   const peers = net.view!.peers;
   const preference = "unimux.mobile.host." + owner;
   const [bind] = useState(() => hostBindings(owner, net.recover));
+  const [focusDraft, setFocusDraft] = useState(true);
   const [selection, setSelection] = useState(() => restore(bind, preference, peers));
   const list = useRef<HTMLElement>(null);
   const [, changed] = useReducer(n => n + 1, 0);
@@ -92,7 +94,11 @@ function Hosts({ net, owner, settings }: { net: Network; owner: string; settings
       if (localStorage.getItem(preference) !== value) localStorage.setItem(preference, value);
     } catch { /* Draft persistence reports its own errors before sending. */ }
   }, [selection, active, net.view, net.visible, preference]);
-  const back = useCallback(() => { selection?.drafts.leave(); changed(); }, [selection]);
+  const back = useCallback(() => {
+    selection?.drafts.leave();
+    setFocusDraft(true);
+    changed();
+  }, [selection]);
   const refresh = useCallback(async () => {
     net.refresh();
     await selection?.host.refresh();
@@ -110,6 +116,7 @@ function Hosts({ net, owner, settings }: { net: Network; owner: string; settings
       if (drafts.active) {
         const { state } = drafts.active;
         if (state.mode !== "setup" || state.attachments?.length || state.pending || peerIssue(target)) return;
+        setFocusDraft(!!activeEditor());
         next.drafts.open({ ...newAgentSetup(next.host.client, target.homeDirectory), draft: state.draft });
         if (!next.drafts.error) drafts.leave(true);
       } else next.drafts.leave();
@@ -117,6 +124,7 @@ function Hosts({ net, owner, settings }: { net: Network; owner: string; settings
     },
   };
   function create() {
+    setFocusDraft(true);
     drafts.open(newAgentSetup(client, host.homeDirectory));
     changed();
   }
@@ -133,7 +141,7 @@ function Hosts({ net, owner, settings }: { net: Network; owner: string; settings
             if (draft) { drafts.open(draft.state, draft.key); changed(); }
             else if (session) resume(session.id);
           }}/>
-        {drafts.active && <ChatPage key={drafts.active.key} list={list} choice={choice} drafts={drafts} visible={net.visible}
+        {drafts.active && <ChatPage key={drafts.active.key} focusDraft={focusDraft} list={list} choice={choice} drafts={drafts} visible={net.visible}
           create={create} back={back} resume={resume}/>}
       </MediaViewerProvider>
     </Providers>

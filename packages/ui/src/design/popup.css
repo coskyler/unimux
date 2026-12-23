@@ -59,6 +59,7 @@ button.popup-action {
   text-align: start;
 }
 
-.popup-action:hover, .popup-action[data-active] {
-  background: var(--surface-hover);
+.popup-action[data-active] { background: var(--surface-hover); }
+@media (hover: hover) {
+  .popup-action:hover { background: var(--surface-hover); }
 }

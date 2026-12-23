@@ -15,6 +15,8 @@ const options: ProviderOption[] = [
   { id: "planner", name: "Plan mode", role: "mode", type: "toggle", icon: "list-checks" },
 ];
 
+const withUltracode: ProviderOption[] = [...options, { id: "ultracode", name: "Ultracode", type: "toggle", icon: "code-xml" }];
+
 // Exercise arbitrary provider catalogs without changing the shared test daemon.
 async function catalog(page: Page, config: ProviderOption[]) {
   await page.addInitScript(config => {
@@ -229,4 +231,127 @@ test("dragging, cancellation and leaving a chat disarm touch hints", async ({ pa
   await expect(page.locator(".chat-page")).toHaveCount(0);
   await page.waitForTimeout(600);
   expect(hosts.feedback).toEqual(["impact"]);
+});
+
+test("one tap applies a picker choice without moving focus from the draft", async ({ page, hosts }) => {
+  await catalog(page, options);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.fill("still typing");
+  await message.evaluate(el => {
+    el.addEventListener("blur", () => el.dataset.blurred = "true");
+  });
+  await button(page, "Model: Sample Pro Medium").tap();
+  const menu = page.getByRole("dialog");
+  await expect(menu).toBeVisible();
+  await expect(menu.locator("[data-active]")).toHaveCount(0);
+  await expect(message).toBeFocused();
+  await page.getByRole("menuitemradio", { name: "Sample Pro" }).tap();
+  await expect(message).toBeFocused();
+  await page.getByRole("menuitemradio", { name: "High" }).tap();
+  await expect(button(page, "Model: Sample Pro High")).toBeVisible();
+  await button(page, "Permissions: Ask first").tap();
+  await page.getByRole("menuitemradio", { name: "Review" }).tap();
+  await expect(button(page, "Permissions: Review")).toBeVisible();
+  await button(page, "Folder: ~").tap();
+  await page.getByRole("menuitem", { name: "checkout" }).tap();
+  await page.getByRole("menuitem", { name: "Select folder" }).tap();
+  await expect(button(page, "Folder: checkout")).toBeVisible();
+  await button(page, "Plan mode").tap();
+  await expect(button(page, "Plan mode")).toHaveAttribute("aria-pressed", "true");
+  await expect(message).toBeFocused();
+  await expect(message).not.toHaveAttribute("data-blurred");
+  await expect(message).toHaveValue("still typing");
+});
+
+test("tapping a setting never summons a closed keyboard, including overflow and search", async ({ page, hosts }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await catalog(page, withUltracode);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.blur();
+  await message.evaluate(el => el.addEventListener("focus", () => el.dataset.refocused = "true"));
+  const more = button(page, "More model settings");
+  await more.tap();
+  await page.getByRole("menuitem", { name: "Ultracode: Off" }).tap();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(message).not.toBeFocused();
+  await more.tap();
+  await expect(page.getByRole("menuitem", { name: "Ultracode: On" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Plan mode: Off" }).tap();
+  await more.tap();
+  await expect(page.getByRole("menuitem", { name: "Plan mode: On" })).toBeVisible();
+  await more.tap();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await button(page, "Folder: ~").tap();
+  const search = page.getByRole("textbox", { name: "Search choose folder" });
+  await search.tap();
+  await expect(search).toBeFocused();
+  await search.fill("checkout");
+  await page.getByRole("menuitem", { name: "checkout" }).tap();
+  await page.getByRole("menuitem", { name: "Select folder" }).tap();
+  await expect(button(page, "Folder: checkout")).toBeVisible();
+  await expect(message).not.toHaveAttribute("data-refocused");
+});
+
+test("host switches keep the keyboard state of the original draft", async ({ page, hosts }) => {
+  await page.goto("/");
+  await button(page, "New chat").tap();
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await expect(button(page, "Model: Laptop One")).toBeVisible();
+  await message.fill("work here");
+  await message.blur();
+  await button(page, "Host: laptop").tap();
+  await page.getByRole("menuitemradio", { name: "studio" }).tap();
+  await expect(button(page, "Model: Studio One")).toBeVisible();
+  await expect(message).not.toBeFocused();
+  await message.tap();
+  await button(page, "Host: studio").tap();
+  await page.getByRole("menuitemradio", { name: "laptop" }).tap();
+  await expect(button(page, "Model: Laptop One")).toBeVisible();
+  await expect(message).toBeFocused();
+  await expect(message).toHaveValue("work here");
+});
+
+test("search can borrow the keyboard and return it to the draft", async ({ page, hosts }) => {
+  await catalog(page, options);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.fill("draft");
+  await button(page, "Permissions: Ask first").tap();
+  const search = page.getByRole("textbox", { name: "Search permissions" });
+  await search.tap();
+  await search.fill("review");
+  await page.getByRole("menuitemradio", { name: "Review" }).tap();
+  await expect(button(page, "Permissions: Review")).toBeVisible();
+  await expect(message).toBeFocused();
+  await expect(message).toHaveValue("draft");
+  await button(page, "Folder: ~").tap();
+  await page.getByRole("textbox", { name: "Search choose folder" }).fill("checkout");
+  await page.getByRole("menuitem", { name: "checkout" }).tap();
+  await expect(page.getByRole("menuitem", { name: "Select folder" })).toBeVisible();
+  await expect(message).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(message).toBeFocused();
+});
+
+test("touch picker dismissal keeps draft focus and never selects a highlighted row", async ({ page, hosts }) => {
+  await catalog(page, options);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.fill("keep this");
+  const model = button(page, "Model: Sample Pro Medium");
+  await model.tap();
+  await button(page, "Permissions: Ask first").tap();
+  await expect(page.getByRole("dialog", { name: "Permissions" })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(message).toBeFocused();
+  await model.tap();
+  await page.getByRole("menuitemradio", { name: "Sample Pro" }).tap();
+  await button(page, "Back to models").tap();
+  await expect(page.getByRole("dialog", { name: "Model", exact: true })).toBeVisible();
+  // The model popup covers the center of the editor.
+  await message.tap({ position: { x: (await message.boundingBox())!.width - 12, y: 14 } });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(model).toBeVisible();
+  await expect(message).toHaveValue("keep this");
 });

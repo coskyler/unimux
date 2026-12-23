@@ -66,8 +66,24 @@ final class Chat: XCTestCase {
         let message = app.textViews.firstMatch
         XCTAssertTrue(message.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        func changeModel(from: String, to: String, typing: Bool) {
+            func model(_ name: String) -> XCUIElement {
+                app.webViews.firstMatch.descendants(matching: .any)
+                    .matching(NSPredicate(format: "label CONTAINS %@", "Laptop " + name)).firstMatch
+            }
+            XCTAssertTrue(model(from).isHittable, app.webViews.firstMatch.debugDescription)
+            model(from).tap()
+            XCTAssertTrue(model(to).waitForExistence(timeout: 5), app.webViews.firstMatch.debugDescription)
+            XCTAssertEqual(app.keyboards.firstMatch.exists, typing)
+            model(to).tap()
+            XCTAssertTrue(model(from).waitForNonExistence(timeout: 5), app.webViews.firstMatch.debugDescription)
+            XCTAssertTrue(model(to).isHittable)
+            XCTAssertEqual(app.keyboards.firstMatch.exists, typing)
+        }
+        changeModel(from: "One", to: "Two", typing: true)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        changeModel(from: "Two", to: "One", typing: false)
         tap("Attach files")
         XCTAssertTrue(app.buttons["Photo Library"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Choose Files"].exists)

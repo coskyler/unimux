@@ -1,10 +1,9 @@
 import { useEffect, useRef, type TouchEvent as ReactTouchEvent } from "react";
-
-export type TouchTooltips = { onHold?(): void };
+import type { TouchPolicy } from "./touch";
 
 // Assume an action unless the caller explicitly opts into tap. A submit
 // button, for example, can have an action without an onClick handler.
-export function useTouchTooltip(touch: TouchTooltips | undefined, tap: boolean, open: boolean, change: (show: boolean) => void) {
+export function useTouchTooltip(touch: TouchPolicy | undefined, tap: boolean, open: boolean, change: (show: boolean) => void) {
   const gesture = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => gesture.current?.abort(), [touch, tap]);
 

@@ -44,7 +44,7 @@ function toggleState(option: ProviderOption, value: OptionValue | undefined) {
 }
 type Chat = ReturnType<typeof useAgentChat>;
 
-export function useComposerOptions(chat: Chat, visible: boolean, focus: () => void) {
+export function useComposerOptions(chat: Chat, visible: boolean, focus?: () => void) {
   const [open, setOpen] = useState<Panel>();
   const close = useCallback(() => setOpen(undefined), []);
   useEffect(() => { if (!visible) close(); }, [visible, close]);
@@ -52,7 +52,7 @@ export function useComposerOptions(chat: Chat, visible: boolean, focus: () => vo
   function apply(patch: ChatSettings, loginId = chat.loginId) {
     void chat.configure(patch, loginId);
     close();
-    focus();
+    focus?.();
   }
   function model(element: HTMLElement) {
     setOpen(open?.field === "model" ? undefined : { field: "model", anchor: above(element) });

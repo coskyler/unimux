@@ -1,6 +1,7 @@
 import { getOverflowAncestors, useFloating } from "@floating-ui/react";
-import { useLayoutEffect, type KeyboardEventHandler, type ReactNode } from "react";
+import { useContext, useLayoutEffect, type KeyboardEventHandler, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { preserveEditorFocus, TouchControls } from "./touch";
 import { PopupActions } from "./PopupActions";
 import { useOverlayLayout } from "./overlay";
 
@@ -21,6 +22,7 @@ export function PopupSurface({ anchor, children, onClose, onKeyDown, className, 
   className?: string;
   label?: string;
 }) {
+  const touch = useContext(TouchControls);
   const layout = useOverlayLayout(true, anchor.placement ? 4 : 0);
   const { refs, floatingStyles, isPositioned } = useFloating({
     ...layout, placement: anchor.placement === "above" ? "top-start" : "bottom-start",
@@ -44,13 +46,14 @@ export function PopupSurface({ anchor, children, onClose, onKeyDown, className, 
   useLayoutEffect(() => {
     const menu = refs.floating.current;
     if (!menu) return;
-    if (label && !menu.contains(document.activeElement)) menu.focus({ preventScroll: true });
+    const previous = document.activeElement;
+    if (!touch && label && !menu.contains(previous)) menu.focus({ preventScroll: true });
 
     function outside(event: PointerEvent) {
       if (!(event.target instanceof Node) || menu?.contains(event.target)) return;
       if ((label || anchor.placement === "above") && anchor.element.contains(event.target)) {
         // WebKit can focus the pane on press, closing the picker before the trigger's click toggles it.
-        if (label && event.button === 0 && anchor.element instanceof HTMLButtonElement) {
+        if (!touch && label && event.button === 0 && anchor.element instanceof HTMLButtonElement) {
           event.preventDefault();
           anchor.element.focus({ preventScroll: true });
         }
@@ -63,11 +66,13 @@ export function PopupSurface({ anchor, children, onClose, onKeyDown, className, 
       if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
       // Disabling a focused action can move focus to body, where Escape would stop the active turn.
       const target = event.target;
-      if (!(target instanceof Node) || (target !== document.body && !menu?.contains(target) && !anchor.element.contains(target))) return;
+      if (!(target instanceof Node)) return;
+      const retainedFocus = touch && target === previous;
+      if (!retainedFocus && target !== document.body && !menu?.contains(target) && !anchor.element.contains(target)) return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
-      anchor.element.focus({ preventScroll: true });
+      if (!touch) anchor.element.focus({ preventScroll: true });
     }
 
     // Check clipping after layout. During a window resize Dockview can still have its old bounds.
@@ -89,12 +94,13 @@ export function PopupSurface({ anchor, children, onClose, onKeyDown, className, 
       for (const ancestor of dismissOnScroll) ancestor.removeEventListener("scroll", onClose);
       window.removeEventListener("blur", onClose);
     };
-  }, [anchor, label, onClose, refs.floating]);
+  }, [anchor, label, onClose, refs.floating, touch]);
 
   return createPortal(
     <div className={`popup-surface popup-menu scroll-y scroll-isolated${className ? ` ${className}` : ""}`} ref={refs.setFloating}
       style={{ ...floatingStyles, opacity: isPositioned ? undefined : 0 }}
       role={label ? "dialog" : "menu"} aria-label={label} tabIndex={label ? -1 : undefined} onKeyDown={onKeyDown}
+      onMouseDown={touch ? preserveEditorFocus : undefined}
       onBlur={(event) => {
         const next = event.relatedTarget;
         if (label && next && !event.currentTarget.contains(next) && !anchor.element.contains(next)) onClose();

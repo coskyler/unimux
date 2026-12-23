@@ -5,12 +5,14 @@ import {
 import { cloneElement, createContext, useContext, useEffect, useId, useState, type HTMLProps, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useOverlayLayout } from "./overlay";
-import { useTouchTooltip, type TouchTooltips } from "./useTouchTooltip";
+import { TouchControls } from "./touch";
+import { useTouchTooltip } from "./useTouchTooltip";
 import "./tooltip.css";
 
-const ActiveTooltip = createContext<{ active: ReturnType<typeof useState<string>>; touch?: TouchTooltips } | null>(null);
+const ActiveTooltip = createContext<ReturnType<typeof useState<string>> | null>(null);
 
-export function TooltipProvider({ children, touch }: { children: ReactNode; touch?: TouchTooltips }) {
+export function TooltipProvider({ children }: { children: ReactNode }) {
+  const touch = useContext(TouchControls);
   const active = useState<string>();
   const [, setActive] = active;
   useEffect(() => {
@@ -19,7 +21,7 @@ export function TooltipProvider({ children, touch }: { children: ReactNode; touc
     document.addEventListener("visibilitychange", dismiss);
     return () => document.removeEventListener("visibilitychange", dismiss);
   }, [touch]);
-  return <ActiveTooltip value={{ active, touch }}>{children}</ActiveTooltip>;
+  return <ActiveTooltip value={active}>{children}</ActiveTooltip>;
 }
 
 type TooltipProps = {
@@ -44,7 +46,8 @@ const interactiveClose: HandleClose = context => {
 };
 
 export function Tooltip({ children, content, touchContent, tapToToggle = false, delayMs = 400, placement = "top", interactive = false }: TooltipProps) {
-  const { active: [active, setActive], touch } = useContext(ActiveTooltip)!;
+  const [active, setActive] = useContext(ActiveTooltip)!;
+  const touch = useContext(TouchControls);
   const id = useId();
   const label = touch ? touchContent ?? content : content;
   const enabled = label != null && label !== "";
