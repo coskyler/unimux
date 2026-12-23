@@ -167,6 +167,7 @@ class CodexSession implements ProviderSession {
   private readonly pendingRequests = new Map<string | number, { controller: AbortController; threadId: string; turnId: string | null }>();
   private readonly resolvedRequests = new Set<string>();
   private readonly rootTurns = new Set<string>();
+  private localTurn?: Promise<void>;
   private active?: ActiveTurn;
   private readonly wakes = new Map<string, ActiveTurn>();
   private readonly directChildren = new Set<string>();
@@ -269,7 +270,7 @@ class CodexSession implements ProviderSession {
   }
 
   private continueParent() {
-    if (!this.parentCompleted || this.closed || this.rootTurns.size || this.active && !this.active.terminal || !this.reports.size) return;
+    if (!this.parentCompleted || this.closed || this.rootTurns.size || this.localTurn || !this.reports.size) return;
     const reports = [...this.reports.values()];
     const earlier = [...this.siblingResults].filter(([id]) => !this.reports.has(id)).map(([, text]) => text);
     const input = [...earlier, ...reports.map(report => report.text)].join("\n");
@@ -278,7 +279,7 @@ class CodexSession implements ProviderSession {
     this.parentCompleted = false;
     this.telemetry.openTurn?.(context => {
       for (const report of reports) if (report.taskId) this.telemetry.backgroundReported?.(report.taskId);
-      return this.runTurn(context, codexInput(input));
+      return this.run(input, context);
     });
   }
 
@@ -308,11 +309,11 @@ class CodexSession implements ProviderSession {
   }
 
   async canReleaseIdle(): Promise<boolean> {
-    if (this.active || this.closed || this.pendingRequests.size || this.inventory.authenticating) return false;
+    if (this.localTurn || this.closed || this.pendingRequests.size || this.inventory.authenticating) return false;
     const revision = this.activityRevision;
     // Paseo inspects all loaded threads, since subagents own their own terminals.
     // Treat unsupported, incomplete, or malformed inventories as a veto.
-    const stillIdle = () => !this.active && !this.closed && !this.pendingRequests.size && !this.inventory.authenticating && this.activityRevision === revision;
+    const stillIdle = () => !this.localTurn && !this.closed && !this.pendingRequests.size && !this.inventory.authenticating && this.activityRevision === revision;
     const ids = new Set([this.threadId]);
     for await (const page of codexPages(this.rpc,"thread/loaded/list",{})) {
       if (!stillIdle() || !page.every((id): id is string=>typeof id==="string")) return false;
@@ -337,7 +338,11 @@ class CodexSession implements ProviderSession {
     return [...(await listSkills(this.rpc, this.cwd)).map(({ path: _, ...command }) => command), COMPACT, USAGE];
   }
 
-  async runCommand(id: string, args: string, context: ProviderTurn): Promise<TurnResult> {
+  runCommand(id: string, args: string, context: ProviderTurn) {
+    return this.submit(() => this.command(id, args, context));
+  }
+
+  private async command(id: string, args: string, context: ProviderTurn): Promise<TurnResult> {
     if (context.signal.aborted) return { outcome: "interrupted" };
     if (id === USAGE.id) {
       if (args || context.attachments?.length) return { outcome: "failed", error: "Codex /usage takes no arguments or attachments." };
@@ -380,7 +385,25 @@ class CodexSession implements ProviderSession {
   }
 
   run(text: string, context: ProviderTurn): Promise<TurnResult> {
-    return this.runTurn(context, codexInput(text, context));
+    return this.submit(() => this.runTurn(context, codexInput(text, context)));
+  }
+
+  // Reserve the local submission before policy, skill or login reads. Native
+  // turns still claim their own IDs independently while those reads are pending.
+  private async submit(run: () => Promise<TurnResult>) {
+    const previous = this.localTurn;
+    const done = Promise.withResolvers<void>();
+    this.localTurn = done.promise;
+    try {
+      if (previous) await previous;
+      return await run();
+    } finally {
+      done.resolve();
+      if (this.localTurn === done.promise) {
+        this.localTurn = undefined;
+        if (this.reports.size) setImmediate(() => this.continueParent());
+      }
+    }
   }
 
   async steer(text: string, input: SteeringInput) {

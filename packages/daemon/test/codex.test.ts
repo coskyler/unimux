@@ -31,6 +31,42 @@ test("Codex shutdown escalates when the server ignores EOF and termination", { t
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 });
 
+for (const denied of [false, true]) {
+  test(`a Codex child report waits for the foreground turn even if preflight ${denied ? "fails" : "succeeds"}`, { timeout: 5000 }, async t => {
+    const events: string[] = [];
+    const child = Promise.withResolvers<void>();
+    const report = Promise.withResolvers<string>();
+    const context = {
+      signal: new AbortController().signal, saveSessionId() {}, update() {}, async request() { throw new Error(); },
+    };
+    let submitting = false;
+    const provider = codexProvider(process.execPath, [fixture, "--review-on-config"]);
+    const runtime = await provider.open({
+      cwd: process.cwd(),
+      onBackgroundWork(work) { if (submitting && work.status === "completed") child.resolve(); },
+      openTurn(run) {
+        events.push("report");
+        void run({ ...context, turnId: "continuation" }).then(result => report.resolve(result.outcome), report.reject);
+        return true;
+      },
+    });
+    t.after(() => runtime.close());
+    assert.equal((await runtime.run("dispatch reviewer", { ...context, turnId: "parent" })).outcome, "completed");
+    submitting = true;
+    const turn = runtime.run("previous command", {
+      ...context, turnId: "foreground", saveSessionId() { events.push("prompt"); },
+      settings: { model: "model", options: denied ? { permissions: "askUntrusted" } : {} },
+    });
+    await child.promise;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(events, []);
+    await runtime.commands!(); // Complete the fixture's delayed policy read.
+    assert.equal((await turn).outcome, denied ? "failed" : "completed");
+    assert.equal(await report.promise, "completed");
+    assert.deepEqual(events, denied ? ["report"] : ["prompt", "report"]);
+  });
+}
+
 test("Codex waits for a wake during login verification and checks the login again before submission", { timeout: 5000 }, async t => {
   const events: string[] = [];
   const checking = Promise.withResolvers<void>();

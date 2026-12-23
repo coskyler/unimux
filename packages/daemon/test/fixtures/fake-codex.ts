@@ -22,6 +22,8 @@ let stallInterrupt = false;
 let sendDiffs = true;
 let background = false;
 let visibleChild = false;
+let finishReview: (() => void) | undefined;
+let releasePolicy: (() => void) | undefined;
 let activeGoal = false;
 let interruptCommands = false;
 let terminalCleanupFails = false;
@@ -98,6 +100,12 @@ lines.on("line", (line) => {
     else reply(id, { data: [{ id: ":danger-full-access", allowed: process.argv.includes("--managed-options") }, { id: ":read-only", allowed: true }], nextCursor: "page2" });
   }
   if (method === "configRequirements/read") {
+    if (finishReview) {
+      finishReview();
+      finishReview = undefined;
+      releasePolicy = () => reply(id, { requirements: { allowedApprovalPolicies: ["on-request"] } });
+      return;
+    }
     if (process.argv.includes("--managed-options")) reply(id, { requirements: {
       models: { newThread: { model: "host/protected", modelReasoningEffort: "deep", serviceTier: "burst" } },
       autoReview: { requiredOnModels: ["protected"] },
@@ -179,6 +187,8 @@ lines.on("line", (line) => {
   }
   if (method === "account/login/cancel") reply(id, {});
   if (method === "skills/list") {
+    releasePolicy?.();
+    releasePolicy = undefined;
     reply(id, { data: [{ cwd: process.cwd(), skills: [
       { name: "fixture-skill", path: "fixture/SKILL.md", description: "Fixture skill", enabled: true },
       ...["clear", "compact", "usage"].map(name => ({ name, path: `${name}/SKILL.md`, description: "Conflicting skill", enabled: true })),
@@ -383,18 +393,21 @@ lines.on("line", (line) => {
           requestedSchema: { type: "object", properties: { name: { type: "string", enum: ["Blue", "Green"] }, confirmed: { type: "boolean" } }, required: ["name", "confirmed"] },
         } });
         break;
-      case "dispatch reviewer":
+      case "dispatch reviewer": {
         notify("item/completed", { item: { type: "subAgentActivity", id: "spawn", kind: "started", agentThreadId: "reviewer", agentPath: "/root/reviewer" } });
         notify("turn/started", {threadId:"reviewer", turn:{id:"review",status:"inProgress"}});
         notify("item/completed", {item:{type:"subAgentActivity",id:"early-spawn",kind:"started",agentThreadId:"early",agentPath:"/root/early"}});
         notify("turn/started", {threadId:"early",turn:{id:"early-turn",status:"inProgress"}});
         notify("turn/completed", {threadId:"early",turn:{id:"early-turn",status:"completed",items:[{type:"agentMessage",text:"EARLY_RESULT"}]}});
         finish("Review dispatched");
-        setTimeout(() => {
+        const complete = () => {
           notify("item/completed", {threadId:"reviewer",turnId:"review",item:{id:"reply",type:"agentMessage",text:"REVIEW_COMPLETE"}});
           notify("turn/completed", {threadId:"reviewer",turn:{id:"review",status:"completed",items:[]}});
-        }, 35);
+        };
+        if (process.argv.includes("--review-on-config")) finishReview = complete;
+        else setTimeout(complete, 35);
         break;
+      }
       case "Child early: EARLY_RESULT\nChild reviewer: REVIEW_COMPLETE": finish("Review summarized"); break;
       case "child approval":
         finish("parent finished");
