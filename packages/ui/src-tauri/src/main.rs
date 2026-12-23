@@ -21,7 +21,7 @@ fn main() {
 
     let builder =
         tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            commands::focus_existing(app);
+            commands::activate(app);
         }));
     #[cfg(windows)]
     let builder = builder.plugin(tauri_plugin_window_controls::init());
@@ -80,9 +80,12 @@ fn main() {
         ])
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => commands::request_close(window, api),
-            WindowEvent::Destroyed => window
-                .state::<agent_client::AgentConnections>()
-                .forget_window(window.label()),
+            WindowEvent::Destroyed => {
+                window
+                    .state::<agent_client::AgentConnections>()
+                    .forget_window(window.label());
+                commands::window_destroyed(window);
+            }
             WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                 if let Some(window) = window.get_webview_window(window.label()) {
                     commands::record_bounds(&window);
@@ -99,14 +102,7 @@ fn main() {
                 }
             }
             #[cfg(target_os = "macos")]
-            RunEvent::Reopen {
-                has_visible_windows: false,
-                ..
-            } => {
-                if let Err(error) = commands::reopen(app) {
-                    eprintln!("Unable to reopen unimux: {error}");
-                }
-            }
+            RunEvent::Reopen { .. } => commands::activate(app),
             _ => {}
         });
 }

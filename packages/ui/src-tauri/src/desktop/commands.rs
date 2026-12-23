@@ -37,6 +37,25 @@ struct Quit {
     remaining: BTreeSet<String>,
 }
 
+impl DesktopState {
+    fn needs_window(&self) -> bool {
+        !self.exiting
+            && self.quitting.is_none()
+            && self.opening.is_empty()
+            && self.store.catalog.windows.is_empty()
+    }
+
+    // Ready windows normally unregister before destruction. A window that failed
+    // startup can be closed by the OS without ever reaching that handshake.
+    fn forget_destroyed(&mut self, label: &str) -> bool {
+        if self.exiting || self.store.catalog.windows.remove(label).is_none() {
+            return false;
+        }
+        self.ready.remove(label);
+        true
+    }
+}
+
 impl Desktop {
     pub fn new(store: Store) -> Self {
         Self(Mutex::new(DesktopState {
@@ -708,53 +727,60 @@ pub async fn desktop_quit_ready(
     Ok(())
 }
 
-pub fn focus_existing(app: &AppHandle) {
+pub fn window_destroyed(window: &tauri::Window) {
+    let Some(desktop) = window.try_state::<Desktop>() else {
+        return;
+    };
+    let Ok(mut state) = desktop.state() else {
+        return;
+    };
+    if !state.forget_destroyed(window.label()) {
+        return;
+    }
+    if let Err(error) = state.store.checkpoint() {
+        eprintln!("Unable to save closed window: {error}");
+    }
+    drop(state);
+    let _ = window.app_handle().emit(CATALOG_CHANGED, ());
+}
+
+pub fn activate(app: &AppHandle) {
     let Some(desktop) = app.try_state::<Desktop>() else {
         return;
     };
-    if let Ok(state) = desktop.state() {
-        let labels = state.ready.clone();
+    let Ok(state) = desktop.state() else { return };
+    if state.needs_window() {
         drop(state);
-        let target = labels
-            .iter()
-            .filter_map(|label| app.get_webview_window(label))
-            .find(|window| window.is_focused().unwrap_or(false))
-            .or_else(|| {
-                labels
-                    .iter()
-                    .find_map(|label| app.get_webview_window(label))
-            });
-        if let Some(target) = target {
-            windows::focus(&target);
-        }
-    };
-}
-
-#[cfg(target_os = "macos")]
-pub fn reopen(app: &AppHandle) -> Result<()> {
-    let desktop = app.state::<Desktop>();
-    let state = desktop.state()?;
-    let existing = state.store.catalog.windows.iter().next();
-    if existing.is_some()
-        && state
-            .store
-            .catalog
-            .windows
-            .keys()
-            .any(|label| app.get_webview_window(label).is_some())
-    {
-        drop(state);
-        focus_existing(app);
-        return Ok(());
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let desktop = app.state::<Desktop>();
+            if let Err(error) = create_registered_window(
+                &app,
+                &desktop,
+                super::catalog::FIRST_WINDOW,
+                None,
+                |catalog, _| {
+                    catalog.ensure_window();
+                    Ok(())
+                },
+            ) {
+                eprintln!("Unable to reopen unimux: {error}");
+            }
+        });
+        return;
     }
-    let (label, bounds) = existing
-        .map(|(label, window)| (label.clone(), window.bounds))
-        .unwrap_or_else(|| (super::catalog::FIRST_WINDOW.to_owned(), None));
+    let labels = state.ready.clone();
     drop(state);
-    create_registered_window(app, &desktop, &label, bounds, |catalog, _| {
-        catalog.ensure_window();
-        Ok(())
-    })
+    let windows = labels
+        .iter()
+        .filter_map(|label| app.get_webview_window(label));
+    let target = windows
+        .clone()
+        .find(|window| window.is_focused().unwrap_or(false))
+        .or_else(|| windows.into_iter().next());
+    if let Some(target) = target {
+        windows::focus(&target);
+    }
 }
 
 #[cfg(test)]
@@ -762,6 +788,55 @@ mod tests {
     use super::*;
     use crate::desktop::catalog::{populated_catalog, DesktopWindow, FIRST_WINDOW};
     use serde_json::json;
+
+    #[test]
+    fn a_failed_secondary_window_releases_its_workspace_when_closed() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = Store::open(directory.path().join("catalog.json")).unwrap();
+        store.catalog = populated_catalog();
+        store
+            .catalog
+            .open_next_window(FIRST_WINDOW, "failed", None)
+            .unwrap();
+        let desktop = Desktop::new(store);
+        let mut state = desktop.state().unwrap();
+        state.ready.insert(FIRST_WINDOW.into());
+        assert_eq!(
+            state.store.catalog.open_window("experiments"),
+            Some("failed")
+        );
+        assert!(state.forget_destroyed("failed"));
+        assert!(!state.forget_destroyed("failed"));
+        assert!(state.store.catalog.open_window("experiments").is_none());
+        assert_eq!(
+            state.store.catalog.observer("experiments"),
+            Some(FIRST_WINDOW)
+        );
+        assert!(state.ready.contains(FIRST_WINDOW));
+        state.exiting = true;
+        assert!(!state.forget_destroyed(FIRST_WINDOW));
+        assert!(state.store.catalog.window(FIRST_WINDOW).is_ok());
+    }
+
+    #[test]
+    fn activation_opens_a_workspace_only_when_none_is_alive_or_starting() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("catalog.json")).unwrap();
+        let desktop = Desktop::new(store);
+        let mut state = desktop.state().unwrap();
+        assert!(!state.needs_window());
+        assert!(!state.forget_destroyed("settings"));
+        state.ready.insert(FIRST_WINDOW.into());
+        assert!(state.forget_destroyed(FIRST_WINDOW));
+        assert!(state.ready.is_empty());
+        assert!(state.needs_window());
+        let (_sender, opening) = watch::channel(());
+        state.opening.insert(FIRST_WINDOW.into(), opening);
+        assert!(!state.needs_window());
+        state.opening.clear();
+        state.exiting = true;
+        assert!(!state.needs_window());
+    }
 
     fn board(tabs: &[&str]) -> Board {
         let panels: Map<_, _> = tabs.iter().map(|id| (id.to_string(), json!({}))).collect();
