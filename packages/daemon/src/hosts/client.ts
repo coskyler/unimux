@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import { get, request, type IncomingMessage, type RequestListener } from "node:http";
+import type { Socket } from "node:net";
 import { pipeline } from "node:stream/promises";
 import { WebSocket } from "ws";
 import { MAX_FRAME_BYTES, PROTOCOL_VERSION, rpcError } from "@unimux/daemon-protocol";
@@ -9,20 +10,30 @@ import type { PeerDirectory } from "./peers.js";
 
 // Discovery probes use new connections. Check the stream carrying this
 // client's subscriptions separately, just as the mobile gateway does.
-function monitorPeer(socket: WebSocket) {
+function monitorPeer(socket: WebSocket, stream: Socket) {
   let deadline: NodeJS.Timeout | undefined;
-  const heartbeat = setInterval(() => {
-    if (socket.readyState !== WebSocket.OPEN || socket.isPaused) return;
-    socket.ping();
+  const clear = () => {
+    clearTimeout(deadline);
+    deadline = undefined;
+  };
+  const watch = () => {
+    const received = stream.bytesRead;
+    const queued = socket.bufferedAmount;
     deadline = setTimeout(() => {
-      // A slow local webview can pause reads, including control frames.
-      if (!socket.isPaused) socket.terminate();
+      // A pong can sit behind a large transfer or a paused local reader.
+      if (socket.isPaused || stream.bytesRead > received || socket.bufferedAmount < queued) watch();
+      else socket.terminate();
     }, 5000).unref();
+  };
+  const heartbeat = setInterval(() => {
+    if (deadline || socket.readyState !== WebSocket.OPEN || socket.isPaused) return;
+    socket.ping();
+    watch();
   }, 15_000).unref();
-  socket.on("pong", () => clearTimeout(deadline));
+  socket.on("pong", clear);
   socket.once("close", () => {
     clearInterval(heartbeat);
-    clearTimeout(deadline);
+    clear();
   });
 }
 
@@ -47,7 +58,7 @@ export async function connectPeer(peers: PeerDirectory, hostId: string, mediaPor
         reply.result.version !== PROTOCOL_VERSION || typeof reply.result.instanceId !== "string") {
       throw new Error("Host identity mismatch");
     }
-    monitorPeer(socket);
+    monitorPeer(socket, stream);
     return { socket, instanceId: reply.result.instanceId as string };
   } catch {
     socket.terminate();

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -47,8 +48,9 @@ func (g *gateway) serveRPC(w http.ResponseWriter, r *http.Request, rt *route) {
 	// The request context no longer owns the upgraded connections.
 	ctx, cancel := context.WithCancel(rt.lifetime)
 	defer cancel()
-	go forward(ctx, cancel, peer, local)
-	go forward(ctx, cancel, local, peer)
+	var replies replyProgress
+	go forward(ctx, cancel, peer, local, &replies)
+	go forward(ctx, cancel, local, peer, nil)
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
 	for {
@@ -59,18 +61,48 @@ func (g *gateway) serveRPC(w http.ResponseWriter, r *http.Request, rt *route) {
 			check = g.nextCheck()
 		case <-heartbeat.C:
 		}
-		probe, done := context.WithTimeout(ctx, 5*time.Second)
-		err := peer.Ping(probe)
-		done()
-		if err != nil {
+		if replies.probe(ctx, peer.Ping) != nil {
 			return
+		}
+	}
+}
+
+// A pong shares the ordered stream with potentially large replies. Check
+// progress on this stream only and keep just one outstanding ping.
+type replyProgress struct{ received atomic.Uint64 }
+
+func (p *replyProgress) Write(data []byte) (int, error) {
+	p.received.Add(uint64(len(data)))
+	return len(data), nil
+}
+
+func (p *replyProgress) probe(ctx context.Context, ping func(context.Context) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	last := p.received.Load()
+	result := make(chan error, 1)
+	go func() { result <- ping(ctx) }()
+	check := time.NewTicker(5 * time.Second)
+	defer check.Stop()
+	for {
+		select {
+		case err := <-result:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-check.C:
+			now := p.received.Load()
+			if now == last {
+				return context.DeadlineExceeded
+			}
+			last = now
 		}
 	}
 }
 
 // Stream complete WebSocket messages with backpressure. Logical RPCs may
 // span many messages and only the endpoints interpret their framing.
-func forward(ctx context.Context, cancel context.CancelFunc, from, to *websocket.Conn) {
+func forward(ctx context.Context, cancel context.CancelFunc, from, to *websocket.Conn, progress *replyProgress) {
 	defer cancel()
 	from.SetReadLimit(-1)
 	buffer := make([]byte, 32<<10)
@@ -82,6 +114,9 @@ func forward(ctx context.Context, cancel context.CancelFunc, from, to *websocket
 		dst, err := to.Writer(ctx, kind)
 		if err != nil {
 			return
+		}
+		if progress != nil {
+			src = io.TeeReader(src, progress)
 		}
 		if _, err := io.CopyBuffer(dst, src, buffer); err != nil || dst.Close() != nil {
 			return

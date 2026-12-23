@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -82,6 +83,35 @@ func gatewayWithOptions(t *testing.T, v int, opts *websocket.AcceptOptions) (*ga
 	}
 	t.Cleanup(g.close)
 	return g, &calls
+}
+
+func TestDelayedPongBehindIncomingData(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var replies replyProgress
+		start := time.Now()
+		err := replies.probe(t.Context(), func(ctx context.Context) error {
+			for range 5 {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(3 * time.Second):
+					replies.Write([]byte("more data"))
+				}
+			}
+			return nil
+		})
+		if err != nil || time.Since(start) != 15*time.Second {
+			t.Fatal("a progressing transfer must not expire", err)
+		}
+		start = time.Now()
+		err = replies.probe(t.Context(), func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		if err == nil || time.Since(start) != 5*time.Second {
+			t.Fatal("silence must expire the next probe")
+		}
+	})
 }
 
 func TestHandoffChecksTheLiveStreamEvenWhenDiscoveryWorks(t *testing.T) {

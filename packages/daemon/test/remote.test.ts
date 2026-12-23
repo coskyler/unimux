@@ -25,7 +25,7 @@ const provider: Provider = {
   }; },
 };
 
-test("a fresh host advertisement cannot keep a silent desktop chat socket alive", { timeout: 5000 }, async t => {
+test("a desktop chat stays alive during a slow transfer but a fresh advertisement cannot rescue a silent stream", { timeout: 5000 }, async t => {
   const id = randomUUID();
   const node = new TestTailnet(await device("local"), [await device("remote")]);
   const peers = new PeerDirectory(randomUUID());
@@ -53,13 +53,21 @@ test("a fresh host advertisement cannot keep a silent desktop chat socket alive"
   const ping = once(remote, "ping");
   t.mock.timers.tick(15_000);
   await ping;
+  // The pong can be queued behind an entire snapshot on a slow connection.
+  for (let i = 0; i < 4; i++) {
+    t.mock.timers.tick(4000);
+    assert.equal(socket.readyState, WebSocket.OPEN);
+    const received = once(socket, "message");
+    remote.send("x".repeat(64 * 1024));
+    await received;
+  }
   const pong = once(socket, "pong");
   remote.pong();
   await pong;
   t.mock.timers.tick(5000);
   assert.equal(socket.readyState, WebSocket.OPEN);
   const silent = once(remote, "ping");
-  t.mock.timers.tick(15_000);
+  t.mock.timers.tick(9000);
   await silent;
   await refresh();
   assert.equal(peers.hosts[0]?.online, true);
