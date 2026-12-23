@@ -139,6 +139,9 @@ function WorkspaceList({ workspaces, disabled, onReorder, children }: {
     useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 5 } }),
   );
+  // Escape can end the drag long before the pointer is released. Keep that
+  // press consumed until the next one, without blocking keyboard activation.
+  const dragged = useRef(false);
   function position(id: string | number) {
     const index = workspaces.findIndex(workspace => workspace.id === id);
     return index < 0 ? undefined : `Position ${index + 1} of ${workspaces.length}`;
@@ -146,6 +149,7 @@ function WorkspaceList({ workspaces, disabled, onReorder, children }: {
   return (
     <DndContext
       sensors={sensors}
+      onDragStart={() => { dragged.current = true; }}
       modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
       collisionDetection={closestCenter}
       accessibility={{ announcements: {
@@ -159,7 +163,16 @@ function WorkspaceList({ workspaces, disabled, onReorder, children }: {
       }}
     >
       <SortableContext items={workspaces} disabled={disabled} strategy={verticalListSortingStrategy}>
-        <nav aria-label="Workspaces" className="workspace-list scroll-y scroll-isolated">{children}</nav>
+        <nav aria-label="Workspaces" className="workspace-list scroll-y scroll-isolated"
+          onPointerDownCapture={() => { dragged.current = false; }}
+          onClickCapture={event => {
+            if (dragged.current && event.detail > 0) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}>
+          {children}
+        </nav>
       </SortableContext>
     </DndContext>
   );

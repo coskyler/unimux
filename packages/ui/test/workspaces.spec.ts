@@ -110,6 +110,31 @@ test("dragging workspaces previews the new order, cancels on Escape and persists
   await expect(last).toHaveAttribute("aria-current", "page");
 });
 
+test("releasing a cancelled workspace drag after the rows settle does not select the workspace", async ({ page }) => {
+  await page.clock.install();
+  const list = page.getByRole("navigation", { name: "Workspaces" });
+  const first = list.getByRole("button", { name: "unimux", exact: true });
+  const last = list.getByRole("button", { name: "Scratch", exact: true });
+  const box = (await last.boundingBox())!;
+  await last.hover();
+  await page.mouse.down();
+  try {
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 9, { steps: 3 });
+    await expect(list.locator("[data-dragging]")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(list.locator("[data-dragging]")).toHaveCount(0);
+    await page.clock.runFor(300);
+    await last.hover();
+  } finally {
+    await page.mouse.up();
+  }
+  await expect(first).toHaveAttribute("aria-current", "page");
+  await last.press("Enter");
+  await expect(last).toHaveAttribute("aria-current", "page");
+  await first.click();
+  await expect(first).toHaveAttribute("aria-current", "page");
+});
+
 async function loadLongWorkspaceList(page: Page) {
   await page.setViewportSize({ width: 650, height: 440 });
   await page.evaluate(() => {
