@@ -121,7 +121,7 @@ test("media progress shares turn disclosure while media results remain inline", 
   expect(expanded().entries.find(entry=>entry.id==="activity:turn:output")).toMatchObject({nested:true,item:{status:"failed",detail:"Media could not be saved"}});
 });
 
-async function agentDaemon(page: Page, options: { failDetails?: string; rejectDismiss?: boolean; rejectTitleModel?: (loginId: string, model?: string) => boolean; directoryReady?: Promise<void>; homeFolders?: string[]; sourceFileReady?: Promise<void>; sourceImage?: Buffer; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; failItemRead?: boolean; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number; fail?:boolean}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean; sessionSpeed?: boolean } = {}) {
+async function agentDaemon(page: Page, options: { failDetails?: string; unavailableLogin?: string; rejectDismiss?: boolean; rejectTitleModel?: (loginId: string, model?: string) => boolean; directoryReady?: Promise<void>; homeFolders?: string[]; sourceFileReady?: Promise<void>; sourceImage?: Buffer; sessionSnapshotReady?: Promise<void>; desktop?: boolean; windowWorkspace?: string; streamingPage?: (offset: number) => Promise<{ text: string; length: number } | undefined>; itemFields?: Record<string, unknown>; itemReadReady?: Promise<void>; failItemRead?: boolean; fileReady?: Promise<void>; fileBase?: string; providerListReady?: Promise<void>; detailsReady?: Promise<void>; claudeDetailsReady?: Promise<void>; usageReady?: Promise<void>; singleQuota?: boolean; customProvider?: boolean; sendReceipt?: Promise<void>; responseReady?: Promise<void>; history?: {pageSize:number; ready?:Promise<void>; delayMs?:number; fail?:boolean}; parity?: boolean; telemetry?: SessionTelemetry; advanced?: boolean; sessionSpeed?: boolean } = {}) {
   const fixtureAt = process.env.UNIMUX_VISUAL_AUDIT_DIR && options.parity ? new Date(Date.now() - 12000).toISOString() : startAt;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const openedSignInPages: string[] = [];
@@ -133,7 +133,7 @@ async function agentDaemon(page: Page, options: { failDetails?: string; rejectDi
     { id: "claude", name: "Claude Code", available: true, canSignIn: true, commandActions: fixtureActions },
     { id: "codex", name: "Codex", available: true, commandActions: fixtureActions },
     ...(options.customProvider ? [{ id: "studio", name: "Studio", available: true, account: "studio@example.test" }] : []),
-  ].map(p => ({ ...p, providerId:p.id, providerName:p.name, kind:"default", enabled:true, providerEnabled:true }));
+  ].map(p => ({ ...p, available:p.id !== options.unavailableLogin, providerId:p.id, providerName:p.name, kind:"default", enabled:true, providerEnabled:true }));
   let telemetryWatched = false;
   let telemetry: SessionTelemetry = options.telemetry ?? { revision: 0, context: { status: "unknown" } };
   type FixtureSession = { summary: SessionSummary; sequence: number; timeline: SessionEvent[]; pendingRequests: PendingRequest[]; queued: QueuedMessage[] };
@@ -1306,6 +1306,22 @@ test("the first send keeps the composer steady through subscription and catalog 
     await expect(model).toBeEnabled();
     expect(await monitor.evaluate(stop => stop())).toEqual([]);
   } finally { snapshot.resolve(); details.resolve(); receipt.resolve(); }
+});
+
+test("a fresh draft can retry the only installed provider when its catalog fails", async ({ page }) => {
+  const options: { failDetails?: string; unavailableLogin: string } = { failDetails: "codex", unavailableLogin: "claude" };
+  const daemon = await agentDaemon(page, options);
+  await page.goto("/");
+  await composer(page).fill("Use the installed provider");
+  await expect(page.getByText("Model catalog unavailable.")).toBeVisible();
+  await expect(sendButton(page)).toBeDisabled();
+  options.failDetails = undefined;
+  await page.getByRole("button", { name: "Retry models" }).click();
+  await expect(sendButton(page)).toBeEnabled();
+  await sendButton(page).click();
+  await expect(page.getByRole("article", { name: "You" })).toHaveText("Use the installed provider");
+  expect(daemon.calls.find(c => c.method === "session.create")?.params.loginId).toBe("codex");
+  expect(daemon.calls.some(c => c.method === "login.details" && c.params.loginId === "claude")).toBe(false);
 });
 
 test("a saved login with a failed catalog can retry without losing the draft or switching providers", async ({ page }) => {

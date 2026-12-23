@@ -120,12 +120,12 @@ export function useAgentChat({ savedState, setSavedState, runTask }: ChatBinding
   const setupProviders = accounts.selected;
   const providers = useProviderCatalogs(accounts.entries, setup ? setupProviders : fixedProvider ? [fixedProvider] : [], cwd, ready);
   useEffect(() => fixedProvider ? accounts.watch(fixedProvider) : undefined, [accounts.watch, fixedProvider]);
-  const eligible = providers.filter(p => setup ? setupProviders.includes(p.id) : p.id === fixedProvider);
+  const eligible = providers.filter(p => p.available && (setup ? setupProviders.includes(p.id) : p.id === fixedProvider));
   const models = eligible.flatMap(p => (p.details?.models ?? []).map(model => ({ ...model, loginId: p.id, group: p.name })));
   const wanted = setup ?? summary;
   // Never redirect a saved draft, explicit selection, or retry to another login.
   const wantedProvider = fixedProvider ?? setup?.loginId;
-  const pendingCatalog = eligible.some(p => (!wantedProvider || p.id === wantedProvider) && p.available && !p.details && !p.retry);
+  const pendingCatalog = eligible.some(p => (!wantedProvider || p.id === wantedProvider) && !p.details && !p.retry);
   const footerLoading = !connection.error && session?.phase !== "missing" && session?.phase !== "error" &&
     (!accounts.listSettled || (session?.phase === "syncing" && !summary) || pendingCatalog);
   // Until the initial list settles, the fastest login may not be the default.
