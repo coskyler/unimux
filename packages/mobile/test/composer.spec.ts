@@ -18,7 +18,7 @@ const options: ProviderOption[] = [
 const withUltracode: ProviderOption[] = [...options, { id: "ultracode", name: "Ultracode", type: "toggle", icon: "code-xml" }];
 
 // Exercise arbitrary provider catalogs without changing the shared test daemon.
-async function catalog(page: Page, config: ProviderOption[]) {
+async function catalog(page: Page, config: ProviderOption[], modelLabel = "Sample Pro Medium") {
   await page.addInitScript(config => {
     window.WebSocket = class extends WebSocket {
       constructor(url: string | URL, protocols?: string | string[]) {
@@ -37,7 +37,7 @@ async function catalog(page: Page, config: ProviderOption[]) {
   }, config);
   await page.goto("/");
   await button(page, "New chat").tap();
-  await expect(button(page, "Model: Sample Pro Medium")).toBeVisible();
+  await expect(button(page, "Model: " + modelLabel)).toBeVisible();
   await expect(page.locator(".chat-page")).toHaveCSS("transform", "none");
 }
 
@@ -64,6 +64,18 @@ async function twoRows(page: Page) {
   }
   await expect(tools).toBeInViewport({ ratio: 1 });
 }
+
+test("unknown effort stays unselected until a real level is chosen", async ({ page, hosts }) => {
+  await catalog(page, [{ id: "reason", name: "Effort", role: "reasoning", type: "select",
+    choices: [{ id: "low", name: "Low" }, { id: "high", name: "High" }] }], "Sample Pro");
+  await button(page, "Model: Sample Pro").tap();
+  await page.getByRole("menuitemradio", { name: "Sample Pro" }).tap();
+  const picker = page.getByRole("dialog", { name: "Effort" });
+  await expect(picker.getByRole("menuitemradio")).toHaveCount(2);
+  await expect(picker.getByRole("menuitemradio", { checked: true })).toHaveCount(0);
+  await picker.getByRole("menuitemradio", { name: "High" }).tap();
+  await expect(button(page, "Model: Sample Pro High")).toBeVisible();
+});
 
 test("the compact composer keeps the send arrow unfilled and grows only as the draft wraps", async ({ page, hosts }) => {
   await catalog(page, options);

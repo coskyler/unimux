@@ -23,8 +23,10 @@ const settingIcons = {
 } satisfies Record<SettingIcon, LucideIcon>;
 const roleIcons = { permissions: Shield, speed: Gauge, mode: Waypoints, reasoning: Settings2 };
 const modelKey = (loginId: string, id: string) => JSON.stringify([loginId, id]);
+const selectedIds = (value: OptionValue | undefined) => value === undefined ? [] : [String(value)];
 function optionLabel(option: ProviderOption, selections: OptionSelections) {
   const selected = selections[option.id] ?? option.defaultValue;
+  if (selected === undefined && option.role === "reasoning") return;
   return option.type === "toggle" ? (selected ? "On" : "Off") : option.choices.find(choice => choice.id === selected)?.name ?? (typeof selected === "string" ? selected + " (unavailable)" : option.name);
 }
 function choices(option: ProviderOption) {
@@ -165,7 +167,7 @@ export function ComposerOptions({ chat, controller, visible, slots }: {
       onPick={id => more.find(c => c.option.id === id)?.activate(open.anchor.element)}/>}
     {open?.field === "model" && (candidate && candidateReasoning ?
       <ChoicePicker key="reasoning" title={candidateReasoning.name} anchor={open.anchor}
-        selected={[String(candidateOptions[candidateReasoning.id] ?? "")]}
+        selected={selectedIds(candidateOptions[candidateReasoning.id])}
         back={{current:candidate.name,label:"Back to models",run:()=>setOpen({field:"model",anchor:open.anchor})}}
         choices={choices(candidateReasoning)} onClose={close}
         onPick={value=>apply({model:candidate.id,options:{...candidateOptions,[candidateReasoning.id]:candidateReasoning.type==="toggle" ? value==="true" : value}},candidate.loginId)}/> :
@@ -174,7 +176,7 @@ export function ComposerOptions({ chat, controller, visible, slots }: {
     {open?.field === "option" && activeOption && <ChoicePicker title={activeOption.name} anchor={open.anchor} choices={choices(activeOption)}
       back={open.fromMore ? { current: activeOption.name, label: "Back to model settings",
         run: () => setOpen({ field: "more", anchor: open.anchor }) } : undefined}
-      selected={[String(options[activeOption.id] ?? activeOption.defaultValue ?? "")]} onClose={close}
+      selected={selectedIds(options[activeOption.id] ?? activeOption.defaultValue)} onClose={close}
       onPick={id=>apply({options:{[activeOption.id]:activeOption.type==="toggle" ? id==="true" : id}})}/>}
     {(chat.model || settings.model) && <Connections key={JSON.stringify([chat.loginId, chat.cwd, chat.id])}
       loginId={chat.loginId} cwd={chat.cwd} sessionId={chat.id} ready={chat.ready}
