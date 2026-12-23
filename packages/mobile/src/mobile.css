@@ -177,22 +177,26 @@ h3 { font-size: 17px; margin: 0; letter-spacing: -.2px; }
 .chat-title h2 { font-size: 17px; font-weight: 600; }
 .chat-title span { font-size: 13px; line-height: 18px; color: var(--text-muted); }
 .chat-page .agent-window { height: auto; flex: 1; font-size: 16px; }
-.chat-page .agent-dock { padding: 4px 10px 2px; }
-.chat-page .agent-composer { border-radius: var(--radius-surface); }
+.chat-page .agent-dock { padding: 0 10px 2px; }
 .chat-page .agent-window[data-active] .agent-composer { border-color: var(--border); }
-.chat-page .agent-composer textarea { padding: 11px 14px 5px; min-height: var(--field-height); font-size: 16px; }
-.chat-page .agent-composer-tools { flex-direction: column; align-items: stretch; gap: 4px; padding: 1px 5px 3px; color: var(--text); }
+.chat-page .agent-composer textarea {
+  padding: var(--surface-pill-padding) calc(var(--surface-pill-padding) + var(--surface-padding)) 0;
+  font-size: 16px; line-height: 1.4;
+}
+.chat-page .agent-composer-tools {
+  flex-direction: column; align-items: stretch; gap: 0; padding: 0 var(--surface-padding); color: var(--text-muted);
+}
 .chat-page .agent-composer-actions { display: flex; align-items: center; }
 .chat-page .agent-composer-actions > .button, .chat-page .agent-context .agent-control {
-  height: var(--button-height); min-width: var(--button-height); padding-inline: 4px; flex: none;
+  height: var(--button-height); min-width: var(--button-height); padding-inline: var(--surface-padding); flex: none;
 }
 .chat-page .agent-composer-tools svg { width: 18px; height: 18px; flex: none; }
 .chat-page .agent-composer-tools .agent-context {
   flex: none; gap: 0; container-type: normal;
-  border-top: var(--surface-border-width) solid var(--border); color: var(--text-muted);
+  border-top: var(--surface-border-width) solid var(--border);
 }
 .chat-page .agent-context .agent-control:first-child {
-  flex: 1; max-width: 100%; justify-content: flex-start; padding-left: 9px; gap: 7px; color: var(--text);
+  flex: 1; max-width: 100%; justify-content: flex-start; padding-left: var(--surface-pill-padding); gap: 7px; color: var(--text);
 }
 .chat-page .agent-composer-tools .agent-control-label { display: block; font-size: 14px; }
 .chat-page .agent-context .agent-control:first-child .agent-control-label {
@@ -201,21 +205,18 @@ h3 { font-size: 17px; margin: 0; letter-spacing: -.2px; }
 .chat-page .agent-control-label > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .chat-page .agent-control-label > span + span { color: var(--text-muted); }
 .chat-page .agent-composer .agent-folder {
-  flex: 1; min-width: var(--button-height); max-width: none; justify-content: flex-start; padding-left: 9px;
+  flex: 1; min-width: var(--button-height); max-width: none; justify-content: flex-start; padding-left: var(--surface-pill-padding);
 }
 @container agent-pane (max-width: 350px) {
   .chat-page .agent-composer-actions:has(.agent-turn-button + .agent-turn-button) .agent-folder .agent-control-label { display: none; }
 }
-.chat-page .agent-context-meter { margin-left: auto; flex: 0 1 34px; min-width: 16px; color: var(--text-muted); }
+.chat-page .agent-context-meter { margin-left: auto; flex: 0 1 34px; min-width: 16px; }
 .chat-page .agent-context-meter svg { width: 16px; height: 16px; }
 .chat-page .agent-turn-button { margin-left: auto; }
-.chat-page .agent-context-meter + .agent-turn-button { margin-left: 0; }
-.chat-page .agent-turn-button + .agent-turn-button { margin-left: 4px; }
+.chat-page :is(.agent-context-meter, .agent-turn-button) + .agent-turn-button { margin-left: 0; }
+.chat-page .agent-send-button:enabled { color: var(--accent); }
 .media-viewer .media-toolbar { top: calc(var(--top) + 8px); right: 12px; max-width: calc(100% - 24px); }
 .media-viewer .media-toolbar .icon-button { width: 39px; }
-.chat-page .agent-composer .agent-turn-button { border-radius: var(--radius-round); background: var(--surface-selected); }
-.chat-page .agent-composer .agent-send-button:enabled { background: var(--accent); color: var(--canvas); }
-.chat-page .agent-composer .agent-turn-button svg { width: 20px; height: 20px; }
 .chat-page .agent-feedback { font-size: 14px; }
 .popup-surface { --font-size-compact: 15px; --font-size-small: 14px; }
 .popup-surface.choice-picker { --popup-min-width: min(260px, 86vw); }

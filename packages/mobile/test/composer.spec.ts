@@ -62,6 +62,27 @@ async function twoRows(page: Page) {
   await expect(tools).toBeInViewport({ ratio: 1 });
 }
 
+test("the compact composer keeps the send arrow unfilled and grows only as the draft wraps", async ({ page, hosts }) => {
+  await catalog(page, options);
+  const composer = page.locator(".agent-composer");
+  const input = page.getByRole("textbox", { name: "Message", exact: true });
+  const send = button(page, "Send");
+  const height = async () => (await composer.boundingBox())!.height;
+  const resting = await height();
+  expect(resting).toBeLessThanOrEqual(122);
+  const ghost = await button(page, "Attach files").evaluate(el => getComputedStyle(el).backgroundColor);
+  await expect(send).toHaveCSS("background-color", ghost);
+  await input.fill("Review the latest changes");
+  await expect(send).toBeEnabled();
+  await expect(send).toHaveCSS("background-color", ghost);
+  expect(await height()).toBe(resting);
+  await twoRows(page);
+  await input.fill("Review the latest changes\nand summarize them");
+  expect(await height()).toBeGreaterThan(resting);
+  await input.clear();
+  expect(await height()).toBe(resting);
+});
+
 test("model settings get a second row with no sideways scrolling, including long folder names", async ({ page, hosts }) => {
   const folder = "a-long-folder-name-that-would-push-the-send-button-offscreen";
   await mkdir(join(hosts.laptop.home, folder));
